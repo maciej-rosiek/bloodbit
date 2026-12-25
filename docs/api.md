@@ -42,6 +42,7 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
   `scene.keep_model` and `scene.model`.
 - Particles: `scene.particles(Particles { .. })`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
 - Rays: `scene.cast(ray)` finds the first node.
+- Mistakes: `scene.trouble("no road to the town")` writes it once on the error output, also when each frame says it.
 
 ## app.input
 
