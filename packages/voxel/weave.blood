@@ -1,0 +1,274 @@
+/// The mesh of a chunk: faces between a voxel and air, joined to large ones where paint and shade are equal.
+namespace voxel
+
+/// The voxels of a chunk as the weaver sees them. `solid` has a column of bits for each x and z, one more on each side; bit 0 is below the chunk.
+struct Slab { size: Spot, solid: Vec<u64>, cells: Vec<u8>, fill: u8 = 0 }
+
+/// How a paint goes to the shader: light in red, green and blue, then roughness, metalness and glow.
+fn tints(paints: [Paint]) -> Vec<[f32; 6]> { [{ let light = paint.colour.to_linear(); [light.r, light.g, light.b, paint.roughness, paint.metalness, paint.glow] } for paint in paints] }
+
+/// The shade of the four corners of a face, two bits each, for the eight voxels around the place before it (bit 4 is that place).
+/// Bits 0 to 2 are a step back along v, and in each three of them u goes up.
+fn shade_of(around: u32) -> u32 { shade_at(around, 3, 1, 0) | shade_at(around, 5, 1, 2) << 2 | shade_at(around, 3, 7, 6) << 4 | shade_at(around, 5, 7, 8) << 6 }
+
+fn shade_at(around: u32, one: u32, other: u32, far: u32) -> u32 {
+    let sides = (around >> one & 1) + (around >> other & 1)
+    if sides == 2 { 0 } else { 3 - sides - (around >> far & 1) }
+}
+
+fn shades() -> Vec<u8> { [shade_of(around.to_u32()).to_u8() for around in 0..512u64] }
+
+fn flat_across(shade: u32) -> bool { (shade ^ shade >> 2) & 0x33 == 0 }
+fn flat_along(shade: u32) -> bool { (shade ^ shade >> 4) & 0x0f == 0 }
+
+/// Memory that is used again for each slice.
+struct Loom { shades: Vec<u8>, rows: Vec<u32>, keys: Vec<u16>, tints: Vec<[f32; 6]> }
+
+fn Loom.new(paints: [Paint]) -> Loom { Loom { shades: shades(), rows: Vec.filled(1024, 0), keys: Vec.filled(1024, 0), tints: tints(paints) } }
+
+/// A direction that faces look to: along x, y or z, and forwards or back.
+@derive(Copy) struct Side { axis: u32, ahead: bool }
+
+/// Where the slice, u and v of a side lie: x is (slice, y, z), y is (x, slice, z) and z is (v, u, slice).
+fn Side.spot(side: Side, slice: i32, u: i32, v: i32) -> Spot { match side.axis { 0 => spot(slice, u, v), 1 => spot(u, slice, v), _ => spot(v, u, slice) } }
+
+/// Marks the faces of all slices of one side in `rows`: a row for each slice and v, a bit for each u.
+fn Loom.mark(mut me: Loom, slab: Slab, side: Side) {
+    std.slice.fill(mut me.rows, 0)
+    let size = slab.size
+    let line = (size.z + 2).to_u64()
+    let inner = (1u64 << size.y.to_u32()) - 1
+    for x in 0..size.x.to_u64() {
+        for z in 0..size.z.to_u64() {
+            let at = (x + 1) * line + z + 1
+            let own = slab.solid[at] >> 1 & inner
+            if own == 0 { continue }
+            match side.axis {
+                0 => { me.rows[x * 32 + z] = (own & ~(slab.solid[if side.ahead { at + line } else { at - line }] >> 1)).to_u32() }
+                2 => { me.rows[z * 32 + x] = (own & ~(slab.solid[if side.ahead { at + 1 } else { at - 1 }] >> 1)).to_u32() }
+                _ => {
+                    let faces = own & ~(if side.ahead { slab.solid[at] >> 2 } else { slab.solid[at] })
+                    while faces != 0 {
+                        me.rows[faces.trailing_zeros() * 32 + z] = me.rows[faces.trailing_zeros() * 32 + z] | 1u32 << x.to_u32()
+                        faces = faces & (faces - 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The voxels around the place before a face, as `shade_of` wants them.
+fn Slab.around(slab: Slab, side: Side, slice: u64, u: u64, v: u64) -> u32 {
+    let line = (slab.size.z + 2).to_u64()
+    let before = if side.ahead { slice + 2 } else { slice }
+    match side.axis {
+        0 => { let at = before * line + v; let low = u.to_u32(); ((slab.solid[at] >> low & 7) | (slab.solid[at + 1] >> low & 7) << 3 | (slab.solid[at + 2] >> low & 7) << 6).to_u32() }
+        2 => { let at = v * line + before; let low = u.to_u32(); ((slab.solid[at] >> low & 7) | (slab.solid[at + line] >> low & 7) << 3 | (slab.solid[at + 2 * line] >> low & 7) << 6).to_u32() }
+        _ => {
+            let bit = before.to_u32()
+            let found: u64 = 0
+            for k in 0..3u64 { for i in 0..3u64 { found = found | (slab.solid[(u + i) * line + v + k] >> bit & 1) << (k * 3 + i).to_u32() } }
+            found.to_u32()
+        }
+    }
+}
+
+fn Slab.paint(slab: Slab, at: Spot) -> u8 { if slab.cells.is_empty() { slab.fill } else { slab.cells[((at.x * slab.size.z + at.z) * slab.size.y + at.y).to_u64()] } }
+
+/// Where a slab lies: its corner in voxels, how many voxels each of its cells is wide, and the metres of a voxel.
+@derive(Copy) struct Place { corner: Spot, step: i32, metres: f32 }
+
+/// Adds the faces of one side to the mesh.
+fn Loom.side(mut me: Loom, slab: Slab, side: Side, place: Place, mut mesh: stage.Mesh, mut indices: Vec<u32>) {
+    me.mark(slab, side)
+    let slices = match side.axis { 0 => slab.size.x, 1 => slab.size.y, _ => slab.size.z }.to_u64()
+    for slice in 0..slices {
+        let first = slice * 32
+        for v in 0..32u64 {
+            let bits = me.rows[first + v]
+            while bits != 0 {
+                let u = bits.trailing_zeros().to_u64()
+                bits = bits & (bits - 1)
+                let shade = me.shades[slab.around(side, slice, u, v).to_u64()]
+                me.keys[v * 32 + u] = slab.paint(side.spot(slice.to_i32(), u.to_i32(), v.to_i32())).to_u16() | shade.to_u16() << 8
+            }
+        }
+        for v in 0..32u64 {
+            let bits = me.rows[first + v]
+            while bits != 0 {
+                let u = bits.trailing_zeros().to_u64()
+                let key = me.keys[v * 32 + u]
+                let shade = (key >> 8).to_u32()
+                let wide: u64 = 1
+                if flat_across(shade) { while u + wide < 32 && bits >> (u + wide).to_u32() & 1 == 1 && me.keys[v * 32 + u + wide] == key { wide += 1 } }
+                let mask = (((1u64 << wide.to_u32()) - 1) << u.to_u32()).to_u32()
+                bits = bits & ~mask
+                let high: u64 = 1
+                if flat_along(shade) {
+                    while v + high < 32 && me.rows[first + v + high] & mask == mask && me.same((v + high) * 32 + u, wide, key) {
+                        me.rows[first + v + high] = me.rows[first + v + high] & ~mask
+                        high += 1
+                    }
+                }
+                push_face(mut mesh, mut indices, side, place, me.tints[(key & 255).to_u64() - 1], shade, [slice.to_i32(), u.to_i32(), v.to_i32(), wide.to_i32(), high.to_i32()])
+            }
+        }
+    }
+}
+
+fn Loom.same(me: Loom, first: u64, count: u64, key: u16) -> bool {
+    for i in first..first + count { if me.keys[i] != key { return false } }
+    true
+}
+
+/// `room` is the slice, u and v of the first voxel and how many voxels the face has along u and v.
+fn push_face(mut mesh: stage.Mesh, mut indices: Vec<u32>, side: Side, place: Place, tint: [f32; 6], shade: u32, r#room: [i32; 5]) {
+    let slice = if side.ahead { r#room[0] + 1 } else { r#room[0] }
+    let towards = if side.ahead { 1.0f32 } else { -1.0 }
+    let normal = match side.axis { 0 => geo.vec3(towards, 0.0, 0.0), 1 => geo.vec3(0.0, towards, 0.0), _ => geo.vec3(0.0, 0.0, towards) }
+    let first = mesh.corners()
+    let step = place.step.to_f32() * place.metres
+    let white = std.f32.from_bits(geo.Colour.WHITE.packed())
+    let from_ = place.corner.vec3().scale(place.metres)
+    for corner in 0..4i32 {
+        let at = side.spot(slice, r#room[1] + (corner & 1) * r#room[3], r#room[2] + (corner >> 1) * r#room[4]).vec3().scale(step).add(from_)
+        let light = 0.4 + (shade >> (corner * 2).to_u32() & 3).to_f32() * 0.2
+        for number in [at.x, at.y, at.z, normal.x, normal.y, normal.z, white, tint[3], tint[4], tint[5], light, tint[0], tint[1], tint[2], 1.0] { mesh.numbers.push(number) }
+        mesh.low = mesh.low.min(at)
+        mesh.high = mesh.high.max(at)
+    }
+    let turned = (side.axis == 0) == side.ahead
+    let (b, c) = if turned { (first + 2, first + 1) } else { (first + 1, first + 2) }
+    let d = first + 3
+    let order = if (shade & 3) + (shade >> 6 & 3) < (shade >> 2 & 3) + (shade >> 4 & 3) { [first, b, d, first, d, c] } else { [b, d, c, b, c, first] }
+    for index in order { indices.push(index) }
+}
+
+/// A bit for each cell that is not air, from the lowest up.
+fn bits_of(cells: [u8]) -> u64 {
+    let bits: u64 = 0
+    for i in 0..cells.len() { bits = bits | (if cells[i] != 0 { 1u64 } else { 0 }) << i.to_u32() }
+    bits
+}
+
+fn Grid.is_solid(me: Grid, at: Spot) -> bool { me.get(at) != 0 }
+
+/// The bits of a column of a chunk with the voxel below and above it; the chunk may lie outside the grid.
+fn Grid.column(me: Grid, x: i32, z: i32, low: i32, high: i32) -> u64 {
+    if x < 0 || z < 0 || x >= me.size.x || z >= me.size.z { return 0 }
+    let i = me.chunk_at(spot(x, low, z))
+    let inner = if me.chunks[i].cells.is_empty() {
+        if me.chunks[i].fill == 0 { 0u64 } else { (1u64 << (high - low).to_u32()) - 1 }
+    } else {
+        let first = me.chunks[i].cell(x & 31, 0, z & 31)
+        bits_of(me.chunks[i].cells.view_of()[first..first + (high - low).to_u64()])
+    }
+    let below = if me.is_solid(spot(x, low - 1, z)) { 1u64 } else { 0 }
+    let above = if me.is_solid(spot(x, high, z)) { 1u64 << (high - low + 1).to_u32() } else { 0 }
+    inner << 1 | below | above
+}
+
+/// True when nothing of a chunk can be seen: only air, or all solid with solid chunks at its six sides.
+fn Grid.hidden(me: Grid, chunk: u64) -> bool {
+    if me.chunks[chunk].solid == 0 { return true }
+    if !me.full(chunk) { return false }
+    let at = me.chunk_spot(chunk)
+    for way in [spot(1, 0, 0), spot(-1, 0, 0), spot(0, 1, 0), spot(0, -1, 0), spot(0, 0, 1), spot(0, 0, -1)] {
+        let next = at.add(way)
+        if next.x < 0 || next.y < 0 || next.z < 0 || next.x >= me.across.x || next.y >= me.across.y || next.z >= me.across.z { return false }
+        if !me.full(((next.x * me.across.z + next.z) * me.across.y + next.y).to_u64()) { return false }
+    }
+    true
+}
+
+fn Grid.full(me: Grid, chunk: u64) -> bool { me.chunks[chunk].solid.to_i64() == me.chunks[chunk].size.count() }
+
+fn Grid.slab(me: Grid, chunk: u64) -> Slab {
+    let low = me.chunk_spot(chunk)
+    let corner = spot(low.x * CHUNK, low.y * CHUNK, low.z * CHUNK)
+    let size = me.chunks[chunk].size
+    let solid: Vec<u64> = Vec.with_capacity(((size.x + 2) * (size.z + 2)).to_u64())
+    for x in -1..size.x + 1 { for z in -1..size.z + 1 { solid.push(me.column(corner.x + x, corner.z + z, corner.y, corner.y + size.y)) } }
+    Slab { size, solid, cells: me.chunks[chunk].cells.clone(), fill: me.chunks[chunk].fill }
+}
+
+const SIDES: [Side; 6] = [Side { axis: 0, ahead: true }, Side { axis: 0, ahead: false }, Side { axis: 1, ahead: true }, Side { axis: 1, ahead: false }, Side { axis: 2, ahead: true }, Side { axis: 2, ahead: false }]
+
+/// The same chunk with cells of `step` voxels. A cell is solid when one of its voxels is, so nothing shines through between fine and coarse chunks.
+fn Grid.coarse(me: Grid, chunk: u64, step: i32) -> Slab {
+    let low = me.chunk_spot(chunk)
+    let corner = spot(low.x * CHUNK, low.y * CHUNK, low.z * CHUNK)
+    let fine = me.chunks[chunk].size
+    let size = spot((fine.x + step - 1) / step, (fine.y + step - 1) / step, (fine.z + step - 1) / step)
+    let cells: Vec<u8> = Vec.filled(size.count().to_u64(), me.chunks[chunk].fill)
+    if !me.chunks[chunk].cells.is_empty() {
+        let from_ = me.chunks[chunk].cells
+        for x in 0..fine.x { for z in 0..fine.z {
+            let column = ((x * fine.z + z) * fine.y).to_u64()
+            let to = ((x / step * size.z + z / step) * size.y).to_u64()
+            for y in 0..fine.y.to_u64() { if from_[column + y] != 0 { cells[to + y / step.to_u64()] = from_[column + y] } }
+        } }
+    }
+    let solid: Vec<u64> = Vec.with_capacity(((size.x + 2) * (size.z + 2)).to_u64())
+    for x in -1..size.x + 1 { for z in -1..size.z + 1 {
+        let inside_x = x >= 0 && x < size.x
+        let inside_z = z >= 0 && z < size.z
+        if !inside_x && !inside_z { solid.push(0); continue }
+        let at = corner.add(spot(x * step, 0, z * step))
+        if inside_x && inside_z {
+            let first = ((x * size.z + z) * size.y).to_u64()
+            let below = if me.all_solid(at.add(spot(0, -1, 0)), spot(step, 1, step)) { 1u64 } else { 0 }
+            let above = if me.all_solid(at.add(spot(0, fine.y, 0)), spot(step, 1, step)) { 1u64 << (size.y + 1).to_u32() } else { 0 }
+            solid.push(bits_of(cells.view_of()[first..first + size.y.to_u64()]) << 1 | below | above)
+            continue
+        }
+        let beside = if x < 0 { corner.x - 1 } else if !inside_x { corner.x + fine.x } else { at.x }
+        let along = if z < 0 { corner.z - 1 } else if !inside_z { corner.z + fine.z } else { at.z }
+        let bits: u64 = 0
+        for y in 0..size.y { if me.all_solid(spot(beside, corner.y + y * step, along), spot(if inside_x { step } else { 1 }, step, if inside_z { step } else { 1 })) { bits = bits | 1u64 << (y + 1).to_u32() } }
+        solid.push(bits)
+    } }
+    Slab { size, solid, cells }
+}
+
+/// True when a box of the grid has no air. What sticks out of the grid does not count.
+fn Grid.all_solid(me: Grid, at: Spot, size: Spot) -> bool {
+    if !me.holds(at) { return false }
+    let end = at.add(size).low(me.size)
+    for x in at.x..end.x { for z in at.z..end.z { for y in at.y..end.y { if me.known(spot(x, y, z)) == 0 { return false } } } }
+    true
+}
+
+/// The mesh of one chunk, in metres from the corner of the grid. `metres` is the side of a voxel. It has two levels with fewer triangles for far away.
+pub fn Grid.mesh(me: Grid, chunk: u64, metres: f32) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    if me.hidden(chunk) { return mesh }
+    let at = me.chunk_spot(chunk)
+    let corner = spot(at.x * CHUNK, at.y * CHUNK, at.z * CHUNK)
+    let loom = Loom.new(me.paints)
+    let slab = me.slab(chunk)
+    let indices: Vec<u32> = []
+    for side in SIDES { loom.side(slab, side, Place { corner, step: 1, metres }, mut mesh, mut indices) }
+    let full = indices.len()
+    let last = full
+    let before = full
+    for step in [2i32, 4] {
+        if before < WORTH { break }
+        let corners = mesh.numbers.len()
+        let less = me.coarse(chunk, step)
+        for side in SIDES { loom.side(less, side, Place { corner, step, metres }, mut mesh, mut indices) }
+        let count = indices.len() - last
+        if count * 3 > before * 2 { indices.truncate(last); mesh.numbers.truncate(corners); break }
+        mesh.levels.push((step.to_f32() * metres * COARSE, last.to_u32(), count.to_u32()))
+        last = indices.len()
+        before = count
+    }
+    mesh.indices = move indices
+    mesh
+}
+
+/// The part of the usual size on the screen at which coarse cells take over.
+const COARSE: f32 = 0.6
+/// Fewer indices than this are quick to draw in any case.
+const WORTH: u64 = 1500

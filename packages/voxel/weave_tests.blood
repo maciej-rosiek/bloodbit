@@ -1,0 +1,82 @@
+namespace voxel
+
+/// The area of all full triangles that look along each axis.
+fn area(mesh: stage.Mesh) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..mesh.full().to_u64() / 3 {
+        let a = mesh.place(mesh.indices[i * 3])
+        let b = mesh.place(mesh.indices[i * 3 + 1])
+        let c = mesh.place(mesh.indices[i * 3 + 2])
+        sum += b.sub(a).cross(c.sub(a)).length() / 2.0
+    }
+    sum
+}
+
+/// True when all triangles go clockwise when seen from where their normal points.
+fn faces_out(mesh: stage.Mesh) -> bool {
+    for i in 0..mesh.indices.len() / 3 {
+        let a = mesh.place(mesh.indices[i * 3])
+        let b = mesh.place(mesh.indices[i * 3 + 1])
+        let c = mesh.place(mesh.indices[i * 3 + 2])
+        let at = mesh.indices[i * 3].to_u64() * stage.CORNER + 3
+        if c.sub(a).cross(b.sub(a)).dot(geo.vec3(mesh.numbers[at], mesh.numbers[at + 1], mesh.numbers[at + 2])) <= 0.0 { return false }
+    }
+    true
+}
+
+/// The faces between a voxel and air, counted one by one.
+fn faces(grid: Grid) -> u64 {
+    let count: u64 = 0
+    for x in 0..grid.size.x { for y in 0..grid.size.y { for z in 0..grid.size.z {
+        if grid.get(spot(x, y, z)) == 0 { continue }
+        for way in [spot(1, 0, 0), spot(-1, 0, 0), spot(0, 1, 0), spot(0, -1, 0), spot(0, 0, 1), spot(0, 0, -1)] { if grid.get(spot(x, y, z).add(way)) == 0 { count += 1 } }
+    } } }
+    count
+}
+
+test "one voxel is a box of twelve triangles" {
+    let grid = Grid.new(spot(3, 3, 3))
+    let white = grid.paint(Paint {})
+    grid.set(spot(1, 1, 1), white)
+    let mesh = grid.mesh(0, 0.5)
+    assert mesh.indices.len() == 36 && mesh.corners() == 24
+    assert mesh.low == geo.vec3(0.5, 0.5, 0.5) && mesh.high == geo.vec3(1.0, 1.0, 1.0)
+    assert faces_out(mesh) && area(mesh) == 1.5
+}
+
+test "a flat floor is one large face" {
+    let grid = Grid.new(spot(32, 8, 32))
+    let white = grid.paint(Paint {})
+    let _ = grid.fill(spot(0, 0, 0), spot(31, 3, 31), white)
+    assert grid.mesh(0, 1.0).indices.len() == 36
+}
+
+test "the faces of all chunks cover each open side once" {
+    let grid = sample()
+    let chance = geo.Chance.new(3)
+    for _ in 0..60u64 { let _ = grid.cut_ball(geo.vec3(chance.single() * 70.0, chance.single() * 40.0, chance.single() * 35.0), chance.single() * 5.0) }
+    let sum: f32 = 0.0
+    for i in 0..grid.chunks.len() {
+        let mesh = grid.mesh(i, 1.0)
+        assert faces_out(mesh)
+        sum += area(mesh)
+    }
+    assert sum == faces(grid).to_f32()
+}
+
+test "a corner is darker where voxels meet" {
+    assert shade_of(0) == 0xff
+    assert shade_of(2) & 3 == 2
+    assert shade_of(10) & 3 == 0
+    assert shade_of(128) & 0x0f == 0x0f
+}
+
+test "far triangles hide at least what the near ones do" {
+    let grid = sample()
+    for i in 0..grid.chunks.len() {
+        let mesh = grid.mesh(i, 1.0)
+        let last = mesh.full()
+        for level in mesh.levels { assert level.1 == last && level.2 * 3 <= mesh.full() * 2 && level.2 > 0; last += level.2 }
+        assert last.to_u64() == mesh.indices.len()
+    }
+}

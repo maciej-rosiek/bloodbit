@@ -1,0 +1,108 @@
+/// Grids as bytes, and what goes wrong with files.
+namespace voxel
+
+/// A file that cannot be read, and why.
+pub struct Broken { pub file: str, pub why: str }
+
+impl std.Show for Broken { fn show(broken: Broken, mut out: str) { out.push("${broken.file}: ${broken.why}") } }
+
+const MARK: u32 = 0x584f5642
+const EDITION: u8 = 1
+/// So many voxels are the most that a file may have.
+const MOST_VOXELS: i64 = 1073741824
+
+struct Runs { bytes: std.bytes.Bytes, paint: u8 = 0, count: u64 = 0 }
+
+fn Runs.put(mut me: Runs, paint: u8, count: u64) {
+    if paint == me.paint { me.count += count; return }
+    me.close()
+    me.paint = paint
+    me.count = count
+}
+
+fn Runs.close(mut me: Runs) {
+    if me.count == 0 { return }
+    me.bytes.push_byte(me.paint)
+    let left = me.count
+    while left > 127 { me.bytes.push_byte((left & 127 | 128).to_u8()); left = left >> 7 }
+    me.bytes.push_byte(left.to_u8())
+}
+
+/// The grid as bytes for a file. Equal voxels and paints give equal bytes on all systems.
+pub fn Grid.save(me: Grid) -> Vec<u8> {
+    let runs = Runs { bytes: std.bytes.Bytes.new() }
+    runs.bytes.push_u32_le(MARK)
+    runs.bytes.push_byte(EDITION)
+    for side in [me.size.x, me.size.y, me.size.z] { runs.bytes.push_u16_le(side.to_u16()) }
+    runs.bytes.push_byte(me.paints.len().to_u8())
+    for paint in me.paints { for number in [paint.colour.r, paint.colour.g, paint.colour.b, paint.colour.a, paint.roughness, paint.metalness, paint.glow] { runs.bytes.push_u32_le(number.to_bits()) } }
+    for chunk in me.chunks {
+        if chunk.cells.is_empty() { runs.put(chunk.fill, chunk.size.count().to_u64()) } else { for cell in chunk.cells { runs.put(cell, 1) } }
+    }
+    runs.close()
+    let Runs { bytes, .. } = move runs
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+/// A number that is the same for grids with the same voxels and paints.
+pub fn Grid.hash(me: Grid) -> u64 { std.hash.xxh64(me.save(), 0) }
+
+fn broken(file: str, why: str) -> Broken { Broken { file: file.clone(), why: why.clone() } }
+
+/// Reads what `save` made. `file` is the name for the message when something is wrong.
+pub fn Grid.load(file: str, bytes: [u8]) -> Grid fails { Broken } {
+    let short = "it ends too early"
+    let from_ = std.bytes.Reader.new(bytes)
+    if (from_.u32_le() ?? 0) != MARK { fail broken(file, "this is not a grid of voxels") }
+    let edition = from_.u8() ?? 0
+    if edition != EDITION { fail broken(file, "its edition is $edition, and this program reads $EDITION") }
+    let sides = [0i32; 3]
+    for i in 0..3u64 { sides[i] = (from_.u16_le() ?? 0).to_i32() }
+    let size = spot(sides[0], sides[1], sides[2])
+    if !fits(size) || size.count() > MOST_VOXELS { fail broken(file, "a size of ${size.x} x ${size.y} x ${size.z} is not possible") }
+    let grid = Grid.new(size)
+    for _ in 0..(from_.u8() ?? 0) {
+        let numbers = [0.0f32; 7]
+        for i in 0..7u64 {
+            let .Some(bits) = from_.u32_le() else { fail broken(file, short) }
+            numbers[i] = std.f32.from_bits(bits)
+            if !numbers[i].is_finite() { fail broken(file, "a paint has a number that is none") }
+        }
+        grid.paints.push(Paint { colour: geo.rgba(numbers[0], numbers[1], numbers[2], numbers[3]), roughness: numbers[4], metalness: numbers[5], glow: numbers[6] })
+    }
+    let paint = 0u8
+    let count: u64 = 0
+    for i in 0..grid.chunks.len() {
+        let room = grid.chunks[i].size.count().to_u64()
+        let done: u64 = 0
+        while done < room {
+            if count == 0 {
+                let .Some(next) = from_.u8() else { fail broken(file, short) }
+                paint = next
+                if paint.to_u64() > grid.paints.len() { fail broken(file, "it has a voxel with paint $paint of ${grid.paints.len()}") }
+                let shift: u32 = 0
+                while true {
+                    let .Some(part) = from_.u8() else { fail broken(file, short) }
+                    if shift > 28 { fail broken(file, "a run of voxels is too long") }
+                    count = count | (part & 127).to_u64() << shift
+                    shift += 7
+                    if part < 128 { break }
+                }
+                if count == 0 { fail broken(file, "a run of voxels is empty") }
+            }
+            let some = std.num.min(count, room - done)
+            if done == 0 && some == room { grid.chunks[i].fill = paint } else {
+                if grid.chunks[i].cells.is_empty() { grid.chunks[i].cells = Vec.with_capacity<u8>(room) }
+                let size = grid.chunks[i].cells.len()
+                grid.chunks[i].cells.resize_u8(size + some, paint)
+            }
+            if paint != 0 { grid.chunks[i].solid += some.to_u32() }
+            done += some
+            count -= some
+        }
+        if grid.chunks[i].solid == 0 { grid.chunks[i].cells = [] }
+    }
+    if count > 0 || from_.remaining() > 0 { fail broken(file, "it has more than its size says") }
+    grid.touch(spot(0, 0, 0), size)
+    grid
+}

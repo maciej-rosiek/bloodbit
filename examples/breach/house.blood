@@ -1,0 +1,104 @@
+/// The house as voxels of ten centimetres.
+namespace breach
+
+@derive(Copy) struct Paints { grass: u8, path: u8, stone: u8, brick: u8, dark_brick: u8, joint: u8, wood: u8, plank: u8, glass: u8, tile: u8, lamp: u8, cloth: u8, water: u8, leaves: u8 }
+
+fn plain(code: u32) -> voxel.Paint { voxel.Paint { colour: bloodbit.hex(code) } }
+
+fn Paints.new(mut land: voxel.Grid) -> Paints {
+    Paints {
+        grass: land.paint(plain(0x7aa84f)), path: land.paint(plain(0xc9b79c)), stone: land.paint(plain(0x8d99a6))
+        brick: land.paint(plain(0xb5563c)), dark_brick: land.paint(plain(0x9c4632)), joint: land.paint(plain(0xd3c0a9))
+        wood: land.paint(plain(0x7a5230)), plank: land.paint(plain(0xb98a56)), glass: land.paint(voxel.Paint { colour: bloodbit.hex(0x9cd3ea), roughness: 0.08, metalness: 0.3 })
+        tile: land.paint(plain(0x4b5a6b)), lamp: land.paint(voxel.Paint { colour: bloodbit.hex(0xffc46b), glow: 5.0 }), cloth: land.paint(plain(0x3f7d8c)), water: land.paint(voxel.Paint { colour: bloodbit.hex(0x3b8fc4), roughness: 0.15 }), leaves: land.paint(plain(0x4f8f3d))
+    }
+}
+
+const WIDE: i32 = 100
+const DEEP: i32 = 70
+const STOREY: i32 = 28
+const WALL: i32 = 3
+
+/// Bricks with light joints between them.
+fn lay_bricks(mut land: voxel.Grid, paints: Paints, a: voxel.Spot, b: voxel.Spot) {
+    for x in a.x..b.x + 1 { for y in a.y..b.y + 1 { for z in a.z..b.z + 1 {
+        let row = (y - a.y) / 4
+        let along = x + z + row % 2 * 4
+        land.set(voxel.spot(x, y, z), if (y - a.y) % 4 == 3 || along % 8 == 7 { paints.joint } else if (along / 8 * 7 + row * 5) % 4 == 0 { paints.dark_brick } else { paints.brick })
+    } } }
+}
+
+fn cut_window(mut land: voxel.Grid, paints: Paints, a: voxel.Spot, b: voxel.Spot, pane: voxel.Spot) {
+    let _ = land.fill(a.sub(voxel.spot(1, 1, 1)), b.add(voxel.spot(1, 1, 1)), paints.wood)
+    let _ = land.cut(a.sub(voxel.spot(if pane.x == 0 { 0 } else { 2 }, 0, if pane.z == 0 { 0 } else { 2 })), b.add(voxel.spot(if pane.x == 0 { 0 } else { 2 }, 0, if pane.z == 0 { 0 } else { 2 })))
+    let _ = land.fill(a.add(pane), b.sub(pane), paints.glass)
+    let middle = voxel.spot((a.x + b.x) / 2, (a.y + b.y) / 2, (a.z + b.z) / 2)
+    let _ = land.fill(voxel.spot(a.x, middle.y, a.z).add(pane), voxel.spot(b.x, middle.y, b.z).sub(pane), paints.wood)
+}
+
+/// A tank of wood on four thin legs.
+fn build_tower(mut land: voxel.Grid, paints: Paints, at: voxel.Spot) {
+    for x in [0i32, 19] { for z in [0i32, 19] { let _ = land.fill(at.add(voxel.spot(x, -2, z)), at.add(voxel.spot(x + 2, 40, z + 2)), paints.wood) } }
+    for y in [18i32, 38] { for i in [0i32, 19] {
+        let _ = land.fill(at.add(voxel.spot(0, y, i)), at.add(voxel.spot(21, y + 1, i + 2)), paints.wood)
+        let _ = land.fill(at.add(voxel.spot(i, y, 0)), at.add(voxel.spot(i + 2, y + 1, 21)), paints.wood)
+    } }
+    for x in -3..25i32 { for z in -3..25i32 {
+        let far = (x * 2 - 21) * (x * 2 - 21) + (z * 2 - 21) * (z * 2 - 21)
+        if far > 27 * 27 { continue }
+        let _ = land.fill(at.add(voxel.spot(x, 41, z)), at.add(voxel.spot(x, 66, z)), if far < 23 * 23 { paints.water } else if (x * 3 + z * 5) % 4 == 0 { paints.wood } else { paints.plank })
+        for y in [46i32, 60] { if far >= 23 * 23 { land.set(at.add(voxel.spot(x, y, z)), paints.stone) } }
+        let _ = land.fill(at.add(voxel.spot(x, 67, z)), at.add(voxel.spot(x, 67 + (27 - std.f32.sqrt(far.to_f32()).to_i32()) / 4, z)), paints.tile)
+    } }
+}
+
+fn plant(mut land: voxel.Grid, paints: Paints, at: voxel.Spot, tall: i32) {
+    let _ = land.fill(at, at.add(voxel.spot(2, tall, 2)), paints.wood)
+    for (x, y, z, wide) in [(0.0f32, 4.0f32, 0.0f32, 11.0f32), (7.0, -2.0, 3.0, 7.5), (-6.0, 0.0, -5.0, 8.0)] {
+        let _ = land.fill_ball(at.vec3().add(bloodbit.vec3(1.5 + x, tall.to_f32() + y, 1.5 + z)), wide, paints.leaves)
+    }
+}
+
+/// A brick house with two storeys on a meadow, a tank and trees.
+pub fn new_house() -> voxel.Grid {
+    let land = voxel.Grid.new(voxel.spot(288, 96, 288))
+    let paints = Paints.new(mut land)
+    let _ = land.fill(voxel.spot(0, 0, 0), voxel.spot(287, 7, 287), paints.grass)
+    let at = voxel.spot(94, 8, 90)
+    let end = at.add(voxel.spot(WIDE - 1, 0, DEEP - 1))
+    let _ = land.fill(at.sub(voxel.spot(2, 2, 2)), end.add(voxel.spot(2, 0, 2)), paints.stone)
+    let _ = land.fill(voxel.spot(at.x + 42, 7, end.z + 3), voxel.spot(at.x + 57, 7, 287), paints.path)
+    for storey in 0..2i32 {
+        let low = at.y + 1 + storey * STOREY
+        let high = low + STOREY - 1
+        lay_bricks(mut land, paints, voxel.spot(at.x, low, at.z), voxel.spot(end.x, high, at.z + WALL - 1))
+        lay_bricks(mut land, paints, voxel.spot(at.x, low, end.z - WALL + 1), voxel.spot(end.x, high, end.z))
+        lay_bricks(mut land, paints, voxel.spot(at.x, low, at.z), voxel.spot(at.x + WALL - 1, high, end.z))
+        lay_bricks(mut land, paints, voxel.spot(end.x - WALL + 1, low, at.z), voxel.spot(end.x, high, end.z))
+        let _ = land.fill(voxel.spot(at.x + WALL, high - 1, at.z + WALL), voxel.spot(end.x - WALL, high, end.z - WALL), paints.plank)
+        for i in 0..4i32 {
+            if storey == 0 && (i == 1 || i == 2) { continue }
+            let x = at.x + 9 + i * 23
+            cut_window(mut land, paints, voxel.spot(x, low + 8, end.z - WALL + 1), voxel.spot(x + 12, low + 20, end.z), voxel.spot(0, 0, 1))
+            cut_window(mut land, paints, voxel.spot(x, low + 8, at.z), voxel.spot(x + 12, low + 20, at.z + WALL - 1), voxel.spot(0, 0, 1))
+        }
+        for i in 0..2i32 {
+            let z = at.z + 13 + i * 30
+            cut_window(mut land, paints, voxel.spot(at.x, low + 8, z), voxel.spot(at.x + WALL - 1, low + 20, z + 12), voxel.spot(1, 0, 0))
+            cut_window(mut land, paints, voxel.spot(end.x - WALL + 1, low + 8, z), voxel.spot(end.x, low + 20, z + 12), voxel.spot(1, 0, 0))
+        }
+        for x in [at.x + 32, at.x + 66] { let _ = land.fill(voxel.spot(x, low, at.z + 34), voxel.spot(x + 2, high - 2, at.z + 36), paints.wood) }
+        let _ = land.fill(voxel.spot(at.x + 48, high - 5, at.z + 34), voxel.spot(at.x + 51, high - 2, at.z + 37), paints.lamp)
+    }
+    let _ = land.cut(voxel.spot(at.x + 42, at.y + 1, end.z - WALL + 1), voxel.spot(at.x + 57, at.y + 22, end.z))
+    let _ = land.fill(voxel.spot(at.x + 14, at.y + 1, at.z + 12), voxel.spot(at.x + 34, at.y + 7, at.z + 20), paints.cloth)
+    let top = at.y + 1 + 2 * STOREY
+    for i in 0..19i32 {
+        let _ = land.fill(voxel.spot(at.x - 3, top + i, at.z - 3 + i * 2), voxel.spot(end.x + 3, top + i, at.z + i * 2), paints.tile)
+        let _ = land.fill(voxel.spot(at.x - 3, top + i, end.z - i * 2), voxel.spot(end.x + 3, top + i, end.z + 3 - i * 2), paints.tile)
+        if at.z + i * 2 <= end.z - i * 2 { for x in [at.x, end.x - WALL + 1] { lay_bricks(mut land, paints, voxel.spot(x, top + i, at.z + 1 + i * 2), voxel.spot(x + WALL - 1, top + i, std.num.max(end.z - 1 - i * 2, at.z + 1 + i * 2))) } }
+    }
+    build_tower(mut land, paints, voxel.spot(58, 8, 142))
+    for (x, z, tall) in [(40i32, 60i32, 30i32), (70, 40, 38), (226, 60, 34), (250, 110, 27), (20, 120, 26), (150, 30, 40), (232, 200, 24)] { plant(mut land, paints, voxel.spot(x, 8, z), tall) }
+    land
+}

@@ -1,0 +1,70 @@
+/// The player walks with W, A, S, D, looks with the mouse and shoots balls with a click. What loses its hold falls and breaks.
+namespace breach
+
+const BALL: f32 = 0.12
+const SPEED: f32 = 60.0
+/// The house has voxels of this size, in metres.
+const VOXEL: f32 = 0.1
+
+struct Shot { node: bloodbit.Node, way: geo.Vec3, left: f32 = 3.0 }
+
+pub struct Breach { world: voxel.World, walk: bloodbit.Walk, shots: Vec<Shot> = [], ball: bloodbit.Geometry, iron: bloodbit.Material, words: bloodbit.Control }
+
+impl bloodbit.Game for Breach {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Breach" } }
+
+    fn start(mut app: bloodbit.App) -> Breach {
+        let world = voxel.World.new(mut app.scene, new_house(), VOXEL)
+        app.scene.move_to(world.ground.node, bloodbit.vec3(-14.4, -0.8, -14.4))
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, colour: bloodbit.hex(0xfff0d8), energy: 1.9, shadow: true, reach: 45.0 })
+        app.scene.move_to(sun, bloodbit.vec3(-9.0, 13.0, 12.0))
+        app.scene.look_at(sun, bloodbit.ZERO)
+        let _ = app.scene.camera(bloodbit.Lens { angle: 60.0 })
+        app.scene.sky = .Some(bloodbit.Sky { energy: 0.7 })
+        app.scene.fog = .Some(bloodbit.Fog { colour: bloodbit.hex(0xc3d5e6), density: 0.012 })
+        app.scene.bloom = .Some(bloodbit.Bloom {})
+        let ball = app.scene.geometry(bloodbit.sphere(BALL))
+        let iron = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0x343a40), roughness: 0.35, metalness: 0.8 })
+        Breach { world: move world, ball, iron, words: app.label("", 16.0, 12.0), walk: bloodbit.Walk { at: bloodbit.vec3(2.0, 1.7, 12.5), turn: 0.3, lift: 0.12 } }
+    }
+
+    fn turn(mut me: Breach, mut app: bloodbit.App) {
+        me.walk.update(mut app)
+        if app.input.clicked(.Left) { me.shoot(mut app) }
+        me.fly(mut app)
+        me.world.fall(mut app.scene, app.seconds)
+        me.world.plan(app.scene, app.scene.position(app.scene.eye))
+        app.say(me.words, "${me.world.parts.len()} loose parts")
+    }
+
+    fn shapes(me: Breach) -> u64 { me.world.shapes() }
+    fn shape(me: Breach, number: u64) -> stage.Mesh { me.world.shape(number) }
+    fn shaped(mut me: Breach, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) { me.world.shaped(mut app.scene, move meshes) }
+}
+
+fn Breach.shoot(mut me: Breach, mut app: bloodbit.App) {
+    let line = app.ray()
+    let node = app.scene.mesh(me.ball, me.iron)
+    app.scene.move_to(node, line.at(0.5))
+    me.shots.push(Shot { node, way: line.way.normalized().scale(SPEED) })
+}
+
+fn Breach.fly(mut me: Breach, mut app: bloodbit.App) {
+    for shot in mut me.shots {
+        shot.left -= app.seconds
+        shot.way.y -= me.world.gravity * app.seconds
+        let from_ = app.scene.position(shot.node)
+        let step = shot.way.scale(app.seconds)
+        app.scene.move_by(shot.node, step)
+        let met = me.world.cast(app.scene, bloodbit.ray(from_, shot.way)) ?? continue
+        if met.struck.distance > step.length() + BALL { continue }
+        let _ = me.world.hit(mut app.scene, met.struck.at.add(shot.way.normalized().scale(0.15)), 0.6, 5.0)
+        shot.left = 0.0
+    }
+    for shot in me.shots { if shot.left <= 0.0 { app.scene.remove(shot.node) } }
+    me.shots.retain { shot => shot.left > 0.0 }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Breach>() }
+}

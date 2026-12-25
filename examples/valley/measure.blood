@@ -1,0 +1,98 @@
+/// What the voxels cost, without a window: `blood build valley.measure.main --release -o dist/measure`.
+namespace valley.measure
+
+fn thousandths(ns: u64) -> str { let text = "${ns / 1000 % 1000}"; while text.len() < 3 { text = "0$text" }; "${ns / 1000000}.$text" }
+
+@derive(Copy) struct Times { start: u64 = 0, best: u64 = std.u64.MAX, worst: u64 = 0, sum: u64 = 0, count: u64 = 0 }
+fn Times.begin(mut me: Times) { me.start = std.perf.now_ns() }
+fn Times.end(mut me: Times) { let took = std.perf.now_ns() - me.start; me.best = std.num.min(me.best, took); me.worst = std.num.max(me.worst, took); me.sum += took; me.count += 1 }
+fn Times.say(me: Times, name: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("$name: best ${thousandths(me.best)} ms, mean ${thousandths(me.sum / std.num.max(me.count, 1))} ms, worst ${thousandths(me.worst)} ms (${me.count} times)") }
+
+fn weigh_land() -> voxel.Grid needs { std.sys.Stdio } {
+    let made = Times {}
+    made.begin()
+    let land = valley.new_land()
+    made.end()
+    made.say("land of 512 x 128 x 512")
+    std.sys.Stdio.eprintln("  ${land.solid()} voxels in ${land.weighs() / 1024} kB")
+    let weave = Times {}
+    let triangles: u64 = 0
+    let far: u64 = 0
+    let corners: u64 = 0
+    for i in 0..land.chunks_count() {
+        weave.begin()
+        let mesh = land.mesh(i, 0.25)
+        if mesh.empty() { continue }
+        weave.end()
+        triangles += mesh.full().to_u64() / 3
+        far += (if mesh.levels.len() > 0 { mesh.levels[mesh.levels.len() - 1].2 } else { mesh.full() }).to_u64() / 3
+        corners += mesh.corners().to_u64()
+    }
+    weave.say("mesh of a chunk")
+    std.sys.Stdio.eprintln("  $triangles triangles near, $far far, ${corners * 60 / 1048576} MB")
+    let save = Times {}
+    let load = Times {}
+    for _ in 0..3u64 {
+        save.begin()
+        let bytes = land.save()
+        save.end()
+        load.begin()
+        let same = voxel.Grid.load("land", bytes) ?? voxel.Grid.new(voxel.spot(1, 1, 1))
+        load.end()
+        if same.solid() != land.solid() { std.sys.Stdio.eprintln("  THE FILE DIFFERS") }
+    }
+    save.say("save")
+    load.say("load")
+    let line = Times {}
+    for i in 0..200u64 {
+        line.begin()
+        let _ = land.cast(bloodbit.ray(bloodbit.vec3(i.to_f32() * 2.5, 127.0, 0.0), bloodbit.vec3(0.2, -0.12, 1.0)), 1000.0).is_some().black_box()
+        line.end()
+    }
+    line.say("line across the land")
+    land
+}
+
+fn weigh_hits(move land: voxel.Grid) needs { std.sys.Stdio } {
+    let scene = bloodbit.Scene {}
+    let world = voxel.World.new(mut scene, move land, 0.1)
+    world.most_meshes = 10000
+    world.show(mut scene, bloodbit.ZERO)
+    let hit = Times {}
+    let show = Times {}
+    let most: u64 = 0
+    for i in 0..60i32 {
+        let x = 40 + i * 7
+        let at = bloodbit.vec3(x.to_f32() * 0.1, valley.height(x, 160 + i * 3).to_f32() * 0.1, (160 + i * 3).to_f32() * 0.1)
+        hit.begin()
+        let _ = world.hit(mut scene, at, 0.6, 3.0)
+        hit.end()
+        most = std.num.max(most, world.waits())
+        show.begin()
+        world.show(mut scene, bloodbit.ZERO)
+        show.end()
+    }
+    hit.say("a hit of 12 voxels across")
+    show.say("its meshes on one thread, at most $most chunks")
+    world.most_parts = 200
+    world.brittle = 1000.0
+    for i in world.parts.len()..200 {
+        let part = voxel.Grid.new(voxel.spot(12, 9, 14))
+        let _ = part.fill(voxel.spot(0, 0, 0), voxel.spot(11, 8, 13), part.paint(voxel.Paint {}))
+        let _ = part.cut_ball(bloodbit.vec3(6.0, 9.0, 7.0), 5.0)
+        world.drop(mut scene, move part, bloodbit.vec3(3.0 + (i % 20).to_f32() * 2.2, 14.0 + (i % 7).to_f32(), 3.0 + (i / 20).to_f32() * 2.2), bloodbit.euler(i.to_f32(), 0.3, 0.7))
+    }
+    world.show(mut scene, bloodbit.ZERO)
+    let fall = Times {}
+    for _ in 0..240u64 {
+        fall.begin()
+        world.fall(mut scene, 1.0 / 60.0)
+        fall.end()
+    }
+    fall.say("a step of ${world.parts.len()} loose parts")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    weigh_hits(weigh_land())
+    0
+}

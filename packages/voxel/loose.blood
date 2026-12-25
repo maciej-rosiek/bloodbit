@@ -1,0 +1,167 @@
+/// Which voxels hang together. It walks over upright runs of voxels instead of single ones, so that hills and walls take few steps.
+namespace voxel
+
+/// Solid voxels of one column, from `low` to before `high`.
+@derive(Copy, Eq) struct Run { x: i32, z: i32, low: i32, high: i32 }
+
+/// Voxels that hang together: their runs, and the box around them.
+struct Clump { runs: Vec<Run> = [], low: Spot = Spot { x: 2147483647, y: 2147483647, z: 2147483647 }, high: Spot = Spot { x: -1, y: -1, z: -1 }, count: u64 = 0 }
+
+fn Clump.add(mut me: Clump, run: Run) {
+    me.runs.push(run)
+    me.low = me.low.low(spot(run.x, run.low, run.z))
+    me.high = me.high.high(spot(run.x, run.high - 1, run.z))
+    me.count += (run.high - run.low).to_u64()
+}
+
+/// The solid voxels of one chunk column as bits.
+fn Grid.bits(me: Grid, x: i32, y: i32, z: i32) -> u64 {
+    let i = me.chunk_at(spot(x, y, z))
+    let tall = me.chunks[i].size.y.to_u32()
+    if me.chunks[i].cells.is_empty() { return if me.chunks[i].fill == 0 { 0 } else { (1u64 << tall) - 1 } }
+    let first = me.chunks[i].cell(x & 31, 0, z & 31)
+    bits_of(me.chunks[i].cells.view_of()[first..first + tall.to_u64()])
+}
+
+/// The whole run that holds a solid voxel.
+fn Grid.run_at(me: Grid, x: i32, y: i32, z: i32) -> Run {
+    let low = y
+    while low >= 0 {
+        let here = (low & 31).to_u32()
+        let air = ~me.bits(x, low, z) & ((2u64 << here) - 1)
+        if air != 0 { low = (low >> 5) * 32 + 64 - air.leading_zeros().to_i32(); break }
+        low = (low >> 5) * 32 - 1
+    }
+    let high = y
+    while high < me.size.y {
+        let here = (high & 31).to_u32()
+        let air = ~me.bits(x, high, z) >> here
+        let more = air.trailing_zeros().to_i32()
+        if here.to_i32() + more < 32 { high += more; break }
+        high = (high >> 5) * 32 + 32
+    }
+    Run { x, z, low: std.num.max(low, 0), high: std.num.min(high, me.size.y) }
+}
+
+/// Which search came to a run first, by the place of its lowest voxel.
+struct Marks { slots: Vec<u32>, labels: Vec<Vec<u32>> = [] }
+
+fn Marks.of(mut me: Marks, grid: Grid, run: Run) -> (u64, u64) {
+    let chunk = grid.chunk_at(spot(run.x, run.low, run.z))
+    if me.slots[chunk] == 0 {
+        me.labels.push(Vec.filled(32768, 0u32))
+        me.slots[chunk] = me.labels.len().to_u32()
+    }
+    (me.slots[chunk].to_u64() - 1, (((run.x & 31) * 32 + (run.z & 31)) * 32 + (run.low & 31)).to_u64())
+}
+
+/// Runs that wait, the lowest first: that is the quickest way to the ground.
+struct Queue { levels: Vec<Vec<Run>>, lowest: u64 = 0, count: u64 = 0 }
+
+fn Queue.push(mut me: Queue, run: Run) {
+    let level = (run.low >> 2).to_u64()
+    me.levels[level].push(run)
+    me.lowest = std.num.min(me.lowest, level)
+    me.count += 1
+}
+
+fn Queue.pop(mut me: Queue) -> Option<Run> {
+    if me.count == 0 { return .None }
+    while me.levels[me.lowest].is_empty() { me.lowest += 1 }
+    me.count -= 1
+    .Some(me.levels[me.lowest].pop() ?? return .None)
+}
+
+fn Queue.clear(mut me: Queue) {
+    while me.count > 0 { let _ = me.pop() }
+    me.lowest = me.levels.len()
+}
+
+/// All clumps that have a voxel in or beside a box, after something was taken out there. With `grounded` those that reach the bottom of the grid are left out.
+fn Grid.clumps(me: Grid, a: Spot, b: Spot, grounded: bool) -> Vec<Clump> {
+    let found: Vec<Clump> = []
+    let low = a.sub(spot(1, 1, 1)).high(spot(0, 0, 0))
+    let high = b.add(spot(1, 1, 1)).low(me.size.sub(spot(1, 1, 1)))
+    let marks = Marks { slots: Vec.filled(me.chunks.len(), 0) }
+    let queue = Queue { levels: Vec.filled((me.size.y / 4 + 1).to_u64(), []), lowest: (me.size.y / 4 + 1).to_u64() }
+    let search: u32 = 0
+    for x in low.x..std.num.max(high.x + 1, low.x) { for z in low.z..std.num.max(high.z + 1, low.z) {
+        let y = low.y
+        while y <= high.y {
+            if me.known(spot(x, y, z)) == 0 { y += 1; continue }
+            let first = me.run_at(x, y, z)
+            y = first.high + 1
+            let (slot, at) = marks.of(me, first)
+            if marks.labels[slot][at] != 0 { continue }
+            search += 1
+            marks.labels[slot][at] = search
+            queue.push(first)
+            let clump = Clump {}
+            let held = false
+            while queue.pop() is .Some(run) {
+                if grounded && run.low == 0 { held = true; break }
+                clump.add(run)
+                for beside in [(run.x + 1, run.z), (run.x - 1, run.z), (run.x, run.z + 1), (run.x, run.z - 1)] {
+                    if beside.0 < 0 || beside.1 < 0 || beside.0 >= me.size.x || beside.1 >= me.size.z { continue }
+                    let at = run.low
+                    while at < run.high {
+                        let bits = me.bits(beside.0, at, beside.1) >> (at & 31).to_u32()
+                        if bits & 1 == 0 {
+                            at = if bits == 0 { (at >> 5) * 32 + 32 } else { at + bits.trailing_zeros().to_i32() }
+                            continue
+                        }
+                        let next = me.run_at(beside.0, at, beside.1)
+                        at = next.high + 1
+                        let (slot, at) = marks.of(me, next)
+                        let label = marks.labels[slot][at]
+                        if label == search { continue }
+                        if label != 0 { held = true; break }
+                        marks.labels[slot][at] = search
+                        queue.push(next)
+                    }
+                    if held { break }
+                }
+                if held { break }
+            }
+            queue.clear()
+            if !held { found.push(move clump) }
+        }
+    } }
+    found
+}
+
+/// Takes a clump out as a grid of its own, just as large as it is. Its corner was at `clump.low`.
+fn Grid.take_out(mut me: Grid, clump: Clump) -> Grid {
+    let part = Grid.new(clump.high.sub(clump.low).add(spot(1, 1, 1)))
+    part.paints = me.paints.clone()
+    for run in clump.runs {
+        for y in run.low..run.high {
+            let to = spot(run.x, y, run.z).sub(clump.low)
+            let i = part.chunk_at(to)
+            part.chunks[i].open()
+            let cell = part.chunks[i].cell(to.x & 31, to.y & 31, to.z & 31)
+            part.chunks[i].cells[cell] = me.known(spot(run.x, y, run.z))
+            part.chunks[i].solid += 1
+        }
+        let _ = me.run(run.x, run.z, run.low, run.high, 0)
+    }
+    me.touch(clump.low, clump.high)
+    part.touch(spot(0, 0, 0), part.size)
+    part
+}
+
+/// Something that came off: a grid of its own, and where its corner was in the old one.
+pub struct Fragment { pub grid: Grid, pub corner: Spot }
+
+/// Takes out all that lost its hold on the bottom of the grid when something was cut out between the two corners.
+pub fn Grid.break_off(mut me: Grid, a: Spot, b: Spot) -> Vec<Fragment> {
+    [Fragment { grid: me.take_out(clump), corner: clump.low } for clump in me.clumps(a, b, true)]
+}
+
+/// The same for a grid that nothing holds: the largest part stays, and the others come out.
+pub fn Grid.split(mut me: Grid, a: Spot, b: Spot) -> Vec<Fragment> {
+    let clumps = me.clumps(a, b, false)
+    let largest: u64 = 0
+    for i in 1..clumps.len() { if clumps[i].count > clumps[largest].count { largest = i } }
+    [Fragment { grid: me.take_out(clumps[i]), corner: clumps[i].low } for i in 0..clumps.len() if i != largest]
+}

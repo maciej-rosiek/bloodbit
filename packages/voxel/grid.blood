@@ -1,0 +1,275 @@
+/// A box full of voxels, in chunks. The numbers count voxels, `y` is up, and each voxel holds the number of a paint; 0 is air.
+namespace voxel
+
+/// The place of a voxel in its grid.
+@derive(Copy, Eq, Hash, Show) pub struct Spot { pub x: i32, pub y: i32, pub z: i32 }
+
+pub fn spot(x: i32, y: i32, z: i32) -> Spot { Spot { x, y, z } }
+pub fn Spot.add(a: Spot, b: Spot) -> Spot { spot(a.x + b.x, a.y + b.y, a.z + b.z) }
+pub fn Spot.sub(a: Spot, b: Spot) -> Spot { spot(a.x - b.x, a.y - b.y, a.z - b.z) }
+pub fn Spot.low(a: Spot, b: Spot) -> Spot { spot(std.num.min(a.x, b.x), std.num.min(a.y, b.y), std.num.min(a.z, b.z)) }
+pub fn Spot.high(a: Spot, b: Spot) -> Spot { spot(std.num.max(a.x, b.x), std.num.max(a.y, b.y), std.num.max(a.z, b.z)) }
+pub fn Spot.vec3(a: Spot) -> geo.Vec3 { geo.vec3(a.x.to_f32(), a.y.to_f32(), a.z.to_f32()) }
+/// The voxel that holds a point.
+pub fn spot_at(point: geo.Vec3) -> Spot { spot(std.f32.floor(point.x).to_i32(), std.f32.floor(point.y).to_i32(), std.f32.floor(point.z).to_i32()) }
+
+/// What a voxel looks like.
+@derive(Copy, Eq) pub struct Paint {
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub roughness: f32 = 0.9
+    pub metalness: f32 = 0.0
+    /// How much light it gives, in its own colour.
+    pub glow: f32 = 0.0
+}
+
+/// The side of a chunk. Those at the far sides of a grid are smaller when its size does not fit.
+pub const CHUNK: i32 = 32
+/// The longest side of a grid.
+pub const LONGEST: i32 = 4096
+const MOST_CHUNKS: i64 = 1048576
+
+/// While all its voxels are equal it has no `cells`, only `fill`.
+struct Chunk { size: Spot, fill: u8 = 0, cells: Vec<u8> = [], solid: u32 = 0, changed: bool = false }
+
+pub struct Grid {
+    pub size: Spot
+    /// How many chunks lie along each side.
+    pub across: Spot
+    chunks: Vec<Chunk> = []
+    /// The paint of number n is at n - 1.
+    pub paints: Vec<Paint> = []
+    /// The chunks whose meshes are old.
+    changed: Vec<u32> = []
+}
+
+fn Spot.count(size: Spot) -> i64 { size.x.to_i64() * size.y.to_i64() * size.z.to_i64() }
+fn chunks_along(length: i32) -> i32 { (length + CHUNK - 1) / CHUNK }
+fn fits(size: Spot) -> bool { size.x > 0 && size.y > 0 && size.z > 0 && size.x <= LONGEST && size.y <= LONGEST && size.z <= LONGEST && spot(chunks_along(size.x), chunks_along(size.y), chunks_along(size.z)).count() <= MOST_CHUNKS }
+
+/// An empty grid.
+pub fn Grid.new(size: Spot) -> Grid requires fits(size) {
+    let across = spot(chunks_along(size.x), chunks_along(size.y), chunks_along(size.z))
+    let chunks: Vec<Chunk> = []
+    for x in 0..across.x { for z in 0..across.z { for y in 0..across.y {
+        chunks.push(Chunk { size: size.sub(spot(x * CHUNK, y * CHUNK, z * CHUNK)).low(spot(CHUNK, CHUNK, CHUNK)) })
+    } } }
+    Grid { size, across, chunks }
+}
+
+/// Adds a paint and gives its number, or the number of an equal one. A grid has at most 255; after them the nearest colour counts.
+pub fn Grid.paint(mut me: Grid, paint: Paint) -> u8 {
+    for i in 0..me.paints.len() { if me.paints[i] == paint { return (i + 1).to_u8() } }
+    if me.paints.len() < 255 {
+        me.paints.push(paint)
+        return me.paints.len().to_u8()
+    }
+    nearest(me.paints, paint.colour)
+}
+
+fn apart(a: geo.Colour, b: geo.Colour) -> f32 { (a.r - b.r) * (a.r - b.r) + (a.g - b.g) * (a.g - b.g) + (a.b - b.b) * (a.b - b.b) }
+
+fn nearest(paints: [Paint], colour: geo.Colour) -> u8 {
+    let best: u64 = 0
+    for i in 1..paints.len() { if apart(paints[i].colour, colour) < apart(paints[best].colour, colour) { best = i } }
+    (best + 1).to_u8()
+}
+
+pub fn Grid.holds(me: Grid, at: Spot) -> bool { at.x >= 0 && at.y >= 0 && at.z >= 0 && at.x < me.size.x && at.y < me.size.y && at.z < me.size.z }
+
+fn Grid.chunk_at(me: Grid, at: Spot) -> u64 { (((at.x >> 5) * me.across.z + (at.z >> 5)) * me.across.y + (at.y >> 5)).to_u64() }
+fn Grid.chunk_spot(me: Grid, chunk: u64) -> Spot {
+    let i = chunk.to_i32()
+    spot(i / me.across.y / me.across.z, i % me.across.y, i / me.across.y % me.across.z)
+}
+fn Chunk.cell(me: Chunk, x: i32, y: i32, z: i32) -> u64 { ((x * me.size.z + z) * me.size.y + y).to_u64() }
+
+/// The number of the paint of a voxel, and 0 for air and for all outside the grid.
+pub fn Grid.get(me: Grid, at: Spot) -> u8 {
+    if !me.holds(at) { return 0 }
+    me.known(at)
+}
+
+fn Grid.known(me: Grid, at: Spot) -> u8 {
+    let i = me.chunk_at(at)
+    if me.chunks[i].cells.is_empty() { return me.chunks[i].fill }
+    me.chunks[i].cells[me.chunks[i].cell(at.x & 31, at.y & 31, at.z & 31)]
+}
+
+/// How many voxels are not air.
+pub fn Grid.solid(me: Grid) -> u64 {
+    let sum: u64 = 0
+    for chunk in me.chunks { sum += chunk.solid.to_u64() }
+    sum
+}
+
+/// How many chunks the grid has, for `Grid.mesh`.
+pub fn Grid.chunks_count(me: Grid) -> u64 { me.chunks.len() }
+
+/// The bytes that the voxels take in memory.
+pub fn Grid.weighs(me: Grid) -> u64 {
+    let sum: u64 = 0
+    for chunk in me.chunks { sum += chunk.cells.len() }
+    sum
+}
+
+/// Writes one voxel. Nothing outside the grid.
+pub fn Grid.set(mut me: Grid, at: Spot, paint: u8) {
+    if !me.holds(at) { return }
+    let _ = me.run(at.x, at.z, at.y, at.y + 1, paint)
+    me.touch(at, at)
+}
+
+/// The meshes of all chunks that see a voxel between the two corners are old.
+fn Grid.touch(mut me: Grid, low: Spot, high: Spot) {
+    let from_ = low.sub(spot(1, 1, 1)).high(spot(0, 0, 0))
+    let to = high.add(spot(1, 1, 1)).low(me.size.sub(spot(1, 1, 1)))
+    if from_.x > to.x || from_.y > to.y || from_.z > to.z { return }
+    for x in (from_.x >> 5)..(to.x >> 5) + 1 { for z in (from_.z >> 5)..(to.z >> 5) + 1 { for y in (from_.y >> 5)..(to.y >> 5) + 1 {
+        let i = ((x * me.across.z + z) * me.across.y + y).to_u64()
+        if me.chunks[i].changed { continue }
+        me.chunks[i].changed = true
+        me.changed.push(i.to_u32())
+    } } }
+}
+
+fn Chunk.open(mut me: Chunk) { if me.cells.is_empty() { me.cells = Vec.filled(me.size.count().to_u64(), me.fill) } }
+
+/// Gives how many of the cells were not air.
+fn paint_over(mut cells: [u8], paint: u8) -> u32 {
+    let old: u32 = 0
+    for cell in mut cells { if cell != 0 { old += 1 }; cell = paint }
+    old
+}
+
+/// Writes the voxels of one column from `low` to before `high`, all inside the grid. Gives how many it changed between air and not air.
+fn Grid.run(mut me: Grid, x: i32, z: i32, low: i32, high: i32, paint: u8) -> u32 {
+    let changed: u32 = 0
+    let y = low
+    while y < high {
+        let end = std.num.min(high, (y >> 5) * 32 + 32)
+        let i = me.chunk_at(spot(x, y, z))
+        if !me.chunks[i].cells.is_empty() || me.chunks[i].fill != paint {
+            me.chunks[i].open()
+            let first = me.chunks[i].cell(x & 31, y & 31, z & 31)
+            let count = (end - y).to_u64()
+            let old = paint_over(mut me.chunks[i].cells.items.slice_mut(first, first + count), paint)
+            let new = if paint == 0 { 0u32 } else { count.to_u32() }
+            changed += if paint == 0 { old } else { new - old }
+            me.chunks[i].solid = me.chunks[i].solid + new - old
+            if me.chunks[i].solid == 0 { me.chunks[i].cells = []; me.chunks[i].fill = 0 }
+        }
+        y = end
+    }
+    changed
+}
+
+/// Fills a box, both corners included, and gives how many voxels changed between air and not air. Paint 0 cuts it out.
+pub fn Grid.fill(mut me: Grid, a: Spot, b: Spot, paint: u8) -> u32 {
+    let low = a.low(b).high(spot(0, 0, 0))
+    let high = a.high(b).low(me.size.sub(spot(1, 1, 1)))
+    if low.x > high.x || low.y > high.y || low.z > high.z { return 0 }
+    let changed: u32 = 0
+    for cx in (low.x >> 5)..(high.x >> 5) + 1 { for cz in (low.z >> 5)..(high.z >> 5) + 1 { for cy in (low.y >> 5)..(high.y >> 5) + 1 {
+        let corner = spot(cx * 32, cy * 32, cz * 32)
+        let i = me.chunk_at(corner)
+        let from_ = corner.high(low)
+        let last = corner.add(me.chunks[i].size).sub(spot(1, 1, 1))
+        let to = last.low(high)
+        if from_ == corner && to == last {
+            let all = me.chunks[i].size.count().to_u32()
+            changed += if paint == 0 { me.chunks[i].solid } else { all - me.chunks[i].solid }
+            me.chunks[i].cells = []
+            me.chunks[i].fill = paint
+            me.chunks[i].solid = if paint == 0 { 0 } else { all }
+            continue
+        }
+        for x in from_.x..to.x + 1 { for z in from_.z..to.z + 1 { changed += me.run(x, z, from_.y, to.y + 1, paint) } }
+    } } }
+    me.touch(low, high)
+    changed
+}
+
+/// Fills a ball in the same way: all voxels whose middle is inside. The middle and the radius count voxels.
+pub fn Grid.fill_ball(mut me: Grid, middle: geo.Vec3, radius: f32, paint: u8) -> u32 {
+    let reach = geo.vec3(radius, radius, radius)
+    let low = spot_at(middle.sub(reach)).high(spot(0, 0, 0))
+    let high = spot_at(middle.add(reach)).low(me.size.sub(spot(1, 1, 1)))
+    let changed: u32 = 0
+    for x in low.x..std.num.max(high.x + 1, low.x) { for z in low.z..std.num.max(high.z + 1, low.z) {
+        let dx = x.to_f32() + 0.5 - middle.x
+        let dz = z.to_f32() + 0.5 - middle.z
+        let left = radius * radius - dx * dx - dz * dz
+        if left < 0.0 { continue }
+        let half = std.f32.sqrt(left)
+        let from_ = std.num.max(-std.f32.floor(half + 0.5 - middle.y).to_i32(), 0)
+        let to = std.num.min(std.f32.floor(middle.y + half - 0.5).to_i32() + 1, me.size.y)
+        if from_ < to { changed += me.run(x, z, from_, to, paint) }
+    } }
+    if changed > 0 || paint != 0 { me.touch(low, high) }
+    changed
+}
+
+/// Takes a box out, both corners included, and gives how many voxels it had.
+pub fn Grid.cut(mut me: Grid, a: Spot, b: Spot) -> u32 { me.fill(a, b, 0) }
+/// Takes a ball out, and gives how many voxels it had.
+pub fn Grid.cut_ball(mut me: Grid, middle: geo.Vec3, radius: f32) -> u32 { me.fill_ball(middle, radius, 0) }
+
+/// Copies all voxels of another grid that are not air to a place, with their paints.
+pub fn Grid.put(mut me: Grid, other: Grid, at: Spot) {
+    let numbers: Vec<u8> = [0u8]
+    for paint in other.paints { numbers.push(me.paint(paint)) }
+    for x in 0..other.size.x { for z in 0..other.size.z { for y in 0..other.size.y {
+        let paint = other.known(spot(x, y, z))
+        let to = at.add(spot(x, y, z))
+        if paint != 0 && me.holds(to) { let _ = me.run(to.x, to.z, to.y, to.y + 1, numbers[paint.to_u64()]) }
+    } } }
+    me.touch(at, at.add(other.size))
+}
+
+/// Gives the memory of chunks back that became equal everywhere.
+pub fn Grid.pack(mut me: Grid) {
+    for chunk in mut me.chunks {
+        if chunk.cells.is_empty() || chunk.solid != 0 && chunk.solid != chunk.cells.len().to_u32() { continue }
+        let first = chunk.cells[0]
+        if std.slice.all(chunk.cells, { (cell: u8) -> bool => cell == first }) { chunk.fill = first; chunk.cells = [] }
+    }
+}
+
+/// Where a line meets a voxel. The normal looks out of the side that it meets.
+@derive(Copy) pub struct Struck { pub spot: Spot, pub paint: u8, pub at: geo.Vec3, pub normal: geo.Vec3, pub distance: f32 }
+
+/// How far it is to the next side of a voxel along one axis, and from there to each one after it.
+fn walk(from_: f32, way: f32, cell: i32) -> (f32, f32) {
+    if way > 0.0 { return ((cell.to_f32() + 1.0 - from_) / way, 1.0 / way) }
+    if way < 0.0 { return ((cell.to_f32() - from_) / way, -1.0 / way) }
+    (std.f32.INFINITY, std.f32.INFINITY)
+}
+fn sign(way: f32) -> i32 { if way > 0.0 { 1 } else if way < 0.0 { -1 } else { 0 } }
+
+/// The first voxel on a line, at most so many voxels away.
+pub fn Grid.cast(me: Grid, ray: geo.Ray, most: f32) -> Option<Struck> {
+    let way = ray.way.normalized()
+    let start = geo.Ray { from_: ray.from_, way }.meets_box(geo.Aabb { size: me.size.vec3() }) ?? return .None
+    let far = std.f32.max(start, 0.0)
+    if far > most { return .None }
+    let from_ = ray.from_
+    let first = from_.add(way.scale(far))
+    let at = spot_at(first).high(spot(0, 0, 0)).low(me.size.sub(spot(1, 1, 1)))
+    let (x, dx) = walk(from_.x, way.x, at.x)
+    let (y, dy) = walk(from_.y, way.y, at.y)
+    let (z, dz) = walk(from_.z, way.z, at.z)
+    let step = spot(sign(way.x), sign(way.y), sign(way.z))
+    let normal = entered(first, me.size, way)
+    while far <= most && me.holds(at) {
+        let paint = me.known(at)
+        if paint != 0 { return .Some(Struck { spot: at, paint, at: from_.add(way.scale(far)), normal, distance: far }) }
+        if x <= y && x <= z { at.x += step.x; far = x; x += dx; normal = geo.vec3(-step.x.to_f32(), 0.0, 0.0) } else if y <= z { at.y += step.y; far = y; y += dy; normal = geo.vec3(0.0, -step.y.to_f32(), 0.0) } else { at.z += step.z; far = z; z += dz; normal = geo.vec3(0.0, 0.0, -step.z.to_f32()) }
+    }
+    .None
+}
+
+/// The side of the box through which a line came in.
+fn entered(at: geo.Vec3, size: Spot, way: geo.Vec3) -> geo.Vec3 {
+    let gap = geo.vec3(std.f32.min(at.x, size.x.to_f32() - at.x), std.f32.min(at.y, size.y.to_f32() - at.y), std.f32.min(at.z, size.z.to_f32() - at.z)).abs()
+    if gap.x <= gap.y && gap.x <= gap.z { geo.vec3(-sign(way.x).to_f32(), 0.0, 0.0) } else if gap.y <= gap.z { geo.vec3(0.0, -sign(way.y).to_f32(), 0.0) } else { geo.vec3(0.0, 0.0, -sign(way.z).to_f32()) }
+}

@@ -1,0 +1,94 @@
+/// A grid in the scene: one mesh for each chunk, made again when the chunk changes.
+namespace voxel
+
+const LOOK: str = "shader_type spatial;\nvarying vec3 paint;\nvarying vec4 surface;\nvoid vertex() { paint = CUSTOM0.rgb; surface = vec4(UV, UV2); }\nvoid fragment() {\n    ALBEDO = paint * COLOR.rgb * mix(0.55, 1.0, surface.w);\n    ROUGHNESS = surface.x;\n    METALLIC = surface.y;\n    EMISSION = paint * surface.z;\n    AO = surface.w;\n}\n"
+
+/// The material for all grids of a scene. It takes colour, roughness, metalness and glow from the paints.
+pub fn new_material(mut scene: bloodbit.Scene) -> bloodbit.Material { scene.shader(LOOK) }
+
+@derive(Copy) struct Piece { geometry: bloodbit.Geometry, node: bloodbit.Node }
+
+pub struct Model {
+    pub grid: Grid
+    /// The corner of the grid. Move and turn it like any other node.
+    pub node: bloodbit.Node
+    /// The side of a voxel.
+    pub metres: f32
+    material: bloodbit.Material
+    pieces: Vec<Option<Piece>> = []
+}
+
+/// Puts a grid into the scene. Its meshes come with `show`.
+pub fn Model.new(mut scene: bloodbit.Scene, move grid: Grid, metres: f32, material: bloodbit.Material) -> Model {
+    grid.pack()
+    grid.changed = []
+    for i in 0..grid.chunks.len() {
+        grid.chunks[i].changed = grid.chunks[i].solid > 0
+        if grid.chunks[i].changed { grid.changed.push(i.to_u32()) }
+    }
+    let pieces: Vec<Option<Piece>> = Vec.filled(grid.chunks.len(), Option.None)
+    Model { node: scene.group(), metres, material, pieces, grid: move grid }
+}
+
+/// Takes the model out of the scene and gives its grid back.
+pub fn Model.leave(move me: Model, mut scene: bloodbit.Scene) -> Grid {
+    for piece in me.pieces { if piece is .Some(piece) { scene.free_geometry(piece.geometry) } }
+    scene.remove(me.node)
+    let Model { grid, .. } = move me
+    grid
+}
+
+/// How many chunks still wait for their mesh.
+pub fn Model.waits(me: Model) -> u64 { me.grid.changed.len() }
+
+/// Up to `most` chunks whose meshes are old, those near the eye first. Each needs its `Grid.mesh`, and then `take`.
+pub fn Model.next(mut me: Model, scene: bloodbit.Scene, eye: geo.Vec3, most: u64) -> Vec<u32> {
+    let some = std.mem.take(mut me.grid.changed)
+    if some.len() > most {
+        let near = scene.world(me.node).inverse().apply(eye).scale(1.0 / (me.metres * 32.0)).sub(geo.vec3(0.5, 0.5, 0.5))
+        let grid = me.grid
+        some.sort_by_key { i => ((grid.chunk_spot(i.to_u64()).vec3().sub(near).length_squared() * 16.0).to_i64(), i) }
+        for i in most..some.len() { me.grid.changed.push(some[i]) }
+        some.truncate(most)
+    }
+    for i in some { me.grid.chunks[i.to_u64()].changed = false }
+    some
+}
+
+/// Gives a chunk its new mesh.
+pub fn Model.take(mut me: Model, mut scene: bloodbit.Scene, chunk: u32, move mesh: stage.Mesh) {
+    let at = chunk.to_u64()
+    if me.pieces[at] is .Some(piece) {
+        if !mesh.empty() { scene.reshape(piece.geometry, move mesh); return }
+        scene.free_geometry(piece.geometry)
+        scene.remove(piece.node)
+        me.pieces[at] = .None
+        return
+    }
+    if mesh.empty() { return }
+    let geometry = scene.geometry(move mesh)
+    let node = scene.mesh(geometry, me.material)
+    let _ = scene.attach(node, me.node)
+    me.pieces[at] = .Some(Piece { geometry, node })
+}
+
+/// Makes up to `most` old meshes again on this thread. Call it in each turn.
+pub fn Model.show(mut me: Model, mut scene: bloodbit.Scene, eye: geo.Vec3, most: u64) {
+    for chunk in me.next(scene, eye, most) { me.take(mut scene, chunk, me.grid.mesh(chunk.to_u64(), me.metres)) }
+}
+
+/// The line as the grid sees it, in voxels.
+fn Model.line(me: Model, scene: bloodbit.Scene, ray: geo.Ray) -> geo.Ray {
+    let own = ray.seen_from(scene.world(me.node))
+    geo.Ray { from_: own.from_.scale(1.0 / me.metres), way: own.way }
+}
+
+/// The first voxel on a line of the world. The place, the normal and the distance count in the world, in metres.
+pub fn Model.cast(me: Model, scene: bloodbit.Scene, ray: geo.Ray) -> Option<Struck> {
+    let met = me.grid.cast(me.line(scene, ray), std.f32.INFINITY) ?? return .None
+    let place = scene.world(me.node)
+    .Some(Struck { at: place.apply(met.at.scale(me.metres)), normal: place.basis.apply(met.normal), distance: met.distance * me.metres, ..met })
+}
+
+/// A place of the world in voxels of this grid.
+pub fn Model.inside(me: Model, scene: bloodbit.Scene, at: geo.Vec3) -> geo.Vec3 { scene.world(me.node).inverse().apply(at).scale(1.0 / me.metres) }

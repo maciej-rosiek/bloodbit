@@ -1,0 +1,96 @@
+/// The land as voxels: the same number gives the same land on each system.
+namespace valley
+
+/// The number of voxels along x and z.
+pub const LONG: i32 = 512
+pub const TALL: i32 = 128
+const WATER: i32 = 30
+
+@derive(Copy) struct Paints { rock: u8, earth: u8, grass: u8, meadow: u8, sand: u8, water: u8, snow: u8, trunk: u8, leaves: u8, needles: u8, wall: u8, roof: u8, lamp: u8 }
+
+fn plain(code: u32) -> voxel.Paint { voxel.Paint { colour: bloodbit.hex(code) } }
+
+fn Paints.new(mut land: voxel.Grid) -> Paints {
+    Paints {
+        rock: land.paint(plain(0x868e96)), earth: land.paint(plain(0x7f5539)), grass: land.paint(plain(0x74a84a)), meadow: land.paint(plain(0x8fbc55))
+        sand: land.paint(plain(0xe0c58f)), water: land.paint(voxel.Paint { colour: bloodbit.hex(0x3b8fc4), roughness: 0.15 }), snow: land.paint(plain(0xf4f7fa))
+        trunk: land.paint(plain(0x6f4e37)), leaves: land.paint(plain(0x4c8c3a)), needles: land.paint(plain(0x2f6b46))
+        wall: land.paint(plain(0xd9c2a0)), roof: land.paint(plain(0xb5473a)), lamp: land.paint(voxel.Paint { colour: bloodbit.hex(0xffd27a), glow: 4.0 })
+    }
+}
+
+@overflow(wrap)
+fn chance_at(x: i32, z: i32, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65536.0
+}
+
+/// Soft hills of so many voxels, between 0 and 1.
+fn hills(x: i32, z: i32, wide: i32, seed: u32) -> f32 {
+    let cx = x / wide
+    let cz = z / wide
+    let u = (x % wide).to_f32() / wide.to_f32()
+    let v = (z % wide).to_f32() / wide.to_f32()
+    let across = u * u * (3.0 - 2.0 * u)
+    let along = v * v * (3.0 - 2.0 * v)
+    bloodbit.mix(bloodbit.mix(chance_at(cx, cz, seed), chance_at(cx + 1, cz, seed), across), bloodbit.mix(chance_at(cx, cz + 1, seed), chance_at(cx + 1, cz + 1, seed), across), along)
+}
+
+/// The height of the ground in voxels.
+pub fn height(x: i32, z: i32) -> i32 {
+    let rough = hills(x, z, 128, 1) * 0.6 + hills(x, z, 48, 2) * 0.28 + hills(x, z, 14, 3) * 0.12
+    let river = std.f32.abs(z.to_f32() - 250.0 - 60.0 * (hills(x, 7, 110, 4) - 0.5) * 2.0)
+    let bank = bloodbit.clamp((river - 14.0) / 110.0, 0.0, 1.0)
+    let high = 20.0 + 14.0 * bloodbit.clamp(river / 40.0, 0.0, 1.0) + rough * rough * 150.0 * bank
+    (if high > 80.0 { 80.0 + 44.0 * (1.0 - 44.0 / (high - 80.0 + 44.0)) } else { high }).to_i32()
+}
+
+fn plant(mut land: voxel.Grid, paints: Paints, at: voxel.Spot, chance: f32) {
+    let tall = 8 + (chance * 100.0).to_i32() % 7
+    let _ = land.fill(at, at.add(voxel.spot(1, tall, 1)), paints.trunk)
+    if (chance * 1000.0).to_i32() % 2 == 0 {
+        let _ = land.fill_ball(at.vec3().add(bloodbit.vec3(1.0, tall.to_f32() + 2.0, 1.0)), 5.2, paints.leaves)
+        return
+    }
+    for i in 0..5i32 {
+        let wide = 6 - i
+        let y = at.y + tall - 4 + i * 3
+        let _ = land.fill(voxel.spot(at.x - wide + 1, y, at.z - wide + 1), voxel.spot(at.x + wide, y + 1, at.z + wide), paints.needles)
+    }
+}
+
+fn build_hut(mut land: voxel.Grid, paints: Paints, at: voxel.Spot) {
+    let _ = land.fill(at.sub(voxel.spot(2, 12, 2)), at.add(voxel.spot(31, 0, 23)), paints.rock)
+    let _ = land.fill(at, at.add(voxel.spot(29, 40, 21)), 0)
+    let _ = land.fill(at, at.add(voxel.spot(29, 13, 21)), paints.wall)
+    let _ = land.cut(at.add(voxel.spot(2, 1, 2)), at.add(voxel.spot(27, 13, 19)))
+    let _ = land.cut(at.add(voxel.spot(12, 1, 20)), at.add(voxel.spot(17, 9, 21)))
+    for x in [4i32, 21] { let _ = land.fill(at.add(voxel.spot(x, 5, 20)), at.add(voxel.spot(x + 4, 9, 21)), paints.lamp) }
+    for i in 0..13i32 { let _ = land.fill(at.add(voxel.spot(-2, 14 + i, i - 2)), at.add(voxel.spot(31, 14 + i, 23 - i)), paints.roof) }
+}
+
+/// Hills, a river, trees and a hut.
+pub fn new_land() -> voxel.Grid {
+    let land = voxel.Grid.new(voxel.spot(LONG, TALL, LONG))
+    let paints = Paints.new(mut land)
+    let _ = land.fill(voxel.spot(0, 0, 0), voxel.spot(LONG - 1, WATER - 13, LONG - 1), paints.rock)
+    for x in 0..LONG { for z in 0..LONG {
+        let top = height(x, z)
+        let skin = if top <= WATER + 1 { paints.sand } else if top > 88 { paints.snow } else if top > 72 { paints.rock } else if hills(x, z, 20, 6) > 0.55 { paints.meadow } else { paints.grass }
+        let _ = land.fill(voxel.spot(x, WATER - 12, z), voxel.spot(x, top - 4, z), paints.rock)
+        let _ = land.fill(voxel.spot(x, std.num.max(top - 3, 0), z), voxel.spot(x, top - 1, z), if top > 72 { paints.rock } else { paints.earth })
+        let _ = land.fill(voxel.spot(x, top, z), voxel.spot(x, top, z), skin)
+        if top < WATER { let _ = land.fill(voxel.spot(x, top + 1, z), voxel.spot(x, WATER, z), paints.water) }
+    } }
+    for x in 1..LONG / 14 { for z in 1..LONG / 14 {
+        let chance = chance_at(x, z, 8)
+        let at = voxel.spot(x * 14 + (chance * 9.0).to_i32(), 0, z * 14 + (chance * 90.0).to_i32() % 9)
+        let ground = height(at.x, at.z)
+        if chance > 0.62 || ground <= WATER + 1 || ground > 80 || at.x > LONG - 12 || at.z > LONG - 12 { continue }
+        plant(mut land, paints, voxel.spot(at.x, ground + 1, at.z), chance)
+    } }
+    build_hut(mut land, paints, voxel.spot(250, height(262, 160) + 1, 150))
+    land.pack()
+    land
+}

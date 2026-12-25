@@ -1,0 +1,118 @@
+namespace voxel
+
+fn sample() -> Grid {
+    let grid = Grid.new(spot(70, 40, 35))
+    let red = grid.paint(Paint { colour: geo.hex(0xff0000) })
+    let blue = grid.paint(Paint { colour: geo.hex(0x0000ff), glow: 2.0 })
+    let _ = grid.fill(spot(0, 0, 0), spot(69, 9, 34), red)
+    let _ = grid.fill_ball(geo.vec3(35.0, 20.0, 17.0), 9.5, blue)
+    grid
+}
+
+test "a voxel is what was written last, and air outside" {
+    let grid = Grid.new(spot(40, 40, 40))
+    for at in [spot(0, 0, 0), spot(31, 31, 31), spot(32, 0, 39), spot(39, 39, 39)] {
+        assert grid.get(at) == 0
+        grid.set(at, 7)
+        assert grid.get(at) == 7
+    }
+    assert grid.solid() == 4
+    for at in [spot(-1, 0, 0), spot(40, 0, 0), spot(0, 99, 0)] { grid.set(at, 7); assert grid.get(at) == 0 }
+    for at in [spot(0, 0, 0), spot(31, 31, 31), spot(32, 0, 39), spot(39, 39, 39)] { grid.set(at, 0) }
+    assert grid.solid() == 0 && grid.weighs() == 0
+}
+
+test "a box counts what it changes, and whole chunks take no memory" {
+    let grid = Grid.new(spot(64, 32, 32))
+    assert grid.fill(spot(0, 0, 0), spot(63, 31, 31), 3) == 65536
+    assert grid.weighs() == 0
+    assert grid.fill(spot(0, 0, 0), spot(63, 31, 31), 4) == 0
+    assert grid.cut(spot(30, 0, 0), spot(33, 1, 1)) == 16
+    assert grid.solid() == 65520
+    assert grid.get(spot(33, 1, 1)) == 0 && grid.get(spot(34, 1, 1)) == 4 && grid.get(spot(33, 2, 1)) == 4
+    let _ = grid.fill(spot(30, 0, 0), spot(33, 1, 1), 4)
+    assert grid.weighs() == 65536
+    grid.pack()
+    assert grid.weighs() == 0
+}
+
+test "a ball holds the voxels whose middle is inside" {
+    let grid = Grid.new(spot(40, 40, 40))
+    let middle = geo.vec3(31.3, 20.0, 5.5)
+    let count = grid.fill_ball(middle, 8.2, 1)
+    let sum: u32 = 0
+    for x in 0..40i32 { for y in 0..40i32 { for z in 0..40i32 {
+        let inside = spot(x, y, z).vec3().add(geo.vec3(0.5, 0.5, 0.5)).sub(middle).length() <= 8.2
+        assert (grid.get(spot(x, y, z)) == 1) == inside
+        if inside { sum += 1 }
+    } } }
+    assert count == sum
+    assert grid.cut_ball(middle, 8.2) == sum && grid.solid() == 0
+}
+
+test "a change marks the chunks that see it" {
+    let grid = Grid.new(spot(96, 96, 96))
+    grid.set(spot(40, 40, 40), 1)
+    assert grid.changed.len() == 1
+    grid.set(spot(32, 32, 40), 1)
+    assert grid.changed.len() == 4
+}
+
+test "a line finds the first voxel and its side" {
+    let grid = Grid.new(spot(100, 40, 40))
+    grid.set(spot(70, 20, 20), 5)
+    let hit = grid.cast(geo.Ray { from_: geo.vec3(-10.0, 20.5, 20.5), way: geo.vec3(2.0, 0.0, 0.0) }, 500.0) ?? Struck { spot: spot(0, 0, 0), paint: 0, at: geo.Vec3.ZERO, normal: geo.Vec3.ZERO, distance: 0.0 }
+    assert hit.spot == spot(70, 20, 20) && hit.paint == 5 && hit.distance == 80.0 && hit.normal == geo.vec3(-1.0, 0.0, 0.0)
+    assert grid.cast(geo.Ray { from_: geo.vec3(-10.0, 20.5, 20.5), way: geo.vec3(1.0, 0.0, 0.0) }, 79.0) is .None
+    assert grid.cast(geo.Ray { from_: geo.vec3(-10.0, 21.5, 20.5), way: geo.vec3(1.0, 0.0, 0.0) }, 500.0) is .None
+    let down = grid.cast(geo.Ray { from_: geo.vec3(60.5, 30.5, 20.5), way: geo.vec3(1.0, -1.0, 0.0) }, 500.0)
+    assert down is .Some(_)
+    if down is .Some(hit) { assert hit.spot == spot(70, 20, 20) }
+}
+
+test "a line agrees with small steps" {
+    let grid = sample()
+    let chance = geo.Chance.new(4)
+    for _ in 0..200u64 {
+        let from_ = geo.vec3(chance.single() * 120.0 - 25.0, chance.single() * 80.0 - 20.0, chance.single() * 80.0 - 20.0)
+        let way = geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5).normalized()
+        let found: Option<f32> = .None
+        for i in 0..20000u64 {
+            if grid.get(spot_at(from_.add(way.scale(i.to_f32() * 0.01)))) != 0 { found = .Some(i.to_f32() * 0.01); break }
+        }
+        let hit = grid.cast(geo.Ray { from_, way }, 200.0)
+        if found is .Some(far) { assert hit is .Some(_); if hit is .Some(hit) { assert std.f32.abs(hit.distance - far) < 0.6 } }
+    }
+}
+
+test "a grid comes back from its bytes" {
+    let grid = sample()
+    let bytes = grid.save()
+    let same = Grid.load("sample", bytes)?
+    assert same.size == grid.size && same.paints == grid.paints && same.solid() == grid.solid() && same.hash() == grid.hash()
+    for at in [spot(0, 0, 0), spot(35, 20, 17), spot(69, 9, 34), spot(69, 10, 34)] { assert same.get(at) == grid.get(at) }
+}
+
+test "the same work gives the same grid on each system" { assert sample().hash() == 3702318641467074506 }
+
+test "broken bytes give a message and no crash" {
+    let bytes = sample().save()
+    let chance = geo.Chance.new(9)
+    let messages: u64 = 0
+    for i in 0..600u64 {
+        let worse = bytes.clone()
+        if i % 2 == 0 { worse.truncate(chance.below(worse.len().to_i32()).to_u64()) } else { worse[chance.below(worse.len().to_i32()).to_u64()] = chance.below(256).to_u8() }
+        try { let _ = Grid.load("worse", worse)? } catch { Broken { file, why } => { messages += 1; assert file == "worse" && why.len() > 0 } }
+    }
+    assert messages > 300
+}
+
+test "one grid goes into another with its paints" {
+    let small = Grid.new(spot(3, 3, 3))
+    let green = small.paint(Paint { colour: geo.hex(0x00ff00) })
+    small.set(spot(1, 1, 1), green)
+    let grid = sample()
+    grid.put(small, spot(30, 30, 30))
+    let there = grid.get(spot(31, 31, 31))
+    assert there == 3 && grid.paints[2].colour == geo.hex(0x00ff00)
+}
