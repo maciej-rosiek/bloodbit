@@ -36,6 +36,15 @@ async function card(name) {
     return `<li><a href="${name}/"><img src="${name}.png" alt="" width="1280" height="720" loading="lazy"><b>${name}</b></a><p>${await aboutOf(name)}</p>${sourceOf(name)}</li>`;
 }
 
+// The groups of the README with their examples, so that both pages have the same ones.
+async function groupsOf(pages) {
+    const [, examples] = (await readFile("README.md", "utf8")).split("\n## Examples\n");
+    return examples.split("\n## ")[0].split("\n### ").slice(1).map((part) => {
+        const [title] = part.split("\n", 1);
+        return { title, id: title.toLowerCase().replaceAll(" ", "-"), names: [...part.matchAll(/\*\*\[(\w+)\]/g)].map(([, name]) => name).filter((name) => pages.includes(name)) };
+    });
+}
+
 async function dropOldPacks(pages) {
     const texts = await Promise.all(pages.map((name) => readFile(`${to}/${name}/index.html`, "utf8")));
     for (const pack of await readdir(`${to}/packs`)) if (!texts.some((text) => text.includes(pack))) await rm(`${to}/packs/${pack}`);
@@ -46,7 +55,11 @@ await writeFile(`${to}/_headers`, "/packs/*\n  Cache-Control: public, max-age=31
 for (const name of names) await addPage(name);
 const pages = (await readdir("examples")).filter((name) => existsSync(`${to}/${name}/index.html`)).sort();
 await dropOldPacks(pages);
-const cards = await Promise.all(pages.map(card));
+const groups = await groupsOf(pages);
+const sections = await Promise.all(groups.map(async ({ title, id, names }) => `<h2 id="${id}">${title}</h2>
+<ul>
+${(await Promise.all(names.map(card))).join("\n")}
+</ul>`));
 await writeFile(`${to}/index.html`, `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -56,9 +69,11 @@ await writeFile(`${to}/index.html`, `<!doctype html>
     :root { color-scheme: light dark; --line: light-dark(#e4e4e7, #3f3f46); --quiet: light-dark(#52525b, #a1a1aa); }
     body { max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #18181b); color: light-dark(#18181b, #fafafa); }
     h1 { margin: 0; font-size: 1.75rem; }
+    h2 { margin: 2.5rem 0 0; font-size: 1.25rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
     p { margin: .25rem 0; color: var(--quiet); }
     a { color: inherit; }
-    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem; margin: 2rem 0; padding: 0; list-style: none; }
+    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem; margin: 1rem 0; padding: 0; list-style: none; }
     li { overflow: hidden; border: 1px solid var(--line); border-radius: .75rem; padding-bottom: .75rem; }
     li > :not(:first-child) { margin: .25rem 1rem; }
     li > a:first-child { display: block; text-decoration: none; }
@@ -68,9 +83,8 @@ await writeFile(`${to}/index.html`, `<!doctype html>
 <h1>bloodbit</h1>
 <p>A small 3D game engine in Blood. Click a picture to play that example here. <a href="${SOURCE}">Source and documents</a></p>
 <p id="old" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>
-<ul>
-${cards.join("\n")}
-</ul>
+<nav>${groups.map(({ title, id }) => `<a href="#${id}">${title}</a>`).join("")}</nav>
+${sections.join("\n")}
 <script>document.querySelector("#old").hidden = "gpu" in navigator;</script>
 </html>
 `);

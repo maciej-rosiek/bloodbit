@@ -76,6 +76,7 @@ def check():
     known = set(re.findall(r"\w+", " ".join(texts.values())))
     all_things = [thing for package in PACKAGES if package != "geo" for thing in things(package)]
     faults = [f"packages/{thing['file']}: nothing explains {thing['name']}. Write it into docs/api.md, or a /// line above it." for thing in all_things if not thing["words"] and thing["name"].split(".")[-1] not in known]
+    faults += [f"README.md: the example {folder.name} is in no group." for folder in (HOME / "examples").iterdir() if folder.is_dir() and f"**[{folder.name}](" not in texts[HOME / "README.md"]]
     names = {thing["name"] for thing in all_things}
     fields = {f"{thing['name']}.{field}" for thing in all_things for line in thing["text"] for field in re.findall(r"pub (\w+):", line)}
     for path, text in texts.items():
