@@ -102,6 +102,8 @@ What works is in the table above. Open:
 - **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
+- **`tools/valid.sh` is red for a good program**: since the device is closed at the end, the validation names each buffer that is still there. With `BLOODBIT_CHECKED=1` the
+  device stays open and `tarn` gives no message, so the script must set that. Better is to free all before the end.
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
@@ -195,6 +197,12 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
 - **Together over a network** (14 below): build with friends.
 - **The game itself**: doors, seeds and fields, more creatures, a map, more than one land to keep.
+
+Known problems of `tarn`:
+
+- **Memory**: it uses about 950 MB on Linux, and nobody knows yet what takes it. The first step is a number for the grid, the meshes, the bodies and the pictures.
+- **Light and water**: lamps shine through rock, and water stands still. Both wait for the points above.
+- **Not tried yet**: a computer with Windows or macOS, a true phone, and the sounds and the tune by a person who listens.
 
 ## Large goals
 
