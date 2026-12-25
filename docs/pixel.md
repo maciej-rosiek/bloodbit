@@ -3,7 +3,8 @@
 `pixel` paints a small picture and shows it with large pixels that stay sharp. `flat` is the physics of two dimensions: weight, joints, casts and a
 character that runs and jumps. Each works without the other. They are optional, and no other package names them.
 
-Three examples: `examples/toys` (a box of toys, all joints), `examples/cave` (a platform game with light), `examples/pinball` (a fast ball, flippers).
+Four examples: `examples/toys` (a box of toys, all joints), `examples/cave` (a platform game with light), `examples/pinball` (a fast ball, flippers),
+`examples/sneak` (seen from above: guards that see, hunt and go back).
 Start one with `sh tools/run.sh cave`.
 
 ## A new game
@@ -89,6 +90,17 @@ if space.ray(from_, way) is .Some(hit) { hit.body; hit.at; hit.normal }   // `wa
 space.sweep(shape, at, way, but: crate, layers: 1 | 4); space.touches(shape, at, { touch => ... }); space.inside(door)
 ```
 
+## Who sees whom
+
+```blood
+let eye = flat.Eye { at, way: geo.Vec2.RIGHT, wide: 1.1, reach: 88.0 }    // `wide` is the whole angle; without it the eye looks all round
+if space.sees(eye, space.at(hero), layers: 1) { ... }                     // `layers` are those that hide: give people and glass another one
+screen.shape(space.sight(eye, layers: 1), 0xfff0a0, 0.3)                  // the exact shape of what it sees
+```
+
+The bodies that the eye and the place are in hide nothing, and a platform with `one_way` hides nobody. For fog, light the hero with a far `screen.light` between walls and call
+`screen.dark`; paint other people only when `space.sees` finds them, as `examples/sneak` does.
+
 ## A hero for a platform game
 
 ```blood
@@ -128,6 +140,7 @@ One thread, release, on an Apple M4 Pro: `blood build toys.measure.main --releas
 | `step` of 200 boxes and balls that fall on a heap | 0.2 ms |
 | The same with 1,000 and 3,000 | 0.8 ms and 2.6 ms |
 | 1,000 bodies that lie | 0.05 ms |
+| `sees` and `sight` between 100 boxes | 0.0002 ms and 0.18 ms |
 | 1,000 sprites of 8 x 8 pixels | 0.07 ms |
 | 10 lights and the dark, in a picture of 320 x 180 | 0.26 ms |
 | The same between 100 walls | 0.37 ms |

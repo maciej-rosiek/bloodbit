@@ -62,7 +62,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
-| Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
+| Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |

@@ -1,0 +1,61 @@
+namespace flat
+
+test "a guard sees what is before it, near enough, and not behind a wall" {
+    let space = Space {}
+    let wall = space.add(.Box { size: v(4.0, 40.0) }, v(50.0, 0.0), layer: 2)
+    let eye = Eye { at: v(0.0, 0.0), wide: 1.0, reach: 80.0 }
+    assert space.sees(eye, v(40.0, 0.0)) && !space.sees(eye, v(60.0, 0.0))
+    assert space.sees(eye, v(60.0, 0.0), layers: 1) && space.sees(eye, v(60.0, 0.0), but: wall)
+    assert !space.sees(eye, v(90.0, 0.0), layers: 1) && !space.sees(eye, v(-10.0, 0.0)) && space.sees(eye, v(0.0, 0.0))
+    assert space.sees(eye, v(40.0, 21.0)) && !space.sees(eye, v(40.0, 23.0))
+    // Its own body and that of the other do not hide them, and a platform hides nobody.
+    space.add(.Ball { radius: 5.0 }, v(0.0, 0.0))
+    let other = space.add(.Ball { radius: 5.0 }, v(30.0, 0.0))
+    space.add(.Box { size: v(2.0, 30.0) }, v(15.0, 0.0), one_way: true)
+    assert space.sees(eye, space.at(other)) && !space.sees(eye, v(40.0, 0.0))
+}
+
+fn within(corners: [geo.Vec2], p: geo.Vec2) -> bool {
+    let odd = false
+    for i in 0..corners.len() {
+        let a = corners[i]
+        let b = corners[(i + 1) % corners.len()]
+        if (a.y > p.y) != (b.y > p.y) && p.x < a.x + (b.x - a.x) * (p.y - a.y) / (b.y - a.y) { odd = !odd }
+    }
+    odd
+}
+
+fn rim_near(corners: [geo.Vec2], p: geo.Vec2, room: f32) -> bool {
+    for i in 0..corners.len() { if geo.closest_on_segment(p, corners[i], corners[(i + 1) % corners.len()]).distance_to(p) < room { return true } }
+    false
+}
+
+test "the shape of a sight has the places that are seen, and no others" {
+    let chance = geo.Chance.new(5)
+    let seen: u32 = 0
+    let hidden: u32 = 0
+    for turn in 0..60 {
+        let space = Space {}
+        for _ in 0..12 {
+            let shapes: [Shape; 4] = [.Ball { radius: 3.0 + chance.single() * 12.0 }, .Box { size: v(4.0 + chance.single() * 60.0, 4.0 + chance.single() * 20.0) }, .Capsule { radius: 4.0, height: 10.0 + chance.single() * 30.0 }, poly([v(-9.0, 7.0), v(11.0, 6.0), v(3.0, -12.0)])]
+            space.add(shapes[chance.below(4).to_u64()], v(chance.single() * 240.0 - 120.0, chance.single() * 240.0 - 120.0), turn: chance.single() * 6.0)
+        }
+        let eye = Eye { at: geo.Vec2.ZERO, way: way_of(chance.single() * 6.0).scale(3.0), wide: if turn % 3 == 0 { geo.TAU } else { 0.3 + chance.single() * 4.0 }, reach: 100.0 }
+        let shape = space.sight(eye)
+        for _ in 0..300 {
+            let p = v(chance.single() * 220.0 - 110.0, chance.single() * 220.0 - 110.0)
+            if space.under(p) != Body.NONE || rim_near(shape, p, 0.4) { continue }
+            let sees = space.sees(eye, p)
+            assert sees == within(shape, p)
+            if sees { seen += 1 } else { hidden += 1 }
+        }
+    }
+    assert seen > 1500 && hidden > 1500
+}
+
+test "a wall that goes out of the reach still hides, and touching walls have no gap" {
+    let space = Space {}
+    space.tiles(["#####", "#...#", "#...#", "#####"], 16.0, "#")
+    let shape = space.sight(Eye { at: v(40.0, 32.0), reach: 500.0 })
+    for p in shape { assert p.x > 15.99 && p.x < 64.01 && p.y > 15.99 && p.y < 48.01 }
+}

@@ -1,0 +1,101 @@
+/// The rules of the house without a window and a graphics card.
+namespace sneak
+
+test "the start is safe, and all guards make their rounds" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        let far: Vec<f32> = [0.0, 0.0, 0.0, 0.0]
+        for _ in 0..60 {
+            trial.wait(0.5)
+            for i in 0..4u64 {
+                let guard = trial.game.guards[i]
+                assert guard.mood == .Walks && guard.sure == 0.0
+                far[i] = std.f32.max(far[i], trial.game.space.at(guard.body).distance_to(guard.ends[0]) / guard.ends[1].distance_to(guard.ends[0]))
+            }
+        }
+        for part in far { assert part > 0.98 }
+        assert trial.game.caught == 0
+    }
+}
+
+test "a guard that sees the hero hunts and catches it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        let at = trial.game.space.at(trial.game.guards[0].body)
+        trial.game.space.move_to(trial.game.hero, at.add(geo.vec2(70.0, 0.0)))
+        trial.wait(0.3)
+        assert trial.game.guards[0].sure > 0.2 && trial.game.guards[0].mood == .Walks
+        trial.wait(0.7)
+        assert trial.game.guards[0].mood == .Hunts
+        trial.wait(1.5)
+        assert trial.game.caught == 1 && trial.game.space.at(trial.game.hero).distance_to(trial.game.start) < 1.0
+    }
+}
+
+test "behind its back and behind a wall nobody is seen" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        trial.wait(2.0)
+        let guard = trial.game.guards[0]
+        let at = trial.game.space.at(guard.body)
+        for place in [at.sub(geo.vec2(20.0, 0.0)), at.add(geo.vec2(20.0, 40.0)), at.sub(geo.vec2(0.0, 60.0))] {
+            trial.game.space.move_to(trial.game.hero, place)
+            trial.wait(0.1)
+            assert trial.game.guards[0].sure == 0.0
+        }
+    }
+}
+
+test "a guard that lost the hero looks round and goes back to its round" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        trial.wait(2.0)
+        let at = trial.game.space.at(trial.game.guards[0].body)
+        trial.game.space.move_to(trial.game.hero, at.add(geo.vec2(60.0, -14.0)))
+        for _ in 0..60 { if trial.game.guards[0].mood == .Walks { trial.wait(0.05) } }
+        assert trial.game.guards[0].mood == .Hunts
+        trial.game.space.move_to(trial.game.hero, trial.game.start)
+        trial.wait(3.0)
+        assert trial.game.guards[0].mood != .Walks
+        trial.wait(9.0)
+        let guard = trial.game.guards[0]
+        assert guard.mood == .Walks && std.f32.abs(trial.game.space.at(guard.body).y - guard.ends[0].y) < 3.0 && trial.game.caught == 0
+    }
+}
+
+test "every gem and the door can be reached" {
+    let from_ = pixel.places(MAP, "@", TILE)[0]
+    let open: Vec<(i32, i32)> = [(geo.floor_whole(from_.x / TILE), geo.floor_whole(from_.y / TILE))]
+    let seen: Set<(i32, i32)> = Set.new()
+    while open.len() > 0 {
+        let (x, y) = open.pop() ?? (0, 0)
+        if seen.contains((x, y)) || MAP[y.to_u64()][x.to_u64()..x.to_u64() + 1] == "#" { continue }
+        seen.insert((x, y))
+        open.push((x + 1, y)); open.push((x - 1, y)); open.push((x, y + 1)); open.push((x, y - 1))
+    }
+    for letter in ["o", "D"] { for at in pixel.places(MAP, letter, TILE) { assert seen.contains((geo.floor_whole(at.x / TILE), geo.floor_whole(at.y / TILE))) } }
+}
+
+test "the door ends the game only with all gems" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        trial.game.space.move_to(trial.game.hero, trial.game.door)
+        trial.wait(0.05)
+        assert !trial.game.won
+        for gem in trial.game.gems.clone() { trial.game.space.move_to(trial.game.hero, gem); trial.wait(0.05) }
+        trial.game.space.move_to(trial.game.hero, trial.game.door)
+        trial.wait(0.05)
+        assert trial.game.won
+        trial.press(.R)
+        assert !trial.game.won && trial.game.gems.len() == trial.game.all
+    }
+}
+
+test "the hero walks down with S and stops at a wall" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sneak>()
+        trial.hold(.S, 1.0)
+        let at = trial.game.space.at(trial.game.hero)
+        assert at.y > trial.game.start.y + 5.0 && at.y < 60.0
+    }
+}

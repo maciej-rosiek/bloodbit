@@ -1,0 +1,90 @@
+/// What somebody can see between the bodies, for guards, lamps and fog.
+namespace flat
+
+/// Where somebody stands and looks. Without `wide` it looks all round.
+@derive(Copy, std.Show) pub struct Eye {
+    pub at: geo.Vec2
+    pub way: geo.Vec2 = geo.Vec2.RIGHT
+    /// The whole angle, in radians.
+    pub wide: f32 = geo.TAU
+    pub reach: f32 = 100.0
+}
+
+/// A ray beside a corner, in radians, so that one goes past it and one meets it.
+const BESIDE: f32 = 0.0002
+/// Even rays for a whole turn, for the round end of the sight.
+const EVEN: f32 = 72.0
+
+/// The first body that stops a look. A platform with one way does not, and nobody is hidden by a body that they are in.
+fn Space.looks(space: Space, from_: geo.Vec2, way: geo.Vec2, asked: Asked, open: Vec<u32>) -> Option<(u32, f32, geo.Vec2)> {
+    space.first_met(Core { round: 0.0 }.moved(from_), way, { index, held => held.asked(index, asked) && !held.kept.one_way && !open.contains(index) })
+}
+
+fn Space.round_place(space: Space, at: geo.Vec2, mut open: Vec<u32>) { space.touches(.Ball { radius: 0.0 }, at, { touch => open.push(touch.body.index) }) }
+
+/// Does this eye see the place? The bodies that the eye and the place are in do not hide it, so `space.at(body)` is a good place.
+pub fn Space.sees(space: Space, eye: Eye, place: geo.Vec2, asked: Asked = Asked {}) -> bool {
+    let way = place.sub(eye.at)
+    if way.length_squared() > eye.reach * eye.reach { return false }
+    if way == geo.Vec2.ZERO { return true }
+    if std.f32.abs(eye.way.angle_to(way)) > eye.wide * 0.5 { return false }
+    let open: Vec<u32> = []
+    space.round_place(eye.at, mut open)
+    space.round_place(place, mut open)
+    space.looks(eye.at, way, asked, open) is .None
+}
+
+/// The shape of all that this eye sees, for `screen.shape`. It ends at the skin of the bodies.
+pub fn Space.sight(space: Space, eye: Eye, asked: Asked = Asked {}) -> Vec<geo.Vec2> {
+    let open: Vec<u32> = []
+    space.round_place(eye.at, mut open)
+    let half = std.f32.min(eye.wide * 0.5, geo.PI)
+    let turns: Vec<f32> = []
+    let even = geo.ceil_whole(half * 2.0 / geo.TAU * EVEN)
+    for i in 0..even + 1 { turns.push(half * (2.0 * i.to_f32() / even.to_f32() - 1.0)) }
+    let corner = geo.vec2(eye.reach, eye.reach)
+    space.near(eye.at.sub(corner), eye.at.add(corner), { index =>
+        let held = space.held[index.to_u64()]
+        if held.asked(index, asked) && !held.kept.one_way && !open.contains(index) { held.core.seen_from(eye, mut turns) }
+    })
+    turns.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+    let made: Vec<geo.Vec2> = []
+    if half < geo.PI { made.push(eye.at) }
+    let ahead = eye.way.normalized().scale(eye.reach)
+    let before: f32 = -9.0
+    for turn in turns {
+        if turn < -half || turn > half || turn == before { continue }
+        before = turn
+        let way = turned(ahead, way_of(turn))
+        let share = if space.looks(eye.at, way, asked, open) is .Some(met) { met.1 } else { 1.0f32 }
+        made.push(eye.at.add(way.scale(share)))
+    }
+    made
+}
+
+/// The angles where the sight of a shape begins, ends or bends.
+fn Core.seen_from(core: Core, eye: Eye, mut turns: Vec<f32>) {
+    for i in 0..core.count {
+        let way = core.points[i].sub(eye.at)
+        let turn = eye.way.angle_to(way)
+        if core.round > 0.0 {
+            let far = way.length()
+            if far <= core.round { continue }
+            let side = std.f32.asin(core.round / far)
+            for k in 0..9 { beside(turn + side * (k.to_f32() / 4.0 - 1.0), mut turns) }
+            continue
+        }
+        beside(turn, mut turns)
+        // Where a side leaves the reach.
+        let edge = core.edge(i)
+        let (a, b, c) = (edge.dot(edge), way.dot(edge), way.dot(way) - eye.reach * eye.reach)
+        let under = b * b - a * c
+        if a == 0.0 || under <= 0.0 { continue }
+        for sign in [-1.0f32, 1.0] {
+            let share = (sign * std.f32.sqrt(under) - b) / a
+            if share > 0.0 && share < 1.0 { beside(eye.way.angle_to(way.add(edge.scale(share))), mut turns) }
+        }
+    }
+}
+
+fn beside(turn: f32, mut turns: Vec<f32>) { let at = geo.wrap(turn + geo.PI, geo.TAU) - geo.PI; turns.push(at - BESIDE); turns.push(at + BESIDE) }

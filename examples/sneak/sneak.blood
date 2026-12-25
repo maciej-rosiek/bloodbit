@@ -1,0 +1,203 @@
+/// A house at night: take all gems and leave through the door, and let no guard see you. WASD or the arrows walk, R begins again.
+namespace sneak
+
+const TILE: f32 = 16.0
+const PACE: f32 = 66.0
+/// Walls have the layer 1. People are in others, so that they hide nobody.
+const WALLS: u32 = 1
+
+@derive(Copy, Eq) enum Mood { Walks, Hunts, Looks, Returns }
+
+struct Guard {
+    body: flat.Body
+    ends: [geo.Vec2; 2]
+    goes: u64 = 1
+    way: geo.Vec2
+    mood: Mood = Mood.Walks
+    /// From 0 to 1: how sure it is that somebody is there.
+    sure: f32 = 0.0
+    last: geo.Vec2 = geo.Vec2.ZERO
+    /// The way back to its round.
+    trail: Vec<geo.Vec2> = []
+    rest: f32 = 0.0
+}
+
+struct Sneak {
+    screen: pixel.Screen
+    space: flat.Space
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    walls: Vec<flat.Body>
+    hero: flat.Body
+    start: geo.Vec2
+    way: geo.Vec2 = geo.Vec2.RIGHT
+    guards: Vec<Guard> = []
+    gems: Vec<geo.Vec2>
+    all: u64
+    door: geo.Vec2
+    time: f32 = 0.0
+    caught: u32 = 0
+    flash: f32 = 0.0
+    won: bool = false
+    dust: pixel.Dust = pixel.Dust {}
+    art: Pictures
+    sounds: [bloodbit.Sound; 4]
+}
+
+struct Pictures { hero: pixel.Art, guard: pixel.Art, gem: pixel.Art, door: pixel.Art, tiles: pixel.Art }
+
+fn person(mut space: flat.Space, at: geo.Vec2, layer: u32) -> flat.Body { space.add(flat.Shape.Ball { radius: 5.0 }, at, heavy: 60.0, layer: layer, meets: WALLS, grip: 0.0, upright: true) }
+
+fn begin(mut app: bloodbit.App) -> Sneak {
+    let space = flat.Space { gravity: geo.Vec2.ZERO }
+    let walls = space.tiles(MAP, TILE, "#", layer: WALLS, grip: 0.0)
+    let start = pixel.places(MAP, "@", TILE)[0]
+    let gems = pixel.places(MAP, "o", TILE)
+    let me = Sneak {
+        screen: pixel.screen(mut app, 320, 180), walls, hero: person(mut space, start, 2), start, all: gems.len(), gems, door: pixel.places(MAP, "D", TILE)[0], space
+        art: Pictures { hero: pixel.art(HERO), guard: pixel.art(GUARD), gem: pixel.art(GEM), door: pixel.art(DOOR), tiles: pixel.art(TILES) }
+        sounds: [app.sounds.make(pixel.blip(900.0, 1800.0, 0.16, .Triangle, 0.5)), app.sounds.make(pixel.blip(400.0, 60.0, 0.4)), app.sounds.make(pixel.blip(500.0, 1000.0, 0.2, .Square, 0.3)), app.sounds.make(pixel.blip(300.0, 340.0, 0.1, .Triangle, 0.3))]
+    }
+    me.screen.soak = TILE
+    for (from_, to) in [("A", "a"), ("B", "b"), ("C", "c"), ("E", "e")] {
+        let ends = [pixel.places(MAP, from_, TILE)[0], pixel.places(MAP, to, TILE)[0]]
+        me.guards.push(Guard { body: person(mut me.space, ends[0], 4), ends, way: ends[1].sub(ends[0]).normalized() })
+    }
+    me
+}
+
+fn Guard.eye(me: Guard, space: flat.Space) -> flat.Eye { flat.Eye { at: space.at(me.body), way: me.way, wide: 1.1, reach: 88.0 } }
+
+/// Walks to a place. True when it is there.
+fn Guard.go(mut me: Guard, mut space: flat.Space, to: geo.Vec2, pace: f32, seconds: f32) -> bool {
+    let off = to.sub(space.at(me.body))
+    if off.length() < 2.0 { return true }
+    me.face(off, seconds)
+    // It slows down to turn round.
+    let ahead = std.f32.max(me.way.dot(off.normalized()), 0.0)
+    space.set_speed(me.body, off.normalized().scale(pace * ahead), 0.0)
+    false
+}
+
+fn Guard.face(mut me: Guard, to: geo.Vec2, seconds: f32) { me.way = me.way.rotated(geo.clamp(me.way.angle_to(to), -4.0 * seconds, 4.0 * seconds)).normalized() }
+
+/// One turn of a guard. True when it begins to hunt.
+fn Guard.step(mut me: Guard, mut space: flat.Space, hero: geo.Vec2, seconds: f32) -> bool {
+    let at = space.at(me.body)
+    let sees = space.sees(me.eye(space), hero, layers: WALLS)
+    space.set_speed(me.body, geo.Vec2.ZERO, 0.0)
+    me.rest -= seconds
+    if sees { me.last = hero; me.sure += seconds * (1.0 + 3.0 * (1.0 - at.distance_to(hero) / 88.0)) } else { me.sure -= seconds * 0.4 }
+    me.sure = geo.clamp(me.sure, 0.0, 1.0)
+    if me.mood != .Walks && (me.trail.len() == 0 || me.mood == .Hunts && me.trail[me.trail.len() - 1].distance_to(at) > 8.0) { me.trail.push(at) }
+    if me.sure >= 1.0 && me.mood != .Hunts { me.mood = .Hunts; me.rest = 3.0; return true }
+    match me.mood {
+        .Walks => {
+            if sees { me.face(me.last.sub(at), seconds) } else if me.rest > 0.0 { me.way = me.way.rotated(geo.sin(me.rest * 4.0) * seconds * 1.5) } else if me.go(mut space, me.ends[me.goes], 34.0, seconds) { me.goes = 1 - me.goes; me.rest = 1.2 }
+        }
+        .Hunts => {
+            if sees { me.rest = 3.0 }
+            if me.go(mut space, me.last, 58.0, seconds) || me.rest <= 0.0 { me.mood = .Looks; me.rest = 2.5 }
+        }
+        .Looks => { me.way = me.way.rotated(geo.sin(me.rest * 2.5) * seconds * 3.0); if me.rest <= 0.0 { me.mood = .Returns } }
+        .Returns => {
+            if me.go(mut space, me.trail[me.trail.len() - 1], 34.0, seconds) { let _ = me.trail.pop() ?? at }
+            if me.trail.len() == 0 { me.mood = .Walks; me.rest = 0.0 }
+        }
+    }
+    false
+}
+
+fn Sneak.lose(mut me: Sneak, mut app: bloodbit.App) {
+    me.dust.burst(mut app.chance, me.space.at(me.hero), count: 24, speed: 90.0, colour: pixel.INK[4], size: 2.0)
+    me.screen.shake(4.0)
+    app.play(me.sounds[1])
+    me.caught += 1
+    me.flash = 1.0
+    me.space.move_to(me.hero, me.start)
+    for i in 0..me.guards.len() { me.guards[i].sure = 0.0; if me.guards[i].mood == .Hunts { me.guards[i].mood = .Looks; me.guards[i].rest = 2.0 } }
+}
+
+fn Sneak.step(mut me: Sneak, mut app: bloodbit.App, wish: geo.Vec2, seconds: f32) {
+    me.space.set_speed(me.hero, wish.scale(PACE), 0.0)
+    let hero = me.space.at(me.hero)
+    for i in 0..me.guards.len() {
+        if me.guards[i].step(mut me.space, hero, seconds) { app.play(me.sounds[2]) }
+        if me.space.at(me.guards[i].body).distance_to(hero) < 11.0 { me.lose(mut app); return }
+    }
+    me.space.step(seconds)
+}
+
+fn Sneak.play(mut me: Sneak, mut app: bloodbit.App) {
+    let way = app.input.way()
+    let wish = if me.won { geo.Vec2.ZERO } else { geo.vec2(way.x, -way.y) }
+    if wish != geo.Vec2.ZERO { me.way = me.way.rotated(me.way.angle_to(wish) * std.f32.min(app.seconds * 14.0, 1.0)).normalized() }
+    for _ in 0..me.beat.steps(app.seconds) { if !me.won { me.step(mut app, wish, me.beat.each) } }
+    let hero = me.space.at(me.hero)
+    for i in 0..me.gems.len() {
+        if me.gems[i].distance_to(hero) > 11.0 { continue }
+        me.dust.burst(mut app.chance, me.gems[i], count: 14, speed: 60.0, colour: pixel.INK[12])
+        app.play(me.sounds[0], pitch: 1.0 + (me.all - me.gems.len()).to_f32() * 0.1)
+        let _ = me.gems.swap_remove(i) ?? geo.Vec2.ZERO
+        break
+    }
+    if !me.won { me.time += app.seconds }
+    if me.gems.len() == 0 && !me.won && me.door.distance_to(hero) < 10.0 { me.won = true; app.play(me.sounds[0], pitch: 0.5) }
+    me.flash = std.f32.max(me.flash - app.seconds, 0.0)
+    me.dust.turn(app.seconds)
+}
+
+fn Sneak.paint(mut me: Sneak, seconds: f32) {
+    let time = me.screen.time
+    let hero = me.space.at(me.hero)
+    me.screen.follow(hero, seconds, geo.Vec2.ZERO, geo.vec2(MAP[0].len().to_f32() * TILE, MAP.len.to_f32() * TILE))
+    me.screen.clear(0x5d5470)
+    for y in 0..MAP.len { for x in 0..MAP[0].len() { if (x + y) % 2 == 0 { me.screen.rect(geo.vec2(x.to_f32() * TILE, y.to_f32() * TILE), geo.vec2(TILE, TILE), 0x655c79) } } }
+    me.screen.tiles(MAP, me.art.tiles, "#")
+    me.screen.art(me.art.door, me.door, frame: if me.gems.len() == 0 { 1 } else { 0 })
+    for i in 0..me.gems.len() { me.screen.art(me.art.gem, me.gems[i], frame: (time * 3.0).to_u32() + i.to_u32()) }
+    let eyes = flat.Eye { at: hero, reach: 130.0 }
+    for guard in me.guards {
+        let at = me.space.at(guard.body)
+        // Who is not seen is only a light on the floor.
+        if me.space.sees(eyes, at, layers: WALLS) { me.screen.art(me.art.guard, at, turn: guard.way.angle()) }
+    }
+    if (me.flash * 12.0).to_u32() % 2 == 0 { me.screen.art(me.art.hero, hero, turn: me.way.angle()) }
+    me.dust.paint(mut me.screen)
+    for one in me.walls { me.screen.wall(me.space.outline(one)) }
+    me.screen.light(hero, eyes.reach, 0xc8d4ff, 0.75)
+    if me.gems.len() == 0 { me.screen.light(me.door, 50.0, 0xffe9a0) }
+    me.screen.dark(0x37345a)
+    for guard in me.guards {
+        let colour = if guard.mood == .Hunts { 0xff5040u32 } else if guard.sure > 0.0 { 0xffb040 } else { 0xfff0a0 }
+        me.screen.shape(me.space.sight(guard.eye(me.space), layers: WALLS), colour, if guard.mood == .Hunts { 0.45 } else { 0.36 })
+        let above = me.space.at(guard.body).sub(geo.vec2(0.0, 14.0))
+        if guard.mood == .Hunts { me.screen.say("!", above, middle: true, size: 2, colour: pixel.INK[4], shade: .Some(pixel.INK[0])) } else if guard.sure > 0.0 || guard.mood == .Looks { me.screen.say("?", above, middle: true, colour: pixel.INK[6], shade: .Some(pixel.INK[0])) }
+    }
+    me.screen.over()
+    me.screen.art(me.art.gem, geo.vec2(12.0, 11.0))
+    me.screen.say("${me.all - me.gems.len()}/${me.all}", geo.vec2(20.0, 8.0), shade: .Some(pixel.INK[0]))
+    let tenths = (me.time * 10.0).to_u32()
+    let words = "${tenths / 10}.${tenths % 10}"
+    me.screen.say(words, geo.vec2(313.0 - pixel.wide(words).to_f32(), 8.0), shade: .Some(pixel.INK[0]))
+    if me.gems.len() == 0 && !me.won { me.screen.say("the door is open", geo.vec2(160.0, 24.0), middle: true, colour: pixel.INK[6], shade: .Some(pixel.INK[0])) }
+    if me.won { me.screen.say("gone!", geo.vec2(160.0, 70.0), size: 4, middle: true, colour: pixel.INK[6], shade: .Some(pixel.INK[0])); me.screen.say("$words seconds, caught ${me.caught}   r: again", geo.vec2(160.0, 92.0), middle: true, shade: .Some(pixel.INK[0])) }
+}
+
+impl bloodbit.Game for Sneak {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Sneak" } }
+
+    fn start(mut app: bloodbit.App) -> Sneak {
+        app.input.bind("again", keys: [.R], pad: [.Start])
+        app.touch([])
+        begin(mut app)
+    }
+
+    fn turn(mut me: Sneak, mut app: bloodbit.App) {
+        if app.input.did("again") { let screen = me.screen.clone(); me = begin(mut app); me.screen = screen }
+        me.play(mut app)
+        me.paint(app.seconds)
+        me.screen.show(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Sneak>() } }
