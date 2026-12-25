@@ -1,0 +1,32 @@
+namespace bloodbit
+
+fn hdr_of(width: u32, height: u32, row: [u8]) -> Vec<u8> {
+    let bytes = std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y $height +X $width\n")
+    for _ in 0..height { for byte in row { bytes.push(byte) } }
+    bytes
+}
+
+test "a Radiance picture becomes light of any strength" {
+    // Eight pixels: red 128, green 64 in runs, blue one by one, and a power of 130 (times four).
+    let row: Vec<u8> = [2, 2, 0, 8, 136, 128, 136, 64, 8, 0, 0, 0, 0, 0, 0, 0, 0, 136, 130]
+    let read = read_light(hdr_of(8, 2, row))
+    assert read is .Some(_)
+    if read is .Some(pixels) {
+        assert pixels.wide && pixels.width == 8 && pixels.height == 2 && pixels.bytes.len() == 8 * 2 * 8
+        let red = pixels.bytes[0].to_u32() | pixels.bytes[1].to_u32() << 8
+        let green = pixels.bytes[2].to_u32() | pixels.bytes[3].to_u32() << 8
+        assert red == half_of(128.5 / 64.0) && green == half_of(64.5 / 64.0)
+        assert red > green
+    }
+}
+
+test "halves are the numbers that the card knows" {
+    assert half_of(1.0) == 0x3c00 && half_of(2.0) == 0x4000 && half_of(0.5) == 0x3800 && half_of(0.0) == 0 && half_of(1e9) == half_of(65000.0)
+}
+
+test "a broken Radiance picture gives nothing" {
+    let whole = hdr_of(8, 2, [2u8, 2, 0, 8, 136, 128, 136, 64, 8, 0, 0, 0, 0, 0, 0, 0, 0, 136, 130])
+    for length in 0..whole.len() { assert read_light(whole[0..length]) is .None }
+    let long = hdr_of(8, 1, [2u8, 2, 0, 8, 200, 128, 136, 64])
+    assert read_light(long) is .None
+}

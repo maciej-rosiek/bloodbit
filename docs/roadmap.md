@@ -37,6 +37,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
 | Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
+| The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
@@ -139,7 +140,6 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
-16. **Pictures of the surroundings** (environment maps) for metal and glass. Today they see only the sky colours.
 17. **Terrain**, and **ways to walk** (pathfinding).
 18. **Lines, text in 3D, decals**, debug drawing.
 19. **Gamepads and touch.**

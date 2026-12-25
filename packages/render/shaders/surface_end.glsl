@@ -195,7 +195,8 @@ void engine_light() {
     vec3 half_way = normalize(LIGHT + VIEW);
     float to_eye = max(dot(NORMAL, VIEW), 0.0001);
     float to_half = max(dot(NORMAL, half_way), 0.0);
-    float rough = max(ROUGHNESS * ROUGHNESS, 0.002);
+    // In the picture of the surroundings a small shine would become a bright dot elsewhere.
+    float rough = max(ROUGHNESS * ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
     float square = rough * rough;
     float under = to_half * to_half * (square - 1.0) + 1.0;
     float spread = square / (PI * under * under);
@@ -247,7 +248,20 @@ vec3 engine_sky_shine(vec3 base) {
     return base * part.x + part.y;
 }
 
-vec3 engine_sky_seen(vec3 way, float rough) { return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, mat3(INV_VIEW_MATRIX) * way, rough); }
+vec3 engine_sky_seen(vec3 way, float rough) {
+    vec3 world = mat3(INV_VIEW_MATRIX) * way;
+    if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
+    if (engine_around_at.w > 1.5) {
+        // The place on the wall that the surface sees, seen from the middle of the room.
+        vec3 from = (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xyz - engine_around_at.xyz;
+        vec3 walls = (engine_around_room.xyz * sign(world) - from) / (world + vec3(equal(world, vec3(0.0))) * 0.0001);
+        world = from + world * max(min(walls.x, min(walls.y, walls.z)), 0.0);
+    }
+    return engine_around_seen(world, rough);
+}
+
+// The light from everywhere on a matt surface.
+vec3 engine_sky_matt(vec3 normal) { return engine_around_at.w < 0.5 ? engine_sky_seen(normal, 1.0) : engine_around_light(5, mat3(INV_VIEW_MATRIX) * normal); }
 
 // Turns the normal by a picture whose green part points up; the ways of the picture on the surface come from the neighbour pixels.
 vec3 engine_bump(vec3 normal, vec3 texel, vec2 at, float much) {
@@ -312,7 +326,7 @@ void main() {
     engine_shine();
     for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
-    vec3 matt = engine_sky_seen(NORMAL, 1.0) * (AO * (1.0 - METALLIC));
+    vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
     vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_sky_shine(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
     around = ALBEDO * matt + shine;
     DIFFUSE_LIGHT += matt;

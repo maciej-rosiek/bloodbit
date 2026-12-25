@@ -1,0 +1,136 @@
+/// What metal and glass see around them: a panorama, or the scene from one place. It is made once, and again when the game asks for it.
+namespace render
+
+struct Around {
+    /// What the pictures show now.
+    known: Option<(stage.Around, u32, u32)> = Option.None
+    faces: Vec<gpu.Picture> = []
+    sharp: gpu.Picture
+    small: gpu.Picture
+    tiny: gpu.Picture
+    /// The squares of `ways.glsl`.
+    map: gpu.Picture
+    eyes: Vec<gpu.Buffer> = []
+    numbers: gpu.Buffer
+}
+
+const FACE: u32 = 256
+const WAYS: [geo.Vec3; 6] = [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD]
+
+fn drawn(mut device: gpu.Device, width: u32, height: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    device.picture(gpu.TextureShape { width, height, format: .Rgba16, drawn: true })?
+}
+
+/// The panorama is there when the game has read it.
+fn Renderer.panorama(me: Renderer, around: stage.Around) -> Option<Shown> {
+    let at = around.picture ?? return .None
+    if at.to_u64() < me.pictures.len() { me.pictures[at.to_u64()] } else { .None }
+}
+
+fn Renderer.sync_around(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if scene.around is .None || me.around is .Some(_) { return }
+    me.around = .Some(Around {
+        sharp: drawn(mut me.device, 512, 512)?
+        small: drawn(mut me.device, 128, 128)?
+        tiny: drawn(mut me.device, 32, 32)?
+        map: drawn(mut me.device, 768, 512)?
+        numbers: me.device.buffer(gpu.UNIFORM, 6 * 64)?
+    })
+    me.camera_bound = false
+}
+
+/// What the camera reads of it: the place and whether there is something to see, and half the size of the room.
+fn Renderer.push_around(me: Renderer, scene: stage.Stage, eyes: Eyes, mut numbers: Vec<f32>) {
+    let around = if eyes == .Camera { scene.around ?? stage.Around {} } else { stage.Around {} }
+    let at = around.at ?? geo.Vec3.ZERO
+    let kind: f32 = if eyes == .Around { -1.0 } else if around.picture is .None && around.at is .None { 0.0 } else if around.at is .Some(_) && around.room != geo.Vec3.ZERO { 2.0 } else { 1.0 }
+    for number in [at.x, at.y, at.z, kind, around.room.x, around.room.y, around.room.z, 0.0] { numbers.push(number) }
+}
+
+fn Renderer.fold(mut me: Renderer, define: str, reads: [gpu.Picture], light: bool, numbers: Option<gpu.Buffer>, onto: gpu.Picture) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = "around $define"
+    if !me.painters.contains(key) {
+        let slots: Vec<gpu.Slot> = [.Sampler]
+        for _ in reads { slots.push(.Plain) }
+        if numbers is .Some(_) { slots.push(.Uniform) }
+        let layout = me.device.group_layout(move slots)?
+        let pipeline = whole_pipeline(mut me.device, layout, me.texts, "around", me.texts.around(define), [.Rgba16])?
+        me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
+    }
+    let bounds: Vec<gpu.Bound> = [.Sampler(me.smooth)]
+    for read in reads { bounds.push(if light { .Light(read.view) } else { .View(read.view) }) }
+    if numbers is .Some(buffer) { bounds.push(.Uniform(buffer, 6 * 64)) }
+    if me.painters.get_view(key) is .Some(painter) {
+        let group = me.device.group(painter.layout, bounds)?
+        let pass = me.device.pass([gpu.Paint { view: onto.view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }], .None)
+        pass.pipeline(painter.pipeline)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        pass.end()
+        me.device.free_group(group)
+    }
+}
+
+/// Makes the pictures when they do not show what the stage asks for.
+fn Renderer.paint_around(mut me: Renderer, scene: stage.Stage, view: View) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let wanted = scene.around ?? return
+    let shown = me.panorama(wanted)
+    let now = (wanted, if shown is .Some(one) { one.made } else { 0 }, if shown is .Some(one) { one.version } else { 0 })
+    let around = std.mem.take(mut me.around) ?? return
+    if around.known == .Some(now) { me.around = .Some(move around); return }
+    me.device.mark("surroundings")
+    if wanted.at is .Some(at) {
+        me.look_around(scene, view, mut around, at)?
+        me.fold("FROM_FACES", around.faces, false, .Some(around.numbers), around.sharp)?
+    } else if shown is .Some(one) {
+        me.device.write_floats(around.numbers, 0, [wanted.turn, wanted.energy, 0.0, 0.0])
+        me.fold("FROM_PANORAMA", [one.picture], true, .Some(around.numbers), around.sharp)?
+    }
+    me.fold("SMALLER", [around.sharp], false, .None, around.small)?
+    me.fold("SMALLER", [around.small], false, .None, around.tiny)?
+    me.fold("ROUGHER", [around.sharp, around.small, around.tiny], false, .None, around.map)?
+    around.known = .Some(now)
+    me.around = .Some(move around)
+}
+
+/// Draws the scene in six ways.
+fn Renderer.look_around(mut me: Renderer, scene: stage.Stage, view: View, mut around: Around, at: geo.Vec3) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    while around.faces.len() < 6 { around.faces.push(drawn(mut me.device, FACE, FACE)?) }
+    while around.eyes.len() < 6 { around.eyes.push(me.device.buffer(gpu.UNIFORM, FRAME * 4)?) }
+    let samples = view.wish.samples
+    let targets: Vec<gpu.Picture> = []
+    for image in [Image.Colour, .Normal, .Motion, .Depth] {
+        if image == .Motion && !view.plan.has(.Motion) { continue }
+        targets.push(me.device.picture(gpu.TextureShape { width: FACE, height: FACE, samples, format: image.format(), drawn: true })?)
+    }
+    let depth = targets[targets.len() - 1].view
+    let numbers: Vec<f32> = []
+    let sky = scene.background.to_linear()
+    let suns = me.sun_steps.clone()
+    let before = me.before
+    for i in 0..6u64 {
+        let one = seen_from(at, WAYS[i], WIDER, scene.camera.far)
+        let round = seen_from(geo.Vec3.ZERO, WAYS[i], WIDER, scene.camera.far)
+        push_matrix(mut numbers, round.projection.mul(round.view))
+        me.before = .None
+        me.write_eye(scene, Eye { numbers: around.eyes[i], group: me.camera.group }, one.view, one.view.unproject(), one.projection, suns, FACE, FACE, .Around)
+        let group = me.device.group(me.frame_layout, seen_by(around.eyes[i], me.shadow, me.compare, me.globals, me.blank, me.smooth, me.lamps.map ?? me.no_shadow, me.blank))?
+        let sight = Sight { sides: sides_of(one.projection.mul(one.view)) }
+        let detail = Detail { metres: 2.0 / FACE.to_f32(), eye: .Some(at) }
+        let colour = if samples > 1 { targets[0].view } else { around.faces[i].view }
+        let paints: Vec<gpu.Paint> = [gpu.Paint { view: colour, clear: .Some([sky.r, sky.g, sky.b, 0.0]) }]
+        for k in 1..targets.len() - 1 { paints.push(gpu.Paint { view: targets[k].view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }) }
+        let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: depth, clear: true }))
+        pass.group(0, group)
+        me.draw(mut pass, scene, sight, detail, false, false)
+        pass.end()
+        let clear = me.device.pass([gpu.Paint { view: colour, resolve: if samples > 1 { .Some(around.faces[i].view) } else { .None }, keep: samples == 1 }], .Some(gpu.DepthPaint { view: depth, fixed: true }))
+        clear.group(0, group)
+        me.draw(mut clear, scene, sight, detail, true, false)
+        clear.end()
+        me.device.free_group(group)
+    }
+    me.before = before
+    me.device.write_floats(around.numbers, 0, numbers)
+    for target in targets { me.device.free_picture(target) }
+}

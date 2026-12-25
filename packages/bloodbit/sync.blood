@@ -14,7 +14,8 @@ struct Shown {
     batches: Vec<Batch> = []
     free_batches: Vec<u64> = []
     known: std.Map<Kin, u64> = std.Map.new()
-    sky: Option<u32> = Option.None
+    /// The thing of the sky, and the picture on it.
+    sky: Option<(u32, Option<u32>)> = Option.None
     /// For each cloud of particles its thing, the material of it, and the version that it has.
     clouds: Vec<(u32, u32, u32)> = []
     dot: Option<u32> = Option.None
@@ -47,6 +48,8 @@ fn Shown.drop_batches(mut me: Shown, geometry: Option<u32>, material: Option<u32
     }
 }
 
+const PANORAMA: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nuniform sampler2D panorama : source_color, filter_linear, repeat_enable;\nuniform float turn;\nuniform float energy;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { vec3 way = normalize(far); ALBEDO = engine_sky_fog(texture(panorama, engine_panorama_at(way, turn)).rgb * energy, way); }"
+
 const SKY: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { ALBEDO = engine_sky_fog(engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, normalize(far), 0.0), normalize(far)); }"
 
 fn Scene.lens(me: Scene) -> Lens {
@@ -73,7 +76,7 @@ fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let bytes = std.mem.take(mut me.textures[i].bytes)
         let copies = std.mem.take(mut me.textures[i].copies)
         let pixels = me.textures[i]
-        let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: true, packed: pixels.packed }
+        let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: !pixels.wide, packed: pixels.packed, pixels: if pixels.wide { .Rgba16 } else { .Rgba8 } }
         if copies.len() > 0 { picture.ready = [move copies] } else { picture.layers = [move bytes] }
         shown.pictures[i] = (if age % 2 == 0 { to.picture(move picture) } else { 0 }, age)
     }
@@ -252,15 +255,25 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         occlusion: if me.occlusion is .Some(occlusion) { .Some(stage.Occlusion { radius: occlusion.radius, strength: occlusion.strength }) } else { .None }
     }
     to.sky = .None
+    to.around = .None
     if me.sky is .Some(sky) {
         to.sky = .Some(stage.Sky { top: sky.top, middle: sky.horizon, ground: sky.ground, energy: sky.energy })
+        let picture: Option<u32> = if sky.picture is .Some(texture) && me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }
+        if shown.sky is .Some(old) && old.1 != picture { to.drop(old.0); shown.sky = .None }
         if shown.sky is .None {
-            let look = to.look(SKY)
+            let look = to.look(if picture is .None { SKY } else { PANORAMA })
             let material = to.material(look)
+            to.set_picture(material, "panorama", picture)
             let thing = to.still(stage.quad(1.0, 1.0), material)
             to.set_room(thing, .Some(geo.Aabb { at: geo.vec3(-1e6, -1e6, -1e6), size: geo.vec3(2e6, 2e6, 2e6) }))
-            shown.sky = .Some(thing)
+            shown.sky = .Some((thing, picture))
+        }
+        if shown.sky is .Some(now) && picture is .Some(_) {
+            to.set(to.things[now.0.to_u64()].material, "turn", [sky.turn / TAU])
+            to.set(to.things[now.0.to_u64()].material, "energy", [sky.energy])
+            to.around = .Some(stage.Around { picture, turn: sky.turn / TAU, energy: sky.energy })
         }
     }
-    if shown.sky is .Some(thing) { to.show(thing, me.sky is .Some(_)) }
+    if shown.sky is .Some(now) { to.show(now.0, me.sky is .Some(_)) }
+    if me.surroundings is .Some(around) { to.around = .Some(stage.Around { at: .Some(around.at), room: around.room, version: around.version }) }
 }

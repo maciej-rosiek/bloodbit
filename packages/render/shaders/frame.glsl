@@ -72,12 +72,28 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     vec4 engine_fog_shape;
     // The seconds of the scene.
     vec4 engine_moment;
+    // Where the picture of the surroundings was taken, and half the size of the room; w: 0 without one, 1 far away, 2 in a room, -1 while it is taken.
+    vec4 engine_around_at;
+    vec4 engine_around_room;
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;
 layout(set = 0, binding = 4) uniform texture2D engine_tint;
 layout(set = 0, binding = 5) uniform sampler engine_tint_sampler;
 layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
+layout(set = 0, binding = 7) uniform texture2D engine_around;
+
+vec3 engine_around_light(int tile, vec3 way) {
+    vec3 place = ENGINE_AROUND_TILES[tile];
+    return textureLod(sampler2D(engine_around, engine_tint_sampler), (place.xy + engine_pixel_of(way, place.z)) / ENGINE_AROUND_SIZE, 0.0).rgb;
+}
+
+// The surroundings as a surface with this roughness sees them.
+vec3 engine_around_seen(vec3 way, float rough) {
+    float level = clamp(rough, 0.0, 1.0) * 4.0;
+    int tile = int(min(level, 3.0));
+    return mix(engine_around_light(tile, way), engine_around_light(tile + 1, way), level - float(tile));
+}
 
 // The light that comes from a way: a sky over a ground, and rough surfaces see much of it at once.
 vec3 engine_sky_light(vec3 top, vec3 middle, vec3 ground, vec3 way, float rough) {

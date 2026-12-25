@@ -1,0 +1,69 @@
+/// Reads pictures with light of any strength, as `.hdr` files hold them.
+namespace bloodbit
+
+/// Half a number: 16 bits, as the card reads them.
+fn half_of(value: f32) -> u32 {
+    let bits = std.f32.min(std.f32.max(value, 0.0), 65000.0).to_bits()
+    let power = (bits >> 23).to_i32() - 112
+    if power <= 0 { return 0 }
+    power.to_u32() << 10 | bits >> 13 & 1023
+}
+
+/// The next line of the text at the start of a file, and where the one after it starts.
+fn line_at(bytes: [u8], from_: u64) -> (str, u64) {
+    let end = from_
+    while end < bytes.len && bytes[end] != 10 { end += 1 }
+    (std.text.from_utf8(bytes[from_..end].to_vec()) ?? "", end + 1)
+}
+
+/// The picture in a Radiance file (`.hdr`), four halves for each pixel.
+fn read_light(bytes: [u8]) -> Option<Pixels> {
+    if bytes.len < 12 || bytes[0] != 35 || bytes[1] != 63 { return .None }
+    let at: u64 = 0
+    let size = ""
+    while at < bytes.len {
+        let (line, next) = line_at(bytes, at)
+        at = next
+        if line == "" { let (last, start) = line_at(bytes, at); size = last; at = start; break }
+    }
+    let words = size.split(" ")
+    if words.len() != 4 || words[0] != "-Y" || words[2] != "+X" { return .None }
+    let height = std.num.parse_u64(words[1]) ?? return .None
+    let width = std.num.parse_u64(words[3]) ?? return .None
+    if width < 8 || width > 32767 || height == 0 || height > 32767 { return .None }
+    let made: Vec<u8> = []
+    made.reserve(width * height * 8)
+    let row: Vec<u8> = Vec.filled(width * 4, 0u8)
+    for _ in 0..height {
+        if at + 4 > bytes.len || bytes[at] != 2 || bytes[at + 1] != 2 { return .None }
+        at += 4
+        for part in 0..4u64 {
+            let x: u64 = 0
+            while x < width {
+                if at + 1 >= bytes.len { return .None }
+                let count = bytes[at].to_u64()
+                at += 1
+                if count > 128 {
+                    if x + count - 128 > width { return .None }
+                    for _ in 0..count - 128 { row[x * 4 + part] = bytes[at]; x += 1 }
+                    at += 1
+                } else {
+                    if count == 0 || x + count > width || at + count > bytes.len { return .None }
+                    for _ in 0..count { row[x * 4 + part] = bytes[at]; at += 1; x += 1 }
+                }
+            }
+        }
+        for x in 0..width {
+            let power = row[x * 4 + 3].to_i32()
+            let much = if power == 0 { 0.0f32 } else { std.f32.pow(2.0, (power - 136).to_f32()) }
+            for part in 0..3u64 {
+                let half = half_of((row[x * 4 + part].to_f32() + 0.5) * much)
+                made.push((half & 255).to_u8())
+                made.push((half >> 8).to_u8())
+            }
+            made.push(0)
+            made.push(60)
+        }
+    }
+    .Some(Pixels { width: width.to_u32(), height: height.to_u32(), bytes: move made, wide: true })
+}
