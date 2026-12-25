@@ -212,9 +212,7 @@ vec3 engine_bump(vec3 normal, vec3 texel, vec2 at, float much) {
 void main() {
     FRONT_FACING = gl_FrontFacing;
     NORMAL = normalize(seen_normal);
-#ifdef BOTH_SIDES
     if (!gl_FrontFacing) NORMAL = -NORMAL;
-#endif
     COLOR = seen_colour;
     UV = seen_uvs.xy;
     UV2 = seen_uvs.zw;

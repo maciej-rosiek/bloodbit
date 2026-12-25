@@ -2,11 +2,12 @@
 #   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and builds NRI (graphics) and SDL (window, input, loudspeaker)
 #   tools\bloodbit.ps1 build cube       builds an example to dist
 #   tools\bloodbit.ps1 run cube         builds it and opens it
+#   tools\bloodbit.ps1 pack cube        makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
 # Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
 #   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
-    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check")][string]$Do,
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "pack", "check")][string]$Do,
     [Parameter(Position = 1)][string]$Name = "",
     [switch]$Release
 )
@@ -82,6 +83,7 @@ function Install-All {
         Get-Checked "https://github.com/KhronosGroup/glslang/releases/download/$glslangVersion/glslang-$glslangVersion-windows-x86_64-release.zip" "33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1" "$tools\glslang.zip"
         Expand-Archive -LiteralPath "$tools\glslang.zip" -DestinationPath "$tools\glslang" -Force
     }
+    blood pkg fetch; Stop-OnFailure "fetching the packages of Blood"
     Build-Nri
     Build-Sdl
     Write-Host "Ready. Try: tools\bloodbit.ps1 run cube"
@@ -89,18 +91,49 @@ function Install-All {
 
 function Build-Program {
     if ($Name -eq "") { throw "Give the name of an example." }
-    New-Item -ItemType Directory -Force -Path "$root\dist" | Out-Null
+    New-Item -ItemType Directory -Force -Path "dist" | Out-Null
     $speed = if ($Release) { "--release" } else { "--dev" }
     blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
 }
 
-Push-Location $root
+function Copy-CRuntime([string]$to) {
+    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+    $studio = & $vswhere -latest -products * -property installationPath
+    $crt = Get-ChildItem -Path "$studio\VC\Redist\MSVC\*\x64\Microsoft.VC*.CRT" | Sort-Object FullName | Select-Object -Last 1
+    foreach ($file in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll") { Copy-Item (Join-Path $crt.FullName $file) $to }
+}
+
+# In a game of your own, call it from the folder of the game: bloodbit\tools\bloodbit.ps1 pack game
+function Build-Finished {
+    if ($Name -eq "") { throw "Give the name of the package with the game." }
+    $to = Join-Path $PWD "dist\$Name-windows"
+    if (Test-Path -LiteralPath $to) { Remove-Item -Recurse -LiteralPath $to }
+    New-Item -ItemType Directory -Force -Path "$to\engine\render", "$to\engine\engine" | Out-Null
+    blood build "$Name.main" --release -o "$to\$Name.exe"; Stop-OnFailure "building $Name"
+    Copy-Item -Recurse "$root\packages\render\shaders" "$to\engine\render"
+    Copy-Item -Recurse "$root\packages\engine\theme" "$to\engine\engine"
+    Copy-Item "$root\LICENSE" "$to\LICENSE-bloodbit.txt"
+    Copy-Item "$root\THIRD_PARTY.md" $to
+    if (Test-Path "assets") { Copy-Item -Recurse "assets" $to }
+    if (Test-Path "examples\$Name") {
+        New-Item -ItemType Directory -Force -Path "$to\examples\$Name" | Out-Null
+        Get-ChildItem -File "examples\$Name" | Where-Object Extension -ne ".blood" | Copy-Item -Destination "$to\examples\$Name"
+    }
+    Copy-CRuntime $to
+    $env:BLOODBIT_SHADERS = "$to\shaders"
+    & "$to\$Name.exe"; Stop-OnFailure "compiling the shaders"
+    $env:BLOODBIT_SHADERS = $null
+    Write-Host "The game is in $to"
+}
+
+if ($Do -eq "setup" -or $Do -eq "check" -or -not (Test-Path "workspace.blood")) { Push-Location $root } else { Push-Location $PWD }
 try {
     Set-Tools
     switch ($Do) {
         "setup" { Install-All }
         "build" { Build-Program }
-        "run" { Build-Program; & "dist\$Name.exe"; exit $LASTEXITCODE }
+        "run" { Build-Program; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
+        "pack" { Build-Finished }
         "check" {
             blood check; Stop-OnFailure "blood check"
             blood test; Stop-OnFailure "blood test"

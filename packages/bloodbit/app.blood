@@ -23,6 +23,7 @@ pub struct App {
     wanted: Vec<(Texture, str)> = []
     caught: bool = false
     was_caught: bool = false
+    place: Place = Place {}
 }
 
 /// The size of the picture in points.
@@ -54,7 +55,7 @@ pub fn App.texture(mut app: App, path: str) -> Texture {
 
 fn App.read_pictures(mut app: App) needs { engine.Os } {
     for (texture, path) in std.mem.take(mut app.wanted) {
-        let image = app.ui.image_load_from_file(path)
+        let image = app.ui.image_load_from_file(app.place.file(path))
         if image == 0 { std.sys.Stdio.eprintln("no picture $path"); continue }
         app.ui.image_convert(image, engine.RGBA8)
         app.scene.textures[texture.index.to_u64()] = Pixels { width: app.ui.image_get_width(image).to_u32(), height: app.ui.image_get_height(image).to_u32(), bytes: app.ui.image_get_data(image) }
@@ -100,43 +101,66 @@ fn App.feel(mut app: App, event: window.Event) {
     }
 }
 
-/// The places where the packages of the engine can be, seen from the folder of the game.
-fn parts() -> str needs { std.sys.Env, std.sys.Fs } {
-    if std.sys.Env.var("BLOODBIT_HOME") is .Some(home) { return "$home/packages" }
-    for place in ["packages", "bloodbit/packages", "../packages", "../../packages"] { if std.sys.Fs.exists("$place/render/shaders/frame.glsl") ?? false { return place.clone() } }
-    "packages"
+/// One running game.
+struct Play<G> { app: App, machine: host.Host, game: G }
+
+fn new_app(wish: Window, place: Place) -> App needs { engine.Os, std.sys.Env } {
+    App { place: place.clone(), ui: engine.Engine.new(std.os.args(), std.sys.Env.vars(), wish.title, place.home, place.root, place.parts) }
 }
 
-fn run<G: Game>(wish: Window, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
-    let parts = parts()
-    let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: parts.clone(), cache: ".cache/bloodbit" })?
-    let app = App { ui: engine.Engine.new(std.os.args(), std.sys.Env.vars(), wish.title, ".cache/home", ".", parts) }
+fn open<G: Game>(wish: Window) -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let place = Place.find(wish.title)
+    let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
+    let app = new_app(wish, place)
     machine.meet(mut app.ui)?
     let game = G.start(mut app)
     machine.start_clock()
-    while app.ui.closing is .None {
-        let time = machine.next(lines, mut app.ui)
-        app.input.next_frame()
-        app.signals.clear()
-        for event in machine.events([], app.ui) { machine.begin_event(event, mut app.ui)?; app.feel(event) }
-        if app.caught != app.was_caught { app.was_caught = app.caught; machine.catch_mouse(app.caught) }
-        app.seconds = time.seconds.to_f32()
-        app.time += app.seconds
-        app.scene.advance(app.seconds)
-        game.turn(mut app)
-        app.ui.begin_turn(time.seconds)
-        app.run()
-        machine.exchange(lines, time.seconds, mut app.ui)
-        app.read_pictures()
-        app.scene.set_stage(mut app.shown, mut app.ui.stage)
-        let paper = machine.set_stage(time.seconds, mut app.ui)?
-        if !machine.draw(paper, mut app.ui)? { continue }
-        for path in std.mem.take(mut machine.shots) { machine.look(mut app.ui)?; host.save_shot(path, mut app.ui) }
-        machine.tidy(mut app.ui)
-        app.run()
-        if app.ui.screen.frames >= machine.last { break }
-    }
-    machine.close()
+    Play { app: move app, machine: move machine, game: move game }
+}
+
+/// One turn and its picture. False when it was the last one.
+fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    let time = play.machine.next(lines, mut play.app.ui)
+    play.app.input.next_frame()
+    play.app.signals.clear()
+    for event in play.machine.events([], play.app.ui) { play.machine.begin_event(event, mut play.app.ui)?; play.app.feel(event) }
+    if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
+    play.app.seconds = time.seconds.to_f32()
+    play.app.time += play.app.seconds
+    play.app.scene.advance(play.app.seconds)
+    G.turn(mut play.game, mut play.app)
+    play.app.ui.begin_turn(time.seconds)
+    play.app.run()
+    play.machine.exchange(lines, time.seconds, mut play.app.ui)
+    play.app.read_pictures()
+    play.app.scene.set_stage(mut play.app.shown, mut play.app.ui.stage)
+    let paper = play.machine.set_stage(time.seconds, mut play.app.ui)?
+    if !play.machine.draw(paper, mut play.app.ui)? { return play.app.ui.closing is .None }
+    for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.ui)?; host.save_shot(path, mut play.app.ui) }
+    play.machine.tidy(mut play.app.ui)
+    play.app.run()
+    play.app.ui.screen.frames < play.machine.last && play.app.ui.closing is .None
+}
+
+fn run<G: Game>(wish: Window, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let play = open<G>(wish)?
+    while play.frame(lines)? {}
+    play.machine.close()
+}
+
+/// Compiles all shaders that the game needs into a folder, without a window and without a graphics card: those of the renderer, of `Standard`, and of the scene that `start` made.
+fn compile_shaders<G: Game>(wish: Window, folder: str) needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+    let place = Place.find(wish.title)
+    let app = new_app(wish, place)
+    app.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
+    app.ui.resized()
+    let _ = G.start(mut app)
+    app.scene.set_stage(mut app.shown, mut app.ui.stage)
+    for text in standard_texts() { let _ = app.ui.stage.look(text) }
+    let _ = app.ui.stage.look(SKY)
+    let sources = render.Texts.read("${place.parts}/render/shaders")?.sources(app.ui.stage.looks, app.ui.stage.globals)
+    for source in sources { source.compile(folder)? }
+    std.sys.Stdio.eprintln("${sources.len()} shaders are in $folder")
 }
 
 /// What the engine needs of the machine: the graphics card, the window and threads. `main` provides it beside `std.Unsafe`, because these are C libraries.
@@ -144,6 +168,9 @@ pub bundle Machine = { gpu.Nri, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.
 pub fn play<G: Game>(wish: Window) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+    if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
+        return try { compile_shaders<G>(wish, folder)?; 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
+    }
     let lines = host.Lines.new()
     lines.give(window.new_mixer())
     let code: u8 = 0

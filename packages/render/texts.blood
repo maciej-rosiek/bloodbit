@@ -1,0 +1,98 @@
+/// The texts of all shaders.
+namespace render
+
+/// The texts of the shaders that every look needs.
+pub struct Texts { pub frame: str, pub surface_start: str, pub surface_end: str, pub whole: str, pub flatten: str, pub finish: str, pub paper: str, pub copy: str, pub canvas_start: str, pub canvas_end: str, pub smaa_edges: str, pub smaa_weights: str, pub smaa_blend: str, pub upscale: str, pub sharpen: str, pub smaa_area: Vec<u8>, pub smaa_search: Vec<u8> }
+
+/// Reads the texts from the folder of the renderer's shaders.
+pub fn Texts.read(folder: str) -> Texts needs { std.sys.Fs } fails { gpu.Error } {
+    let texts: Vec<str> = []
+    for name in ["frame", "surface_start", "surface_end", "whole", "flatten", "finish", "paper", "copy", "canvas_start", "canvas_end", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end"] {
+        texts.push(std.sys.Fs.read_text("$folder/$name.glsl") ?? fail gpu.Error { message: "no shader $folder/$name.glsl" })
+    }
+    let fsr: Vec<str> = []
+    let tables: Vec<Vec<u8>> = []
+    for name in ["ffx_a.h", "ffx_fsr1.h"] { fsr.push(std.sys.Fs.read_text("$folder/$name") ?? fail gpu.Error { message: "no shader $folder/$name" }) }
+    for name in ["smaa_area.rg8", "smaa_search.r8"] { tables.push(std.sys.Fs.read("$folder/$name") ?? fail gpu.Error { message: "no table $folder/$name" }) }
+    let start = "#ifdef IN_FRAGMENT\n#extension GL_EXT_samplerless_texture_functions : require\n#define A_GPU 1\n#define A_GLSL 1\n${fsr[0]}"
+    let upscale = "$start${texts[13]}${fsr[1]}${texts[14]}#endif\n"
+    let sharpen = "$start${texts[15]}${fsr[1]}${texts[16]}#endif\n"
+    let smaa_search = tables.pop() ?? []
+    let smaa_area = tables.pop() ?? []
+    Texts { frame: texts[0].clone(), surface_start: texts[1].clone(), surface_end: texts[2].clone(), whole: texts[3].clone(), flatten: texts[4].clone(), finish: texts[5].clone(), paper: texts[6].clone(), copy: texts[7].clone(), canvas_start: texts[8].clone(), canvas_end: texts[9].clone(), smaa_edges: texts[10].clone(), smaa_weights: texts[11].clone(), smaa_blend: texts[12].clone(), upscale, sharpen, smaa_area: move smaa_area, smaa_search: move smaa_search }
+}
+
+/// Reads the normals and depths of a pass with so many samples.
+fn flatten_text(texts: Texts, samples: u32) -> str { if samples > 1 { "#define MANY 1\n${texts.flatten}" } else { texts.flatten.clone() } }
+
+/// The declarations of what a material gives, and of the numbers that every look can read.
+fn declarations(look: stage.Look, globals: stage.Block) -> str {
+    let text = ""
+    if globals.fields.len() > 0 { text = "layout(std140, set = 0, binding = 3) uniform Globals {\n${globals.text()}};\n" }
+    for field in globals.fields { if field.kind == .Quad && look.triples.contains(field.name) { text = "$text#define ${field.name} ${field.name}.xyz\n" } }
+    if look.numbers.fields.len() > 0 { text = "${text}layout(std140, set = 1, binding = 0) uniform Material {\n${look.numbers.text()}};\n" }
+    for i in 0..look.textures.len() {
+        let slot = look.textures[i]
+        let kind = if slot.flat == .Array { "2DArray" } else { "2D" }
+        text = "${text}layout(set = 1, binding = ${i * 2 + 1}) uniform texture$kind ${slot.name}_texture;\nlayout(set = 1, binding = ${i * 2 + 2}) uniform sampler ${slot.name}_sampler;\n#define ${slot.name} sampler$kind(${slot.name}_texture, ${slot.name}_sampler)\n"
+    }
+    text
+}
+
+/// The whole text of a look for both stages.
+struct LookText { code: str, holed: bool }
+
+fn Texts.look(texts: Texts, look: stage.Look, globals: stage.Block) -> LookText {
+    let (start, end) = if look.canvas { (texts.canvas_start.clone(), texts.canvas_end.clone()) } else { (texts.surface_start.clone(), texts.surface_end.clone()) }
+    let defines = ""
+    for (yes, name) in [
+        (look.has_vertex, "HAS_VERTEX")
+        (look.has_fragment, "HAS_FRAGMENT")
+        (look.has_light, "HAS_LIGHT")
+        (look.blend == .Solid, "SOLID")
+        (look.mode("unshaded"), "UNSHADED")
+        (look.mode("ambient_light_disabled"), "NO_AMBIENT")
+        (look.mode("skip_vertex_transform"), "OWN_TRANSFORM")
+        (look.mode("world_vertex_coords"), "WORLD_COORDS")
+        (look.code.contains("ALPHA_SCISSOR_THRESHOLD"), "SCISSOR")
+        (look.code.contains("NORMAL_MAP"), "BUMPED")
+    ] { if yes { defines = "$defines#define $name 1\n" } }
+    let take = "\n#ifdef IN_FRAGMENT\nvoid take_varyings() {\n"
+    for name in look.kept { take = "$take    $name = ${name}_seen;\n" }
+    let code = "$defines${texts.frame}${declarations(look, globals)}$start${look.code}$take}\n#endif\n$end"
+    let cuts = look.code.contains("discard") || look.code.contains("ALPHA_SCISSOR_THRESHOLD")
+    LookText { code, holed: cuts && !look.canvas && look.blend == .Solid && look.shadow }
+}
+
+fn LookText.corners(text: LookText) -> gpu.Source { gpu.Source { stage: .Vertex, name: "look", code: text.code.clone() } }
+fn LookText.pixels(text: LookText) -> gpu.Source { gpu.Source { stage: .Fragment, name: "look", code: text.code.clone() } }
+
+/// What the shadow of a look with holes needs.
+fn LookText.holes(text: LookText) -> Option<gpu.Source> {
+    if !text.holed { return .None }
+    .Some(gpu.Source { stage: .Fragment, name: "look", code: "#define DEPTH_ONLY 1\n${text.code}" })
+}
+
+/// All shaders that the renderer can ask for when it draws a stage with these looks.
+pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block) -> Vec<gpu.Source> {
+    let sources: Vec<gpu.Source> = [gpu.Source { stage: .Vertex, name: "whole", code: texts.whole.clone() }, gpu.Source { stage: .Vertex, name: "paper", code: texts.paper.clone() }]
+    for (name, text) in [
+        ("paper", texts.paper.clone())
+        ("copy", texts.copy.clone())
+        ("flatten", flatten_text(texts, 1))
+        ("flatten", flatten_text(texts, 4))
+        ("finish", texts.finish.clone())
+        ("smaa_edges", texts.smaa_edges.clone())
+        ("smaa_weights", texts.smaa_weights.clone())
+        ("smaa_blend", texts.smaa_blend.clone())
+        ("upscale", texts.upscale.clone())
+        ("sharpen", texts.sharpen.clone())
+    ] { sources.push(gpu.Source { stage: .Fragment, name: name.clone(), code: text.clone() }) }
+    for look in looks {
+        let text = texts.look(look, globals)
+        sources.push(text.corners())
+        sources.push(text.pixels())
+        if text.holes() is .Some(holes) { sources.push(move holes) }
+    }
+    sources
+}

@@ -5,35 +5,53 @@ namespace gpu
 
 @derive(Copy, Eq) pub enum Stage { Vertex, Fragment }
 
+/// The text of one stage in GLSL. It sees `IN_VERTEX` or `IN_FRAGMENT` defined.
+pub struct Source { pub stage: Stage, pub name: str, pub code: str }
+
 fn Shader.keep(code: [u8]) -> Shader needs { Heap, std.Unsafe } {
     let at = Heap.malloc(code.len())
     for i in 0..code.len() { at.write_at(i, code[i]) }
     Shader { at: at.raw(), size: code.len() }
 }
 
-/// Compiles GLSL to SPIR-V with `glslang`, or takes the result of an earlier run from the cache.
-/// The text sees `IN_VERTEX` or `IN_FRAGMENT` defined.
-pub fn Device.shader(device: Device, stage: Stage, name: str, code: str) -> Shader needs { Native, std.Unsafe } fails { Error } {
-    let (kind, define) = match stage { .Vertex => ("vert", "IN_VERTEX"), .Fragment => ("frag", "IN_FRAGMENT") }
-    let text = "#version 460\n#define $define 1\n$code"
+fn Source.text(source: Source) -> str {
+    let define = match source.stage { .Vertex => "IN_VERTEX", .Fragment => "IN_FRAGMENT" }
+    "#version 460\n#define $define 1\n${source.code}"
+}
+
+/// The name of the compiled file: the same text always has the same name.
+pub fn Source.file(source: Source) -> str {
     let hash = std.hash.Xxh64.new(0)
-    hash.update(std.bytes.of_str(text))
-    let base = "${device.cache}/$name-${hash.finish()}"
+    hash.update(std.bytes.of_str(source.text()))
+    "${source.name}-${hash.finish()}"
+}
+
+/// Compiles GLSL to SPIR-V with `glslang` into a folder, when it is not there yet.
+pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+    let base = "$folder/${source.file()}"
+    let kind = match source.stage { .Vertex => "vert", .Fragment => "frag" }
     try {
-        let made = "$base.spv"
-        if !std.sys.Fs.exists(made)? {
-            std.sys.Fs.make_dir_all(device.cache)?
-            let source = "$base.$kind"
-            std.sys.Fs.write(source, std.bytes.of_str(text))?
-            let command = std.sys.command("glslang")
-            for word in ["-V", "--target-env", "vulkan1.3", "-S", kind, "-o", "$base.part", source.clone()] { std.sys.arg(mut command, word) }
-            let output = std.sys.Process.run_status(command) ?? fail Error { message: "The program glslang does not start. Install it, or run `. tools/env.sh` first." }
-            if !(output.status is .Code { code: 0 }) { fail Error { message: "the shader $source does not compile:\n${output.stdout}${output.stderr}" } }
-            std.sys.Fs.rename("$base.part", made)?
-        }
-        Shader.keep(std.sys.Fs.read(made)?)
+        if std.sys.Fs.exists("$base.spv")? { return }
+        std.sys.Fs.make_dir_all(folder)?
+        let text = "$base.$kind"
+        std.sys.Fs.write(text, std.bytes.of_str(source.text()))?
+        let command = std.sys.command("glslang")
+        for word in ["-V", "--target-env", "vulkan1.2", "-S", kind, "-o", "$base.part", text.clone()] { std.sys.arg(mut command, word) }
+        let output = std.sys.Process.run_status(command) ?? fail Error { message: "The shader ${source.name} is not among the ready ones, and the program glslang does not start. Install it, or run `. tools/env.sh` first." }
+        if !(output.status is .Code { code: 0 }) { fail Error { message: "the shader $text does not compile:\n${output.stdout}${output.stderr}" } }
+        std.sys.Fs.remove(text)?
+        std.sys.Fs.rename("$base.part", "$base.spv")?
     } catch {
-        std.sys.IoError { path, kind } => { fail Error { message: "the shader $name: $path: $kind" } }
+        std.sys.IoError { path, kind } => { fail Error { message: "the shader ${source.name}: $path: $kind" } }
         _ => ?
     }
+}
+
+/// Takes a shader from the ones that came with the game, or compiles it into the cache.
+pub fn Device.shader(device: Device, source: Source) -> Shader needs { Native, std.Unsafe } fails { Error } {
+    let ready = "${device.ready}/${source.file()}.spv"
+    let code = std.sys.Fs.read(ready) ?? []
+    if code.len() > 0 { return Shader.keep(code) }
+    source.compile(device.cache)?
+    Shader.keep(std.sys.Fs.read("${device.cache}/${source.file()}.spv") ?? fail Error { message: "the shader ${source.name} is not in ${device.cache}" })
 }

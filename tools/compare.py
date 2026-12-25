@@ -1,0 +1,75 @@
+"""Compares pictures with those of docs/pictures: `python tools/compare.py dist/pictures`. Fails when one is missing or differs by more than cards differ."""
+import pathlib
+import struct
+import sys
+import zlib
+
+MEAN = 1.5
+FAR = 32
+FAR_PART = 0.01
+
+
+def rows(path):
+    data = path.read_bytes()
+    at, packed = 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        body = data[at + 8:at + 8 + size]
+        if kind == b"IHDR":
+            width, height, depth, colour = struct.unpack(">IIBB", body[:10])
+            assert depth == 8 and colour in (2, 6), path
+            count = 3 if colour == 2 else 4
+        if kind == b"IDAT":
+            packed += body
+        at += size + 12
+    raw = zlib.decompress(packed)
+    line = width * count
+    above = bytearray(line)
+    for y in range(height):
+        start = y * (line + 1)
+        kind, now = raw[start], bytearray(raw[start + 1:start + 1 + line])
+        if kind == 1:
+            for i in range(count, line):
+                now[i] = now[i] + now[i - count] & 255
+        elif kind == 2:
+            now = bytearray(a + b & 255 for a, b in zip(now, above))
+        elif kind == 3:
+            for i in range(line):
+                now[i] = now[i] + ((now[i - count] if i >= count else 0) + above[i]) // 2 & 255
+        elif kind == 4:
+            for i in range(line):
+                a, b = (now[i - count], above[i]) if i >= count else (0, above[i])
+                c = above[i - count] if i >= count else 0
+                p = a + b - c
+                near = min((abs(p - a), 0, a), (abs(p - b), 1, b), (abs(p - c), 2, c))
+                now[i] = now[i] + near[2] & 255
+        above = now
+        yield bytes(now[i] for i in range(line) if i % count < 3) if count == 4 else bytes(now)
+
+
+def compare(ours, theirs):
+    total = far = seen = 0
+    for a, b in zip(rows(ours), rows(theirs), strict=True):
+        assert len(a) == len(b), f"{theirs} has another size"
+        seen += len(a)
+        if a != b:
+            apart = [abs(x - y) for x, y in zip(a, b)]
+            total += sum(apart)
+            far += sum(1 for one in apart if one > FAR)
+    return total / seen, far / seen
+
+
+failed = False
+folder = pathlib.Path(sys.argv[1])
+names = sys.argv[2:] or [path.stem for path in sorted(pathlib.Path("docs/pictures").glob("*.png"))]
+for name in names:
+    path = folder / f"{name}.png"
+    if not path.exists():
+        print(f"{name}: no picture")
+        failed = True
+        continue
+    mean, far = compare(pathlib.Path(f"docs/pictures/{name}.png"), path)
+    good = mean <= MEAN and far <= FAR_PART
+    failed = failed or not good
+    print(f"{name}: {mean:.3f} of 255 apart in the middle, {far:.3%} far apart{'' if good else ', TOO MUCH'}")
+sys.exit(1 if failed else 0)

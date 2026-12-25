@@ -28,6 +28,7 @@ if [ ! -x .tools/glslang/bin/glslang ] && ! command -v glslang >/dev/null; then
     tar xzf .tools/glslang.tar.gz -C .tools/glslang bin
 fi
 . tools/env.sh
+blood pkg fetch
 [ -f packages/gpu/vendor/nri/lib/libNRI.a ] || sh tools/nri.sh
 [ -f packages/window/vendor/sdl/lib/libSDL3.a ] || sh tools/sdl.sh
 [ "$(uname)" != Darwin ] || [ -f packages/gpu/vendor/moltenvk/libMoltenVK.dylib ] || sh tools/moltenvk.sh

@@ -71,9 +71,6 @@ struct Whole { layout: gpu.GroupLayout, pipeline: gpu.Pipeline, last: gpu.Pipeli
 /// The passes that make edges soft and the picture larger.
 struct Finishers { light: Whole, edges: Whole, weights: Whole, blend: Whole, upscale: Whole, sharpen: Whole, area: gpu.Picture, search: gpu.Picture, size: gpu.Buffer, changes: gpu.Buffer }
 
-/// The texts of the shaders that every look needs.
-pub struct Texts { pub frame: str, pub surface_start: str, pub surface_end: str, pub whole: str, pub flatten: str, pub finish: str, pub paper: str, pub copy: str, pub canvas_start: str, pub canvas_end: str, pub smaa_edges: str, pub smaa_weights: str, pub smaa_blend: str, pub upscale: str, pub sharpen: str, pub smaa_area: Vec<u8>, pub smaa_search: Vec<u8> }
-
 /// How a frame is seen: by the camera, or by the sun for the shadows.
 @derive(Copy) struct Eye { numbers: gpu.Buffer, group: gpu.Group }
 
@@ -116,27 +113,9 @@ pub struct Renderer {
     pub drawn_calls: u32 = 0
 }
 
-/// Reads the texts from the folder of the renderer's shaders.
-pub fn Texts.read(folder: str) -> Texts needs { std.sys.Fs } fails { gpu.Error } {
-    let texts: Vec<str> = []
-    for name in ["frame", "surface_start", "surface_end", "whole", "flatten", "finish", "paper", "copy", "canvas_start", "canvas_end", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end"] {
-        texts.push(std.sys.Fs.read_text("$folder/$name.glsl") ?? fail gpu.Error { message: "no shader $folder/$name.glsl" })
-    }
-    let fsr: Vec<str> = []
-    let tables: Vec<Vec<u8>> = []
-    for name in ["ffx_a.h", "ffx_fsr1.h"] { fsr.push(std.sys.Fs.read_text("$folder/$name") ?? fail gpu.Error { message: "no shader $folder/$name" }) }
-    for name in ["smaa_area.rg8", "smaa_search.r8"] { tables.push(std.sys.Fs.read("$folder/$name") ?? fail gpu.Error { message: "no table $folder/$name" }) }
-    let start = "#ifdef IN_FRAGMENT\n#extension GL_EXT_samplerless_texture_functions : require\n#define A_GPU 1\n#define A_GLSL 1\n${fsr[0]}"
-    let upscale = "$start${texts[13]}${fsr[1]}${texts[14]}#endif\n"
-    let sharpen = "$start${texts[15]}${fsr[1]}${texts[16]}#endif\n"
-    let smaa_search = tables.pop() ?? []
-    let smaa_area = tables.pop() ?? []
-    Texts { frame: texts[0].clone(), surface_start: texts[1].clone(), surface_end: texts[2].clone(), whole: texts[3].clone(), flatten: texts[4].clone(), finish: texts[5].clone(), paper: texts[6].clone(), copy: texts[7].clone(), canvas_start: texts[8].clone(), canvas_end: texts[9].clone(), smaa_edges: texts[10].clone(), smaa_weights: texts[11].clone(), smaa_blend: texts[12].clone(), upscale, sharpen, smaa_area: move smaa_area, smaa_search: move smaa_search }
-}
-
 fn whole_pipeline(mut device: gpu.Device, layout: gpu.GroupLayout, texts: Texts, name: str, text: str, move targets: Vec<gpu.Format>) -> gpu.Pipeline needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let vertex = device.shader(.Vertex, "whole", texts.whole)?
-    let fragment = device.shader(.Fragment, name, text)?
+    let vertex = device.shader(gpu.Source { stage: .Vertex, name: "whole", code: texts.whole.clone() })?
+    let fragment = device.shader(gpu.Source { stage: .Fragment, name: name.clone(), code: text.clone() })?
     device.pipeline(gpu.PipelineShape { layout: device.layout([layout.slots()])?, vertex, fragment: .Some(fragment), targets: move targets })?
 }
 
@@ -174,9 +153,6 @@ fn Finishers.new(mut device: gpu.Device, texts: Texts) -> Finishers needs { gpu.
 fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     device.picture(gpu.TextureShape { width: size, height: size, format: .Depth, drawn: true })?
 }
-
-/// Reads the normals and depths of a pass with so many samples.
-fn flatten_text(texts: Texts, samples: u32) -> str { if samples > 1 { "#define MANY 1\n${texts.flatten}" } else { texts.flatten.clone() } }
 
 pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality) -> Renderer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let frame_layout = device.group_layout([.Uniform, .Texture, .Sampler, .Uniform, .Texture, .Sampler, .Texture])?
@@ -255,50 +231,18 @@ fn records() -> Vec<gpu.Record> {
     ]
 }
 
-/// The declarations of what a material gives, and of the numbers that every look can read.
-fn declarations(look: stage.Look, globals: stage.Block) -> str {
-    let text = ""
-    if globals.fields.len() > 0 { text = "layout(std140, set = 0, binding = 3) uniform Globals {\n${globals.text()}};\n" }
-    for field in globals.fields { if field.kind == .Quad && look.triples.contains(field.name) { text = "$text#define ${field.name} ${field.name}.xyz\n" } }
-    if look.numbers.fields.len() > 0 { text = "${text}layout(std140, set = 1, binding = 0) uniform Material {\n${look.numbers.text()}};\n" }
-    for i in 0..look.textures.len() {
-        let slot = look.textures[i]
-        let kind = if slot.flat == .Array { "2DArray" } else { "2D" }
-        text = "${text}layout(set = 1, binding = ${i * 2 + 1}) uniform texture$kind ${slot.name}_texture;\nlayout(set = 1, binding = ${i * 2 + 2}) uniform sampler ${slot.name}_sampler;\n#define ${slot.name} sampler$kind(${slot.name}_texture, ${slot.name}_sampler)\n"
-    }
-    text
-}
-
-fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, index: u64) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let slots: Vec<gpu.Slot> = [.Uniform]
     for _ in 0..look.textures.len() {
         slots.push(.Texture)
         slots.push(.Sampler)
     }
     let blended = look.blend != .Solid
-    let (start, end) = if look.canvas { (me.texts.canvas_start.clone(), me.texts.canvas_end.clone()) } else { (me.texts.surface_start.clone(), me.texts.surface_end.clone()) }
-    let defines = ""
-    for (yes, name) in [
-        (look.has_vertex, "HAS_VERTEX")
-        (look.has_fragment, "HAS_FRAGMENT")
-        (look.has_light, "HAS_LIGHT")
-        (look.both_sides, "BOTH_SIDES")
-        (!blended, "SOLID")
-        (look.mode("unshaded"), "UNSHADED")
-        (look.mode("ambient_light_disabled"), "NO_AMBIENT")
-        (look.mode("skip_vertex_transform"), "OWN_TRANSFORM")
-        (look.mode("world_vertex_coords"), "WORLD_COORDS")
-        (look.code.contains("ALPHA_SCISSOR_THRESHOLD"), "SCISSOR")
-        (look.code.contains("NORMAL_MAP"), "BUMPED")
-    ] { if yes { defines = "$defines#define $name 1\n" } }
-    let take = "\n#ifdef IN_FRAGMENT\nvoid take_varyings() {\n"
-    for name in look.kept { take = "$take    $name = ${name}_seen;\n" }
-    let code = "$defines${me.texts.frame}${declarations(look, globals)}$start${look.code}$take}\n#endif\n$end"
-    let name = "look$index"
     let layout = me.device.group_layout(move slots)?
     let whole = me.device.layout([me.frame_layout.slots(), layout.slots()])?
-    let vertex = me.device.shader(.Vertex, name, code)?
-    let fragment = me.device.shader(.Fragment, name, code)?
+    let code = me.texts.look(look, globals)
+    let vertex = me.device.shader(code.corners())?
+    let fragment = me.device.shader(code.pixels())?
     if look.canvas {
         let flat = me.device.layout([me.frame_layout.slots(), layout.slots(), me.printer.layout.slots()])?
         let solid = me.device.pipeline(flat_shape(flat, vertex, fragment))?
@@ -324,7 +268,7 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, index:
     let shadow: Option<gpu.Pipeline> = Option.None
     if !blended && look.shadow {
         let holes: Option<gpu.Shader> = Option.None
-        if look.code.contains("discard") || look.code.contains("ALPHA_SCISSOR_THRESHOLD") { holes = .Some(me.device.shader(.Fragment, name, "#define DEPTH_ONLY 1\n$code")?) }
+        if code.holes() is .Some(source) { holes = .Some(me.device.shader(source)?) }
         shadow = .Some(me.device.pipeline(gpu.PipelineShape { layout: whole, vertex, fragment: holes, records: records(), depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })?)
     }
     Program { layout: move layout, solid, shadow }
@@ -385,7 +329,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         let index = material.look.to_u64()
         let look = scene.looks[index]
         if me.programs[index] is .None {
-            let program = me.program(look, scene.globals, index)?
+            let program = me.program(look, scene.globals)?
             me.programs[index] = .Some(move program)
         }
         let on_view = false
