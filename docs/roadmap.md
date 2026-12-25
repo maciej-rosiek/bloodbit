@@ -143,7 +143,7 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 17. **Terrain**, and **ways to walk** (pathfinding).
 19. **Touch**: a stick and buttons on the glass for phones. Gamepads work, on the web too.
 20. **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-21. **Voxels**: clear voxels, loose parts that push each other (with the bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11)), and a mesh with pictures turned into voxels.
+21. **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
 
 ## Large goals
 
