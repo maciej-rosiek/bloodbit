@@ -79,6 +79,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
+| A character that stands, walks, runs, jumps and falls by its speed; feet on steps and slopes, a head that looks, a hand that reaches | `CCDIKSolver`, own code | `scene.stride`, `scene.plant`, `scene.gaze`, `scene.reach`, `examples/trek` |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
 ## In the lower packages, not yet in `bloodbit`
@@ -163,7 +164,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
+- **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): clips on any skeleton, automatic rigging, loose parts.
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
 - **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.

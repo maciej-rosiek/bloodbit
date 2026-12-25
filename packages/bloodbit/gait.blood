@@ -1,0 +1,148 @@
+/// A character that stands, walks, runs, jumps and falls by its speed.
+namespace bloodbit
+
+/// Whether the character stands on the ground, and its clips. An empty name is found in the model: "Idle_Loop", "Walking_A", "Jog_Fwd", "Jump_Start" and the like.
+@derive(Eq, std.Show) pub struct Gait { pub ground: bool = true, pub stand: str = "", pub walk: str = "", pub run: str = "", pub jump: str = "", pub fall: str = "", pub land: str = "" }
+
+const FADE: f32 = 0.15
+const NOT_AHEAD: [str; 15] = ["back", "bwd", "left", "right", "strafe", "aim", "crouch", "sit", "shoot", "attack", "carry", "turn", "jump", "start", "stop"]
+const NOT_STANDING: [str; 13] = ["jump", "aim", "crouch", "sit", "lie", "attack", "block", "shoot", "swim", "climb", "fall", "sword", "2h"]
+const NOT_UP: [str; 6] = ["idle", "loop", "land", "fall", "end", "run"]
+
+/// The clips by their numbers, and what a character does now.
+struct Paces {
+    asked: Gait = Gait {}
+    stand: Option<u64> = Option.None
+    walk: Option<u64> = Option.None
+    run: Option<u64> = Option.None
+    jump: Option<u64> = Option.None
+    fall: Option<u64> = Option.None
+    land: Option<u64> = Option.None
+    walk_speed: f32 = 0.0
+    run_speed: f32 = 0.0
+    flies: bool = false
+    away: f32 = 0.0
+}
+
+struct Want { clip: u64, share: f32 = 1.0, speed: f32 = 1.0, once: bool = false, paced: bool = false }
+
+/// The shortest name with the first word that any name has.
+fn guess(clips: [assets.Clip], words: [str], nots: [str]) -> Option<u64> {
+    for word in words {
+        let best: Option<u64> = .None
+        for i in 0..clips.len {
+            let name = clips[i].name.lower()
+            if !name.contains(word) { continue }
+            let bad = false
+            for no in nots { if name.contains(no) { bad = true } }
+            if bad { continue }
+            if best is .Some(old) { if clips[old].name.len() <= name.len() { continue } }
+            best = .Some(i)
+        }
+        if best is .Some(_) { return best }
+    }
+    .None
+}
+
+fn Scene.learn(mut me: Scene, puppet: u64, gait: Gait) {
+    if me.puppets[puppet].paces is .Some(paces) { if paces.asked == gait { return } }
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let clips: [assets.Clip] = me.kits[kit].model.clips
+    let paces = Paces {
+        asked: gait.clone()
+        stand: guess(clips, ["idle", "stand", "breath"], NOT_STANDING), walk: guess(clips, ["walk"], NOT_AHEAD), run: guess(clips, ["run", "jog", "sprint", "gallop", "trot"], NOT_AHEAD)
+        jump: guess(clips, ["jump_start", "jumpstart", "jump"], NOT_UP), fall: guess(clips, ["jump_idle", "jump_loop", "fall_loop", "falling", "in_air", "inair", "fall"], ["land", "start"]), land: guess(clips, ["land"], [])
+    }
+    if gait.stand != "" { paces.stand = me.clip_of(puppet, gait.stand) }
+    if gait.walk != "" { paces.walk = me.clip_of(puppet, gait.walk) }
+    if gait.run != "" { paces.run = me.clip_of(puppet, gait.run) }
+    if gait.jump != "" { paces.jump = me.clip_of(puppet, gait.jump) }
+    if gait.fall != "" { paces.fall = me.clip_of(puppet, gait.fall) }
+    if gait.land != "" { paces.land = me.clip_of(puppet, gait.land) }
+    if paces.walk is .Some(clip) { paces.walk_speed = std.f32.max(me.kits[kit].model.foot_speed(clip), 0.2) }
+    if paces.run is .Some(clip) { paces.run_speed = std.f32.max(me.kits[kit].model.foot_speed(clip), 0.2) }
+    if paces.walk is .None && paces.run is .None { me.trouble("the model has no clip that walks or runs; name them: scene.stride(node, speed, walk: \"...\")") }
+    me.puppets[puppet].paces = .Some(move paces)
+}
+
+/// Lets a character stand, walk, run, jump and fall as fast as it moves, so that its feet do not slide. Call it in each turn with its speed in the scene:
+/// `app.scene.stride(hero, me.walker.speed, ground: me.walker.stands())`.
+/// A clip that plays once has the say until its end, and clips for a part go over it.
+pub fn Scene.stride(mut me: Scene, node: Node, speed: geo.Vec3, move gait: Gait = Gait {}) {
+    let ground = gait.ground
+    gait.ground = true
+    let puppet = me.puppet_of(node) ?? return
+    me.learn(puppet, gait)
+    let paces = std.mem.replace(mut me.puppets[puppet].paces, Option.None) ?? return
+    let away = paces.away
+    paces.flies = !ground
+    if ground { paces.away = 0.0 }
+    let own = me.world(node).basis.inverse().apply(speed)
+    let wants = me.wants(puppet, paces, own.with_y(speed.y), away)
+    me.puppets[puppet].paces = .Some(move paces)
+    for player in me.puppets[puppet].players { if player.once && !player.gait && player.part is .None && player.goal > 0.0 && player.time < me.length(puppet, player.clip) { return } }
+    me.follow(puppet, wants)
+}
+
+fn Scene.wants(me: Scene, puppet: u64, paces: Paces, way: geo.Vec3, away: f32) -> Vec<Want> {
+    let flat = way.flat().length()
+    let slow = flat < std.f32.max(paces.walk_speed, 1.0) * 0.4
+    if paces.flies && (way.y > 1.0 || away > 0.12) {
+        if paces.jump is .Some(clip) { if way.y > 0.0 || paces.fall is .None || me.unfinished(puppet, clip) { return [Want { clip, once: true }] } }
+        if paces.fall is .Some(clip) { return [Want { clip }] }
+    }
+    if paces.land is .Some(clip) { if slow && (away > 0.25 || me.unfinished(puppet, clip)) { return [Want { clip, once: true }] } }
+    let sign: f32 = if way.z > flat * 0.3 { -1.0 } else { 1.0 }
+    let (first, first_speed) = if paces.walk is .Some(clip) { (clip, paces.walk_speed) } else if paces.run is .Some(clip) { (clip, paces.run_speed) } else if paces.stand is .Some(clip) { return [Want { clip }] } else { return [] }
+    let list: Vec<Want> = []
+    if flat < first_speed {
+        let part = if flat < first_speed * 0.02 { 0.0 } else { std.f32.sqrt(flat / first_speed) }
+        if paces.stand is .Some(clip) { if part < 1.0 { list.push(Want { clip, share: 1.0 - part }) } }
+        if part > 0.0 { list.push(Want { clip: first, share: part, speed: sign * part, paced: true }) }
+        return list
+    }
+    let second = paces.run ?? first
+    if second == first || paces.run_speed <= first_speed { return [Want { clip: first, speed: sign * flat / first_speed, paced: true }] }
+    let side = std.f32.min((flat - first_speed) / (paces.run_speed - first_speed), 1.0)
+    let first_length = me.length(puppet, first)
+    let second_length = me.length(puppet, second)
+    let turns = flat / mix(first_speed * first_length, paces.run_speed * second_length, side)
+    if side < 1.0 { list.push(Want { clip: first, share: 1.0 - side, speed: sign * turns * first_length, paced: true }) }
+    if side > 0.0 { list.push(Want { clip: second, share: side, speed: sign * turns * second_length, paced: true }) }
+    list
+}
+
+fn Scene.unfinished(me: Scene, puppet: u64, clip: u64) -> bool {
+    for player in me.puppets[puppet].players { if player.gait && player.once && player.clip == clip && player.goal > 0.0 { return player.time < me.length(puppet, clip) } }
+    false
+}
+
+/// Fades to the wanted clips. Those that walk and run stay in step.
+fn Scene.follow(mut me: Scene, puppet: u64, wants: [Want]) {
+    let first = me.puppets[puppet].players.len() == 0
+    let phase: f32 = 0.0
+    let most: f32 = -1.0
+    for player in me.puppets[puppet].players { if player.paired && player.share > most { most = player.share; phase = player.time / std.f32.max(me.length(puppet, player.clip), 0.001) } }
+    let known: Vec<bool> = Vec.filled(wants.len, false)
+    for i in 0..me.puppets[puppet].players.len() {
+        let player = me.puppets[puppet].players[i].clone()
+        if player.part is .Some(_) { continue }
+        player.goal = 0.0
+        player.fade = FADE
+        for k in 0..wants.len {
+            let want = wants[k]
+            if known[k] || !player.gait || player.clip != want.clip || player.once != want.once || want.once && me.puppets[puppet].players[i].goal <= 0.0 { continue }
+            known[k] = true
+            player.goal = want.share
+            player.speed = want.speed
+        }
+        me.puppets[puppet].players[i] = move player
+    }
+    for k in 0..wants.len {
+        if known[k] { continue }
+        let want = wants[k]
+        let time = if want.paced { phase * me.length(puppet, want.clip) } else { 0.0 }
+        me.puppets[puppet].players.push(Player { clip: want.clip, time, share: if first { want.share } else { 0.0 }, goal: want.share, fade: FADE, speed: want.speed, once: want.once, paired: want.paced, gait: true })
+    }
+    if first { me.pose(puppet) }
+}

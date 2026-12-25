@@ -1,0 +1,178 @@
+/// Limbs that reach a place: a hand on a door, a head that looks at something, feet on steps and slopes. They count over the clip that plays, for one turn.
+namespace bloodbit
+
+/// How far a head turns to the side before it gives up, in radians.
+const NECK: f32 = 1.3
+/// A foot goes so far up or down for the ground, as a part of the length of its leg.
+const CLIMB: f32 = 0.6
+
+/// What the feet and the head of a character did in the last turn.
+struct Footing {
+    legs: Vec<u32> = []
+    hips: u32 = 0
+    /// The ground below each foot, in the height of the world, and the slope there.
+    grounds: Vec<f32> = []
+    slopes: Vec<geo.Vec3> = []
+    floor: f32 = 0.0
+    hang: f32 = 0.0
+    share: f32 = 0.0
+}
+@derive(Copy) struct Glance { limb: Node, turn: geo.Quat }
+
+/// The turn that brings one way onto another.
+fn from_to(from_: geo.Vec3, to: geo.Vec3) -> geo.Quat {
+    let axis = from_.cross(to)
+    let long = axis.length()
+    if long < 0.0000001 { return geo.Quat.IDENTITY }
+    geo.Quat.turned(axis.scale(1.0 / long), from_.angle_to(to))
+}
+
+/// Turns a node round its own place by a turn of the world.
+fn Scene.swing(mut me: Scene, node: Node, by: geo.Quat) {
+    let above = me.world_turn(me.parent(node))
+    me.set_turn(node, above.inverse().mul(by).mul(above).mul(me.turn(node)).normalized())
+}
+
+/// The two joints above a hand or a foot: the first two long bones on the way up.
+fn Scene.joints(me: Scene, limb: Node) -> Option<(Node, Node)> {
+    let row: Vec<Node> = [limb]
+    while row.len() < 5 { let above = me.parent(row[row.len() - 1]); if !me.alive(above) || me.entries[above.index.to_u64()].puppet is .Some(_) { break }; row.push(above) }
+    let longs: Vec<f32> = []
+    let most: f32 = 0.0
+    for i in 1..row.len() { let long = me.world_position(row[i]).distance_to(me.world_position(row[i - 1])); if i < 4 { most = std.f32.max(most, long) }; longs.push(long) }
+    let found: Vec<Node> = []
+    for i in 0..longs.len() { if longs[i] >= most * 0.45 && found.len() < 2 { found.push(row[i + 1]) } }
+    if found.len() == 2 { .Some((found[1], found[0])) } else { .None }
+}
+
+fn corner(side: f32, other: f32, far: f32) -> f32 { std.f32.acos(clamp((side * side + other * other - far * far) / std.f32.max(2.0 * side * other, 0.0000001), -1.0, 1.0)) }
+
+/// Bends an arm or a leg so that its end comes to a place of the world, as far as it can: `scene.reach(hero, "hand.r", door)`. The elbow or the knee stays on its
+/// side. `share` 0 is the clip, 1 the place. Call it in each turn, after `play` and `stride`.
+pub fn Scene.reach(mut me: Scene, node: Node, limb: str, place: geo.Vec3, share: f32 = 1.0) {
+    if me.puppet_of(node) is .None { return }
+    let end = me.find(node, limb) ?? { me.trouble("no limb \"$limb\" to reach with"); return }
+    me.bend(end, me.world_position(end).lerp(place, clamp(share, 0.0, 1.0)))
+}
+
+fn Scene.bend(mut me: Scene, end: Node, place: geo.Vec3) {
+    let (first, second) = me.joints(end) ?? { me.trouble("the limb \"${me.name_of(end)}\" has no two joints above it"); return }
+    let (a, b, c) = (me.world_position(first), me.world_position(second), me.world_position(end))
+    let (upper, lower) = (a.distance_to(b), b.distance_to(c))
+    let far = clamp(a.distance_to(place), std.f32.abs(upper - lower) * 1.001 + 0.0001, (upper + lower) * 0.9995)
+    let bend = c.sub(a).cross(b.sub(a))
+    let axis = if bend.length() > 0.0001 * upper * lower { bend.normalized() } else { me.world_turn(node_of(me, end)).apply(geo.Vec3.RIGHT) }
+    let now = a.distance_to(c)
+    me.swing(first, geo.Quat.turned(axis, corner(upper, far, lower) - corner(upper, now, lower)))
+    me.swing(second, geo.Quat.turned(axis, corner(upper, lower, far) - corner(upper, lower, now)))
+    me.swing(first, from_to(me.world_position(end).sub(a), place.sub(a)))
+}
+
+/// The node of the model that a limb belongs to.
+fn node_of(me: Scene, limb: Node) -> Node {
+    let at = limb
+    while me.alive(at) { if me.entries[at.index.to_u64()].puppet is .Some(_) { return at }; at = me.parent(at) }
+    limb
+}
+
+/// Turns the head to a place of the world, as far as a neck can, and softly: `scene.gaze(hero, friend)`. When the place is behind, it looks ahead again.
+/// `limb` is the name of the head, when the model has another one.
+pub fn Scene.gaze(mut me: Scene, node: Node, place: geo.Vec3, share: f32 = 1.0, limb: str = "") {
+    let puppet = me.puppet_of(node) ?? return
+    let head = me.head_of(puppet, limb) ?? { me.trouble("no limb \"${if limb == "" { "head" } else { limb }}\" to look with"); return }
+    let ahead = me.world_turn(node).apply(geo.Vec3.FORWARD)
+    let way = place.sub(me.world_position(head)).normalized()
+    let angle = ahead.angle_to(way)
+    let goal = if angle > 2.4 || way == geo.Vec3.ZERO { geo.Quat.IDENTITY } else { geo.Quat.IDENTITY.slerp(from_to(ahead, way), std.f32.min(NECK / std.f32.max(angle, 0.001), 1.0) * clamp(share, 0.0, 1.0)) }
+    let own = me.world_turn(node)
+    let goal = own.inverse().mul(goal).mul(own)
+    let old = me.puppets[puppet].glance ?? Glance { limb: head, turn: geo.Quat.IDENTITY }
+    let turn = old.turn.slerp(goal, 1.0 - std.f32.exp(-me.lap * 8.0))
+    me.puppets[puppet].glance = .Some(Glance { limb: head, turn })
+    me.swing(head, own.mul(turn).mul(own.inverse()))
+}
+
+fn Scene.head_of(me: Scene, puppet: u64, limb: str) -> Option<Node> {
+    let best: Option<Node> = .None
+    let least: u64 = 1000
+    for one in me.puppets[puppet].limbs {
+        if !me.alive(one) { continue }
+        let name = me.name_of(one)
+        if limb != "" { if name == limb { return .Some(one) }; continue }
+        if name.lower().contains("head") && me.children(one).len() > 0 && name.len() < least { best = .Some(one); least = name.len() }
+    }
+    best
+}
+
+/// Puts the feet on the ground that is really there, on steps and on slopes, and makes the hips softly follow: `scene.plant(hero, me.space, layers: YARD)`.
+/// Call it in each turn after `stride`. The node stands where the walker has its feet.
+pub fn Scene.plant(mut me: Scene, node: Node, space: bump.Space, asked: bump.Asked = bump.Asked {}) {
+    let puppet = me.puppet_of(node) ?? return
+    let floor = me.world_position(node).y
+    let footing = std.mem.replace(mut me.puppets[puppet].footing, Option.None) ?? me.new_footing(puppet, floor)
+    let flies = if me.puppets[puppet].paces is .Some(paces) { paces.flies && paces.away > 0.05 } else { false }
+    let soft = 1.0 - std.f32.exp(-me.lap * 14.0)
+    footing.share = mix(footing.share, if flies { 0.0 } else { 1.0 }, soft)
+    let step = floor - footing.floor
+    if std.f32.abs(step) < 0.5 && !flies { footing.hang -= step }
+    footing.floor = floor
+    let feet: Vec<(Node, geo.Vec3, f32)> = []
+    let lowest: f32 = 0.0
+    for i in 0..footing.legs.len() {
+        let foot = me.puppets[puppet].limbs[footing.legs[i].to_u64()]
+        if !me.alive(foot) { continue }
+        let (first, _) = me.joints(foot) ?? continue
+        let at = me.world_position(foot)
+        let climb = me.world_position(first).y - floor
+        let top = geo.vec3(at.x, floor + climb * CLIMB, at.z)
+        let hit = space.ray(top, geo.vec3(0.0, -climb * CLIMB * 2.0, 0.0), asked)
+        let (ground, slope) = if hit is .Some(hit) { (hit.at.y, hit.normal) } else { (floor, geo.Vec3.UP) }
+        footing.grounds[i] = mix(footing.grounds[i], ground, soft)
+        footing.slopes[i] = footing.slopes[i].lerp(slope, soft).normalized()
+        let lift = (footing.grounds[i] - floor) * footing.share
+        lowest = std.f32.min(lowest, lift)
+        feet.push((foot, at.add(.{ y: lift }), at.y - floor))
+    }
+    footing.hang = mix(footing.hang, lowest, soft)
+    let hips = me.puppets[puppet].limbs[footing.hips.to_u64()]
+    if me.alive(hips) {
+        let above = me.world(me.parent(hips))
+        me.move_by(hips, above.basis.inverse().apply(geo.vec3(0.0, footing.hang * footing.share, 0.0)))
+    }
+    for i in 0..feet.len() {
+        let (foot, place, high) = feet[i]
+        let turn = me.world_turn(foot)
+        me.bend(foot, place)
+        let flat = clamp(1.0 - high / 0.35, 0.0, 1.0) * footing.share
+        let onto = geo.Quat.IDENTITY.slerp(from_to(geo.Vec3.UP, footing.slopes[i]), flat)
+        me.set_turn(foot, me.world_turn(me.parent(foot)).inverse().mul(onto).mul(turn).normalized())
+    }
+    me.puppets[puppet].footing = .Some(move footing)
+}
+
+/// The feet are limbs with the name of a foot and two joints above, one for each leg. The hips are the lowest limb that carries them all.
+fn Scene.new_footing(mut me: Scene, puppet: u64, floor: f32) -> Footing {
+    let model = me.puppets[puppet].model.index.to_u64()
+    let limbs = me.kits[model].model.limbs.clone()
+    let named = me.kits[model].model.feet()
+    let footing = Footing { floor }
+    for one in named {
+        let inner = false
+        let at = limbs[one].parent
+        while at is .Some(above) { if named.contains(above.to_u64()) { inner = true }; at = limbs[above.to_u64()].parent }
+        if inner { continue }
+        footing.legs.push(one.to_u32())
+        footing.grounds.push(floor)
+        footing.slopes.push(geo.Vec3.UP)
+    }
+    if footing.legs.len() < 2 { me.trouble("the model has no two feet to put on the ground"); footing.legs.clear() }
+    let shared: Vec<u32> = []
+    for k in 0..footing.legs.len() {
+        let line: Vec<u32> = []
+        let at = limbs[footing.legs[k].to_u64()].parent
+        while at is .Some(one) { line.push(one); at = limbs[one.to_u64()].parent }
+        if k == 0 { shared = line } else { shared.retain({ (one: u32) -> bool => line.contains(one) }) }
+    }
+    if shared.len() > 0 { footing.hips = shared[0] }
+    footing
+}

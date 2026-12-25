@@ -1,0 +1,58 @@
+/// What the feet of a clip do.
+namespace assets
+
+const MOMENTS: u64 = 48
+const FEET: [str; 6] = ["foot", "toe", "ankle", "hoof", "paw", "ball"]
+const NO_FEET: [str; 5] = ["control", "pole", "target", "ik", "roll"]
+
+fn has_one(name: str, words: [str]) -> bool { for word in words { if name.contains(word) { return true } }; false }
+
+/// The limbs that stand on the ground: by their names, else those that are low.
+pub fn Model.feet(model: Model) -> Vec<u64> {
+    let feet: Vec<u64> = []
+    for i in 1..model.limbs.len() { let name = model.limbs[i].name.lower(); if has_one(name, FEET) && !has_one(name, NO_FEET) { feet.push(i) } }
+    if feet.len() > 0 { return feet }
+    let places = model.places(model.rests())
+    let low: f32 = 1.0e9
+    let high: f32 = -1.0e9
+    for place in places { low = std.f32.min(low, place.origin.y); high = std.f32.max(high, place.origin.y) }
+    for i in 1..places.len() { if places[i].origin.y <= low + (high - low) * 0.12 { feet.push(i) } }
+    feet
+}
+
+pub fn Model.rests(model: Model) -> Vec<Stand> {
+    let rests: Vec<Stand> = Vec.with_capacity(model.limbs.len())
+    for limb in model.limbs { rests.push(limb.stand()) }
+    rests
+}
+
+/// How fast the ground goes by under the feet, in metres a second: at this speed the feet of the clip do not slide.
+pub fn Model.foot_speed(model: Model, clip: u64) -> f32 {
+    let feet = model.feet()
+    let length = model.clips[clip].length
+    if feet.len() == 0 || length <= 0.0 { return 0.0 }
+    let rows: Vec<Vec<geo.Vec3>> = []
+    for k in 0..=MOMENTS {
+        let stands = model.rests()
+        model.clips[clip].pose(length * k.to_f32() / MOMENTS.to_f32(), mut stands)
+        let places = model.places(stands)
+        let row: Vec<geo.Vec3> = []
+        for foot in feet { row.push(places[foot].origin) }
+        rows.push(move row)
+    }
+    let steps: Vec<(f32, geo.Vec3)> = []
+    let low: f32 = 1.0e9
+    let high: f32 = -1.0e9
+    for k in 0..MOMENTS {
+        let best: u64 = 0
+        for f in 1..feet.len() { if rows[k][f].y + rows[k + 1][f].y < rows[k][best].y + rows[k + 1][best].y { best = f } }
+        let tall = (rows[k][best].y + rows[k + 1][best].y) * 0.5
+        low = std.f32.min(low, tall)
+        high = std.f32.max(high, tall)
+        steps.push((tall, rows[k + 1][best].sub(rows[k][best]).with_y(0.0)))
+    }
+    let sum = geo.Vec3.ZERO
+    let count: f32 = 0.0
+    for (tall, way) in steps { if tall <= low + (high - low) * 0.2 { sum = sum.add(way); count += 1.0 } }
+    sum.length() / std.f32.max(count, 1.0) * MOMENTS.to_f32() / length
+}

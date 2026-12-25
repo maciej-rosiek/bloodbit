@@ -1,0 +1,87 @@
+/// A knight on steps, a slope and a hill. One line picks its clips: `app.scene.stride`. W, A, S, D walk, Shift runs, Space jumps, the mouse turns the view.
+/// Nobody touches the keys: it goes round by itself.
+namespace trek
+
+const YARD: u32 = 1
+/// Places to go to, and whether it runs there. From the high floor it jumps down.
+const ROUND: [(f32, f32, bool); 8] = [(-4.0, 1.5, false), (-4.0, -4.6, false), (0.5, -4.6, true), (4.2, -4.6, true), (5.0, 0.0, true), (2.6, 3.0, false), (0.0, 4.4, false), (-3.4, 3.4, true)]
+const HIDDEN: [str; 5] = ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield"]
+
+struct Trek {
+    space: bump.Space = bump.Space {}
+    walker: bump.Walker = bump.Walker { at: .{ x: -4.0, z: -0.3 }, height: 1.3, radius: 0.28, step: 0.3, layers: YARD }
+    knight: bloodbit.Node
+    lamp: bloodbit.Node
+    near: f32 = 0.0
+    look: bloodbit.Orbit = bloodbit.Orbit { distance: 5.0, turn: 1.15, lift: 0.3, target: .{ x: -4.0, y: 0.7, z: -0.3 } }
+    goal: u64 = 1
+    alone: bool = true
+    pace: f32 = 1.5
+}
+
+/// Shows the yard and puts its triangles into the space.
+fn Trek.yard(mut me: Trek, mut scene: bloodbit.Scene) {
+    let stone = scene.material(roughness: 0.9)
+    let hill = scene.sphere(1.0, at: .{ x: 1.4, y: -0.6, z: 3.8 }, colour: 0x77925f, material: stone)
+    scene.stretch_to(hill, x: 3.2, y: 1.2, z: 2.8)
+    let parts = [
+        scene.box(18.0, 1.0, 18.0, at: .{ y: -0.5 }, colour: 0x8fa07a, material: stone), hill
+        scene.box(5.0, 1.2, 3.0, at: .{ x: -2.9, y: 0.58, z: -4.6 }, colour: 0xa89479, material: stone)
+        scene.box(4.4, 0.3, 2.4, at: .{ x: 1.6, y: 0.45, z: -4.6 }, turn: .{ z: -0.28 }, colour: 0xb9a78c, material: stone)
+    ].to_vec()
+    for i in 0..6 {
+        let high = (6 - i).to_f32() * 0.2
+        parts.push(scene.box(2.4, high, 0.4, at: .{ x: -4.0, y: high * 0.5, z: -2.9 + i.to_f32() * 0.4 }, colour: 0xb9a78c, material: stone))
+    }
+    for part in parts { scene.body(part, mut me.space, YARD) }
+}
+
+fn Trek.wish(mut me: Trek, app: bloodbit.App) -> geo.Vec3 {
+    let way = app.input.way()
+    let hands = bloodbit.vec3(way.x, 0.0, -way.y)
+    if hands.length() > 0.0 { me.alone = false }
+    if !me.alone { return bloodbit.turned(bloodbit.UP, me.look.turn).apply(hands).scale(if app.input.does("run") { 3.4 } else { me.pace }) }
+    let (x, z, runs) = ROUND[me.goal]
+    let way = bloodbit.vec3(x - me.walker.at.x, 0.0, z - me.walker.at.z)
+    if way.length() < 0.4 { me.goal = (me.goal + 1) % ROUND.len(); if me.goal == 5 { me.walker.jump(0.7) } }
+    way.normalized().scale(if runs { 3.2 } else { 1.4 })
+}
+
+impl bloodbit.Game for Trek {
+    fn start(mut app: bloodbit.App) -> Trek {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder, .LeftStick])
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.scene.camera(angle: 45.0)
+        app.scene.sun(at: .{ x: 4.0, y: 7.0, z: 5.0 }, colour: 0xfff1dc, energy: 2.2)
+        app.scene.sky = .Some(.{ ground: 0x6d7f63, energy: 1.0 })
+        let knight = app.model("examples/trek/knight.model")
+        for name in HIDDEN { if app.scene.find(knight, name) is .Some(part) { app.scene.show(part, false) } }
+        let lamp = app.scene.sphere(0.12, colour: 0xffd27a, emission: 0xffb84a, emission_energy: 2.0)
+        app.scene.lamp(parent: lamp, colour: 0xffc46b, energy: 2.0, reach: 4.0, shadow: false)
+        let me = Trek { knight, lamp }
+        me.yard(mut app.scene)
+        me
+    }
+
+    fn turn(mut me: Trek, mut app: bloodbit.App) {
+        let wish = me.wish(app)
+        if app.input.did("jump") { me.walker.jump(0.9) }
+        me.walker.walk(me.space, wish, std.f32.min(app.seconds, 0.05))
+        app.scene.move_to(me.knight, me.walker.at)
+        if wish.length() > 0.0 { app.scene.set_turn(me.knight, app.scene.turn(me.knight).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(app.seconds * 9.0, 0.0, 1.0))) }
+        app.scene.stride(me.knight, me.walker.speed, ground: me.walker.stands())
+        app.scene.plant(me.knight, me.space, layers: YARD)
+        let lamp = geo.vec3(0.9, 1.15 + bloodbit.sin(app.time * 1.7) * 0.08, 4.9)
+        app.scene.move_to(me.lamp, lamp)
+        let far = lamp.distance_to(me.walker.at.add(.{ y: 0.7 }))
+        me.near = bloodbit.mix(me.near, if far < 1.3 { 1.0 } else { 0.0 }, bloodbit.clamp(app.seconds * 5.0, 0.0, 1.0))
+        app.scene.gaze(me.knight, lamp, if far < 5.0 { 1.0 } else { 0.0 })
+        app.scene.reach(me.knight, "hand.l", lamp, me.near)
+        me.look.target = me.look.target.lerp(me.walker.at.add(.{ y: 0.7 }), 1.0 - std.f32.exp(-app.seconds * 6.0))
+        me.look.update(mut app)
+        app.scene.move_to(app.scene.eye, me.look.place())
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Trek>() } }

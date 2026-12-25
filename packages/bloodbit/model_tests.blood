@@ -106,3 +106,76 @@ test "the card gets the bones of all models, and a wrong name is told once" {
     scene.set_stage(mut shown, mut to)
     assert scene.clips(one).len() == 0
 }
+
+/// Two feet that stand on the ground in turn and go back under a body with this speed.
+fn a_step(name: str, length: f32, speed: f32) -> assets.Clip {
+    let reach = speed * length * 0.25
+    let clip = assets.Clip { name: name.clone(), length }
+    for (limb, side) in [(1u32, 1.0f32), (2, -1.0)] {
+        let high: f32 = 0.3
+        let (times, values): (Vec<f32>, Vec<f32>) = if side > 0.0 { ([0.0, length * 0.5, length * 0.75, length], [0.1, 0.0, -reach, 0.1, 0.0, reach, 0.1, high, 0.0, 0.1, 0.0, -reach]) } else { ([0.0, length * 0.25, length * 0.5, length], [-0.1, 0.0, reach, -0.1, high, 0.0, -0.1, 0.0, -reach, -0.1, 0.0, reach]) }
+        clip.tracks.push(assets.Track { limb, path: .Place, times, values })
+    }
+    clip
+}
+
+fn still(name: str) -> assets.Clip { assets.Clip { name: name.clone(), length: 1.0, tracks: [assets.Track { limb: 3, path: .Place, times: [0.0], values: [0.0, 1.0, 0.0] }] } }
+
+fn a_walker() -> assets.Model {
+    assets.Model {
+        limbs: [assets.Limb { name: "model" }, assets.Limb { name: "LeftFoot", parent: .Some(0) }, assets.Limb { name: "RightFoot", parent: .Some(0) }, assets.Limb { name: "Hips", parent: .Some(0) }]
+        clips: [still("Idle"), a_step("Walk", 1.0, 1.5), a_step("Run", 0.6, 5.0), still("Jump_Start"), still("Jump_Loop"), still("Jump_Land"), still("Walk_Back"), still("Wave")]
+    }
+}
+
+fn main_clips(scene: Scene) -> str {
+    let words = ""
+    for player in scene.puppets[0].players { if player.goal > 0.0 { words = "$words${scene.kits[0].model.clips[player.clip].name} " } }
+    words
+}
+
+test "a character stands, walks, runs, jumps and lands by its speed, and its feet do not slide" {
+    let scene = Scene {}
+    let one = scene.model(scene.keep_model(a_walker()))
+    assert std.f32.abs(scene.kits[0].model.foot_speed(1) - 1.5) < 0.05 && std.f32.abs(scene.kits[0].model.foot_speed(2) - 5.0) < 0.15
+    scene.stride(one, ZERO)
+    assert main_clips(scene) == "Idle "
+    for speed in [1.5f32, 3.0, 5.0, 6.0] {
+        for _ in 0..30 { scene.stride(one, vec3(0.0, 0.0, -speed)); scene.advance(0.02) }
+        let share: f32 = 0.0
+        let ground: f32 = 0.0
+        for player in scene.puppets[0].players {
+            share += player.share
+            ground += player.share * player.speed * (if player.clip == 1 { 1.5 } else { 5.0 })
+        }
+        assert std.f32.abs(share - 1.0) < 0.02
+        if speed != 3.0 { assert std.f32.abs(ground - speed) < 0.2 }
+    }
+    assert main_clips(scene) == "Run "
+    scene.stride(one, vec3(0.0, 0.0, 1.5))
+    assert scene.puppets[0].players[scene.puppets[0].players.len() - 1].speed < 0.0
+    scene.stride(one, vec3(0.0, 5.0, -3.0), ground: false)
+    assert main_clips(scene) == "Jump_Start "
+    for _ in 0..60 { scene.advance(0.02); scene.stride(one, vec3(0.0, -2.0, 0.0), ground: false) }
+    assert main_clips(scene) == "Jump_Loop "
+    scene.stride(one, ZERO)
+    assert main_clips(scene) == "Jump_Land "
+    for _ in 0..60 { scene.advance(0.02); scene.stride(one, ZERO) }
+    assert main_clips(scene) == "Idle "
+}
+
+test "a clip that plays once has the say over the stride, and a small step down is no fall" {
+    let scene = Scene {}
+    let one = scene.model(scene.keep_model(a_walker()))
+    scene.stride(one, vec3(0.0, 0.0, -1.5))
+    scene.advance(0.05)
+    scene.stride(one, vec3(0.0, -0.5, -1.5), ground: false)
+    assert main_clips(scene) == "Walk "
+    scene.play(one, "Wave", Act { once: true })
+    scene.stride(one, vec3(0.0, 0.0, -1.5))
+    assert main_clips(scene) == "Wave "
+    for _ in 0..60 { scene.advance(0.02); scene.stride(one, vec3(0.0, 0.0, -1.5)) }
+    assert main_clips(scene) == "Walk "
+    scene.stride(one, ZERO, stand: "Wave", run: "Fly")
+    assert main_clips(scene) == "Wave " && scene.troubles.len() == 1
+}
