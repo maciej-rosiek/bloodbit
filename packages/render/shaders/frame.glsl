@@ -68,6 +68,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun.
     vec4 engine_fog;
     vec4 engine_fog_shape;
+    // The seconds of the scene.
+    vec4 engine_moment;
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;

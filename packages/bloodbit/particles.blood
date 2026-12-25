@@ -1,0 +1,208 @@
+/// Smoke, sparks, rain, dust: thousands of small pictures in one draw. A particle is written once, when it is born;
+/// from then on the card knows where it is.
+namespace bloodbit
+
+/// Where particles come from and how they fly. They are born at the node and fly along its y; then they do not follow it any more.
+@derive(Copy) pub struct Particles {
+    /// So many are born each second. With 0 only `Scene.burst` makes some.
+    pub rate: f32 = 50.0
+    /// The first time they come as if they did so for this many seconds already.
+    pub early: f32 = 0.0
+    /// How long one lives, in seconds.
+    pub life: f32 = 1.5
+    pub speed: f32 = 2.0
+    /// How much life, speed and size differ, as a part of them.
+    pub differ: f32 = 0.3
+    /// How far they fly away from the y of the node, in radians. PI is every way.
+    pub angle: f32 = 0.3
+    /// Half the size of the box in which they are born.
+    pub area: geo.Vec3 = geo.Vec3.ZERO
+    /// What pulls them, in metres each second for each second: `vec3(0.0, -9.8, 0.0)` lets them fall.
+    pub pull: geo.Vec3 = geo.Vec3.ZERO
+    /// How much the air holds them back.
+    pub drag: f32 = 0.0
+    /// The size in metres at the start and at the end.
+    pub size: f32 = 0.1
+    pub size_end: f32 = 0.1
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub colour_end: geo.Colour = geo.Colour { r: 1.0, g: 1.0, b: 1.0, a: 0.0 }
+    /// How bright the colours are; above 1 they glow with `Scene.bloom`.
+    pub energy: f32 = 1.0
+    /// Adds the light to what is behind, for fire and sparks. Otherwise they cover it, as smoke does.
+    pub add: bool = false
+    /// Goes away softly so many metres before a thing. It costs one more pass over the picture.
+    pub soft: f32 = 0.0
+    /// Without a picture they are round and soft.
+    pub picture: Option<Texture> = Option.None
+    /// The picture holds so many pictures across and down, played once in a life.
+    pub across: u32 = 1
+    pub down: u32 = 1
+    /// How fast they turn, in radians each second.
+    pub spin: f32 = 0.0
+    /// Makes them longer along their way: so many times their size for each metre a second.
+    pub stretch: f32 = 0.0
+}
+
+/// The particles of one node. `numbers` has 20 for each, in the places of an instance.
+struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false }
+
+const BORN: u64 = 2
+const LIFE: u64 = 6
+
+fn particle_text(add: bool, soft: bool) -> str {
+    let modes = if add { ", blend_add" } else { "" }
+    let depths = if soft { "uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;\n" } else { "" }
+    let softer = if soft { "    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);\n    cover *= clamp((VERTEX.z - behind.z / behind.w) / soft, 0.0, 1.0);\n" } else { "" }
+    "shader_type spatial;
+render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled, skip_vertex_transform$modes;
+uniform vec3 pull;
+uniform float drag;
+uniform vec4 sheet;
+uniform float stretch;
+uniform float energy;
+uniform float soft;
+uniform sampler2D picture : source_color, filter_linear_mipmap, repeat_disable;
+${depths}void vertex() {
+    vec3 speed = MODEL_MATRIX[0].xyz;
+    vec3 sizes = MODEL_MATRIX[1].xyz;
+    vec3 times = MODEL_MATRIX[2].xyz;
+    float age = engine_moment.x - times.x;
+    float part = age / times.y;
+    float held = drag > 0.001 ? (1.0 - exp(-drag * age)) / drag : age;
+    float pulled = drag > 0.001 ? (age - held) / drag : 0.5 * age * age;
+    vec3 place = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz + speed * held + pull * pulled, 1.0)).xyz;
+    vec3 now = mat3(VIEW_MATRIX) * (speed * exp(-drag * age) + pull * held);
+    float turn = times.z * 6.2831853 + sizes.z * age;
+    vec2 side = vec2(cos(turn), sin(turn));
+    float longer = 1.0;
+    if (stretch > 0.0 && length(now.xy) > 0.0001) { side = normalize(now.xy); longer += stretch * length(now.xy); }
+    vec2 corner = VERTEX.xy * mix(sizes.x, sizes.y, part) * vec2(longer, 1.0);
+    float frame = floor(clamp(part, 0.0, 0.9999) * sheet.x * sheet.y);
+    UV = (UV + vec2(mod(frame, sheet.x), floor(frame / sheet.x))) / sheet.xy;
+    UV2 = VERTEX.xy * 2.0;
+    COLOR = mix(COLOR, INSTANCE_CUSTOM, part);
+    COLOR.a *= min(part * 12.0, 1.0);
+    VERTEX = place + vec3(side * corner.x + vec2(-side.y, side.x) * corner.y, 0.0);
+    if (part < 0.0 || part >= 1.0) POSITION = vec4(2.0, 2.0, 0.0, 1.0);
+}
+void fragment() {
+    vec4 paint = texture(picture, UV) * COLOR;
+    float cover = paint.a * (sheet.z > 0.5 ? smoothstep(1.0, 0.0, length(UV2)) : 1.0);
+${softer}    ALBEDO = paint.rgb * energy;
+    ALPHA = cover;
+}
+"
+}
+
+fn Particles.skin(how: Particles, version: u32) -> Skin {
+    let pictures: Vec<(str, Texture)> = []
+    if how.picture is .Some(picture) { pictures.push(("picture", picture)) }
+    let numbers: Vec<(str, Vec<f32>)> = [
+        ("pull", [how.pull.x, how.pull.y, how.pull.z])
+        ("drag", [how.drag])
+        ("sheet", [how.across.to_f32(), how.down.to_f32(), if how.picture is .None { 1.0 } else { 0.0 }, 0.0])
+        ("stretch", [how.stretch])
+        ("energy", [how.energy])
+        ("soft", [how.soft])
+    ]
+    Skin { text: particle_text(how.add, how.soft > 0.0), numbers: move numbers, pictures: move pictures, version }
+}
+
+/// A node from which particles come. `Scene.show` stops and starts it; those that fly go on.
+pub fn Scene.particles(mut me: Scene, how: Particles) -> Node {
+    let material = me.skin(how.skin(1))
+    let free = me.clouds.len()
+    for i in 0..me.clouds.len() { if !me.clouds[i].alive { free = i; break } }
+    let version = if free < me.clouds.len() { me.clouds[free].version + 1 } else { 1 }
+    let node = me.make(.Particles(free.to_u32()))
+    put_at(mut me.clouds, free.to_u32(), Cloud { node, how, material, version, chance: free.to_u32() * 7919 + 1 })
+    node
+}
+
+fn Scene.cloud(me: Scene, node: Node) -> Option<u64> { if me.entries[me.row(node)].what is .Particles(at) { .Some(at.to_u64()) } else { .None } }
+
+/// Other particles from now on. Those that fly already keep their size, colour and life.
+pub fn Scene.set_particles(mut me: Scene, node: Node, how: Particles) {
+    let at = me.cloud(node) ?? return
+    me.clouds[at].how = how
+    let material = me.clouds[at].material
+    if !me.skin_places.has(material.index, material.age) { return }
+    me.skins[material.index.to_u64()] = how.skin(me.skins[material.index.to_u64()].version + 1)
+}
+
+/// Many at once: an explosion, a splash.
+pub fn Scene.burst(mut me: Scene, node: Node, count: u32) {
+    let at = me.cloud(node) ?? return
+    let place = me.world(node)
+    for _ in 0..count { me.clouds[at].born(place, me.time) }
+}
+
+/// How many particles of a node fly now.
+pub fn Scene.flying(me: Scene, node: Node) -> u32 {
+    let at = me.cloud(node) ?? return 0
+    let numbers = me.clouds[at].numbers
+    let count: u32 = 0
+    for i in 0..numbers.len() / stage.INSTANCE { if me.time < numbers[i * stage.INSTANCE + BORN] + numbers[i * stage.INSTANCE + LIFE] { count += 1 } }
+    count
+}
+
+/// The next number between 0 and 1; the same scene has the same ones each time.
+fn Cloud.luck(mut me: Cloud) -> f32 {
+    let x = me.chance
+    x = x ^ x << 13
+    x = x ^ x >> 17
+    x = x ^ x << 5
+    me.chance = x
+    (x >> 8).to_f32() / 16777216.0
+}
+
+fn Cloud.differs(mut me: Cloud) -> f32 { 1.0 + (me.luck() * 2.0 - 1.0) * me.how.differ }
+
+fn Cloud.born(mut me: Cloud, place: geo.Transform, time: f32) {
+    let how = me.how
+    let round = me.luck() * TAU
+    let up = cos(how.angle * std.f32.sqrt(me.luck()))
+    let out = std.f32.sqrt(std.f32.max(1.0 - up * up, 0.0))
+    let speed = place.basis.apply(vec3(cos(round) * out, up, sin(round) * out)).normalized().scale(how.speed * me.differs())
+    let from_ = place.apply(vec3((me.luck() * 2.0 - 1.0) * how.area.x, (me.luck() * 2.0 - 1.0) * how.area.y, (me.luck() * 2.0 - 1.0) * how.area.z))
+    let life = std.f32.max(how.life * me.differs(), 0.001)
+    let size = me.differs()
+    let spin = how.spin * (me.luck() * 2.0 - 1.0)
+    let turn = me.luck()
+    let start = how.colour.to_linear()
+    let end = how.colour_end.to_linear()
+    let row: [f32; 20] = [speed.x, how.size * size, time, from_.x, speed.y, how.size_end * size, life, from_.y, speed.z, spin, turn, from_.z, start.r, start.g, start.b, start.a, end.r, end.g, end.b, end.a]
+    let rows = me.numbers.len() / stage.INSTANCE
+    if me.next >= rows { me.next = 0 }
+    let old = me.next * stage.INSTANCE
+    if rows == 0 || time < me.numbers[old + BORN] + me.numbers[old + LIFE] { for number in row { me.numbers.push(number) } } else {
+        for i in 0..stage.INSTANCE { me.numbers[old + i] = row[i] }
+        me.next += 1
+    }
+    me.version += 1
+    // Nobody is outside of what the longest way reaches.
+    let reach = speed.length() * life + how.pull.length() * life * life * 0.5 + std.f32.max(how.size, how.size_end) * size * (1.0 + how.stretch * (speed.length() + how.pull.length() * life))
+    let room = vec3(reach, reach, reach)
+    if time > me.last { me.low = geo.Vec3.INF; me.high = geo.Vec3.LOWEST }
+    me.last = std.f32.max(if time > me.last { 0.0 } else { me.last }, time + life)
+    me.low = me.low.min(from_.sub(room))
+    me.high = me.high.max(from_.add(room))
+}
+
+/// Lets new ones be born. The main loop does this before each turn of the game.
+fn Scene.advance_particles(mut me: Scene, seconds: f32) {
+    me.time += seconds
+    for at in 0..me.clouds.len() {
+        let node = me.clouds[at].node
+        if !me.clouds[at].alive || !me.shown(node) { continue }
+        let span = if me.clouds[at].begun { seconds } else { seconds + std.f32.min(me.clouds[at].how.early, me.clouds[at].how.life * (1.0 + me.clouds[at].how.differ)) }
+        me.clouds[at].begun = true
+        me.clouds[at].owed += me.clouds[at].how.rate * span
+        let count = std.f32.floor(me.clouds[at].owed)
+        if count < 1.0 { continue }
+        me.clouds[at].owed -= count
+        let place = me.world(node)
+        // Those of one step are born one after the other, and not in one heap.
+        for k in 0..count.to_u32() { me.clouds[at].born(place, me.time - span * (count - 1.0 - k.to_f32()) / count) }
+    }
+}

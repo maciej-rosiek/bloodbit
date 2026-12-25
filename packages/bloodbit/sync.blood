@@ -15,6 +15,9 @@ struct Shown {
     free_batches: Vec<u64> = []
     known: std.Map<Kin, u64> = std.Map.new()
     sky: Option<u32> = Option.None
+    /// For each cloud of particles its thing, the material of it, and the version that it has.
+    clouds: Vec<(u32, u32, u32)> = []
+    dot: Option<u32> = Option.None
     /// The lowest and the highest place of what is not in the scene.
     low: f32 = std.f32.INFINITY
     high: f32 = std.f32.NEG_INFINITY
@@ -144,11 +147,33 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
 
 fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) } }
 
+/// Each cloud of particles is one thing of the stage, with a square for all of them.
+fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    for i in 0..me.clouds.len() {
+        let cloud = me.clouds[i]
+        if i == shown.clouds.len() { shown.clouds.push((NONE, 0, 0)) }
+        let (thing, skin, version) = shown.clouds[i]
+        let wanted = if cloud.alive { shown.materials[cloud.material.index.to_u64()].made } else { NONE }
+        if thing != NONE && skin != wanted { to.drop(thing); thing = NONE; version = 0; shown.clouds[i] = (NONE, 0, 0) }
+        if !cloud.alive || version == cloud.version || cloud.numbers.is_empty() { continue }
+        if thing == NONE {
+            let square = shown.dot ?? to.mesh(stage.quad(1.0, 1.0))
+            shown.dot = .Some(square)
+            thing = to.thing(stage.Thing { mesh: square, material: wanted, shadow: false })
+        }
+        to.set_instances(thing, cloud.numbers.clone())
+        to.set_room(thing, .Some(geo.Aabb { at: cloud.low, size: cloud.high.sub(cloud.low) }))
+        shown.clouds[i] = (thing, wanted, cloud.version)
+    }
+}
+
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.give_textures(mut shown, mut to)
     me.give_geometries(mut shown, mut to)
     me.give_materials(mut shown, mut to)
+    me.give_clouds(mut shown, mut to)
+    to.clock = me.time
     let found = Found {}
     for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, mut shown, mut found, mut to) } }
     while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }

@@ -36,6 +36,8 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
+| Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
+| Sprites, free or upright, many in one draw | `Sprite` | `Scene.sprite`, `Scene.sprites` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
@@ -134,7 +136,6 @@ An agent finds an asset online and brings it into a game with one command. This 
 3. **Animation**: keyframes for nodes, then skins with bones. A mixer that blends two clips.
 5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
 6. **Fixed time steps** for the rules of a game, apart from the frames.
-7. **Particles and sprites**: pictures that face the camera, thousands in one draw.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Assets made ready once**: compressed textures, prepared meshes, and loading while the game runs.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).

@@ -1,0 +1,66 @@
+/// Flat pictures in the world that always look at the camera.
+namespace bloodbit
+
+@derive(Copy) pub struct Sprite {
+    pub picture: Option<Texture> = Option.None
+    pub colour: geo.Colour = geo.Colour.WHITE
+    /// In metres.
+    pub width: f32 = 1.0
+    pub height: f32 = 1.0
+    /// Turns only round y, as a tree or a person does.
+    pub upright: bool = false
+    /// Leaves out what has less alpha than this. With 0 the picture is clear instead, as much as its alpha says; then many of them cost more.
+    pub cutoff: f32 = 0.5
+    /// Gets light and fog as other things do. False shows the colours as they are.
+    pub lit: bool = false
+}
+
+fn sprite_text(cut: bool, lit: bool) -> str {
+    let modes = if lit { "" } else { ", unshaded" }
+    let ends = if cut { "    if (paint.a < cutoff) discard;\n" } else { "    ALPHA = paint.a;\n" }
+    "shader_type spatial;
+render_mode cull_disabled, skip_vertex_transform$modes;
+uniform vec4 colour : source_color;
+uniform float cutoff;
+uniform float upright;
+uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
+void vertex() {
+    vec3 middle = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
+    vec3 up = upright > 0.5 ? mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0) : vec3(0.0, 1.0, 0.0);
+    vec3 side = upright > 0.5 ? normalize(cross(up, engine_parallel ? vec3(0.0, 0.0, 1.0) : -middle)) : vec3(1.0, 0.0, 0.0);
+    VERTEX = middle + side * VERTEX.x * length(MODEL_MATRIX[0].xyz) + up * VERTEX.y * length(MODEL_MATRIX[1].xyz);
+    NORMAL = normalize(cross(side, up));
+}
+void fragment() {
+    vec4 paint = texture(picture, UV) * colour * COLOR;
+${ends}    ALBEDO = paint.rgb;
+}
+"
+}
+
+fn sprite_mesh(sprite: Sprite) -> stage.Mesh {
+    let mesh = quad(sprite.width, sprite.height)
+    // Turned, it needs the same room in every way.
+    let reach = vec2(sprite.width, sprite.height).length() / 2.0
+    mesh.low = vec3(-reach, -reach, -reach)
+    mesh.high = vec3(reach, reach, reach)
+    mesh
+}
+
+/// One sprite. Its middle is at the place of the node.
+pub fn Scene.sprite(mut me: Scene, sprite: Sprite) -> Node {
+    let (geometry, material) = me.sprites(sprite)
+    let node = me.mesh(geometry, material)
+    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    node
+}
+
+/// For many: give both to `Scene.mesh` for each of them, and the card draws them together.
+pub fn Scene.sprites(mut me: Scene, sprite: Sprite) -> (Geometry, Material) {
+    let pictures: Vec<(str, Texture)> = []
+    if sprite.picture is .Some(picture) { pictures.push(("picture", picture)) }
+    let c = sprite.colour
+    let numbers: Vec<(str, Vec<f32>)> = [("colour", [c.r, c.g, c.b, c.a]), ("cutoff", [sprite.cutoff]), ("upright", [if sprite.upright { 1.0 } else { 0.0 }])]
+    let material = me.skin(Skin { text: sprite_text(sprite.cutoff > 0.0, sprite.lit), numbers: move numbers, pictures: move pictures })
+    (me.geometry(sprite_mesh(sprite)), material)
+}
