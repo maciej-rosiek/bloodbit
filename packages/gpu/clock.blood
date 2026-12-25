@@ -1,0 +1,69 @@
+/// How long the card works on each part of a frame. A browser does not tell it.
+namespace gpu
+
+const MARKS: u64 = 64
+
+/// The first frames make pipelines and fill memory, so they do not count for the mean.
+const WARMING: u64 = 10
+
+/// The marks of one frame on its way.
+struct Clock { raw: u64, buffer: u64, names: Vec<str> = [] }
+
+/// From now on `mark` counts, and `spent` tells the times.
+pub fn Device.time(mut device: Device) needs { Nri } fails { Error } {
+    if std.os.target() is .Wasm || device.clocks.len() > 0 { return }
+    for _ in 0..FRAMES {
+        let raw: u64 = 0
+        let buffer: u64 = 0
+        check(Nri.clock(device.raw, MARKS.to_u32(), mut raw), "a clock of the card")?
+        check(Nri.buffer(device.raw, READ_BACK, BufferDesc { usage: 0, size: MARKS * 8 }, mut buffer), "a buffer to read back")?
+        device.clocks.push(Clock { raw, buffer })
+    }
+}
+
+/// Between two passes: a part of the frame with this name begins, and the last one ends.
+pub fn Device.mark(mut device: Device, name: str) needs { Nri } {
+    let at = device.frame % FRAMES
+    if at >= device.clocks.len() || device.clocks[at].names.len() + 1 >= MARKS { return }
+    Nri.mark(device.turn().draws, device.clocks[at].raw, device.clocks[at].names.len().to_u32())
+    device.clocks[at].names.push(name.clone())
+}
+
+fn Device.stop_clock(mut device: Device) needs { Nri } {
+    let at = device.frame % FRAMES
+    if at >= device.clocks.len() || device.clocks[at].names.len() == 0 { return }
+    let commands = device.turn().draws
+    let marks = device.clocks[at].names.len().to_u32()
+    Nri.mark(commands, device.clocks[at].raw, marks)
+    Nri.copy_marks(commands, device.clocks[at].raw, marks + 1, device.clocks[at].buffer)
+}
+
+/// Reads what the card noted when it drew the frame before with the same clock.
+fn Device.restart_clock(mut device: Device) needs { Nri } {
+    let at = device.frame % FRAMES
+    if at >= device.clocks.len() { return }
+    let names = std.mem.take(mut device.clocks[at].names)
+    if names.len() > 0 {
+        let marks: Vec<u64> = Vec.filled(MARKS, 0)
+        let length = Nri.read_marks(device.raw, device.clocks[at].buffer, mut marks, names.len().to_u32() + 1)
+        device.spent = []
+        for i in 0..names.len() { device.spent.push((names[i].clone(), (marks[i + 1] - marks[i]).to_f64() * length)) }
+        device.timed += 1
+        if device.timed > WARMING { for (name, spent) in device.spent { device.totals.insert(name.clone(), (device.totals.lookup_str(name) ?? 0.0) + spent) } }
+    }
+    Nri.clear_marks(device.turn().draws, device.clocks[at].raw, MARKS.to_u32())
+}
+
+/// The mean time of each part in all frames that were timed, in milliseconds, and of all of them together.
+pub fn Device.times(device: Device) -> Vec<(str, f64)> {
+    let times: Vec<(str, f64)> = []
+    if device.timed <= WARMING { return times }
+    let whole: f64 = 0.0
+    for name in device.totals.keys_view() {
+        let mean = (device.totals.lookup_str(name) ?? 0.0) / (device.timed - WARMING).to_f64()
+        whole += mean
+        times.push((name.clone(), mean))
+    }
+    times.push(("all", whole))
+    times
+}

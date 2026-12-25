@@ -1,0 +1,128 @@
+/// The pictures of a plan on the card, and the passes that paint a whole picture.
+namespace render
+
+/// The pipeline of a pass over the whole picture.
+struct Painter { layout: gpu.GroupLayout, pipeline: gpu.Pipeline }
+
+@derive(Copy) struct Step { pipeline: gpu.Pipeline, group: gpu.Group }
+
+/// What one size of the window and one plan need.
+struct View {
+    asked: (u32, u32)
+    width: u32
+    height: u32
+    wish: Wish
+    plan: Plan
+    pictures: Vec<(Image, gpu.Picture)> = []
+    /// For each part that is a pass over the whole picture.
+    steps: Vec<Option<Step>> = []
+    copy: gpu.Group
+}
+
+fn Image.format(image: Image) -> gpu.Format {
+    match image {
+        .Colour | .FlatLight | .Light | .Blurred | .Toned | .Soft | .Large => .Rgba16,
+        .Normal | .FlatNormal | .Weights | .Shown => .Rgba8,
+        .Motion | .FlatMotion => .RgHalf,
+        .FlatDepth => .R32,
+        .Edges => .Rg8,
+        .Depth | .SunShadow | .LampShadow => .Depth,
+    }
+}
+
+/// The solid things paint it, with all samples of each pixel.
+fn Image.many(image: Image) -> bool { image == .Colour || image == .Normal || image == .Motion || image == .Depth }
+
+fn Image.slot(image: Image, samples: u32) -> gpu.Slot {
+    if image == .SunShadow || image == .LampShadow { return .Compared }
+    if image.many() { return if samples > 1 { .Many } else { .Exact } }
+    if image == .FlatDepth { .Exact } else { .Plain }
+}
+
+fn Image.size(image: Image, view: (u32, u32), whole: (u32, u32)) -> (u32, u32) { if image == .Large || image == .Shown { whole } else { view } }
+
+fn Read.slot(read: Read, samples: u32) -> gpu.Slot {
+    match read { .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers => .Uniform }
+}
+
+fn View.picture(view: View, image: Image) -> gpu.Picture {
+    for (known, picture) in view.pictures { if known == image { return picture } }
+    view.pictures[0].1
+}
+
+fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound {
+    match read {
+        .Image(image) => .View(view.picture(image).view),
+        .Grades => .View(me.grades.view),
+        .Area => .View(me.area.view),
+        .Search => .View(me.search.view),
+        .Smooth => .Sampler(me.smooth),
+        .Numbers => .Uniform(me.screen, SCREEN * 4),
+    }
+}
+
+/// The name of the pipeline of a part: parts with the same name share it.
+fn Part.key(part: Part, samples: u32) -> str {
+    let many = false
+    for image in part.paints { if image.many() { many = true } }
+    "${part.shader} ${part.define} ${if many { samples } else { 1 }} ${part.paints[0].format() == .Rgba8}"
+}
+
+fn Renderer.painter(mut me: Renderer, part: Part, samples: u32) -> str needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = part.key(samples)
+    if me.painters.contains(key) { return key }
+    let slots: Vec<gpu.Slot> = []
+    for read in part.reads { slots.push(read.slot(samples)) }
+    let targets: Vec<gpu.Format> = []
+    for image in part.paints { targets.push(image.format()) }
+    let layout = me.device.group_layout(move slots)?
+    let pipeline = whole_pipeline(mut me.device, layout, me.texts, part.shader, me.texts.part(part), move targets, part.over, if part.paints[0].many() { samples } else { 1 })?
+    me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
+    key
+}
+
+fn Renderer.drop_view(mut me: Renderer) {
+    if std.mem.take(mut me.view) is .Some(old) {
+        for (_, picture) in old.pictures { me.device.free_picture(picture) }
+        for step in old.steps { if step is .Some(step) { me.device.free_group(step.group) } }
+        me.device.free_group(old.copy)
+    }
+}
+
+/// Makes the pictures and the passes of a wish, when they are not there yet.
+fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.view is .Some(old) { if old.asked == (across, down) && old.wish == wish { return } }
+    me.drop_view()
+    let scale = std.f32.min(me.quality.scale, 1.0)
+    let width = std.num.max((across.to_f32() * scale).to_u32(), 1)
+    let height = std.num.max((down.to_f32() * scale).to_u32(), 1)
+    let plan = wish.plan()
+    let pictures: Vec<(Image, gpu.Picture)> = []
+    for image in plan.images {
+        if image == .SunShadow || image == .LampShadow { continue }
+        let (w, h) = image.size((width, height), (across, down))
+        pictures.push((image, me.device.picture(gpu.TextureShape { width: w, height: h, samples: if image.many() { wish.samples } else { 1 }, format: image.format(), drawn: true })?))
+    }
+    let copy = me.device.group(me.copy_layout, [.View(pictures[0].1.view)])?
+    let view = View { asked: (across, down), width, height, wish, plan: move plan, pictures: move pictures, copy }
+    for part in view.plan.parts {
+        if part.work != .Whole { view.steps.push(.None); continue }
+        let key = me.painter(part, wish.samples)?
+        let bounds: Vec<gpu.Bound> = []
+        for read in part.reads { bounds.push(me.bound(view, read)) }
+        if me.painters.get_view(key) is .Some(painter) { view.steps.push(.Some(Step { pipeline: painter.pipeline, group: me.device.group(painter.layout, bounds)? })) }
+    }
+    me.view = .Some(move view)
+    me.view_version += 1
+}
+
+fn Renderer.paint_whole(me: Renderer, view: View, at: u64) needs { gpu.Native, std.Unsafe } {
+    let step = view.steps[at] ?? return
+    let paints: Vec<gpu.Paint> = []
+    for image in view.plan.parts[at].paints { paints.push(gpu.Paint { view: view.picture(image).view, clear: if view.plan.parts[at].over == .None { .Some([0.0, 0.0, 0.0, 0.0]) } else { .None } }) }
+    let pass = me.device.pass(paints, .None)
+    pass.pipeline(step.pipeline)
+    pass.group(0, step.group)
+    pass.draw(3, 1, 0)
+    pass.end()
+}

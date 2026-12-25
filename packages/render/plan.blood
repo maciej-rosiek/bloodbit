@@ -1,0 +1,127 @@
+/// What a frame does, in which order, and which picture each part reads and paints. Plain data: the renderer does what the plan says.
+namespace render
+
+/// The pictures that live inside a frame. The solid things paint the first ones, with more than one sample for each pixel; the flat ones have one.
+@derive(Copy, Eq, std.Show) pub enum Image {
+    SunShadow, LampShadow
+    Colour, Normal, Motion, Depth
+    FlatDepth, FlatNormal, FlatLight, FlatMotion
+    Light, Blurred
+    Toned, Edges, Weights, Soft, Large, Shown
+}
+
+/// What a pass over the whole picture is given, in the order of its bindings.
+@derive(Copy, Eq) pub enum Read {
+    Image(Image)
+    /// The colours that `Renderer.grade` made.
+    Grades
+    /// The tables of SMAA.
+    Area, Search
+    Smooth
+    /// The numbers of the frame, as `screen.glsl` names them.
+    Numbers
+}
+
+@derive(Copy, Eq) pub enum Work { SunShadow, LampShadows, Solid, Blended, Whole }
+
+/// One part of a frame.
+pub struct Part {
+    pub name: str
+    pub work: Work = Work.Whole
+    pub reads: Vec<Read> = []
+    pub paints: Vec<Image>
+    /// The file with the shader of a pass over the whole picture, and a word that it finds defined.
+    shader: str = ""
+    define: str = ""
+    /// Paints over what is there.
+    over: gpu.Blend = gpu.Blend.None
+}
+
+/// What a scene and its quality ask of a frame.
+@derive(Copy, Eq) pub struct Wish {
+    pub sun_shadow: bool = false
+    pub lamp_shadows: bool = false
+    /// A look reads what the solid things left on the screen.
+    pub looks_read: bool = false
+    pub samples: u32 = 1
+    pub smooth: bool = false
+    pub grows: bool = false
+    pub motion_blur: bool = false
+    pub view: stage.View = stage.View.Picture
+}
+
+pub struct Plan { pub parts: Vec<Part> = [], pub images: Vec<Image> = [] }
+
+fn image(image: Image) -> Read { .Image(image) }
+
+/// The parts that lead to the picture, without those whose pictures nobody reads.
+pub fn Wish.plan(wish: Wish) -> Plan {
+    let parts: Vec<Part> = []
+    let shadows: Vec<Read> = []
+    if wish.sun_shadow { parts.push(Part { name: "sun shadow", work: .SunShadow, paints: [.SunShadow] }); shadows.push(image(.SunShadow)) }
+    if wish.lamp_shadows { parts.push(Part { name: "lamp shadows", work: .LampShadows, paints: [.LampShadow] }); shadows.push(image(.LampShadow)) }
+    parts.push(Part { name: "solid", work: .Solid, reads: shadows.clone(), paints: [.Colour, .Normal, .Motion, .Depth] })
+    let many = if wish.samples > 1 { "MANY" } else { "" }
+    parts.push(Part { name: "flatten", shader: "flatten", define: many.clone(), reads: [image(.Depth), image(.Normal), image(.Colour)], paints: [.FlatDepth, .FlatNormal, .FlatLight] })
+    parts.push(Part { name: "flatten motion", shader: "flatten_motion", define: many.clone(), reads: [image(.Depth), image(.Motion), .Numbers], paints: [.FlatMotion] })
+    let seen = shadows.clone()
+    if wish.looks_read { for one in [Image.FlatDepth, .FlatNormal, .FlatLight] { seen.push(image(one)) } }
+    let light: Image = if wish.samples > 1 { .Light } else { .Colour }
+    seen.push(image(.Depth))
+    parts.push(Part { name: "blended", work: .Blended, reads: move seen, paints: if wish.samples > 1 { [.Colour, .Light] } else { [.Colour] } })
+    if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
+    let now = then(mut parts, "tone", "finish", [image(light), .Grades, .Smooth, .Numbers], .Toned)
+    if wish.smooth {
+        let edges = then(mut parts, "edges", "smaa_edges", [image(now), .Smooth], .Edges)
+        let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)
+        now = then(mut parts, "soft edges", "smaa_blend", [image(now), image(weights), .Smooth], .Soft)
+    }
+    if wish.grows {
+        now = then(mut parts, "upscale", "upscale", [image(now), .Smooth, .Numbers], .Large)
+        now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown)
+    }
+    if wish.view != .Picture {
+        let shown: Image = match wish.view { .Depth => .FlatDepth, .Normal => .FlatNormal, .Motion => .FlatMotion, _ => .FlatLight }
+        let _ = then(mut parts, "view", "view", [image(shown), .Numbers], .Shown)
+        parts[parts.len() - 1].define = match wish.view { .Depth => "DEPTH", .Normal => "NORMAL", .Motion => "MOTION", _ => "LIGHT" }
+    } else { parts[parts.len() - 1].paints = [.Shown] }
+    trimmed(move parts)
+}
+
+/// Adds a pass over the whole picture that paints one image.
+fn then(mut parts: Vec<Part>, name: str, shader: str, move reads: Vec<Read>, to: Image) -> Image {
+    parts.push(Part { name: name.clone(), shader: shader.clone(), reads: move reads, paints: [to] })
+    to
+}
+
+fn trimmed(move parts: Vec<Part>) -> Plan {
+    let needed: Vec<Image> = [.Shown]
+    let kept: Vec<Part> = []
+    while parts.len() > 0 {
+        let part = parts.pop() ?? break
+        let wanted = false
+        for one in part.paints { if needed.contains(one) { wanted = true } }
+        if !wanted { continue }
+        if part.work == .Solid && !needed.contains(.Motion) { part.paints = [.Colour, .Normal, .Depth] }
+        for read in part.reads { if read is .Image(one) && !needed.contains(one) { needed.push(one) } }
+        for one in part.paints { if !needed.contains(one) { needed.push(one) } }
+        kept.push(move part)
+    }
+    kept.reverse()
+    Plan { parts: move kept, images: move needed }
+}
+
+pub fn Plan.has(plan: Plan, image: Image) -> bool { plan.images.contains(image) }
+
+/// The plan in words, a line for each part.
+pub fn Plan.told(plan: Plan) -> str {
+    let lines: Vec<str> = []
+    for part in plan.parts {
+        let reads: Vec<str> = []
+        let paints: Vec<str> = []
+        for read in part.reads { if read is .Image(one) { reads.push("$one") } }
+        for one in part.paints { paints.push("$one") }
+        lines.push("${part.name}: ${std.text.join(reads, ", ")} -> ${std.text.join(paints, ", ")}")
+    }
+    std.text.join(lines, "\n").replace("Image.", "")
+}

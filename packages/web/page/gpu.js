@@ -26,7 +26,7 @@ const SUBMIT = struct({ waits: "pointer", waitCount: "u32", commands: "pointer",
 const REGION = struct({ x: "u16", y: "u16", z: "u16", width: "u16", height: "u16", depth: "u16", mip: "u16", layer: "u16", planes: "u8" });
 
 const FORMATS = {
-    1: "r8unorm", 5: "rg8unorm", 9: "bgra8unorm", 11: "rgba8unorm", 12: "rgba8unorm-srgb", 16: "r16unorm", 30: "rgba16float", 33: "r32float", 42: "rgba32float",
+    1: "r8unorm", 5: "rg8unorm", 9: "bgra8unorm", 11: "rgba8unorm", 12: "rgba8unorm-srgb", 16: "r16unorm", 25: "rg16float", 30: "rgba16float", 33: "r32float", 42: "rgba32float",
     57: "bc3-rgba-unorm", 58: "bc3-rgba-unorm-srgb", 106: "depth32float",
 };
 const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
@@ -148,6 +148,12 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_commands: (_, to) => give(to, {}),
         gpu_fence: (_, first, to) => give(to, {}),
         gpu_pool: (_, desc, to) => give(to, {}),
+
+        gpu_clock: nothing,
+        gpu_clear_marks: nothing,
+        gpu_mark: nothing,
+        gpu_copy_marks: nothing,
+        gpu_read_marks: nothing,
 
         gpu_buffer(_, place, desc, to) {
             const { size, usage } = memory.read(desc, BUFFER);

@@ -1,5 +1,4 @@
 #ifdef IN_FRAGMENT
-#extension GL_EXT_samplerless_texture_functions : require
 // The depth and the normals of the solid things, one sample of each pixel, and the middle of their light, for looks that read them.
 #ifdef MANY
 #define picture2D texture2DMS

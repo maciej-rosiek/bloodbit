@@ -14,5 +14,9 @@ float ALPHA = 1.0, NORMAL_MAP_DEPTH = 1.0, AO = 1.0, ROUGHNESS = 1.0, SPECULAR =
 #define dFdx(x) (x)
 #define dFdy(x) (x)
 #endif
+#ifdef MOTION
+#define FIRST_VARYING 7
+#else
 #define FIRST_VARYING 5
+#endif
 

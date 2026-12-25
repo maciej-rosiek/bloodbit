@@ -24,7 +24,7 @@ const COPY_FROM: u8 = 12
 const COPY_TO: u8 = 13
 
 /// What a texture holds. `Srgb8` is read as light, and `Rgba8` as it is. `Packed` is BC3.
-@derive(Copy, Eq) pub enum Format { None, R8, Rg8, Rgba8, Srgb8, Bgra8, Rgba16, Rgba32, R16, R32, Packed, PackedLight, Depth }
+@derive(Copy, Eq) pub enum Format { None, R8, Rg8, Rgba8, Srgb8, Bgra8, Rgba16, Rgba32, R16, R32, RgHalf, Packed, PackedLight, Depth }
 
 fn Format.number(format: Format) -> u8 {
     match format {
@@ -38,6 +38,7 @@ fn Format.number(format: Format) -> u8 {
         .Rgba32 => 42,
         .R16 => 16,
         .R32 => 33,
+        .RgHalf => 25,
         .Packed => 57,
         .PackedLight => 58,
         .Depth => 106,
@@ -45,7 +46,7 @@ fn Format.number(format: Format) -> u8 {
 }
 
 /// How many bits a pixel takes.
-fn Format.bits(format: Format) -> u64 { match format { .None => 0, .R8 | .Packed | .PackedLight => 8, .Rg8 | .R16 => 16, .Rgba8 | .Srgb8 | .Bgra8 | .R32 | .Depth => 32, .Rgba16 => 64, .Rgba32 => 128 } }
+fn Format.bits(format: Format) -> u64 { match format { .None => 0, .R8 | .Packed | .PackedLight => 8, .Rg8 | .R16 => 16, .Rgba8 | .Srgb8 | .Bgra8 | .R32 | .RgHalf | .Depth => 32, .Rgba16 => 64, .Rgba32 => 128 } }
 
 @derive(Copy, Eq) pub enum Flat { Plain, Array, Volume }
 
@@ -294,8 +295,8 @@ fn Field.size(field: Field) -> u32 {
     }
 }
 
-/// How a buffer of vertices or of instances is read.
-pub struct Record { pub fields: Vec<Field>, pub instance: bool = false }
+/// How a buffer of vertices or of instances is read. `more`: the bytes between the last field and the next record.
+pub struct Record { pub fields: Vec<Field>, pub instance: bool = false, pub more: u32 = 0 }
 
 @derive(Copy, Eq) pub enum Blend { None, Over, Premultiplied, Add, Multiply }
 
@@ -347,6 +348,7 @@ pub fn Device.pipeline(device: Device, shape: PipelineShape) -> Pipeline needs {
             attributes.push(AttributeDesc { location: attributes.len().to_u32(), offset, format: field.number(), stream: i.to_u16() })
             offset += field.size()
         }
+        offset += shape.records[i].more
         strides[i] = offset
         streams.push(StreamDesc { slot: i.to_u16(), instance: if shape.records[i].instance { 1 } else { 0 }, stride: offset.to_u16() })
     }

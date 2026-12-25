@@ -11,12 +11,21 @@ layout(location = 7) in vec4 row_y;
 layout(location = 8) in vec4 row_z;
 layout(location = 9) in vec4 instance_colour;
 layout(location = 10) in vec4 instance_custom;
+#ifdef MOTION
+layout(location = 11) in vec4 old_row_x;
+layout(location = 12) in vec4 old_row_y;
+layout(location = 13) in vec4 old_row_z;
+#endif
 
 layout(location = 0) out vec3 seen_normal;
 layout(location = 1) out vec4 seen_colour;
 layout(location = 2) out vec4 seen_uvs;
 layout(location = 3) out vec3 seen_place;
 layout(location = 4) flat out vec4 seen_custom;
+#ifdef MOTION
+layout(location = 5) out vec4 seen_now;
+layout(location = 6) out vec4 seen_before;
+#endif
 
 void main() {
     VERTEX = given_place;
@@ -38,6 +47,18 @@ void main() {
 #ifdef HAS_VERTEX
     look_vertex();
 #endif
+#ifdef MOTION
+    mat4 old_model = transpose(mat4(old_row_x, old_row_y, old_row_z, vec4(0.0, 0.0, 0.0, 1.0)));
+    vec3 moved = ((old_model - MODEL_MATRIX) * vec4(given_place, 1.0)).xyz;
+#ifdef WORLD_COORDS
+    vec3 old_place = VERTEX + moved;
+#elif defined(OWN_TRANSFORM)
+    vec3 old_place = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz + moved;
+#else
+    vec3 old_place = (old_model * vec4(VERTEX, 1.0)).xyz;
+#endif
+    seen_before = engine_before * vec4(old_place, 1.0);
+#endif
 #ifdef WORLD_COORDS
     VERTEX = (VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
     NORMAL = mat3(VIEW_MATRIX) * NORMAL;
@@ -51,6 +72,10 @@ void main() {
     seen_place = VERTEX;
     seen_custom = INSTANCE_CUSTOM;
     gl_Position = POSITION.w != 0.0 ? POSITION : PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+#ifdef MOTION
+    seen_now = PROJECTION_MATRIX * vec4(VERTEX, 1.0);
+    if (POSITION.w != 0.0) seen_before = seen_now = vec4(0.0, 0.0, 0.0, 1.0);
+#endif
     gl_Position.y = -gl_Position.y;
 }
 #endif
@@ -61,12 +86,20 @@ layout(location = 1) in vec4 seen_colour;
 layout(location = 2) in vec4 seen_uvs;
 layout(location = 3) in vec3 seen_place;
 layout(location = 4) flat in vec4 seen_custom;
+#ifdef MOTION
+layout(location = 5) in vec4 seen_now;
+layout(location = 6) in vec4 seen_before;
+#endif
 
 #ifndef DEPTH_ONLY
 layout(location = 0) out vec4 painted_light;
 #ifdef SOLID
 // The normal as the camera sees it, and the roughness.
 layout(location = 1) out vec4 painted_normal;
+#ifdef MOTION
+// The way since the last picture, as a part of the picture.
+layout(location = 2) out vec2 painted_motion;
+#endif
 #endif
 #endif
 
@@ -250,6 +283,9 @@ void main() {
 #ifdef SOLID
     painted_light.a = 1.0;
     painted_normal = vec4(NORMAL * 0.5 + 0.5, ROUGHNESS);
+#ifdef MOTION
+    painted_motion = (seen_now.xy / seen_now.w - seen_before.xy / seen_before.w) * 0.5;
+#endif
 #endif
 #endif
 }

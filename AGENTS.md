@@ -66,7 +66,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
-| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles |
+| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
 | `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
 
 ## Packages
@@ -85,6 +85,13 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window
 - Almost no comments; `///` says what a thing is for. Short words. "Colour", not "color".
 - bloodbit is under the MIT licence. Versions are exact. New work of others goes into `THIRD_PARTY.md` with its licence before it goes into the code.
 - The numbers of the uniform block `Frame` are in two places: `packages/render/shaders/frame.glsl` and `Renderer.write_eye` with `push_lights`. Change both.
+
+## The renderer
+
+- `packages/render/plan.blood` says what a frame does: each part names the pictures that it reads and paints. A part that nobody reads is left out.
+- A new effect over the whole picture is one line in `Wish.plan`, one file in `shaders` (and its name in `FILES`), and its switch in `Wish`. The shader binds
+  what the line reads, in that order. Its numbers go into `screen.glsl` and `Renderer.write_screen`. The rest (pictures, times, the web, finished games) follows.
+- `app.scene.view = .Motion` (or `.Depth`, `.Normal`, `.Light`) shows what the renderer knows of each pixel.
 
 ## Traps
 

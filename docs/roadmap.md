@@ -32,6 +32,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Picking | `Raycaster` | `App.pick`, `Scene.cast` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
+| Motion of each pixel, motion blur, views of depth, normals, motion and light | (`examples/jsm`) | `Scene.motion_blur`, `Scene.view` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
@@ -133,7 +134,6 @@ An agent finds an asset online and brings it into a game with one command. This 
 8. **Fog**, near and high.
 9. **Ambient occlusion** (SSAO) and **bloom**.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
-11. **A frame plan with motion for each pixel**: which pass reads what of which. Upscaling, global illumination and ray tracing need it first.
 12. **Assets made ready once**: compressed textures, prepared meshes, and loading while the game runs.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
 14. **Shadows of the sun in steps** (cascades), sharp near and far at once.

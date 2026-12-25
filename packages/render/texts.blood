@@ -1,29 +1,33 @@
 /// The texts of all shaders.
 namespace render
 
-/// The texts of the shaders that every look needs.
-pub struct Texts { pub frame: str, pub surface_start: str, pub surface_end: str, pub whole: str, pub flatten: str, pub finish: str, pub paper: str, pub copy: str, pub canvas_start: str, pub canvas_end: str, pub smaa_edges: str, pub smaa_weights: str, pub smaa_blend: str, pub upscale: str, pub sharpen: str, pub smaa_area: Vec<u8>, pub smaa_search: Vec<u8> }
+const FILES: [str; 23] = ["frame", "surface_start", "surface_end", "canvas_start", "canvas_end", "paper", "copy", "whole", "screen", "flatten", "flatten_motion", "finish", "view", "motion_blur", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end", "ffx_a", "ffx_fsr1"]
+
+/// The texts of the shaders by the names of their files, and the tables of SMAA.
+pub struct Texts { files: std.Map<str, str>, smaa_area: Vec<u8>, smaa_search: Vec<u8> }
 
 /// Reads the texts from the folder of the renderer's shaders.
 pub fn Texts.read(folder: str) -> Texts needs { std.sys.Fs } fails { gpu.Error } {
-    let texts: Vec<str> = []
-    for name in ["frame", "surface_start", "surface_end", "whole", "flatten", "finish", "paper", "copy", "canvas_start", "canvas_end", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end"] {
-        texts.push(std.sys.Fs.read_text("$folder/$name.glsl") ?? fail gpu.Error { message: "no shader $folder/$name.glsl" })
-    }
-    let fsr: Vec<str> = []
-    let tables: Vec<Vec<u8>> = []
-    for name in ["ffx_a.h", "ffx_fsr1.h"] { fsr.push(std.sys.Fs.read_text("$folder/$name") ?? fail gpu.Error { message: "no shader $folder/$name" }) }
-    for name in ["smaa_area.rg8", "smaa_search.r8"] { tables.push(std.sys.Fs.read("$folder/$name") ?? fail gpu.Error { message: "no table $folder/$name" }) }
-    let start = "#ifdef IN_FRAGMENT\n#extension GL_EXT_samplerless_texture_functions : require\n#define A_GPU 1\n#define A_GLSL 1\n${fsr[0]}"
-    let upscale = "$start${texts[13]}${fsr[1]}${texts[14]}#endif\n"
-    let sharpen = "$start${texts[15]}${fsr[1]}${texts[16]}#endif\n"
-    let smaa_search = tables.pop() ?? []
-    let smaa_area = tables.pop() ?? []
-    Texts { frame: texts[0].clone(), surface_start: texts[1].clone(), surface_end: texts[2].clone(), whole: texts[3].clone(), flatten: texts[4].clone(), finish: texts[5].clone(), paper: texts[6].clone(), copy: texts[7].clone(), canvas_start: texts[8].clone(), canvas_end: texts[9].clone(), smaa_edges: texts[10].clone(), smaa_weights: texts[11].clone(), smaa_blend: texts[12].clone(), upscale, sharpen, smaa_area: move smaa_area, smaa_search: move smaa_search }
+    let files: std.Map<str, str> = std.Map.new()
+    for name in FILES { files.insert(name.clone(), std.sys.Fs.read_text("$folder/$name.glsl") ?? fail gpu.Error { message: "no shader $folder/$name.glsl" }) }
+    let smaa_area = std.sys.Fs.read("$folder/smaa_area.rg8") ?? fail gpu.Error { message: "no table $folder/smaa_area.rg8" }
+    let smaa_search = std.sys.Fs.read("$folder/smaa_search.r8") ?? fail gpu.Error { message: "no table $folder/smaa_search.r8" }
+    Texts { files: move files, smaa_area: move smaa_area, smaa_search: move smaa_search }
 }
 
-/// Reads the normals and depths of a pass with so many samples.
-fn flatten_text(texts: Texts, samples: u32) -> str { if samples > 1 { "#define MANY 1\n${texts.flatten}" } else { texts.flatten.clone() } }
+fn Texts.file(texts: Texts, name: str) -> str { texts.files.lookup_str(name) ?? "" }
+
+const EXTENSION: str = "#extension GL_EXT_samplerless_texture_functions : require\n"
+
+/// The whole text of a pass over the picture.
+fn Texts.part(texts: Texts, part: Part) -> str {
+    let text = if part.define == "" { EXTENSION } else { "$EXTENSION#define ${part.define} 1\n" }
+    for i in 0..part.reads.len() { if part.reads[i] == .Numbers { text = "$text#define NUMBERS $i\n${texts.file("screen")}" } }
+    if part.shader == "upscale" || part.shader == "sharpen" {
+        return "$text#ifdef IN_FRAGMENT\n#define A_GPU 1\n#define A_GLSL 1\n${texts.file("ffx_a")}${texts.file(part.shader)}${texts.file("ffx_fsr1")}${texts.file("${part.shader}_end")}#endif\n"
+    }
+    "$text${texts.file(part.shader)}"
+}
 
 /// The declarations of what a material gives, and of the numbers that every look can read.
 fn declarations(look: stage.Look, globals: stage.Block) -> str {
@@ -40,10 +44,10 @@ fn declarations(look: stage.Look, globals: stage.Block) -> str {
 }
 
 /// The whole text of a look for both stages.
-struct LookText { code: str, holed: bool }
+struct LookText { code: str, holed: bool, solid: bool }
 
 fn Texts.look(texts: Texts, look: stage.Look, globals: stage.Block) -> LookText {
-    let (start, end) = if look.canvas { (texts.canvas_start.clone(), texts.canvas_end.clone()) } else { (texts.surface_start.clone(), texts.surface_end.clone()) }
+    let (start, end) = if look.canvas { (texts.file("canvas_start"), texts.file("canvas_end")) } else { (texts.file("surface_start"), texts.file("surface_end")) }
     let defines = ""
     for (yes, name) in [
         (look.has_vertex, "HAS_VERTEX")
@@ -59,13 +63,16 @@ fn Texts.look(texts: Texts, look: stage.Look, globals: stage.Block) -> LookText 
     ] { if yes { defines = "$defines#define $name 1\n" } }
     let take = "\n#ifdef IN_FRAGMENT\nvoid take_varyings() {\n"
     for name in look.kept { take = "$take    $name = ${name}_seen;\n" }
-    let code = "$defines${texts.frame}${declarations(look, globals)}$start${look.code}$take}\n#endif\n$end"
+    let code = "$defines${texts.file("frame")}${declarations(look, globals)}$start${look.code}$take}\n#endif\n$end"
     let cuts = look.code.contains("discard") || look.code.contains("ALPHA_SCISSOR_THRESHOLD")
-    LookText { code, holed: cuts && !look.canvas && look.blend == .Solid && look.shadow }
+    LookText { code, holed: cuts && !look.canvas && look.blend == .Solid && look.shadow, solid: !look.canvas && look.blend == .Solid }
 }
 
 fn LookText.corners(text: LookText) -> gpu.Source { gpu.Source { stage: .Vertex, name: "look", code: text.code.clone() } }
 fn LookText.pixels(text: LookText) -> gpu.Source { gpu.Source { stage: .Fragment, name: "look", code: text.code.clone() } }
+
+/// The same with the motion of each pixel.
+fn LookText.moving(text: LookText) -> LookText { LookText { code: "#define MOTION 1\n${text.code}", holed: text.holed, solid: text.solid } }
 
 /// What the shadow of a look with holes needs.
 fn LookText.holes(text: LookText) -> Option<gpu.Source> {
@@ -75,24 +82,38 @@ fn LookText.holes(text: LookText) -> Option<gpu.Source> {
 
 /// All shaders that the renderer can ask for when it draws a stage with these looks.
 pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block) -> Vec<gpu.Source> {
-    let sources: Vec<gpu.Source> = [gpu.Source { stage: .Vertex, name: "whole", code: texts.whole.clone() }, gpu.Source { stage: .Vertex, name: "paper", code: texts.paper.clone() }]
-    for (name, text) in [
-        ("paper", texts.paper.clone())
-        ("copy", texts.copy.clone())
-        ("flatten", flatten_text(texts, 1))
-        ("flatten", flatten_text(texts, 4))
-        ("finish", texts.finish.clone())
-        ("smaa_edges", texts.smaa_edges.clone())
-        ("smaa_weights", texts.smaa_weights.clone())
-        ("smaa_blend", texts.smaa_blend.clone())
-        ("upscale", texts.upscale.clone())
-        ("sharpen", texts.sharpen.clone())
-    ] { sources.push(gpu.Source { stage: .Fragment, name: name.clone(), code: text.clone() }) }
+    let sources: Vec<gpu.Source> = [
+        gpu.Source { stage: .Vertex, name: "whole", code: texts.file("whole") }
+        gpu.Source { stage: .Vertex, name: "paper", code: texts.file("paper") }
+        gpu.Source { stage: .Fragment, name: "paper", code: texts.file("paper") }
+        gpu.Source { stage: .Fragment, name: "copy", code: texts.file("copy") }
+    ]
+    let known: std.Set<str> = std.Set.new()
+    for wish in every_wish() {
+        for part in wish.plan().parts {
+            if part.work != .Whole || !known.insert("${part.shader} ${part.define}") { continue }
+            sources.push(gpu.Source { stage: .Fragment, name: part.shader.clone(), code: texts.part(part) })
+        }
+    }
     for look in looks {
         let text = texts.look(look, globals)
         sources.push(text.corners())
         sources.push(text.pixels())
         if text.holes() is .Some(holes) { sources.push(move holes) }
+        if text.solid {
+            sources.push(text.moving().corners())
+            sources.push(text.moving().pixels())
+        }
     }
     sources
+}
+
+/// Wishes that together need every pass over the whole picture.
+fn every_wish() -> Vec<Wish> {
+    let wishes: Vec<Wish> = []
+    for samples in [1u32, 4] {
+        wishes.push(Wish { samples, looks_read: true, smooth: true, grows: true, motion_blur: true })
+        for view in [stage.View.Depth, .Normal, .Motion, .Light] { wishes.push(Wish { samples, view }) }
+    }
+    wishes
 }

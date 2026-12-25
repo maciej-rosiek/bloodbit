@@ -79,6 +79,19 @@ int32_t gpu_fence(NriDevice* device, uint64_t first, NriFence** fence) {
     return core.CreateFence(device, &desc, fence);
 }
 
+int32_t gpu_clock(NriDevice* device, uint32_t marks, NriQueryPool** clock) {
+    NriQueryPoolDesc desc = {NriQueryType_TIMESTAMP, marks};
+    return core.CreateQueryPool(device, &desc, clock);
+}
+void gpu_clear_marks(NriCommandBuffer* commands, NriQueryPool* clock, uint32_t marks) { core.CmdResetQueries(commands, clock, 0, marks); }
+void gpu_mark(NriCommandBuffer* commands, NriQueryPool* clock, uint32_t at) { core.CmdEndQuery(commands, clock, at); }
+void gpu_copy_marks(NriCommandBuffer* commands, NriQueryPool* clock, uint32_t marks, NriBuffer* to) { core.CmdCopyQueries(commands, clock, 0, marks, to, 0); }
+double gpu_read_marks(NriDevice* device, NriBuffer* buffer, uint64_t* to, uint32_t marks) {
+    memcpy(to, core.MapBuffer(buffer, 0, 0), marks * sizeof(uint64_t));
+    core.UnmapBuffer(buffer);
+    return 1000.0 / (double)core.GetDeviceDesc(device)->other.timestampFrequencyHz;
+}
+
 void gpu_free_pipeline(NriPipeline* pipeline) { core.DestroyPipeline(pipeline); }
 void gpu_free_buffer(NriBuffer* buffer) { core.DestroyBuffer(buffer); }
 void gpu_free_texture(NriTexture* texture) { core.DestroyTexture(texture); }
