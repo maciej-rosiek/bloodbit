@@ -48,6 +48,13 @@ A change must work on Linux, Windows, macOS and the web; the CI proves it. A new
 - WebGPU has 1 or 4 samples for a pixel, no bias for mip levels, and no way to wait for the card.
 - In a browser there are no threads, no processes and no files to write. `std.os.target() is .Wasm` tells it.
 
+## Thousands of things
+
+For thousands of equal things use entities, not nodes: `docs/ecs.md` has the whole API on one page, and `examples/swarm` is a game with them.
+Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and an `impl ecs.Rules<Row.Part>` (`each`, `whole`), and `main` calls
+`bloodbit.play_crowd<Row.Part, Game>()`. Nodes, lights and the camera stay in `app.scene`.
+`bloodbit.Herd<Row.Part, Game>` is the same game as a normal `bloodbit.Game` on one thread, for tools and for the web.
+
 ## Run without a window
 
 Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
@@ -64,7 +71,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 ## Packages
 
-`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `stage` (what is drawn, as plain data;
+`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
 
@@ -84,4 +91,5 @@ meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window
 - Depth is reversed: near is 1 and far is 0. `gl_Position.y` turns round at the end of the vertex shader.
 - Colours in `stage.Lamp` and `Standard` are those of the screen. The colours of mesh corners go to the shader as they are.
 - `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
+- Only a trait function or a plain function can run on other threads: no closure from a parameter and no stored function. Pass columns to systems, not the part: Clang makes vector code only then.
 - Trait functions cannot have `needs`. What a game wants from the machine goes into a list in `App`, and the loop does it.

@@ -1,0 +1,51 @@
+/// The same motes as entities and as plain arrays, without a window: `blood build swarm.measure.main --release -o dist/measure`.
+namespace swarm.measure
+
+struct Times { best: u64 = std.u64.MAX, sum: u64 = 0, count: u64 = 0 }
+fn Times.add(mut me: Times, from_: u64) { let took = std.perf.now_ns() - from_; me.best = std.num.min(me.best, took); me.sum += took; me.count += 1 }
+fn thousandths(ns: u64) -> str { let text = "${ns / 1000}"; while text.len() < 4 { text = "0$text" }; "${text[0..text.len() - 3]}.${text[text.len() - 3..text.len()]}" }
+fn Times.say(me: Times, name: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("  $name: best ${thousandths(me.best)} ms, mean ${thousandths(me.sum / me.count)} ms") }
+
+const STEPS: u64 = 150
+
+fn compare(count: u64) needs { std.sys.Stdio, std.tasks.Tasks } {
+    std.sys.Stdio.eprintln("$count motes")
+    let arrays = swarm.seeded(count)
+    let at: Vec<geo.Vec3> = []
+    let way: Vec<geo.Vec3> = []
+    for part in arrays.parts { at.append_copy(part.at); way.append_copy(part.way) }
+    let sky = swarm.Sky {}
+    let plain = Times {}
+    for _ in 0..STEPS { let from_ = std.perf.now_ns(); swarm.pull(mut way, at, sky.stars, 0.016); swarm.fly(mut at, way, 0.016); sky.shine(0.016); plain.add(from_) }
+    plain.say("plain arrays, one thread")
+
+    let world = swarm.seeded(count)
+    let rules = swarm.Sky {}
+    let alone = Times {}
+    for _ in 0..STEPS { let from_ = std.perf.now_ns(); world.step_alone(mut rules, 0.016); alone.add(from_) }
+    alone.say("entities, one thread")
+
+    let shared = swarm.seeded(count)
+    let same = swarm.Sky {}
+    let all_threads = Times {}
+    for _ in 0..STEPS { let from_ = std.perf.now_ns(); shared.step(mut same, 0.016); all_threads.add(from_) }
+    all_threads.say("entities, ${std.tasks.Tasks.width()} threads")
+
+    let mote = swarm.new_mote(mut bloodbit.Scene {})
+    let sheets: Vec<bloodbit.Sheet> = []
+    for _ in world.parts { sheets.push(bloodbit.Sheet {}) }
+    let drawn = Times {}
+    for _ in 0..STEPS / 3 {
+        let from_ = std.perf.now_ns()
+        for i in 0..sheets.len() { sheets[i].clear(); swarm.paint(world.parts[i].at, world.parts[i].way, mote, mut sheets[i]) }
+        drawn.add(from_)
+    }
+    drawn.say("drawing sheets, one thread")
+    let agree = shared.hash() == world.hash() && shared.parts[0].at[0] == at[0]
+    std.sys.Stdio.eprintln(if agree { "  all three agree" } else { "  THEY DIFFER" })
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } { for count in [10000u64, 100000, 1000000] { compare(count) } }
+    0
+}

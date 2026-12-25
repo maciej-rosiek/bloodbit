@@ -14,7 +14,8 @@ if [ -z "$BLOOD_WASM_LD" ]; then
 fi
 
 write_entry() {
-    game=$(find "examples/$1" "$1" -name '*.blood' 2>/dev/null | xargs grep -ho 'impl bloodbit\.Game for [A-Za-z0-9_]*' | head -1 | sed 's/.* //')
+    lines=$(find "examples/$1" "$1" -name '*.blood' 2>/dev/null | xargs grep -hoE 'impl bloodbit\.(Game|Crowd<[A-Za-z0-9_.]*>) for [A-Za-z0-9_]*' | head -1)
+    game=$(echo "$lines" | sed -nE "s/.*Game for (.*)/$1.\\1/p; s/.*Crowd<(.*)> for (.*)/bloodbit.Herd<$1.\\1, $1.\\2>/p")
     [ -n "$game" ] || { echo "No 'impl bloodbit.Game for' in $1." >&2; exit 1; }
     mkdir -p "$bloodbit/packages/entry_$1"
     cat > "$bloodbit/packages/entry_$1/package.blood" <<END
@@ -28,11 +29,11 @@ END
 namespace entry_$1
 
 @export("start") pub fn start() -> u64 {
-    provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.start<$1.$game>() }
+    provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.start<$game>() }
 }
 
 @export("step") pub fn step(at: u64) -> u32 {
-    provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.step<$1.$game>(at) }
+    provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.step<$game>(at) }
 }
 END
 }

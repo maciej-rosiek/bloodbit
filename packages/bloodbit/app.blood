@@ -91,7 +91,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
 }
 
 /// One turn and its picture. False when it was the last one.
-fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui)
     play.app.input.next_frame()
     play.app.menu.signals.clear()
@@ -100,7 +100,7 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines) -> bool needs { eng
     play.app.seconds = time.seconds.to_f32()
     play.app.time += play.app.seconds
     play.app.scene.advance(play.app.seconds)
-    G.turn(mut play.game, mut play.app)
+    turn(mut play.game, mut play.app)
     play.app.menu.ui.begin_turn(time.seconds)
     play.app.menu.run()
     play.machine.exchange(lines, mut play.app.menu.ui)
@@ -119,9 +119,9 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines) -> bool needs { eng
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
 }
 
-fn run<G: Game>(lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
     let play = open<G>()?
-    while play.frame(lines)? {}
+    while play.frame(lines, turn)? {}
     play.machine.close()
 }
 
@@ -145,7 +145,9 @@ fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env } fails 
 pub bundle Machine = { gpu.Nri, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.
-pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } { play_with<G> { mut game, mut app => G.turn(mut game, mut app) } }
+
+fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
     if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
         return try { compile_shaders<G>(folder)?; 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
@@ -155,7 +157,7 @@ pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Uns
     scope {
         let speaker = fork { lines.speak() }
         let helpers = fork { lines.shape() }
-        try { run<G>(lines)? } catch {
+        try { run<G>(lines, turn)? } catch {
             gpu.Error { message } => { std.sys.Stdio.eprintln(message); code = 1 }
             window.Error { message } => { std.sys.Stdio.eprintln(message); code = 1 }
         }
@@ -183,7 +185,7 @@ pub fn begin<G: Game>() -> Option<Play<G>> needs { engine.Os, std.sys.Env, gpu.N
 /// The next frame of such a game. False when it was the last one.
 pub fn Play.step<G: Game>(mut play: Play<G>) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } {
     let lines = host.Lines.new()
-    let more = try { play.frame(lines)? } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); false } }
+    let more = try { play.frame(lines) { mut game, mut app => G.turn(mut game, mut app) }? } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); false } }
     host.Lines.release(move lines)
     more
 }

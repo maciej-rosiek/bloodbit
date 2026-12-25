@@ -1,0 +1,56 @@
+/// The rules of the swarm. They know no window.
+namespace swarm
+
+@derive(ecs.Row) struct Mote { at: geo.Vec3, way: geo.Vec3 = geo.Vec3.ZERO }
+
+struct Sky { stars: [geo.Vec3; 3] = [geo.Vec3.ZERO; 3], time: f32 = 0.0 }
+
+/// Each star pulls, and turns the motes round itself.
+fn pull(mut way: Vec<geo.Vec3>, at: Vec<geo.Vec3>, stars: [geo.Vec3; 3], seconds: f32) {
+    let (a, b, c) = (stars[0], stars[1], stars[2])
+    for i in 0..way.len() {
+        let force = towards(a, at[i]).add(towards(b, at[i])).add(towards(c, at[i]))
+        way[i] = way[i].add(force.scale(seconds)).scale(1.0 - 0.15 * seconds)
+    }
+}
+
+fn towards(star: geo.Vec3, at: geo.Vec3) -> geo.Vec3 {
+    let gap = star.sub(at)
+    let near = 1.0 / (gap.length_squared() + 1.5)
+    geo.vec3(gap.x - gap.z * 0.6, gap.y, gap.z + gap.x * 0.6).scale(40.0 * near)
+}
+
+fn fly(mut at: Vec<geo.Vec3>, way: Vec<geo.Vec3>, seconds: f32) { for i in 0..at.len() { at[i] = at[i].add(way[i].scale(seconds)) } }
+
+fn drift(mut part: Mote.Part, sky: Sky, seconds: f32) {
+    pull(mut part.way, part.at, sky.stars, seconds)
+    fly(mut part.at, part.way, seconds)
+}
+
+impl ecs.Rules<Mote.Part> for Sky {
+    fn each(mut part: Mote.Part, me: Sky, step: ecs.Step) { drift(mut part, me, step.seconds) }
+    fn whole(mut me: Sky, mut world: ecs.World<Mote.Part>, step: ecs.Step) { me.shine(step.seconds) }
+}
+
+fn Sky.shine(mut me: Sky, seconds: f32) {
+    me.time += seconds
+    for i in 0..3 {
+        let turn = me.time * (0.25 + i.to_f32() * 0.08) + i.to_f32() * 2.1
+        me.stars[i] = geo.vec3(geo.cos(turn) * 9.0, 7.0 + 3.0 * geo.sin(turn * 1.7), geo.sin(turn) * 9.0)
+    }
+}
+
+/// A ball of motes, the same one each time.
+fn seeded(count: u64) -> ecs.World<Mote.Part> {
+    let world = ecs.World<Mote.Part> {}
+    fill(mut world, count)
+    world
+}
+
+fn fill(mut world: ecs.World<Mote.Part>, count: u64) {
+    let chance = geo.Chance.new(5)
+    for _ in 0..count {
+        let way = geo.vec3(chance.single() - 0.5, chance.single() - 0.5, chance.single() - 0.5)
+        let _ = Mote.add(mut world, Mote { at: way.normalized().scale(4.0 + chance.single() * 9.0).add(geo.vec3(0.0, 7.0, 0.0)), way: way.scale(4.0) })
+    }
+}

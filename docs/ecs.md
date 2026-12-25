@@ -28,6 +28,21 @@ world.step(mut sea, 1.0 / 60.0)            // on all threads; `step_alone` is fo
 - `world.save()`, `ecs.World.load<Fish.Part>(bytes)`, `world.hash()`.
 - A component derives `bind.Pack`. A component of the type `Option<T>` is one that some entities do not have.
 
+## In a game
+
+```blood
+impl bloodbit.Crowd<Fish.Part> for Sea {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Sea" } }
+    fn start(mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) -> Sea { ... app.scene.stamp(bloodbit.cone(0.1, 0.4), bloodbit.Standard {}) ... }
+    fn turn(mut me: Sea, mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) {}                    // before each step
+    fn draw(part: Fish.Part, me: Sea, mut to: bloodbit.Sheet) { for at in part.at { to.put(me.fish, at: at) } }   // many parts at once
+}
+// in main: bloodbit.play_crowd<Fish.Part, Sea>()
+```
+
+`draw` writes the numbers of each copy straight into the memory that goes to the card. One part makes one draw call for each stamp.
+Clear materials are sorted by part, not by entity.
+
 ## How it works
 
 - `@derive(ecs.Row)` writes `Fish.Part`: a `Vec` for each component, `ids` and `asks`. One part holds up to 512 entities that have
@@ -46,14 +61,17 @@ world.step(mut sea, 1.0 / 60.0)            // on all threads; `step_alone` is fo
 
 ## What was measured
 
-Blood 0.0.23, release build, a desktop processor with 16 threads that also did other work (load 33). Two systems: three stars pull, then the motes fly
-(`examples/swarm`). Best of 150 steps, in milliseconds; the mean of the threads is worse here, because others used the processor.
+Blood 0.0.23, release build, a desktop processor with 16 threads that also did other work (load 35), RTX 3070. Two systems: three stars pull, then the motes
+fly (`examples/swarm`; `blood build swarm.measure.main --release -o dist/measure` prints it again). Milliseconds, the best of 150 steps and in
+brackets the mean, which shows the other work.
 
-| Entities | Plain arrays, 1 thread | `step_alone`, 1 thread | `step`, 16 threads |
-| --- | --- | --- | --- |
-| 10,000 | 0.11 | 0.09 | 0.03 |
-| 100,000 | 0.84 | 0.87 | 0.29 (mean 1.1) |
-| 1,000,000 | 9.1 | 9.2 | 1.4 (mean 2.4) |
+| Entities | Plain arrays, 1 thread | `step_alone`, 1 thread | `step`, 16 threads | `draw`, 1 thread |
+| --- | --- | --- | --- | --- |
+| 10,000 | 0.08 (0.24) | 0.10 (0.18) | 0.03 (0.25) | 0.9 |
+| 100,000 | 0.87 (1.1) | 0.89 (1.3) | 0.21 (0.61) | 8.8 |
+| 1,000,000 | 9.5 (15) | 9.7 (17) | 1.7 (6.8) | 94 |
+
+The whole game with 100,000 motes, 2.4 million triangles and one shadow of the sun, at 1280 x 720: 72 to 194 frames a second under the same load.
 
 - A system that takes its columns as parameters runs as fast as a loop over an array, 0.2 ns for each simple move: Clang uses vector instructions.
   The same loop through the fields of a struct took 1.0 ns. So pass columns, not the part.

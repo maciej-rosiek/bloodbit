@@ -1,0 +1,129 @@
+/// Thousands of entities in the scene, without a node for each one.
+namespace bloodbit
+
+/// What a game with entities does, beside its `ecs.Rules`. `Self` is what all entities share.
+pub trait Crowd<P> {
+    fn window() -> Window
+    fn start(mut world: ecs.World<P>, mut app: App) -> Self
+    /// Before each step of the world: the player, the camera, the nodes of the scene.
+    fn turn(mut me: Self, mut world: ecs.World<P>, mut app: App) {}
+    /// Puts the entities of one part on the picture. It runs for many parts at once.
+    fn draw(part: P, me: Self, mut to: Sheet)
+}
+
+/// A shape with its material, to be drawn many times.
+@derive(Copy, Eq) pub struct Stamp { pub geometry: Geometry, pub material: Material, pub shadow: bool = true, radius: f32 }
+
+pub fn Scene.stamp(mut me: Scene, move mesh: stage.Mesh, standard: Standard) -> Stamp {
+    let geometry = me.geometry(move mesh)
+    let material = me.material(standard)
+    me.stamp_of(geometry, material)
+}
+
+/// The same from a geometry and a material that the scene has already, for example one with a shader of your own.
+pub fn Scene.stamp_of(me: Scene, geometry: Geometry, material: Material) -> Stamp {
+    let mesh = me.geometries[geometry.index.to_u64()]
+    Stamp { geometry, material, radius: mesh.low.abs().max(mesh.high.abs()).length() }
+}
+
+/// Where and how a stamp is drawn.
+@derive(Copy) pub struct Pose { pub at: geo.Vec3, pub turn: geo.Quat = geo.Quat.IDENTITY, pub size: geo.Vec3 = geo.Vec3.ONE, pub colour: geo.Colour = geo.Colour.WHITE }
+
+struct Page { stamp: Stamp, numbers: Vec<f32> = [], low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, thing: Option<u32> = Option.None }
+
+/// The stamps of one part in one frame.
+pub struct Sheet { pages: Vec<Page> = [], last: u64 = 0 }
+
+fn Page.is(page: Page, stamp: Stamp) -> bool { page.stamp == stamp }
+
+fn Sheet.page(mut to: Sheet, stamp: Stamp) -> u64 {
+    if to.last < to.pages.len() && to.pages[to.last].is(stamp) { return to.last }
+    for i in 0..to.pages.len() { if to.pages[i].is(stamp) { to.last = i; return i } }
+    to.pages.push(Page { stamp })
+    to.last = to.pages.len() - 1
+    to.last
+}
+
+/// Draws a stamp once: `to.put(stamp, at: place, size: ...)`.
+pub fn Sheet.put(mut to: Sheet, stamp: Stamp, pose: Pose) {
+    let i = to.page(stamp)
+    let reach = stamp.radius * std.f32.max(std.f32.max(std.f32.abs(pose.size.x), std.f32.abs(pose.size.y)), std.f32.abs(pose.size.z))
+    let room = geo.vec3(reach, reach, reach)
+    to.pages[i].low = to.pages[i].low.min(pose.at.sub(room))
+    to.pages[i].high = to.pages[i].high.max(pose.at.add(room))
+    stage.push_instance(mut to.pages[i].numbers, geo.placed(pose.at, pose.turn, pose.size), pose.colour.nearly_linear(), geo.Vec4.ZERO)
+}
+
+fn Sheet.clear(mut to: Sheet) { for page in mut to.pages { page.numbers.clear(); page.low = geo.Vec3.INF; page.high = geo.Vec3.LOWEST } }
+
+/// A world with its rules as a game. Its `turn` uses one thread; `play_crowd` uses all.
+pub struct Herd<P, C> { pub world: ecs.World<P>, pub rules: C, sheets: Vec<Sheet> = [] }
+
+impl<P: ecs.Part, C: Crowd<P> + ecs.Rules<P>> Game for Herd<P, C> {
+    fn window() -> Window { Crowd.window<C>() }
+    fn start(mut app: App) -> Herd<P, C> {
+        let world = ecs.World<P> {}
+        let rules = Crowd.start<C>(mut world, mut app)
+        Herd { world: move world, rules: move rules }
+    }
+    fn turn(mut me: Herd<P, C>, mut app: App) {
+        Crowd.turn<C>(mut me.rules, mut me.world, mut app)
+        me.world.step_alone(mut me.rules, app.seconds)
+        me.turn_sheets()
+        for i in 0..me.sheets.len() { Crowd.draw<C>(me.world.parts[i], me.rules, mut me.sheets[i]) }
+        show_sheets(mut app.scene, mut me.sheets, mut app.shown, mut app.menu.ui.stage)
+    }
+}
+
+fn Herd.turn_sheets<P, C>(mut me: Herd<P, C>) {
+    for sheet in mut me.sheets { sheet.clear() }
+    for _ in me.sheets.len()..me.world.parts.len() { me.sheets.push(Sheet {}) }
+}
+
+fn draw_parts<P: std.Shareable, C: Crowd<P> + std.Shareable>(parts: [P], rules: C, mut sheets: [Sheet]) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut sheets, 1) { i, mut some => Crowd.draw<C>(parts[i], rules, mut some[0]) }
+}
+
+/// Gives the sheets to the stage. The numbers change places with those of the last frame, so nothing is copied.
+fn Scene.has_stamp(me: Scene, stamp: Stamp) -> bool { me.geometry_places.has(stamp.geometry.index, stamp.geometry.age) && me.skin_places.has(stamp.material.index, stamp.material.age) }
+
+/// Takes the pages away whose geometry or material the scene does not have any more.
+fn Sheet.tidy(mut me: Sheet, scene: Scene, mut to: stage.Stage) {
+    for page in me.pages { if page.thing is .Some(thing) && !scene.has_stamp(page.stamp) { to.drop(thing) } }
+    me.pages.retain { page => scene.has_stamp(page.stamp) }
+}
+
+fn show_sheets(mut scene: Scene, mut sheets: Vec<Sheet>, mut shown: Shown, mut to: stage.Stage) {
+    for sheet in mut sheets { sheet.tidy(scene, mut to) }
+    scene.give_textures(mut shown, mut to)
+    scene.give_geometries(mut shown, mut to)
+    scene.give_materials(mut shown, mut to)
+    let low = std.f32.INFINITY
+    let high = std.f32.NEG_INFINITY
+    for sheet in mut sheets {
+        for page in mut sheet.pages {
+            let stamp = page.stamp
+            let thing = page.thing ?? to.thing(stage.Thing { mesh: shown.meshes[stamp.geometry.index.to_u64()].0, material: shown.materials[stamp.material.index.to_u64()].made, shadow: stamp.shadow })
+            page.thing = .Some(thing)
+            to.show(thing, page.numbers.len() > 0)
+            if page.numbers.is_empty() { continue }
+            to.set_room(thing, .Some(geo.Aabb { at: page.low, size: page.high.sub(page.low) }))
+            to.trade_instances(thing, mut page.numbers)
+            low = std.f32.min(low, page.low.y)
+            high = std.f32.max(high, page.high.y)
+        }
+    }
+    shown.low = low
+    shown.high = high
+}
+
+/// Opens the window and plays a world of entities, with all threads for its rules and its drawing.
+pub fn play_crowd<P: ecs.Part + std.Portable + std.Shareable, C: Crowd<P> + ecs.Rules<P> + std.Shareable>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+    play_with<Herd<P, C>> { mut me, mut app =>
+        Crowd.turn<C>(mut me.rules, mut me.world, mut app)
+        me.world.step(mut me.rules, app.seconds)
+        me.turn_sheets()
+        draw_parts(me.world.parts, me.rules, mut me.sheets)
+        show_sheets(mut app.scene, mut me.sheets, mut app.shown, mut app.menu.ui.stage)
+    }
+}

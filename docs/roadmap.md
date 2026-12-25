@@ -26,6 +26,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Memory that comes back, shapes that change | `dispose`, `BufferAttribute.needsUpdate` | `Scene.free_geometry`, `free_material`, `free_texture`, `reshape` |
 | Scene tree | `Object3D`, `Group` | `Scene` |
 | Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
+| Entities in tight arrays, with rules on all threads | (none) | `ecs`, `bloodbit.Crowd`, [docs/ecs.md](ecs.md) |
 | Perspective and flat cameras | `PerspectiveCamera`, `OrthographicCamera` | `Lens` |
 | Orbit and first-person controls | `OrbitControls`, `PointerLockControls` | `Orbit`, `Walk` |
 | Picking | `Raycaster` | `App.pick`, `Scene.cast` |
@@ -162,12 +163,7 @@ What the platforms can do (read in December 2026):
 Metal itself has mesh shaders and ray tracing. To use them, the engine needs the Metal part of NRI in place of Vulkan on macOS. Nobody tried
 that here.
 
-1. **Entities and systems as data**, as in Unity DOTS.
-   - Gives: many thousands of moving things; components in tight arrays; each system says what it reads and writes, and runs in
-     parallel where Blood allows it.
-   - First: a design, before the scene tree gets more features. The tree of nodes can become one view of the same data.
-   - Platforms: all. The web has one thread ([Blood's targets](https://github.com/shreyassanthu77/blood/blob/main/docs/targets.md)), so there systems run one after the other.
-   - Small step: an example with 50,000 moving things that prints its times, beside the same scene with nodes.
+1. **Entities and systems as data**, as in Unity DOTS: done, see [ecs.md](ecs.md). Left: entities as parents of nodes, and drawing between two fixed steps.
 2. **Drawing decided by the graphics card.**
    - Gives: the card throws away what is hidden, for whole things and for clusters of triangles. Works without mesh shaders. The base for 3.
    - First: compute, storage buffers, indirect draws, the frame plan, one buffer with all things.
