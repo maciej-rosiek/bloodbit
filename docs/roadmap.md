@@ -135,14 +135,14 @@ Windows and Linux share the Vulkan code, but so far only the CI ran the engine o
 ## More of it in Blood
 
 The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
-and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 1,100 of shell, JavaScript, PowerShell and Python. SDL, NRI, `glslang` and, for the web, naga come from others.
+and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 1,000 of shell, JavaScript, PowerShell and Python. SDL, NRI, `glslang` and, for the web, naga come from others.
 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
 
-1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together` and `compare`, so nobody needs Python for the engine any more. Next are the scripts that make the site and the
-   packs of a page (`site.mjs`, `page.mjs`). `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
-   - Small step: `site.mjs`, with the same pages byte for byte.
+1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare` and `site`, so nobody needs Python for the engine any more. Next is the script that makes the
+   packs of a page (`page.mjs`). `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
+   - Small step: the packs of `page.mjs`, with the same files inside and no larger.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one, first those that Blood packages or our own code read already (PNG, WAV, Ogg Vorbis). Then glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.
    - Small step: a PNG file goes in without a C++ compiler, and `tools/broken.sh` finds nothing.

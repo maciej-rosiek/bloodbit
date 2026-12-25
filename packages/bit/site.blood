@@ -1,0 +1,139 @@
+/// `tools/bit site NAME...`: puts the pages that tools/web.sh built into the site in dist/site. Pages of other examples that are there stay.
+/// The workflow site.yml puts it online.
+namespace bit
+
+const SOURCE: str = "https://github.com/maciej-rosiek/bloodbit"
+const SITE: str = "dist/site"
+
+struct Group { title: str, names: Vec<str> }
+
+/// Text as it may stand in a page.
+fn escaped(text: str) -> str { text.replace("&", "&#38;").replace("<", "&#60;").replace(">", "&#62;").replace("\"", "&#34;") }
+
+/// The first `///` line of a program.
+fn first_words(code: str) -> str {
+    for line in code.lines() { if line.starts_with("/// ") { return escaped(line[4..line.len()].clone()) } }
+    ""
+}
+
+fn about_example(name: str) -> str needs { std.sys.Fs } fails { Trouble } { first_words(text_of("examples/$name/$name.blood")?) }
+
+fn source_of(name: str) -> str { "<a href=\"$SOURCE/blob/main/examples/$name/$name.blood\">source</a>" }
+
+fn replaced_once(text: str, old: str, new: str) -> str {
+    let at = text.find_from(old, 0) ?? return text.clone()
+    "${text[0..at]}$new${text[at + old.len()..text.len()]}"
+}
+
+/// The groups of the README with their examples, so that both pages have the same ones.
+fn groups_of(readme: str, pages: [str]) -> Vec<Group> {
+    let groups: Vec<Group> = []
+    let inside = false
+    for line in readme.lines() {
+        if line.starts_with("## ") { inside = line == "## Examples"; continue }
+        if !inside { continue }
+        if line.starts_with("### ") { groups.push(Group { title: line[4..line.len()].clone(), names: [] }); continue }
+        if groups.len() == 0 { continue }
+        for name in words_behind(line, "**[") {
+            if !line.contains("**[$name]") { continue }
+            for page in pages { if page == name { groups[groups.len() - 1].names.push(name.clone()) } }
+        }
+    }
+    groups
+}
+
+fn Group.id(me: Group) -> str { lower(me.title).replace(" ", "-") }
+
+fn tree_of(path: str) -> str needs { std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let command = std.sys.command("git")
+    command.args = ["rev-parse", "HEAD:$path"]
+    let out = std.sys.Process.run_status(command)?
+    if out.status != (.Code { code: 0 }) { fail Trouble { message: "${out.stderr}" } }
+    "${out.stdout}".trim().clone()
+}
+
+fn copy_all(from_: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(to)?
+    for name in names_in(from_, "")? {
+        if is_folder("$from_/$name") { copy_all("$from_/$name", "$to/$name")? } else { let _ = std.sys.Fs.copy_file("$from_/$name", "$to/$name")? }
+    }
+}
+
+/// One page. Its packs go into the folder that all pages share.
+fn add_page(name: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let from_ = "dist/$name-web"
+    let to = "$SITE/$name"
+    if !is_folder(from_) { fail Trouble { message: "there is no $from_: sh tools/web.sh $name" } }
+    if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+    copy_all(from_, to)?
+    let page = text_of("$to/index.html")?
+    for pack in names_in(to, ".pack")? {
+        std.sys.Fs.rename("$to/$pack", "$SITE/packs/$pack")?
+        page = page.replace("\"$pack\"", "\"../packs/$pack\"")
+    }
+    let footer = "<footer>${about_example(name)?} <a href=\"../\">All examples</a>, ${source_of(name)}</footer>"
+    std.sys.write_text("$to/index.html", replaced_once(page, "<footer></footer>", footer))?
+    std.sys.write_text("$to/version.txt", "${tree_of("examples/$name")?} ${tree_of("packages")?}\n")?
+}
+
+fn card(name: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file("docs/pictures/$name.png", "$SITE/$name.png")?
+    "<li><a href=\"$name/\"><img src=\"$name.png\" alt=\"\" width=\"1280\" height=\"720\" loading=\"lazy\"><b>$name</b></a><p>${about_example(name)?}</p>${source_of(name)}</li>"
+}
+
+fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let texts: Vec<str> = []
+    for name in pages { texts.push(text_of("$SITE/$name/index.html")?) }
+    for pack in names_in("$SITE/packs", "")? {
+        let used = false
+        for text in texts { if text.contains(pack) { used = true; break } }
+        if !used { std.sys.Fs.remove("$SITE/packs/$pack")? }
+    }
+}
+
+const TOP: str = r#"<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bloodbit examples</title>
+<style>
+    :root { color-scheme: light dark; --line: light-dark(#e4e4e7, #3f3f46); --quiet: light-dark(#52525b, #a1a1aa); }
+    body { max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #18181b); color: light-dark(#18181b, #fafafa); }
+    h1 { margin: 0; font-size: 1.75rem; }
+    h2 { margin: 2.5rem 0 0; font-size: 1.25rem; }
+    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
+    p { margin: .25rem 0; color: var(--quiet); }
+    a { color: inherit; }
+    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem; margin: 1rem 0; padding: 0; list-style: none; }
+    li { overflow: hidden; border: 1px solid var(--line); border-radius: .75rem; padding-bottom: .75rem; }
+    li > :not(:first-child) { margin: .25rem 1rem; }
+    li > a:first-child { display: block; text-decoration: none; }
+    img { display: block; width: 100%; height: auto; }
+    b { display: block; margin: .75rem 1rem 0; }
+</style>
+<h1>bloodbit</h1>
+"#
+
+const END: str = "<script>document.querySelector(\"#old\").hidden = \"gpu\" in navigator;</script>\n</html>\n"
+
+fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$SITE/packs")?
+    std.sys.write_text("$SITE/_headers", "/packs/*\n  Cache-Control: public, max-age=31536000, immutable\n")?
+    for name in words { add_page(name)? }
+    let pages: Vec<str> = []
+    for name in names_in("examples", "")? { if std.sys.Fs.exists("$SITE/$name/index.html")? { pages.push(name.clone()) } }
+    drop_old_packs(pages)?
+    let ways = ""
+    let sections: Vec<str> = []
+    for group in groups_of(text_of("README.md")?, pages) {
+        ways.push("<a href=\"#${group.id()}\">${group.title}</a>")
+        let cards: Vec<str> = []
+        for name in group.names { cards.push(card(name)?) }
+        sections.push("<h2 id=\"${group.id()}\">${group.title}</h2>\n<ul>\n${std.text.join(cards, "\n")}\n</ul>")
+    }
+    let about = "<p>A small 3D game engine in Blood. Click a picture to play that example here. <a href=\"$SOURCE\">Source and documents</a></p>
+<p id=\"old\" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>"
+    std.sys.write_text("$SITE/index.html", "$TOP$about\n<nav>$ways</nav>\n${std.text.join(sections, "\n")}\n$END")?
+    say("The site is in $SITE. Look at it: node tools/browser.mjs $SITE --serve")
+    0
+}

@@ -48,6 +48,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+- `tools/bit site NAMES`: puts pages that `tools/web.sh` built into the whole site in `dist/site`. `site.yml` does this.
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.
 - **`tools/bit api WORD`**: what a game can call, from the code, with fields and words. [`docs/api.md`](docs/api.md) is the same as a short page by topic: read it first.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.

@@ -109,7 +109,7 @@ function Start-Bit([string[]]$words) {
         Push-Location $root
         try { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } finally { Pop-Location }
     }
-    $inside = $words.Count -gt 0 -and $words[0] -in "api", "sizes", "together"
+    $inside = $words.Count -gt 0 -and $words[0] -in "api", "sizes", "together", "site"
     if ($inside) { Push-Location $root }
     try { & $bit @words } finally { if ($inside) { Pop-Location } }
 }

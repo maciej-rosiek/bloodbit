@@ -1,5 +1,6 @@
 #!/bin/sh
 # Once, before the first run, on Linux and macOS: gets Blood and glslang when they are missing, and builds the two C libraries, NRI (graphics) and SDL (window, input, loudspeaker).
+# `sh tools/setup.sh blood` gets only Blood and glslang, which is enough for `tools/bit site` and the like.
 # On Arch: pacman -S clang cmake ninja pkgconf wayland wayland-protocols libxkbcommon alsa-lib libpulse pipewire
 # On Ubuntu: apt install clang cmake ninja-build pkg-config libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libasound2-dev libpulse-dev libpipewire-0.3-dev
 # On macOS: xcode-select --install, then brew install cmake ninja
@@ -9,8 +10,9 @@ BLOOD=0.0.23
 GLSLANG=16.7.0
 export PATH="$HOME/.blood/bin:$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 missing=""
-for tool in curl git cmake ninja c++; do command -v $tool >/dev/null || missing="$missing $tool"; done
-[ "$(uname)" = Darwin ] || command -v pkg-config >/dev/null || missing="$missing pkg-config"
+tools="curl git cmake ninja c++"
+if [ "$1" = blood ]; then tools="curl git"; elif [ "$(uname)" != Darwin ]; then tools="$tools pkg-config"; fi
+for tool in $tools; do command -v $tool >/dev/null || missing="$missing $tool"; done
 if [ -n "$missing" ]; then echo "Install first:$missing" >&2; exit 1; fi
 mkdir -p .tools
 if ! command -v blood >/dev/null; then
@@ -29,6 +31,7 @@ if [ ! -x .tools/glslang/bin/glslang ] && ! command -v glslang >/dev/null; then
 fi
 . tools/env.sh
 blood pkg fetch
+[ "$1" != blood ] || exit 0
 [ -f packages/gpu/vendor/nri/lib/libNRI.a ] || sh tools/nri.sh
 [ -f packages/window/vendor/sdl/lib/libSDL3.a ] || sh tools/sdl.sh
 [ "$(uname)" != Darwin ] || [ -f packages/gpu/vendor/moltenvk/libMoltenVK.dylib ] || sh tools/moltenvk.sh
