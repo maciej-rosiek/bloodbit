@@ -1,7 +1,7 @@
 namespace sound
 
-/// A WAV file with 16 bits for each number, left and right in turns.
-pub fn wave_file(sound: [f32], rate: u32) -> Vec<u8> {
+/// A WAV file with 16 bits for each number, the channels in turns.
+pub fn wave_file(sound: [f32], rate: u32, channels: u32) -> Vec<u8> {
     let size = (sound.len() * 2).to_u32()
     let bytes = std.bytes.Bytes.with_capacity(sound.len() * 2 + 44)
     bytes.push_str("RIFF")
@@ -9,13 +9,68 @@ pub fn wave_file(sound: [f32], rate: u32) -> Vec<u8> {
     bytes.push_str("WAVEfmt ")
     bytes.push_u32_le(16)
     bytes.push_u16_le(1)
-    bytes.push_u16_le(2)
+    bytes.push_u16_le(channels.to_u16())
     bytes.push_u32_le(rate)
-    bytes.push_u32_le(rate * 4)
-    bytes.push_u16_le(4)
+    bytes.push_u32_le(rate * channels * 2)
+    bytes.push_u16_le((channels * 2).to_u16())
     bytes.push_u16_le(16)
     bytes.push_str("data")
     bytes.push_u32_le(size)
     for number in sound { bytes.push_u16_le(std.f32.round(std.f32.clamp(number, -1.0, 1.0) * 32767.0).to_i32().to_u16()) }
     bytes.into_vec()
+}
+
+/// The sound of a WAV file, or of numbers that a game made.
+struct Wave { rate: u32, channels: u64, numbers: Vec<f32> }
+
+const PLAIN: u64 = 1
+const FLOATS: u64 = 3
+const EXTENSIBLE: u64 = 65534
+
+fn is_wave(bytes: [u8]) -> bool { bytes.len() >= 12 && little(bytes, 0, 4) == 0x46464952 && little(bytes, 8, 4) == 0x45564157 }
+
+/// Reads whole numbers with 8, 16, 24 or 32 bits, and floats with 32.
+fn read_wave(bytes: [u8]) -> Wave fails { Error } {
+    if !is_wave(bytes) { fail Error { message: "no WAV file" } }
+    let wave = Wave { rate: 0, channels: 0, numbers: [] }
+    let kind: u64 = 0
+    let bits: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= bytes.len() {
+        let name = little(bytes, at, 4)
+        let from = at + 8
+        let size = std.num.min(little(bytes, at + 4, 4), bytes.len() - from)
+        if name == 0x20746d66 {
+            if size < 16 { fail Error { message: "the head of the WAV file is cut off" } }
+            kind = little(bytes, from, 2)
+            wave.channels = little(bytes, from + 2, 2)
+            wave.rate = little(bytes, from + 4, 4).to_u32()
+            bits = little(bytes, from + 14, 2)
+            if kind == EXTENSIBLE && size >= 26 { kind = little(bytes, from + 24, 2) }
+        }
+        if name == 0x61746164 {
+            if wave.channels == 0 || wave.rate == 0 { fail Error { message: "the WAV file has no channels or no rate" } }
+            if !(kind == PLAIN && (bits == 8 || bits == 16 || bits == 24 || bits == 32) || kind == FLOATS && bits == 32) { fail Error { message: "a WAV file of kind $kind with $bits bits" } }
+            let width = bits / 8
+            let count = size / (width * wave.channels) * wave.channels
+            wave.numbers = Vec.with_capacity<f32>(count)
+            for i in 0..count {
+                let raw = little(bytes, from + i * width, width)
+                wave.numbers.push(if kind == FLOATS { f32.from_bits(raw.to_u32()) } else if bits == 8 { (raw.to_f32() - 128.0) / 128.0 } else { ((raw << (32 - bits).to_u32()).to_u32().to_i32().to_f64() / 2147483648.0).to_f32() })
+            }
+            return wave
+        }
+        at = from + size + size % 2
+    }
+    fail Error { message: "the WAV file has no sound" }
+}
+
+/// How long the sound of a file (Ogg Vorbis or WAV) is.
+pub fn seconds_of(bytes: [u8]) -> f64 fails { Error } {
+    if is_wave(bytes) {
+        let wave = read_wave(bytes)?
+        return (wave.numbers.len() / wave.channels).to_f64() / wave.rate.to_f64()
+    }
+    let file = Vorbis.open(bytes.to_vec())?
+    file.length.to_f64() / file.rate.to_f64()
 }

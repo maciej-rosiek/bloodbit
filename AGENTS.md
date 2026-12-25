@@ -28,7 +28,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
   sun has its own. A light that comes too late has no shadow.
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
-  picture before the next frame. Paths count from the folder where the game starts.
+  picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
 
 ## Run without a window
 
@@ -40,14 +40,15 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
 | `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
+| `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles |
 | `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
 
 ## Packages
 
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `stage` (what is drawn, as plain data;
-meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer and Ogg Vorbis),
-`engine` (menus, text, pictures, 3D things and sound in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
+`engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
 
 ## Rules
 

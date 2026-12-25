@@ -46,6 +46,8 @@ pub struct Host {
     hand: Hand = Hand {}
     tape: Option<str> = Option.None
     recorder: sound.Recorder = sound.Recorder.new()
+    /// A mixer plays the sounds and tells when they end.
+    mixed: bool = false
     notes: Vec<str> = []
     /// The seconds of every turn, when they do not follow the clock.
     even: Option<f64> = Option.None
@@ -107,7 +109,7 @@ pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Na
     }
     if host.hidden { e.screen.size = host.wish; e.resized() }
     if host.tape is .Some(_) || host.picture != "" { e.gd_seed(RECORDED_SEED) } else if !host.hidden { e.gd_seed(std.sys.Clock.now()) }
-    e.sound.mixed = host.tape is .Some(_) || host.frame is .Some(_) && window.open_speaker()
+    host.mixed = host.tape is .Some(_) || host.frame is .Some(_) && window.open_speaker()
     host.waited = e.screen.wait
 }
 
@@ -166,25 +168,28 @@ pub fn Host.forget(mut host: Host, lines: Lines) needs { gpu.Native, std.Unsafe 
 }
 
 /// Gives the threads beside the game their work, and takes what they finished.
-pub fn Host.exchange(mut host: Host, lines: Lines, seconds: f64, mut e: engine.Engine) needs { engine.Os, window.Sdl } {
+pub fn Host.exchange(mut host: Host, lines: Lines, mut e: engine.Engine) {
     let shapes = std.mem.take(mut e.level_jobs)
     for job in move shapes { let _ = lines.jobs.try_send(move job) }
     if host.alone { engine.work_off_levels(lines.jobs, lines.levels) }
     while lines.levels.try_recv() is .Ok(done) { e.take_levels(move done) }
+}
+
+/// Gives the mixer its orders, and tells which voices came to their end. Nothing when there is no mixer. `notes` say what a listener hears, for the text beside a recording.
+pub fn Host.sing(mut host: Host, lines: Lines, seconds: f64, move orders: Vec<sound.Order>, notes: [str]) -> Option<Vec<u64>> needs { std.sys.Clock, window.Sdl } {
+    if !host.mixed { return .None }
     if host.tape is .Some(_) {
-        for note in e.sound_notes() { host.notes.push(note.clone()) }
+        for note in notes { host.notes.push(note.clone()) }
         let mixing = std.sys.Clock.now()
-        e.voices_ended(host.recorder.record(e.sound_orders(), seconds))
+        let over = host.recorder.record(move orders, seconds)
         let _ = lines.mixed.fetch_add(std.sys.Clock.now() - mixing, .Relaxed)
-    } else if host.alone {
-        e.voices_ended(window.play_turn(mut host.recorder.mixer, e.sound_orders()))
-    } else if e.sound.mixed {
-        let changes = e.sound_orders()
-        for order in move changes { let _ = lines.orders.try_send(move order) }
-        let over: Vec<u64> = []
-        let _ = lines.ended.drain(mut over)
-        e.voices_ended(over)
+        return .Some(over)
     }
+    if host.alone { return .Some(window.play_turn(mut host.recorder.mixer, move orders)) }
+    for order in move orders { let _ = lines.orders.try_send(move order) }
+    let over: Vec<u64> = []
+    let _ = lines.ended.drain(mut over)
+    .Some(move over)
 }
 
 /// Gets the picture of this turn ready. The menus of it are for `draw`.
@@ -238,7 +243,7 @@ pub fn Host.tidy(host: Host, mut e: engine.Engine) {
 
 pub fn Host.close(mut host: Host) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } {
     if host.tape is .Some(path) {
-        std.sys.Fs.write(path, sound.wave_file(host.recorder.taped, host.recorder.mixer.rate)) ?? {}
+        std.sys.Fs.write(path, sound.wave_file(host.recorder.taped, host.recorder.mixer.rate, 2)) ?? {}
         std.sys.Fs.write("$path.txt", std.bytes.of_str(std.text.join(host.notes, "\n"))) ?? {}
     }
     host.renderer.device.settle()

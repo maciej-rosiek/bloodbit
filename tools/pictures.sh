@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . tools/env.sh
-[ $# -gt 0 ] || set -- cube shapes materials lights tree walk pick tweens coins
+[ $# -gt 0 ] || set -- cube shapes materials lights tree walk pick tweens bells coins
 to="${PICTURES:-docs/pictures}"
 mkdir -p "$to"
 for name; do

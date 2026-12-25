@@ -30,6 +30,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Picking | `Raycaster` | `App.pick`, `Scene.cast` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
+| Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
 
@@ -39,7 +40,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
-| Sound in space, buses, Ogg Vorbis, WAV | `sound`, `engine/sound.blood` | `app.sound(path)`, a player on a node, the listener on the camera, a free test sound |
 | Fields, lists, scroll boxes, themes, 2D drawing | `engine` | an example for a menu; labels over 3D places |
 | Softer edges (SMAA), upscaling (FSR 1) | `app.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |

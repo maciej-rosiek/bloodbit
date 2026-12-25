@@ -113,7 +113,32 @@ test "a sound in space is loud when it is near and on its own side" {
 }
 
 test "a wave file has a head and the numbers" {
-    let bytes = wave_file([1.0, -1.0, 0.0, 0.5], 44100)
+    let bytes = wave_file([1.0, -1.0, 0.0, 0.5], 44100, 2)
     assert bytes.len() == 52
     assert bytes[44..52].to_vec() == [255, 127, 1, 128, 0, 0, 0, 64]
+}
+
+test "a WAV file is read as it was written, and a mixer plays it round and round" {
+    let numbers = Vec.filled(600, 0.5f32)
+    let wave = read_wave(wave_file(numbers, 8000, 2))?
+    assert wave.rate == 8000 && wave.channels == 2 && wave.numbers.len() == 600
+    assert std.f32.abs(wave.numbers[7] - 0.5) < 0.0001
+    assert std.f64.abs(seconds_of(wave_file(numbers, 8000, 1))? - 0.075) < 0.0001
+    let mixer = Mixer.new(8000)
+    mixer.obey(.Load { clip: 0, bytes: wave_file(numbers, 8000, 1), loops: true })
+    mixer.obey(.Load { clip: 1, bytes: wave_file(numbers, 8000, 1), loops: false })
+    mixer.obey(.Start { voice: 1, clip: 0, seconds: 0.0, level: level(0, 0.5) })
+    for _ in 0..5u32 { let _ = mixer.some(STEP); assert mixer.ended.len() == 0 }
+    let heard = mixer.some(STEP)
+    for number in heard { assert std.f32.abs(number - 0.25) < 0.001 }
+    mixer.obey(.Start { voice: 2, clip: 1, seconds: 0.0, level: level(0, 0.5) })
+    let _ = mixer.some(STEP * 2)
+    assert mixer.ended == [2]
+}
+
+test "a broken WAV file gives an error and no crash" {
+    let whole = wave_file([1.0, -1.0, 0.0, 0.5], 44100, 1)
+    for length in 0..44u64 { assert (try { let _ = read_wave(whole[0..length])?; false } catch { Error { .. } => true }) }
+    whole[34] = 12
+    assert (try { let _ = read_wave(whole)?; false } catch { Error { .. } => true })
 }

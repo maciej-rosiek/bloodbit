@@ -1,0 +1,165 @@
+/// Sounds and the voices that play them, as plain data. The mixer of the package `sound` gets its orders from here.
+namespace bloodbit
+
+@derive(Copy, Eq, Hash) pub struct Sound { index: u32 }
+/// One playing of a sound. When it ended the number means nothing.
+@derive(Copy, Eq, Hash) pub struct Voice { number: u64 = 0 }
+/// Voices that share one volume and the same effects, for example all music. `Group {}` is all that the player hears.
+@derive(Copy, Eq) pub struct Group { index: u32 = 0 }
+
+/// How a sound plays.
+@derive(Copy) pub struct Playback {
+    /// 1 is as loud as the file.
+    pub volume: f32 = 1.0
+    /// 2 is twice as fast and an octave higher.
+    pub pitch: f32 = 1.0
+    pub repeat: bool = false
+    /// The node that the sound comes from. The sound follows it, and ends when the node is removed. Without one it is heard everywhere.
+    pub from: Node = Node {}
+    /// So many metres away it is as loud as without a node. It becomes quieter with the distance.
+    pub near: f32 = 4.0
+    /// Farther away nobody hears it.
+    pub reach: f32 = 60.0
+    pub group: Group = Group {}
+}
+
+struct Clip { path: str = "", bytes: Vec<u8> = [], seconds: f64 = 0.0, ready: bool = false, sent: [bool; 2] = [false, false] }
+
+struct Sung { number: u64, sound: Sound, how: Playback, at: f64 = 0.0, started: bool = false, paused: bool = false, told: bool = false, over: bool = false, level: sound.Level = sound.Level {} }
+
+pub struct Sounds {
+    /// The node where the player listens. Without one it is the camera.
+    pub ears: Node = Node {}
+    clips: Vec<Clip> = []
+    groups: Vec<sound.Bus> = [sound.Bus {}]
+    settled: bool = false
+    voices: Vec<Sung> = []
+    last: u64 = 0
+}
+
+const MADE_RATE: u32 = 44100
+
+/// A sound from numbers from -1 to 1, 44100 for each second.
+pub fn Sounds.make(mut me: Sounds, numbers: [f32]) -> Sound {
+    let bytes = sound.wave_file(numbers, MADE_RATE, 1)
+    me.clips.push(Clip { bytes: move bytes, seconds: numbers.len().to_f64() / MADE_RATE.to_f64(), ready: true })
+    Sound { index: (me.clips.len() - 1).to_u32() }
+}
+
+pub fn Sounds.play(mut me: Sounds, what: Sound, how: Playback = Playback {}) -> Voice {
+    me.last += 1
+    me.voices.push(Sung { number: me.last, sound: what, how })
+    Voice { number: me.last }
+}
+
+fn Sounds.find(me: Sounds, voice: Voice) -> Option<u64> {
+    for i in 0..me.voices.len() { if me.voices[i].number == voice.number && !me.voices[i].over { return .Some(i) } }
+    .None
+}
+
+pub fn Sounds.playing(me: Sounds, voice: Voice) -> bool { me.find(voice) is .Some(_) }
+pub fn Sounds.stop(mut me: Sounds, voice: Voice) { if me.find(voice) is .Some(at) { me.voices[at].over = true } }
+pub fn Sounds.pause(mut me: Sounds, voice: Voice, yes: bool) { if me.find(voice) is .Some(at) { me.voices[at].paused = yes } }
+
+/// Changes the volume, the pitch, the place or the group of a sound that plays. `repeat` stays as it was.
+pub fn Sounds.change(mut me: Sounds, voice: Voice, how: Playback) {
+    if me.find(voice) is .Some(at) { me.voices[at].how = Playback { repeat: me.voices[at].how.repeat, ..how } }
+}
+
+pub fn Sounds.group(mut me: Sounds, volume: f32) -> Group {
+    me.groups.push(sound.Bus { volume })
+    me.settled = false
+    Group { index: (me.groups.len() - 1).to_u32() }
+}
+
+pub fn Sounds.set_volume(mut me: Sounds, group: Group, volume: f32) { me.groups[group.index.to_u64()].volume = volume; me.settled = false }
+
+/// Echo, a filter for high tones, a compressor or a limiter, for all voices of a group.
+pub fn Sounds.set_effects(mut me: Sounds, group: Group, effects: [sound.Setting]) { me.groups[group.index.to_u64()].effects = effects.to_vec(); me.settled = false }
+
+/// How a voice is heard from where the ears are.
+fn Sounds.level(me: Sounds, scene: Scene, how: Playback) -> sound.Level {
+    let volume = sound.to_decibels(std.f32.max(how.volume, 0.00001))
+    let bus = how.group.index.to_i64()
+    if how.from == Node.NONE { return sound.Level { bus, heard: sound.Heard.everywhere(volume), pitch: how.pitch } }
+    let ears = if scene.alive(me.ears) { me.ears } else { scene.eye }
+    let place = if scene.alive(ears) { scene.world(ears) } else { geo.Transform {} }
+    let away = scene.world_position(how.from).sub(place.origin)
+    let heard = sound.Heard.in_space(away.dot(place.basis.x.normalized()), away.dot(place.basis.y.normalized()), away.dot(place.basis.z.normalized()), volume, .Inverse, how.near, how.reach)
+    if heard is .Some(heard) { sound.Level { bus, heard, pitch: how.pitch } } else { sound.Level { bus: -1, pitch: how.pitch } }
+}
+
+/// What changed for the ears since the last frame.
+fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
+    let orders: Vec<sound.Order> = []
+    if !me.settled { orders.push(.Buses(me.groups.clone())); me.settled = true }
+    for i in 0..me.voices.len() {
+        let one = me.voices[i]
+        if one.how.from != Node.NONE && !scene.alive(one.how.from) { me.voices[i].over = true }
+        if me.voices[i].over { if one.started { orders.push(.Stop(one.number)) }; continue }
+        let index = one.sound.index.to_u64()
+        if !me.clips[index].ready { continue }
+        let level = me.level(scene, one.how)
+        if !one.started {
+            let way: u64 = if one.how.repeat { 1 } else { 0 }
+            let clip = index * 2 + way
+            if !me.clips[index].sent[way] {
+                me.clips[index].sent[way] = true
+                orders.push(.Load { clip, bytes: me.clips[index].bytes.clone(), loops: one.how.repeat })
+            }
+            orders.push(.Start { voice: one.number, clip, seconds: 0.0, level })
+            me.voices[i].started = true
+        } else if level != one.level { orders.push(.Level { voice: one.number, level }) }
+        me.voices[i].level = level
+        if one.paused != one.told { orders.push(.Pause { voice: one.number, paused: one.paused }); me.voices[i].told = one.paused }
+    }
+    me.voices.retain { voice => !voice.over }
+    orders
+}
+
+/// The mixer says that these voices ended.
+fn Sounds.end(mut me: Sounds, ended: Vec<u64>) { me.voices.retain { voice => !ended.contains(voice.number) } }
+
+/// Without a mixer a clock ends the voices.
+fn Sounds.advance(mut me: Sounds, seconds: f64) {
+    for i in 0..me.voices.len() {
+        if !me.voices[i].started || me.voices[i].paused { continue }
+        me.voices[i].at += seconds * me.voices[i].how.pitch.to_f64()
+        if !me.voices[i].how.repeat && me.voices[i].at >= me.clips[me.voices[i].sound.index.to_u64()].seconds { me.voices[i].over = true }
+    }
+    me.voices.retain { voice => !voice.over }
+}
+
+/// A line for each voice that begins now: the frame, the sound, the volume, the pitch and the place.
+fn Sounds.notes(me: Sounds, scene: Scene, frame: u64) -> Vec<str> {
+    let notes: Vec<str> = []
+    for one in me.voices {
+        let clip = me.clips[one.sound.index.to_u64()]
+        if one.started || one.over || !clip.ready { continue }
+        let at = if scene.alive(one.how.from) { let place = scene.world_position(one.how.from); " at ${place.x} ${place.y} ${place.z}" } else { "" }
+        notes.push("$frame ${if clip.path == "" { "sound ${one.sound.index}" } else { clip.path.clone() }} volume ${one.how.volume} pitch ${one.how.pitch}$at")
+    }
+    notes
+}
+
+/// The sound of a file (Ogg Vorbis or WAV), read before the next frame. A file that cannot be read gives silence and a message.
+pub fn App.sound(mut app: App, path: str) -> Sound {
+    app.sounds.clips.push(Clip { path: path.clone() })
+    Sound { index: (app.sounds.clips.len() - 1).to_u32() }
+}
+
+/// Plays a sound: `app.play(hit, bloodbit.Playback { from: ball })`.
+pub fn App.play(mut app: App, what: Sound, how: Playback = Playback {}) -> Voice { app.sounds.play(what, how) }
+
+fn App.read_sounds(mut app: App) needs { std.sys.Fs, std.sys.Stdio } {
+    for i in 0..app.sounds.clips.len() {
+        if app.sounds.clips[i].ready { continue }
+        app.sounds.clips[i].ready = true
+        let path = app.sounds.clips[i].path.clone()
+        let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no sound $path"); continue }
+        try {
+            app.sounds.clips[i].seconds = sound.seconds_of(bytes)?
+            app.sounds.clips[i].bytes = move bytes
+        } catch { sound.Error { message } => std.sys.Stdio.eprintln("the sound $path cannot be read: $message") }
+    }
+}

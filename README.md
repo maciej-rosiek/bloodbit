@@ -71,12 +71,19 @@ pub fn main() -> u8 needs { std.sys.Host } {
 | --- | --- | --- |
 | [![Shapes](docs/pictures/shapes.png)](examples/shapes/shapes.blood)<br>**[shapes](examples/shapes/shapes.blood)**: ready shapes and your own meshes | [![Materials](docs/pictures/materials.png)](examples/materials/materials.blood)<br>**[materials](examples/materials/materials.blood)**: roughness, metal, textures, glass | [![Lights](docs/pictures/lights.png)](examples/lights/lights.blood)<br>**[lights](examples/lights/lights.blood)**: sun, point and spot lights with shadows |
 | [![Tree](docs/pictures/tree.png)](examples/tree/tree.blood)<br>**[tree](examples/tree/tree.blood)**: nodes that carry nodes | [![Tweens](docs/pictures/tweens.png)](examples/tweens/tweens.blood)<br>**[tweens](examples/tweens/tweens.blood)**: smooth changes of place, turn, size and colour | [![Pick](docs/pictures/pick.png)](examples/pick/pick.blood)<br>**[pick](examples/pick/pick.blood)**: what is below the mouse |
-| [![Walk](docs/pictures/walk.png)](examples/walk/walk.blood)<br>**[walk](examples/walk/walk.blood)**: first person | [![Coins](docs/pictures/coins.png)](examples/coins/coins.blood)<br>**[coins](examples/coins/coins.blood)**: a small game with keys, labels and an own shader | |
+| [![Walk](docs/pictures/walk.png)](examples/walk/walk.blood)<br>**[walk](examples/walk/walk.blood)**: first person | [![Coins](docs/pictures/coins.png)](examples/coins/coins.blood)<br>**[coins](examples/coins/coins.blood)**: a small game with keys, labels and an own shader | [![Bells](docs/pictures/bells.png)](examples/bells/bells.blood)<br>**[bells](examples/bells/bells.blood)**: sound that comes from a place, with an echo |
 
 Move a thing, in one line:
 
 ```blood
 app.scene.tween(ball, .Move(bloodbit.vec3(3.0, 0.3, 0.0)), bloodbit.Motion { seconds: 2.0, ease: .Bounce, repeat: .BackAndForth })
+```
+
+Play a sound that comes from a thing:
+
+```blood
+let hit = app.sound("assets/hit.ogg")
+let _ = app.play(hit, bloodbit.Playback { from: ball, volume: 0.7 })
 ```
 
 ## More
