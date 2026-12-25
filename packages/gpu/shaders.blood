@@ -14,7 +14,8 @@ fn Shader.keep(code: [u8]) -> Shader needs { Heap, std.Unsafe } {
     Shader { at: at.raw(), size: code.len() }
 }
 
-fn Source.text(source: Source) -> str {
+/// The whole text for a compiler.
+pub fn Source.text(source: Source) -> str {
     let define = match source.stage { .Vertex => "IN_VERTEX", .Fragment => "IN_FRAGMENT" }
     "#version 460\n#define $define 1\n${source.code}"
 }
@@ -26,10 +27,13 @@ pub fn Source.file(source: Source) -> str {
     "${source.name}-${hash.finish()}"
 }
 
+/// The name that `glslang` has for the stage.
+pub fn Source.kind(source: Source) -> str { match source.stage { .Vertex => "vert", .Fragment => "frag" } }
+
 /// Compiles GLSL to SPIR-V with `glslang` into a folder, when it is not there yet.
 pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
     let base = "$folder/${source.file()}"
-    let kind = match source.stage { .Vertex => "vert", .Fragment => "frag" }
+    let kind = source.kind()
     try {
         if std.sys.Fs.exists("$base.spv")? { return }
         std.sys.Fs.make_dir_all(folder)?
@@ -45,6 +49,19 @@ pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.P
         std.sys.IoError { path, kind } => { fail Error { message: "the shader ${source.name}: $path: $kind" } }
         _ => ?
     }
+}
+
+/// Compiles many at the same time into the cache, and puts them into a folder beside each other.
+pub fn compile_all(sources: [Source], cache: str, folder: str) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Error } {
+    let known: std.Set<str> = std.Set.new()
+    let different: Vec<u64> = []
+    for i in 0..sources.len() { if known.insert(sources[i].file()) { different.push(i) } }
+    let faults = std.tasks.for_n_bounded(different.len(), std.tasks.Tasks.width()) { i => try { sources[different[i]].compile(cache)?; "" } catch { Error { message } => message } }
+    for fault in faults { if fault != "" { fail Error { message: fault.clone() } } }
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        for source in sources { std.sys.Fs.write("$folder/${source.file()}.spv", std.sys.Fs.read("$cache/${source.file()}.spv")?)? }
+    } catch { std.sys.IoError { path, kind } => { fail Error { message: "the shaders for $folder: $path: $kind" } } }
 }
 
 /// WebGPU has a shading language of its own; the build tool makes these files from SPIR-V.

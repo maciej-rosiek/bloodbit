@@ -4,8 +4,8 @@
 set -e
 . "$(dirname "$0")/env.sh"
 [ $# -gt 0 ] || { echo "Give the name of the package with the game." >&2; exit 1; }
-naga="$bloodbit/.tools/naga/bin/naga"
 sh "$bloodbit/tools/naga.sh"
+export PATH="$bloodbit/.tools/naga/bin:$PATH"
 if [ -z "$BLOOD_WASM_LD" ]; then
     for linker in "$HOME/.blood/lld/bin/wasm-ld" "$(command -v wasm-ld || true)" /opt/homebrew/opt/lld/bin/wasm-ld $(ls /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | sort -rV); do
         if [ -x "$linker" ]; then export BLOOD_WASM_LD="$linker"; break; fi
@@ -21,7 +21,7 @@ write_entry() {
 Package {
     name: "entry_$1"
     deps: [Dep { name: "web", allow_ffi: true }, Dep { name: "bloodbit", allow_ffi: true }, Dep { name: "$1", allow_ffi: true }]
-    ffi: Ffi { symbols: ["start", "step"] }
+    ffi: Ffi { symbols: ["start", "step", "shaders"] }
 }
 END
     cat > "$bloodbit/packages/entry_$1/entry.blood" <<END
@@ -34,20 +34,18 @@ namespace entry_$1
 @export("step") pub fn step(at: u64) -> u32 {
     provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.step<$game>(at) }
 }
+
+@export("shaders") pub fn shaders() {
+    provide { std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone } { web.shaders<$game>() }
+}
 END
 }
 
 build_site() {
     to="dist/$1-web"
     [ ! -e "$to" ] || rm -r "$to"
-    mkdir -p "$to/shaders"
+    mkdir -p "$to"
     blood build "entry_$1" --target wasm32-unknown-unknown --emit cdylib --release -o "$to/game.wasm"
-    blood build "$1.main" --dev -o "dist/$1"
-    [ "$(uname)" != Darwin ] || cp "$bloodbit/packages/gpu/vendor/moltenvk/libMoltenVK.dylib" dist/
-    BLOODBIT_SHADERS=".cache/web-shaders/$1" "dist/$1"
-    for shader in ".cache/web-shaders/$1"/*.spv; do
-        "$naga" --keep-coordinate-space "$shader" "$to/shaders/$(basename "$shader" .spv).wgsl" >/dev/null
-    done
     sh "$bloodbit/tools/data.sh" "$1" "$to"
     cp "$bloodbit"/packages/web/page/* "$to/"
     node "$bloodbit/tools/page.mjs" "$to"

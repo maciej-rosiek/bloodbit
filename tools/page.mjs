@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { constants, gzipSync } from "node:zlib";
+import { makeShaders } from "./shaders.mjs";
 
 const [folder] = process.argv.slice(2);
 const PARTS = { engine: ["engine"], shaders: ["shaders"], own: ["examples", "assets"] };
@@ -29,6 +30,7 @@ async function pack(name, parts) {
     return keep(name, Buffer.concat([start, list, ...files]));
 }
 
+console.log(`${await makeShaders(folder)} shaders`);
 const code = await keep("code", await readFile(join(folder, "game.wasm")));
 const packs = (await Promise.all(Object.entries(PARTS).map(([name, parts]) => pack(name, parts)))).filter((one) => one);
 for (const part of ["game.wasm", ...Object.values(PARTS).flat()]) await rm(join(folder, part), { recursive: true, force: true });

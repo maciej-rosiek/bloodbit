@@ -1,4 +1,6 @@
-// Makes the site with all examples that tools/web.sh built: `node tools/site.mjs cube coins`. It is in dist/site, and the CI keeps it as the artifact `site`.
+// Puts the pages that tools/web.sh built into the site in dist/site: `node tools/site.mjs cube coins`. Pages of other examples that are there stay. The CI keeps the site as the artifact `site`, tools/publish.sh puts it online.
+import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 
 const SOURCE = "https://github.com/maciej-rosiek/bloodbit";
@@ -7,25 +9,44 @@ const names = process.argv.slice(2);
 
 const escaped = (text) => text.replace(/[&<>"]/g, (sign) => `&#${sign.charCodeAt(0)};`);
 
-async function card(name) {
-    await cp(`dist/${name}-web`, `${to}/${name}`, { recursive: true });
-    await cp(`docs/pictures/${name}.png`, `${to}/${name}.png`);
+const tree = (path) => execFileSync("git", ["rev-parse", `HEAD:${path}`], { encoding: "utf8" }).trim();
+
+async function aboutOf(name) {
     const [, about = ""] = /^\/\/\/ (.*)$/m.exec(await readFile(`examples/${name}/${name}.blood`, "utf8")) ?? [];
-    const source = `<a href="${SOURCE}/blob/main/examples/${name}/${name}.blood">source</a>`;
+    return escaped(about);
+}
+
+const sourceOf = (name) => `<a href="${SOURCE}/blob/main/examples/${name}/${name}.blood">source</a>`;
+
+async function addPage(name) {
+    await rm(`${to}/${name}`, { recursive: true, force: true });
+    await cp(`dist/${name}-web`, `${to}/${name}`, { recursive: true });
     let page = await readFile(`${to}/${name}/index.html`, "utf8");
     for (const pack of (await readdir(`${to}/${name}`)).filter((file) => file.endsWith(".pack"))) {
         await rename(`${to}/${name}/${pack}`, `${to}/packs/${pack}`);
         page = page.replaceAll(`"${pack}"`, `"../packs/${pack}"`);
     }
-    await writeFile(`${to}/${name}/index.html`, page.replace("<footer></footer>", () => `<footer>${escaped(about)} <a href="../">All examples</a>, ${source}</footer>`));
-    return `<li><a href="${name}/"><img src="${name}.png" alt="" width="1280" height="720" loading="lazy"><b>${name}</b></a><p>${escaped(about)}</p>${source}</li>`;
+    const footer = `<footer>${await aboutOf(name)} <a href="../">All examples</a>, ${sourceOf(name)}</footer>`;
+    await writeFile(`${to}/${name}/index.html`, page.replace("<footer></footer>", () => footer));
+    await writeFile(`${to}/${name}/version.txt`, `${tree(`examples/${name}`)} ${tree("packages")}\n`);
 }
 
-await rm(to, { recursive: true, force: true });
+async function card(name) {
+    await cp(`docs/pictures/${name}.png`, `${to}/${name}.png`);
+    return `<li><a href="${name}/"><img src="${name}.png" alt="" width="1280" height="720" loading="lazy"><b>${name}</b></a><p>${await aboutOf(name)}</p>${sourceOf(name)}</li>`;
+}
+
+async function dropOldPacks(pages) {
+    const texts = await Promise.all(pages.map((name) => readFile(`${to}/${name}/index.html`, "utf8")));
+    for (const pack of await readdir(`${to}/packs`)) if (!texts.some((text) => text.includes(pack))) await rm(`${to}/packs/${pack}`);
+}
+
 await mkdir(`${to}/packs`, { recursive: true });
 await writeFile(`${to}/_headers`, "/packs/*\n  Cache-Control: public, max-age=31536000, immutable\n");
-const cards = [];
-for (const name of names) cards.push(await card(name));
+for (const name of names) await addPage(name);
+const pages = (await readdir("examples")).filter((name) => existsSync(`${to}/${name}/index.html`)).sort();
+await dropOldPacks(pages);
+const cards = await Promise.all(pages.map(card));
 await writeFile(`${to}/index.html`, `<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
