@@ -1,0 +1,156 @@
+/// Files of MagicaVoxel, written here byte by byte.
+namespace voxel
+
+struct Sheets { bytes: std.bytes.Bytes }
+
+fn Sheets.number(mut me: Sheets, number: i32) { me.bytes.push_u32_le((number.to_i64() & 0xffffffff).to_u32()) }
+fn Sheets.text(mut me: Sheets, text: str) { me.number(text.len.to_i32()); me.bytes.push_str(text) }
+fn Sheets.words(mut me: Sheets, words: [(str, str)]) { me.number(words.len().to_i32()); for (key, value) in words { me.text(key); me.text(value) } }
+fn Sheets.page(mut me: Sheets, name: str, inner: [u8]) { me.bytes.push_str(name); me.number(inner.len().to_i32()); me.number(0); me.bytes.push_bytes(inner) }
+fn sheets() -> Sheets { Sheets { bytes: std.bytes.Bytes.new() } }
+
+fn Sheets.model(mut me: Sheets, size: Spot, voxels: [(i32, i32, i32, i32)]) {
+    let inner = sheets()
+    for side in [size.x, size.y, size.z] { inner.number(side) }
+    me.page("SIZE", inner.bytes.view_of())
+    let list = sheets()
+    list.number(voxels.len().to_i32())
+    for (x, y, z, paint) in voxels { for part in [x, y, z, paint] { list.bytes.push_byte(part.to_u8()) } }
+    me.page("XYZI", list.bytes.view_of())
+}
+
+fn Sheets.way(mut me: Sheets, id: i32, child: i32, words: [(str, str)], move_: [(str, str)], layer: i32 = -1) {
+    let inner = sheets()
+    inner.number(id); inner.words(words); inner.number(child); inner.number(-1); inner.number(layer); inner.number(1); inner.words(move_)
+    me.page("nTRN", inner.bytes.view_of())
+}
+fn Sheets.group(mut me: Sheets, id: i32, children: [i32]) {
+    let inner = sheets()
+    let none: Vec<(str, str)> = []
+    inner.number(id); inner.words(none); inner.number(children.len().to_i32())
+    for child in children { inner.number(child) }
+    me.page("nGRP", inner.bytes.view_of())
+}
+fn Sheets.shape(mut me: Sheets, id: i32, model: i32) {
+    let inner = sheets()
+    let none: Vec<(str, str)> = []
+    inner.number(id); inner.words(none); inner.number(1); inner.number(model); inner.words(none)
+    me.page("nSHP", inner.bytes.view_of())
+}
+fn Sheets.stuff(mut me: Sheets, id: i32, words: [(str, str)]) { let inner = sheets(); inner.number(id); inner.words(words); me.page("MATL", inner.bytes.view_of()) }
+fn Sheets.layer(mut me: Sheets, id: i32, words: [(str, str)]) { let inner = sheets(); inner.number(id); inner.words(words); inner.number(-1); me.page("LAYR", inner.bytes.view_of()) }
+
+fn Sheets.file(me: Sheets) -> Vec<u8> {
+    let whole = sheets()
+    whole.bytes.push_str("VOX ")
+    whole.number(200)
+    whole.bytes.push_str("MAIN")
+    whole.number(0)
+    whole.number(me.bytes.len().to_i32())
+    whole.bytes.push_bytes(me.bytes.view_of())
+    std.bytes.Bytes.into_vec(move whole.bytes)
+}
+
+/// An arrow of three voxels along x with a fourth one up at its end, at four places, two of them hidden.
+fn scene_file() -> Vec<u8> {
+    let file = sheets()
+    let none: Vec<(str, str)> = []
+    file.model(spot(3, 1, 2), [(0, 0, 0, 1), (1, 0, 0, 1), (2, 0, 0, 1), (2, 0, 1, 2)])
+    file.model(spot(2, 2, 2), [(0, 0, 0, 217), (1, 1, 1, 255)])
+    file.way(0, 1, none, none)
+    file.group(1, [2, 4, 6, 8, 10])
+    file.way(2, 3, [("_name", "still")], [("_t", "10 0 1")])
+    file.shape(3, 0)
+    file.way(4, 5, [("_name", "turned")], [("_r", "17"), ("_t", "0 10 1")])
+    file.shape(5, 0)
+    file.way(6, 7, [("_name", "gone"), ("_hidden", "1")], none)
+    file.shape(7, 1)
+    file.way(8, 9, [("_name", "layered")], none, 3)
+    file.shape(9, 1)
+    file.way(10, 11, [("_name", "outer")], [("_t", "0 0 20"), ("_r", "17")])
+    file.group(11, [12])
+    file.way(12, 13, none, [("_t", "5 0 0")])
+    file.shape(13, 0)
+    file.layer(3, [("_hidden", "1")])
+    file.stuff(1, [("_type", "_metal"), ("_rough", "0.2"), ("_metal", "0.75")])
+    file.stuff(2, [("_type", "_emit"), ("_emit", "0.5"), ("_flux", "3"), ("_ior", "nan")])
+    file.file()
+}
+
+fn spots(piece: Fragment) -> Vec<(Spot, u8)> {
+    let all: Vec<(Spot, u8)> = []
+    let size = piece.grid.size
+    for x in 0..size.x { for y in 0..size.y { for z in 0..size.z { if piece.grid.get(spot(x, y, z)) != 0 { all.push((spot(x, y, z).add(piece.corner), piece.grid.get(spot(x, y, z)))) } } } }
+    all
+}
+
+test "models of a file have their colours and stand upright" {
+    let vox = Vox.read("scene", scene_file())?
+    assert vox.models.len() == 2
+    let arrow = vox.models[0]
+    assert arrow.size == spot(3, 2, 1) && arrow.solid() == 4
+    assert arrow.paints[arrow.get(spot(0, 0, 0)).to_u64() - 1] == Paint { colour: geo.bytes(255, 255, 255), roughness: 0.2, metalness: 0.75 }
+    assert arrow.paints[arrow.get(spot(2, 1, 0)).to_u64() - 1] == Paint { colour: geo.bytes(255, 255, 204), glow: 2.0 }
+    let two = vox.models[1]
+    assert two.paints[two.get(spot(0, 0, 1)).to_u64() - 1].colour == geo.bytes(0xdd, 0, 0) && two.paints[two.get(spot(1, 1, 0)).to_u64() - 1].colour == geo.bytes(0x11, 0x11, 0x11)
+}
+
+test "parts of a scene stand and turn as the file says" {
+    let vox = Vox.read("scene", scene_file())?
+    let names: Vec<str> = []
+    for stand in vox.stands { names.push(stand.name.clone()) }
+    assert names == ["still", "turned", "outer"]
+    // The file counts from the middle: x from 10 - 1, y from 0, up from 1 - 1. Its y goes away from you.
+    assert spots(vox.piece(0)) == [(spot(9, 0, -1), 1), (spot(10, 0, -1), 1), (spot(11, 0, -1), 1), (spot(11, 1, -1), 2)]
+    // 17 is a quarter to the left, seen from above: x of the model becomes y of the scene, which is -z here.
+    assert spots(vox.piece(1)) == [(spot(-1, 0, -12), 1), (spot(-1, 0, -11), 1), (spot(-1, 0, -10), 1), (spot(-1, 1, -12), 2)]
+    // The outer turn also turns the way of the inner one.
+    assert spots(vox.piece(2)) == [(spot(-1, 19, -7), 1), (spot(-1, 19, -6), 1), (spot(-1, 19, -5), 1), (spot(-1, 20, -7), 2)]
+    let whole = vox.whole()?
+    assert whole.corner == spot(-1, 0, -12) && whole.grid.solid() == 12 && whole.grid.paints.len() == 2
+    assert whole.grid.get(spot(11, 0, -1).sub(whole.corner)) == whole.grid.get(spot(-1, 0, -12).sub(whole.corner))
+}
+
+test "a file without a scene has one stand" {
+    let file = sheets()
+    file.model(spot(1, 1, 1), [(0, 0, 0, 255)])
+    file.model(spot(1, 1, 1), [(0, 0, 0, 1)])
+    let vox = Vox.read("two", file.file())?
+    assert vox.models.len() == 2 && vox.stands.len() == 1 && vox.whole()?.grid.solid() == 1
+}
+
+fn why(bytes: [u8]) -> str { try { let _ = Vox.read("bad.vox", bytes)?.whole()?; "" } catch { Broken { file, why } => "$file: $why" } }
+
+test "a wrong file says its name and what is wrong" {
+    let none: Vec<(str, str)> = []
+    assert why(std.bytes.of_str("GIF89a")) == "bad.vox: this is not a file of MagicaVoxel"
+    let outside = sheets()
+    outside.model(spot(2, 2, 2), [(0, 0, 2, 1)])
+    assert why(outside.file()) == "bad.vox: a voxel lies outside its model"
+    let ring = sheets()
+    ring.model(spot(1, 1, 1), [(0, 0, 0, 1)])
+    ring.way(0, 1, none, none)
+    ring.group(1, [0, 0])
+    assert why(ring.file()) == "bad.vox: its scene has no end"
+    let far = sheets()
+    far.model(spot(1, 1, 1), [(0, 0, 0, 1)])
+    far.way(0, 1, none, none)
+    far.group(1, [2, 4])
+    far.way(2, 3, none, none)
+    far.way(4, 3, none, [("_t", "1000000 0 0")])
+    far.shape(3, 0)
+    assert why(far.file()) == "bad.vox: its scene of 1000001 x 1 x 1 voxels is too large for one grid"
+    assert why(sheets().file()) == "bad.vox: its scene is empty"
+}
+
+test "10,000 broken files give a message or a scene, and no crash" {
+    let whole = scene_file()
+    let chance = geo.Chance.new(4)
+    let good: u64 = 0
+    for _ in 0..10000 {
+        let vox = try { Vox.read("broken", chance.broken(whole))? } catch { Broken { .. } => continue }
+        good += 1
+        let _ = try { vox.whole()?.grid.solid() } catch { Broken { .. } => 0 }
+    }
+    assert good > 0 && good < 10000
+}

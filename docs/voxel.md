@@ -35,6 +35,23 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 - `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
   A grid is plain data. The same calls give the same hash on all systems.
 
+## Files of MagicaVoxel and meshes
+
+```blood
+if app.bytes("town.vox") is .Some(bytes) {                                      // in `start`: there at once
+    try { land.put(voxel.Vox.read("town.vox", bytes)?.whole()?.grid, voxel.spot(10, 8, 10)) } catch { trouble => app.scene.trouble("$trouble") }
+}
+let .Some(ring) = voxel.Grid.of_mesh(bloodbit.torus(0.75, 0.22), 0.1, voxel.Paint { colour: bloodbit.hex(0xd8d2c4) }) else { return }
+land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
+```
+
+- `Vox.read(file, bytes)` gives `models` (each a `Grid`) and `stands` (name, model, place and turn in the scene). `vox.piece(i)` is one part, turned as in the
+  scene; `vox.whole()` is the scene in one grid. The up of the file (`z`) is `y` here, and its front looks to `+z`.
+- It knows models, scenes with groups, turns and hidden parts, colours, and the materials metal, emission and glass (glass has its colour, but is not clear).
+  Of an animation it takes the first picture.
+- A broken file fails with `voxel.Broken`: `town.vox: a voxel lies outside its model`. The tests read 10,000 broken files.
+- `Grid.of_mesh(mesh, metres, paint, hollow)` fills a closed mesh, or makes only its shell. The colours of the corners go over the paint; pictures do not count.
+
 ## How it works
 
 - A grid has chunks of 32 x 32 x 32 voxels, one byte each. A chunk with only one paint has no bytes.

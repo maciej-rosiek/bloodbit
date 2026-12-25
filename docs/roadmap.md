@@ -46,7 +46,8 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
-| Worlds of voxels, hits that break them, loose parts that fall (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
+| Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
+| Files of a game's own | `FileLoader` | `App.bytes` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
@@ -139,12 +140,12 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
-13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
+13. **Save and load** of a scene as data, and files that a game writes (`app.bytes` reads them).
 17. **Terrain**, and **ways to walk** (pathfinding).
 18. **Lines, text in 3D, decals**, debug drawing.
 19. **Gamepads and touch.**
 20. Bodies with weight and joints (Shallot has them through box3d).
-21. **Voxels**: files of MagicaVoxel, meshes turned into voxels, clear voxels, loose parts that push each other ([#20](https://github.com/maciej-rosiek/bloodbit/issues/20)).
+21. **Voxels**: clear voxels, loose parts that push each other (with the bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11)), and a mesh with pictures turned into voxels.
 
 ## Large goals
 

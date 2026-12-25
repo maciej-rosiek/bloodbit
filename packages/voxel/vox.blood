@@ -1,0 +1,296 @@
+/// Files of MagicaVoxel (`.vox`), after its published description: https://github.com/ephtracy/voxel-model
+namespace voxel
+
+/// What a file of MagicaVoxel holds. `y` is up here, and the front looks to you.
+pub struct Vox {
+    file: str
+    pub models: Vec<Grid> = []
+    /// Where the models stand in the scene. The hidden ones are not here.
+    pub stands: Vec<Stand> = []
+}
+
+/// One model at one place in the scene.
+pub struct Stand { pub name: str, pub model: u64, at: Spot, x: Spot, y: Spot, z: Spot }
+
+const MOST_MODELS: u64 = 8192
+const MOST_STANDS: u64 = 65536
+const DEEPEST: u64 = 64
+/// The farthest that something can stand from the middle of a scene.
+const FARTHEST: i32 = 1048576
+
+struct Raw { size: Spot, voxels: Vec<u8> }
+
+enum Knot {
+    Way { name: str, hidden: bool, child: i32, layer: i32, move_: Move }
+    Group { children: Vec<i32> }
+    Shape { model: i32 }
+}
+
+/// A turn by right angles and a way, with the axes of the file.
+@derive(Copy) struct Move { x: Spot = spot(1, 0, 0), y: Spot = spot(0, 1, 0), z: Spot = spot(0, 0, 1), by: Spot = spot(0, 0, 0) }
+
+fn Spot.times(a: Spot, by: i32) -> Spot { spot(a.x * by, a.y * by, a.z * by) }
+fn Move.turned(me: Move, at: Spot) -> Spot { me.x.times(at.x).add(me.y.times(at.y)).add(me.z.times(at.z)) }
+fn Move.after(me: Move, inner: Move) -> Move { Move { x: me.turned(inner.x), y: me.turned(inner.y), z: me.turned(inner.z), by: me.turned(inner.by).add(me.by) } }
+fn Spot.is_near(a: Spot) -> bool { a.x > -FARTHEST && a.x < FARTHEST && a.y > -FARTHEST && a.y < FARTHEST && a.z > -FARTHEST && a.z < FARTHEST }
+
+struct Pages {
+    file: str
+    raws: Vec<Raw> = []
+    size: Option<Spot> = .None
+    colours: Vec<geo.Colour> = []
+    stuffs: std.Map<i32, std.Map<str, str>> = std.Map.new()
+    knots: std.Map<i32, Knot> = std.Map.new()
+    hidden: std.Set<i32> = std.Set.new()
+}
+
+fn Pages.short(me: Pages) -> Broken { broken(me.file, "it ends too early") }
+fn Pages.whole(me: Pages, mut from_: std.bytes.Reader) -> i32 fails { Broken } {
+    let .Some(number) = from_.i32_le() else { fail me.short() }
+    number
+}
+
+fn Pages.count(me: Pages, mut from_: std.bytes.Reader, least: u64) -> u64 fails { Broken } {
+    let number = me.whole(mut from_)?
+    if number < 0 || number.to_u64() * least > from_.remaining() { fail me.short() }
+    number.to_u64()
+}
+
+fn Pages.text(me: Pages, mut from_: std.bytes.Reader) -> str fails { Broken } {
+    let length = me.count(mut from_, 1)?
+    let .Some(bytes) = from_.take(length) else { fail me.short() }
+    std.text.from_utf8_slice(bytes) ?? ""
+}
+
+fn Pages.words(me: Pages, mut from_: std.bytes.Reader) -> std.Map<str, str> fails { Broken } {
+    let words: std.Map<str, str> = std.Map.new()
+    for _ in 0..me.count(mut from_, 8)? {
+        let key = me.text(mut from_)?
+        words.insert(move key, me.text(mut from_)?)
+    }
+    words
+}
+
+fn said(words: std.Map<str, str>, key: str) -> str { words.lookup(key) ?? "" }
+fn number_of(words: std.Map<str, str>, key: str, other: f32) -> f32 {
+    let number = std.num.parse_f32(words.lookup(key) ?? return other) ?? return other
+    if number.is_finite() { number } else { other }
+}
+
+/// Bits 0-1 and 2-3 say where the first two rows have their number, and bits 4 to 6 have the signs.
+fn turn_of(bits: i32) -> Option<Move> {
+    let first = bits & 3
+    let second = bits >> 2 & 3
+    if first == 3 || second == 3 || first == second { return .None }
+    let rows = [first, second, 3 - first - second]
+    let columns = [spot(0, 0, 0); 3]
+    for row in 0..3u64 {
+        let one = if (bits >> (4 + row.to_i32()) & 1) == 1 { -1i32 } else { 1 }
+        columns[rows[row].to_u64()] = spot(if row == 0 { one } else { 0 }, if row == 1 { one } else { 0 }, if row == 2 { one } else { 0 })
+    }
+    .Some(Move { x: columns[0], y: columns[1], z: columns[2] })
+}
+
+fn Pages.move_of(me: Pages, words: std.Map<str, str>) -> Move fails { Broken } {
+    let move_ = Move {}
+    if words.lookup("_r") is .Some(text) {
+        let .Some(turn) = turn_of(std.num.parse_i32(text) ?? -1) else { fail broken(me.file, "a part has the turn $text, which is none") }
+        move_ = turn
+    }
+    if words.lookup("_t") is .Some(text) {
+        let numbers = text.trim().split(" ")
+        if numbers.len() != 3 { fail broken(me.file, "a part stands at \"$text\"") }
+        let at = [0i32; 3]
+        for i in 0..3u64 { at[i] = std.num.parse_i32(numbers[i]) ?? { fail broken(me.file, "a part stands at \"$text\"") } }
+        move_.by = spot(at[0], at[1], at[2])
+        if !move_.by.is_near() { fail broken(me.file, "a part stands too far away") }
+    }
+    move_
+}
+
+fn Pages.page(mut me: Pages, name: str, mut from_: std.bytes.Reader) fails { Broken } {
+    match name {
+        "SIZE" => me.size = .Some(spot(me.whole(mut from_)?, me.whole(mut from_)?, me.whole(mut from_)?))
+        "XYZI" => {
+            let .Some(size) = me.size else { fail broken(me.file, "it has voxels without a size") }
+            if size.low(spot(1, 1, 1)) != spot(1, 1, 1) || size.high(spot(256, 256, 256)) != spot(256, 256, 256) { fail broken(me.file, "a model has the size ${size.x} x ${size.y} x ${size.z}") }
+            if me.raws.len() == MOST_MODELS { fail broken(me.file, "it has more than $MOST_MODELS models") }
+            let .Some(voxels) = from_.take(me.count(mut from_, 4)? * 4) else { fail me.short() }
+            me.raws.push(Raw { size, voxels: voxels.to_vec() })
+            me.size = .None
+        }
+        "RGBA" => {
+            let .Some(bytes) = from_.take(1024) else { fail me.short() }
+            me.colours = []
+            for i in 0..255u64 { me.colours.push(geo.bytes(bytes[i * 4], bytes[i * 4 + 1], bytes[i * 4 + 2])) }
+        }
+        "MATL" => { let id = me.whole(mut from_)?; me.stuffs.insert(id, me.words(mut from_)?) }
+        "LAYR" => { let id = me.whole(mut from_)?; if said(me.words(mut from_)?, "_hidden") == "1" { let _ = me.hidden.insert(id) } }
+        "nTRN" => {
+            let id = me.whole(mut from_)?
+            let words = me.words(mut from_)?
+            let child = me.whole(mut from_)?
+            let _ = me.whole(mut from_)?
+            let layer = me.whole(mut from_)?
+            let move_ = if me.count(mut from_, 4)? > 0 { me.move_of(me.words(mut from_)?)? } else { Move {} }
+            me.knots.insert(id, Knot.Way { name: said(words, "_name"), hidden: said(words, "_hidden") == "1", child, layer, move_ })
+        }
+        "nGRP" => {
+            let id = me.whole(mut from_)?
+            let _ = me.words(mut from_)?
+            let children: Vec<i32> = []
+            for _ in 0..me.count(mut from_, 4)? { children.push(me.whole(mut from_)?) }
+            me.knots.insert(id, Knot.Group { children: move children })
+        }
+        "nSHP" => {
+            let id = me.whole(mut from_)?
+            let _ = me.words(mut from_)?
+            if me.count(mut from_, 8)? == 0 { fail broken(me.file, "a part has no model") }
+            me.knots.insert(id, Knot.Shape { model: me.whole(mut from_)? })
+        }
+        _ => {}
+    }
+}
+
+/// The colours of a file that has none: a cube of six steps for each channel, then ramps of red, green, blue and grey.
+fn usual_colours() -> Vec<geo.Colour> {
+    let colours: Vec<geo.Colour> = []
+    for i in 0..215u32 { colours.push(geo.bytes((255 - i / 36 * 51).to_u8(), (255 - i / 6 % 6 * 51).to_u8(), (255 - i % 6 * 51).to_u8())) }
+    let ramp = [0xeeu8, 0xdd, 0xbb, 0xaa, 0x88, 0x77, 0x55, 0x44, 0x22, 0x11]
+    for value in ramp { colours.push(geo.bytes(value, 0, 0)) }
+    for value in ramp { colours.push(geo.bytes(0, value, 0)) }
+    for value in ramp { colours.push(geo.bytes(0, 0, value)) }
+    for value in ramp { colours.push(geo.bytes(value, value, value)) }
+    colours
+}
+
+/// What a material of the file is here. Glass has its colour, but nothing shines through it.
+fn paint_of(colour: geo.Colour, words: std.Map<str, str>) -> Paint {
+    let weight = number_of(words, "_weight", 1.0)
+    let rough = std.num.clamp(number_of(words, "_rough", 0.3), 0.05, 1.0)
+    match said(words, "_type") {
+        "_metal" => Paint { colour, roughness: rough, metalness: std.num.clamp(number_of(words, "_metal", weight), 0.0, 1.0) }
+        "_glass" => Paint { colour, roughness: std.num.min(rough, 0.3) }
+        "_emit" => Paint { colour, glow: std.num.clamp(number_of(words, "_emit", weight), 0.0, 1.0) * (1.0 + std.num.clamp(number_of(words, "_flux", 0.0), 0.0, 5.0)) }
+        _ => Paint { colour }
+    }
+}
+
+fn Pages.grid(me: Pages, raw: Raw, paints: [Paint]) -> Grid fails { Broken } {
+    if raw.voxels.is_empty() { return Grid.new(spot(1, 1, 1)) }
+    let grid = Grid.new(spot(raw.size.x, raw.size.z, raw.size.y))
+    let numbers = [0u8; 256]
+    for i in 0..raw.voxels.len() / 4 {
+        let at = spot(raw.voxels[i * 4].to_i32(), raw.voxels[i * 4 + 2].to_i32(), raw.size.y - 1 - raw.voxels[i * 4 + 1].to_i32())
+        let paint = raw.voxels[i * 4 + 3].to_u64()
+        if !grid.holds(at) { fail broken(me.file, "a voxel lies outside its model") }
+        if paint == 0 { continue }
+        if numbers[paint] == 0 { numbers[paint] = grid.paint(paints[paint - 1]) }
+        grid.set(at, numbers[paint])
+    }
+    grid.pack()
+    grid
+}
+
+/// Where the voxel of a grid comes to lie. The file counts from the middle of a model, and its `z` is up.
+fn place_of(move_: Move, size: Spot, at: Spot) -> Spot {
+    let twice = spot(at.x, size.y - 1 - at.z, at.y).times(2).add(spot(1, 1, 1)).sub(spot(size.x / 2, size.y / 2, size.z / 2).times(2))
+    let to = move_.turned(twice).add(move_.by.times(2))
+    spot(to.x >> 1, to.z >> 1, -to.y >> 1)
+}
+
+fn Pages.stand(me: Pages, name: str, model: i32, move_: Move) -> Stand fails { Broken } {
+    if model < 0 || model.to_u64() >= me.raws.len() { fail broken(me.file, "a part has model $model of ${me.raws.len()}") }
+    if !move_.by.is_near() { fail broken(me.file, "a part stands too far away") }
+    let size = me.raws[model.to_u64()].size
+    let at = place_of(move_, size, spot(0, 0, 0))
+    Stand { name: name.clone(), model: model.to_u64(), at, x: place_of(move_, size, spot(1, 0, 0)).sub(at), y: place_of(move_, size, spot(0, 1, 0)).sub(at), z: place_of(move_, size, spot(0, 0, 1)).sub(at) }
+}
+
+fn Pages.visit(me: Pages, id: i32, name: str, move_: Move, deep: u64, mut left: u64, mut stands: Vec<Stand>) fails { Broken } {
+    if deep > DEEPEST || left == 0 { fail broken(me.file, "its scene has no end") }
+    left -= 1
+    let .Some(knot) = me.knots.get_view(id) else { fail broken(me.file, "part $id of its scene is missing") }
+    match knot {
+        .Way { name: own, hidden, child, layer, move_: inner } => {
+            if hidden || me.hidden.contains(layer) { return }
+            let whole = move_.after(inner)
+            if !whole.by.is_near() { fail broken(me.file, "a part stands too far away") }
+            let known = if own.is_empty() { name.clone() } else { own.clone() }
+            me.visit(child, known, whole, deep + 1, mut left, mut stands)?
+        }
+        .Group { children } => for child in children { me.visit(child, name, move_, deep + 1, mut left, mut stands)? }
+        .Shape { model } => if me.raws.len() > 0 { stands.push(me.stand(name, model, move_)?) }
+    }
+}
+
+/// Reads a file. `file` is its name for the message when something is wrong.
+/// Of an animation it takes the first picture. A file without a scene has its first model as the only stand.
+pub fn Vox.read(file: str, bytes: [u8]) -> Vox fails { Broken } {
+    let pages = Pages { file: file.clone() }
+    let from_ = std.bytes.Reader.new(bytes)
+    if (from_.u32_le() ?? 0) != 0x20584f56 { fail broken(file, "this is not a file of MagicaVoxel") }
+    let _ = from_.skip(4) ?? { fail pages.short() }
+    while from_.remaining() > 0 {
+        let .Some(sign) = from_.take(4) else { fail pages.short() }
+        let name = std.text.from_utf8_slice(sign) ?? { fail broken(file, "it has a part without a name") }
+        let own = pages.count(mut from_, 1)?
+        let _ = pages.count(mut from_, 1)?
+        let .Some(page) = from_.take(own) else { fail pages.short() }
+        let inner = std.bytes.Reader.new(page)
+        pages.page(name, mut inner)?
+    }
+    let vox = Vox { file: file.clone() }
+    let colours = if pages.colours.is_empty() { usual_colours() } else { std.mem.take(mut pages.colours) }
+    let paints: Vec<Paint> = []
+    for i in 0..255u64 { paints.push(paint_of(colours[i], pages.stuffs.lookup((i + 1).to_i32()) ?? std.Map.new())) }
+    for raw in pages.raws { vox.models.push(pages.grid(raw, paints)?) }
+    let left = MOST_STANDS
+    if pages.knots.len() > 0 { pages.visit(0, "", Move {}, 0, mut left, mut vox.stands)? } else if vox.models.len() > 0 { vox.stands.push(pages.stand("", 0, Move {})?) }
+    vox
+}
+
+/// The model of a stand, turned as the scene has it, and its lowest corner there.
+pub fn Vox.piece(me: Vox, stand: u64) -> Fragment {
+    let at = me.stands[stand]
+    let model = me.models[at.model]
+    let far = at.at.add(at.x.times(model.size.x - 1)).add(at.y.times(model.size.y - 1)).add(at.z.times(model.size.z - 1))
+    let corner = at.at.low(far)
+    let grid = Grid.new(at.at.high(far).sub(corner).add(spot(1, 1, 1)))
+    grid.paints = model.paints.clone()
+    for x in 0..model.size.x { for z in 0..model.size.z {
+        let foot = at.at.add(at.x.times(x)).add(at.z.times(z)).sub(corner)
+        for y in 0..model.size.y {
+            let paint = model.known(spot(x, y, z))
+            if paint != 0 { grid.set(foot.add(at.y.times(y)), paint) }
+        }
+    } }
+    grid.pack()
+    Fragment { grid: move grid, corner }
+}
+
+/// The whole scene in one grid, and its lowest corner. Where two models meet, the later one counts.
+pub fn Vox.whole(me: Vox) -> Fragment fails { Broken } {
+    let low = spot(FARTHEST, FARTHEST, FARTHEST)
+    let high = low.times(-1)
+    let work: u64 = 0
+    for at in me.stands {
+        let model = me.models[at.model]
+        if model.solid() == 0 { continue }
+        work += model.size.count().to_u64()
+        let far = at.at.add(at.x.times(model.size.x - 1)).add(at.y.times(model.size.y - 1)).add(at.z.times(model.size.z - 1))
+        low = low.low(at.at).low(far)
+        high = high.high(at.at).high(far)
+    }
+    if low.x > high.x { fail broken(me.file, "its scene is empty") }
+    let size = high.sub(low).add(spot(1, 1, 1))
+    if !fits(size) || size.count() > MOST_VOXELS || work > MOST_VOXELS.to_u64() * 4 { fail broken(me.file, "its scene of ${size.x} x ${size.y} x ${size.z} voxels is too large for one grid") }
+    let grid = Grid.new(size)
+    for i in 0..me.stands.len() {
+        if me.models[me.stands[i].model].solid() == 0 { continue }
+        let piece = me.piece(i)
+        grid.put(piece.grid, piece.corner.sub(low))
+    }
+    grid.pack()
+    Fragment { grid: move grid, corner: low }
+}

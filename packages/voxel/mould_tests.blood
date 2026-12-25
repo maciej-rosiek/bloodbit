@@ -1,0 +1,59 @@
+namespace voxel
+
+test "a box of a metre is four voxels of a quarter metre along each side" {
+    let .Some(made) = Grid.of_mesh(stage.box(geo.vec3(1.0, 1.0, 1.0)), 0.25, Paint { colour: geo.hex(0xff8800) }) else { assert false; return }
+    assert made.corner == spot(-2, -2, -2) && made.grid.size == spot(4, 4, 4) && made.grid.solid() == 64
+    assert made.grid.paints.len() == 1 && made.grid.paints[0].colour == geo.hex(0xff8800)
+    let .Some(shell) = Grid.of_mesh(stage.box(geo.vec3(1.0, 1.0, 1.0)), 0.25, Paint {}, true) else { assert false; return }
+    assert shell.grid.solid() == 64 - 8 && shell.grid.get(spot(1, 1, 1)) == 0
+}
+
+test "round things hold as much as they should" {
+    let .Some(ball) = Grid.of_mesh(stage.ball(1.0, 2.0, 48, 24), 0.05) else { assert false; return }
+    let of_ball = ball.grid.solid().to_f32() * 0.05 * 0.05 * 0.05
+    assert std.f32.abs(of_ball - 4.189) < 0.08
+    let .Some(ring) = Grid.of_mesh(stage.torus(1.0, 0.3, 64, 24), 0.05) else { assert false; return }
+    assert ring.grid.get(spot(0, 0, 0).sub(ring.corner)) == 0
+    let .Some(shell) = Grid.of_mesh(stage.ball(1.0, 2.0, 48, 24), 0.05, Paint {}, true) else { assert false; return }
+    assert shell.grid.solid() < ball.grid.solid() / 3 && shell.grid.get(spot(0, 0, 0).sub(shell.corner)) == 0
+    assert shell.grid.split(spot(0, 0, 0), shell.grid.size).len() == 0
+}
+
+test "thin and open meshes stay" {
+    let pole = stage.box(geo.vec3(0.02, 2.0, 0.02))
+    let .Some(made) = Grid.of_mesh(pole, 0.1) else { assert false; return }
+    assert made.grid.solid() >= 20 && made.grid.solid() <= 80
+    for y in 0..20i32 {
+        let some = false
+        for x in 0..made.grid.size.x { for z in 0..made.grid.size.z { if made.grid.get(spot(x, y, z)) != 0 { some = true } } }
+        assert some
+    }
+    let sheet = stage.Mesh {}
+    sheet.quad(geo.vec3(0.0, 0.0, 0.0), geo.vec3(0.0, 0.0, 1.0), geo.vec3(1.0, 0.0, 1.0), geo.vec3(1.0, 0.0, 0.0), geo.Colour.WHITE)
+    let .Some(flat) = Grid.of_mesh(sheet, 0.1) else { assert false; return }
+    assert flat.grid.size == spot(10, 1, 10) && flat.grid.solid() == 100
+    let slope = stage.Mesh {}
+    slope.quad(geo.vec3(0.0, 0.0, 0.0), geo.vec3(0.0, 0.0, 1.0), geo.vec3(1.0, 0.8, 1.0), geo.vec3(1.0, 0.8, 0.0), geo.Colour.WHITE)
+    let .Some(roof) = Grid.of_mesh(slope, 0.1) else { assert false; return }
+    assert roof.grid.split(spot(0, 1, 0), roof.grid.size).len() == 0
+}
+
+test "voxels have the colours of the corners" {
+    let two = stage.Mesh {}
+    let red = geo.rgb(1.0, 0.0, 0.0)
+    let blue = geo.rgb(0.0, 0.0, 1.0)
+    two.quad(geo.vec3(0.0, 0.0, 0.0), geo.vec3(0.0, 0.0, 1.0), geo.vec3(1.0, 0.0, 1.0), geo.vec3(1.0, 0.0, 0.0), red)
+    two.quad(geo.vec3(1.0, 0.0, 0.0), geo.vec3(1.0, 0.0, 1.0), geo.vec3(2.0, 0.0, 1.0), geo.vec3(2.0, 0.0, 0.0), blue)
+    let .Some(made) = Grid.of_mesh(two, 0.1) else { assert false; return }
+    assert made.grid.paints.len() == 2
+    assert made.grid.paints[made.grid.get(spot(2, 0, 5)).to_u64() - 1].colour == red && made.grid.paints[made.grid.get(spot(17, 0, 5)).to_u64() - 1].colour == blue
+}
+
+test "what cannot be a grid gives none" {
+    assert Grid.of_mesh(stage.Mesh {}, 0.1).is_none()
+    assert Grid.of_mesh(stage.box(geo.vec3(1.0, 1.0, 1.0)), 0.0).is_none()
+    assert Grid.of_mesh(stage.box(geo.vec3(1000.0, 1.0, 1.0)), 0.01).is_none()
+    let wrong = stage.box(geo.vec3(1.0, 1.0, 1.0))
+    wrong.numbers[0] = std.f32.NAN
+    assert Grid.of_mesh(wrong, 0.1).is_none()
+}
