@@ -4,12 +4,14 @@
 #   tools\bloodbit.ps1 run cube         builds it and opens it
 #   tools\bloodbit.ps1 pack cube        makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
+#   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
 # Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
 #   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
-    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "pack", "check")][string]$Do,
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "pack", "check", "bit")][string]$Do,
     [Parameter(Position = 1)][string]$Name = "",
-    [switch]$Release
+    [switch]$Release,
+    [Parameter(ValueFromRemainingArguments = $true)][string[]]$Steps = @()
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
@@ -100,6 +102,17 @@ function Build-Program {
     blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
 }
 
+function Start-Bit {
+    $bit = "$tools\bit.exe"
+    $newest = Get-ChildItem -Recurse -File "$root\packages\bit" | Sort-Object LastWriteTime | Select-Object -Last 1
+    if (-not (Test-Path -LiteralPath $bit) -or $newest.LastWriteTime -gt (Get-Item -LiteralPath $bit).LastWriteTime) {
+        Push-Location $root
+        try { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } finally { Pop-Location }
+    }
+    $words = @(@($Name) + $Steps | Where-Object { $_ -ne "" })
+    & $bit @words
+}
+
 function Copy-CRuntime([string]$to) {
     $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
     $studio = & $vswhere -latest -products * -property installationPath
@@ -137,6 +150,7 @@ try {
         "setup" { Install-All }
         "build" { Build-Program }
         "run" { Build-Program; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
+        "bit" { Start-Bit; exit $LASTEXITCODE }
         "pack" { Build-Finished }
         "check" {
             blood check; Stop-OnFailure "blood check"
