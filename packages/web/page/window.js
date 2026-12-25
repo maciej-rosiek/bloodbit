@@ -33,6 +33,8 @@ const SIDES = 2;
 const MOST_DENSITY = 2;
 const PIXELS_OF_A_PINCH = 24;
 const AFTER_A_FINGER_MS = 800;
+const DEAD_SOUND_MS = 1000;
+const STILL_SOUND_MS = 300;
 
 function keyOf({ code, key }) {
     if (KEYS[code]) return KEYS[code];
@@ -155,6 +157,7 @@ export function windowCalls({ memory, canvas }) {
     let sound = null;
     let soundEnd = 0;
     let touched = false;
+    let clock = { at: -1, since: 0, moved: false };
 
     const density = () => Math.min(devicePixelRatio, MOST_DENSITY);
     const fingers = new Map();
@@ -174,23 +177,40 @@ export function windowCalls({ memory, canvas }) {
         canvas.height = Math.max(Math.round(canvas.clientHeight * density()), 1);
         waiting.push({ kind: SIZE });
     };
-    // A phone allows sound only when a finger lifts, so each touch and key tries until it runs.
-    const startSound = () => {
-        if (!rate || document.hidden) return;
-        touched = true;
-        if (!sound) {
-            sound = new AudioContext({ sampleRate: rate });
-            soundEnd = 0;
-            sound.addEventListener("statechange", () => { document.documentElement.dataset.sound = sound?.state ?? "closed"; });
-        }
-        if (sound.state !== "running") sound.resume().catch(() => {});
+    const openSound = () => {
+        const mine = new AudioContext({ sampleRate: rate });
+        sound = mine;
+        soundEnd = 0;
+        clock = { at: -1, since: performance.now(), moved: false };
+        mine.addEventListener("statechange", () => { if (sound === mine) document.documentElement.dataset.sound = mine.state; });
+        mine.resume().catch(() => {});
     };
     const dropSound = () => {
         sound?.close().catch(() => {});
         sound = null;
     };
-    // After a trip to another app the sound of a phone often stays dead, so the way back opens a new one.
+    const soundMoves = () => sound?.state === "running" && clock.moved && performance.now() - clock.since < STILL_SOUND_MS;
+    // A phone allows sound only when a finger lifts. After a trip to another app it may also say that a sound runs while its clock stands still, so only a moving clock counts.
+    const startSound = (event) => {
+        if (!rate || document.hidden) return;
+        touched = true;
+        if (event?.type === "pointerup" && !soundMoves()) dropSound();
+        if (!sound) openSound();
+        else if (sound.state !== "running") sound.resume().catch(() => {});
+    };
     const comeBack = () => { if (touched) startSound(); };
+    const soundRuns = () => {
+        if (sound?.state !== "running") return false;
+        const now = performance.now();
+        if (sound.currentTime !== clock.at) clock = { at: sound.currentTime, since: now, moved: clock.at >= 0 };
+        if (now - clock.since < DEAD_SOUND_MS) return true;
+        // One that never moved waits for a finger.
+        if (clock.moved) {
+            dropSound();
+            comeBack();
+        }
+        return false;
+    };
     const onKey = (event) => {
         const pressed = event.type === "keydown";
         waiting.push({ kind: KEY, key: keyOf(event), pressed: Number(pressed), echo: Number(event.repeat), ...held(event) });
@@ -253,6 +273,7 @@ export function windowCalls({ memory, canvas }) {
     document.addEventListener("visibilitychange", () => (document.hidden ? dropSound() : comeBack()));
     addEventListener("pagehide", dropSound);
     addEventListener("pageshow", comeBack);
+    addEventListener("focus", comeBack);
     addEventListener("keydown", onKey);
     addEventListener("keyup", onKey);
     addEventListener("mouseup", onButton);
@@ -317,7 +338,7 @@ export function windowCalls({ memory, canvas }) {
             return 0;
         },
         window_silence: dropSound,
-        window_speaking: () => Number(sound?.state === "running"),
+        window_speaking: () => Number(soundRuns()),
         window_queued: () => (sound ? Math.max(Math.round((soundEnd - sound.currentTime) * rate), 0) : 0),
         window_sound(from, count) {
             if (!sound) return;
