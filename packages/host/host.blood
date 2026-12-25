@@ -3,6 +3,8 @@ namespace host
 
 /// The time that one turn takes when the sound goes to a file.
 const RECORDED_TURN: f64 = 1.0 / 60.0
+/// How long a turn takes, in nanoseconds, when the window is small or covered and nothing is painted.
+const UNSEEN_TURN: u64 = 16000000
 const HIDDEN_SEED: i32 = 1
 
 /// The frame that `NAME_PICTURE` keeps when nobody says which one.
@@ -42,6 +44,8 @@ pub struct Host {
     wish: geo.Vec2 = geo.Vec2 {}
     measure: Option<str> = Option.None
     hand: Hand = Hand {}
+    /// The window changed below the pictures that it shows.
+    stale: bool = false
     tape: Option<str> = Option.None
     recorder: sound.Recorder = sound.Recorder.new()
     /// A mixer plays the sounds and tells when they end.
@@ -140,7 +144,8 @@ pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn nee
 pub fn Host.events(mut host: Host, more: [window.Event], e: engine.Engine) -> Vec<window.Event> needs { window.Sdl } {
     let events: Vec<window.Event> = []
     if host.frame is .Some(frame) { while frame.next() is .Some(event) { events.push(event) } }
-    let (moves, shots) = host.hand.play(e.screen.frames)
+    let (moves, shots, changes) = host.hand.play(e.screen.frames)
+    for change in changes { host.change_window(change) }
     host.shots = move shots
     if host.picture != "" && e.screen.frames + 1 >= host.last { host.shots.push(host.picture.clone()) }
     for one in moves { events.push(one.clone()) }
@@ -206,7 +211,8 @@ pub fn Host.set_stage(mut host: Host, seconds: f64, mut e: engine.Engine) -> sta
 /// Draws the frame and shows it. False when the window changed its size and there is no picture.
 pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     if host.frame is .Some(frame) {
-        if fit(frame, mut e) || host.waited != e.screen.wait {
+        if !frame.seen() { std.sys.Clock.sleep(std.time.nanos(UNSEEN_TURN)); return true }
+        if fit(frame, mut e) || host.waited != e.screen.wait || std.mem.replace(mut host.stale, false) {
             host.waited = e.screen.wait
             host.renderer.device.resize(mut host.screens[0], e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), host.waited)?
             return false
@@ -221,9 +227,10 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     host.renderer.take_quality(quality_of(e.screen))?
     let picture = host.renderer.render(e.stage, e.screen.size.x.to_u32(), e.screen.size.y.to_u32())?
     host.renderer.print(e.stage, paper, picture)?
+    for words in host.renderer.new_complaints() { std.sys.Stdio.eprintln("A shader of the game is wrong. Its things are drawn in magenta.\n$words") }
     e.stage.unload()
     host.finished = .Some(picture)
-    if host.screens.len() > 0 { let _ = host.renderer.show(mut host.screens[0])? } else { host.renderer.device.send()? }
+    if host.screens.len() > 0 { host.stale = !host.renderer.show(mut host.screens[0])? } else { host.renderer.device.send()? }
     e.screen.on_card = host.renderer.device.filled
     true
 }
@@ -233,6 +240,9 @@ pub fn Host.look(mut host: Host, mut e: engine.Engine) needs { gpu.Native, std.U
     if std.os.target() is .Wasm { return }
     if host.finished is .Some(picture) { e.screen.shot = host.renderer.device.read_back(picture)? }
 }
+
+/// Changes the window. Without one nothing happens.
+pub fn Host.change_window(host: Host, wish: window.Change) needs { window.Sdl } { if host.frame is .Some(frame) { frame.change(wish) } }
 
 /// Hides the mouse and keeps it in the window. Without a window nothing happens.
 pub fn Host.catch_mouse(host: Host, yes: bool) needs { window.Sdl } { if host.frame is .Some(_) { window.capture(yes) } }

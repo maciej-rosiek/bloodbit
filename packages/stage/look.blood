@@ -27,6 +27,9 @@ pub struct TextureSlot {
 pub struct Look {
     /// The functions and constants of the text as GLSL, without its uniforms.
     pub code: str = ""
+    /// The text as somebody wrote it, and what is wrong with it.
+    pub text: str = ""
+    pub faults: Vec<str> = []
     pub canvas: bool = false
     pub numbers: Block = Block {}
     pub globals: Vec<str> = []
@@ -51,6 +54,25 @@ pub fn Look.mode(look: Look, name: str) -> bool {
     for mode in look.modes { if mode == name { return true } }
     false
 }
+
+/// The same look for the card with a loud colour in place of the wrong text.
+pub fn Look.loud(look: Look) -> Look {
+    let paint = if look.canvas { "COLOR" } else { "ALBEDO" }
+    let whole = if look.canvas { "vec4(1.0, 0.0, 1.0, 1.0)" } else { "vec3(1.0, 0.0, 1.0)" }
+    let loud = look.clone()
+    loud.code = "#ifdef IN_FRAGMENT\nvoid look_fragment() { $paint = $whole; }\n#endif\n"
+    loud.kept = []
+    loud.triples = []
+    loud.has_vertex = false
+    loud.has_fragment = true
+    loud.has_light = false
+    loud
+}
+
+/// A line of the text, from 1.
+pub fn Look.line(look: Look, number: u64) -> str { let lines = look.text.lines(); if number > 0 && number <= lines.len() { lines[number - 1].trim().clone() } else { "" } }
+
+fn Look.fault(mut look: Look, line: u64, words: str) { look.faults.push("line $line: $words\n    ${look.line(line)}") }
 
 fn wordy(byte: u8) -> bool { byte >= 97 && byte <= 122 || byte >= 65 && byte <= 90 || byte >= 48 && byte <= 57 || byte == 95 }
 
@@ -118,10 +140,17 @@ fn Look.uniform(mut look: Look, parts: [str], global: bool) {
     }
 }
 
+fn breaks(text: str) -> u64 {
+    let count: u64 = 0
+    for i in 0..text.len { if text.byte(i) == 10 { count += 1 } }
+    count
+}
+
 /// Reads a text in Godot's shading language.
 pub fn Look.read(text: str) -> Look {
-    let look = Look {}
+    let look = Look { text: text.clone() }
     let code = ""
+    let line: u64 = 1
     let defined: Vec<str> = []
     // For each open `#ifdef`: whether its lines count.
     let active: Vec<bool> = []
@@ -130,6 +159,7 @@ pub fn Look.read(text: str) -> Look {
     while at < text.len {
         let byte = text.byte(at)
         if byte <= 32 {
+            if byte == 10 { line += 1 }
             code.push(text[at..at + 1])
             at += 1
             continue
@@ -149,6 +179,7 @@ pub fn Look.read(text: str) -> Look {
                 if parts.len() > 1 && parts[1] == "endif" && active.len() > 0 { active.truncate(active.len() - 1) }
             }
             code.push(text[at..end])
+            line += breaks(text[at..end])
             at = end
             continue
         }
@@ -160,10 +191,15 @@ pub fn Look.read(text: str) -> Look {
             if text.matches_at(end, "//") { while end < text.len && text.byte(end) != 10 { end += 1 }; continue }
             end += 1
             if here == 123 { depth += 1 }
-            if here == 125 { depth -= 1; if depth == 0 && !text.matches_at(at, "const") { break } }
+            if here == 125 && depth > 0 { depth -= 1; if depth == 0 && !text.matches_at(at, "const") { break } }
             if here == 59 && depth == 0 { break }
         }
         let statement = text[at..end].clone()
+        let first_line = line
+        line += breaks(statement)
+        if depth > 0 { look.fault(first_line, "a `{` that opens here has no `}`") }
+        if text.byte(at) == 125 { look.fault(first_line, "this `}` closes nothing") }
+        code.push("\n#line $first_line 1\n")
         at = end
         let counts = true
         for one in active { if !one { counts = false } }
@@ -173,15 +209,21 @@ pub fn Look.read(text: str) -> Look {
         }
         let first_end: u64 = 0
         while first_end < statement.len && wordy(statement.byte(first_end)) { first_end += 1 }
-        match statement[0..first_end] {
+        let first_word = statement[0..first_end]
+        let parts = match first_word { "shader_type" | "render_mode" | "uniform" | "global" | "varying" => pieces(statement), _ => [] }
+        if parts.len() > 0 && parts[parts.len() - 1] != ";" { look.fault(first_line, "there is no `;` at the end"); continue }
+        let least: u64 = match first_word { "uniform" => 4, "varying" => 4, "global" => 5, _ => 0 }
+        if parts.len() < least { look.fault(first_line, "`$first_word` needs a type and a name, for example `$first_word ${if first_word == "global" { "uniform " } else { "" }}vec3 way;`"); continue }
+        if parts.len() > 1 && parts.contains("{") { look.fault(first_line, "there is no `;` at the end"); continue }
+        match first_word {
             "shader_type" => { look.canvas = statement.contains("canvas_item") }
-            "render_mode" => { for part in pieces(statement) { if part != "render_mode" && part != "," && part != ";" { look.modes.push(part.clone()) } } }
-            "uniform" => look.uniform(pieces(statement), false),
-            "global" => { let parts = pieces(statement); look.uniform(parts[1..parts.len()], true) }
+            "render_mode" => { for part in parts { if part != "render_mode" && part != "," && part != ";" { look.modes.push(part.clone()) } } }
+            "uniform" => look.uniform(parts, false),
+            "global" => look.uniform(parts[1..parts.len()], true),
             "varying" => {
-                let parts = pieces(statement)
                 let flat = parts[1] == "flat"
                 let kind = if flat { 2u64 } else { 1 }
+                if parts.len() < kind + 3 { look.fault(first_line, "`varying flat` needs a type and a name"); continue }
                 let name = parts[kind + 1]
                 let count = if parts.len() > kind + 3 && parts[kind + 2] == "[" { "[${parts[kind + 3]}]" } else { "" }
                 let way = if flat { "flat " } else { "" }
@@ -191,9 +233,9 @@ pub fn Look.read(text: str) -> Look {
             }
             "void" => {
                 let named = statement.clone()
-                if statement.contains("void vertex()") { look.has_vertex = true; named = "#ifdef IN_VERTEX\n${statement.replace("void vertex()", "void look_vertex()")}\n#endif\n" }
-                if statement.contains("void fragment()") { look.has_fragment = true; named = "#ifdef IN_FRAGMENT\n${statement.replace("void fragment()", "void look_fragment()")}\n#endif\n" }
-                if statement.contains("void light()") { look.has_light = true; named = "#ifdef IN_FRAGMENT\n${statement.replace("void light()", "void look_light()")}\n#endif\n" }
+                if statement.contains("void vertex()") { look.has_vertex = true; named = "#ifdef IN_VERTEX\n#line $first_line 1\n${statement.replace("void vertex()", "void look_vertex()")}\n#endif\n" }
+                if statement.contains("void fragment()") { look.has_fragment = true; named = "#ifdef IN_FRAGMENT\n#line $first_line 1\n${statement.replace("void fragment()", "void look_fragment()")}\n#endif\n" }
+                if statement.contains("void light()") { look.has_light = true; named = "#ifdef IN_FRAGMENT\n#line $first_line 1\n${statement.replace("void light()", "void look_light()")}\n#endif\n" }
                 code.push(named)
             }
             _ => code.push(statement),

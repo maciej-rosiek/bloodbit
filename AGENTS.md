@@ -23,7 +23,10 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
-- `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, and pushes when all is good. A red CI sends an e-mail to the owner.
+- `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
+- `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
+- The CI runs every 4 hours (Linux, Windows, macOS) and every 3 hours (web), not for each push. A red run sends an e-mail to the owner, so test here first.
+  `gh workflow run check.yml` (or `web.yml`) starts it by hand after a change that only another system can test.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.

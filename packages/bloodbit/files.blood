@@ -48,7 +48,7 @@ fn App.read_bytes(app: App, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.St
 fn asset(name: str, kind: str) -> str { if name.contains(".") { name.clone() } else { "assets/$name.$kind" } }
 
 fn App.read_model(app: App, path: str) -> Option<assets.Model> needs { std.sys.Fs, std.sys.Stdio } {
-    let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no file $path"); return .None }
+    let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln(app.place.missing(path, "a file that `sh tools/assets.sh` made")); return .None }
     try { .Some(assets.Model.read(move bytes)?) } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$path cannot be read: $what"); .None } }
 }
 
@@ -99,6 +99,15 @@ fn App.read_picture(mut app: App, texture: Texture, path: str) needs { std.sys.F
     app.scene.textures[texture.index.to_u64()] = Pixels { width: model.sheets[0].width, height: model.sheets[0].height, copies: move copies, packed: model.sheets[0].packed }
 }
 
+const PICTURES: str = "PNG, JPEG, WebP or SVG"
+
+/// What stands in for a picture that is not there: nobody takes it for a real one.
+fn no_picture() -> Pixels {
+    let bytes: Vec<u8> = []
+    for y in 0..8u64 { for x in 0..8u64 { for one in (if (x + y) % 2 == 0 { [255u8, 0, 255, 255] } else { [0u8, 0, 0, 255] }) { bytes.push(one) } } }
+    Pixels { width: 8, height: 8, bytes: move bytes }
+}
+
 fn App.load_light(mut app: App, texture: Texture, path: str) needs { std.sys.Fs, std.sys.Stdio } {
     let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no picture $path"); return }
     app.scene.textures[texture.index.to_u64()] = read_light(bytes) ?? { std.sys.Stdio.eprintln("$path is not a Radiance picture that starts at the top left"); return }
@@ -106,7 +115,11 @@ fn App.load_light(mut app: App, texture: Texture, path: str) needs { std.sys.Fs,
 
 fn App.load_picture(mut app: App, texture: Texture, path: str) needs { engine.Os } {
     let image = app.menu.ui.image_load_from_file(app.place.file(path))
-    if image == 0 { std.sys.Stdio.eprintln("no picture $path"); return }
+    if image == 0 {
+        std.sys.Stdio.eprintln("${app.place.missing(path, PICTURES)} Its place is magenta and black.")
+        app.scene.textures[texture.index.to_u64()] = no_picture()
+        return
+    }
     app.menu.ui.image_convert(image, engine.RGBA8)
     app.scene.textures[texture.index.to_u64()] = Pixels { width: app.menu.ui.image_get_width(image).to_u32(), height: app.menu.ui.image_get_height(image).to_u32(), bytes: app.menu.ui.image_get_data(image) }
     app.menu.ui.godot_object_dispose(image)

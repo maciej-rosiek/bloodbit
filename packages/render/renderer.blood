@@ -86,6 +86,9 @@ pub struct Renderer {
     blank: gpu.Picture
     blank_array: gpu.Picture
     programs: Vec<Option<Program>> = []
+    /// What is wrong with the shaders of the game, and how much of that somebody took.
+    complaints: Vec<str> = []
+    told: u64 = 0
     skins: Vec<Option<Skin>> = []
     pictures: Vec<Option<Shown>> = []
     shapes: Vec<Option<Shape>> = []
@@ -303,6 +306,13 @@ fn Renderer.sync_pictures(mut me: Renderer, scene: stage.Stage) needs { gpu.Nati
     }
 }
 
+/// What is wrong with the shaders of the game, each fault once.
+pub fn Renderer.new_complaints(mut me: Renderer) -> Vec<str> {
+    let fresh = me.complaints[me.told..me.complaints.len()].to_vec()
+    me.told = me.complaints.len()
+    fresh
+}
+
 fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     while me.programs.len() < scene.looks.len() { me.programs.push(.None) }
     for i in 0..scene.materials.len() {
@@ -316,7 +326,16 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
             for k in 0..std.num.min(i, me.skins.len()) { if scene.materials[k].look == material.look { me.drop_skin(k) } }
         }
         if me.programs[index] is .None {
-            let program = me.program(look, scene.globals, moving)?
+            let program = try {
+                if look.faults.len() > 0 { fail gpu.Error { message: std.text.join(look.faults, "\n") } }
+                me.program(look, scene.globals, moving)?
+            } catch {
+                gpu.Error { message } => {
+                    let words = explained(look, message)
+                    if !me.complaints.contains(words) { me.complaints.push(words) }
+                    me.program(look.loud(), scene.globals, moving)?
+                }
+            }
             me.programs[index] = .Some(move program)
         }
         let on_view = false

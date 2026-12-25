@@ -1,0 +1,32 @@
+namespace stage
+
+test "a wrong shader says which line is wrong" {
+    let without_end = Look.read("shader_type spatial;\nvarying vec3 way\nvoid fragment() { ALBEDO = way; }\n")
+    assert without_end.faults.len() == 1 && without_end.faults[0].contains("line 2") && without_end.faults[0].contains("varying vec3 way")
+    let nameless = Look.read("shader_type spatial;\n\nuniform vec3;\n")
+    assert nameless.faults.len() == 1 && nameless.faults[0].contains("line 3")
+    let open = Look.read("shader_type spatial;\nvoid fragment() {\n    ALBEDO = vec3(1.0);\n")
+    assert open.faults.len() == 1 && open.faults[0].contains("line 2")
+    let closed = Look.read("void fragment() { } }")
+    assert closed.faults.len() == 1
+}
+
+test "a right shader has no faults, and its lines keep their numbers" {
+    let look = Look.read("shader_type spatial;\nrender_mode unshaded;\nuniform vec3 tint : source_color = vec3(1.0);\nvarying flat vec3 way;\n/* two\nlines */\nconst float HALF = 0.5;\nvoid vertex() {\n    way = VERTEX;\n}\nvoid fragment() { ALBEDO = tint * HALF; }\n")
+    assert look.faults.len() == 0
+    assert look.code.contains("#ifdef IN_VERTEX\n#line 8 1\nvoid look_vertex()") && look.code.contains("#line 11 1")
+    assert look.has_vertex && look.has_fragment && look.kept == ["way"]
+    assert look.line(9) == "way = VERTEX;" && look.line(99) == ""
+}
+
+test "10,000 broken shaders give faults or a look, but no crash" {
+    let whole = "shader_type spatial;\nrender_mode unshaded, blend_add;\nuniform vec3 tint : source_color = vec3(1.0, 0.5, 0.0);\nuniform sampler2D sheet : source_color, repeat_disable;\nglobal uniform vec4 wind;\nvarying flat vec3 way[2];\n#ifdef MORE\nconst float HALF = 0.5; // half\n#else\n#endif\n/* note */\nvoid vertex() { if (true) { way[0] = VERTEX; } }\nvoid fragment() { ALBEDO = tint; }\nvoid light() { }\n"
+    let chance = geo.Chance.new(1)
+    let good: u64 = 0
+    for _ in 0..10000 {
+        let text = ""
+        for byte in chance.broken(std.bytes.of_str(whole)) { text.push_scalar((byte & 127).to_u32()) }
+        if Look.read(text).faults.len() == 0 { good += 1 }
+    }
+    assert good > 0 && good < 10000
+}

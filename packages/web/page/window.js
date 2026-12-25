@@ -168,6 +168,10 @@ export function windowCalls({ memory, canvas }) {
         window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
+        window_change(how) {
+            if (how === 1) canvas.requestFullscreen?.().catch(() => {});
+            if (how === 2 && document.fullscreenElement) document.exitFullscreen();
+        },
         window_capture(yes) {
             caught = yes === 1;
             if (caught) canvas.requestPointerLock()?.catch?.(() => {});

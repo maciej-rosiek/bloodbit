@@ -91,7 +91,7 @@ void window_close(void) {
 
 void window_size(uint32_t* width, uint32_t* height, float* density) {
     int w = 0, h = 0;
-    SDL_GetWindowSizeInPixels(window, &w, &h);
+    if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) SDL_GetWindowSizeInPixels(window, &w, &h);
     *width = (uint32_t)w, *height = (uint32_t)h;
     *density = SDL_GetWindowDisplayScale(window);
 }
@@ -229,6 +229,16 @@ uint64_t window_typed(uint8_t* text, uint64_t room) {
     if (length > room) length = room;
     memcpy(text, typed, length);
     return length;
+}
+
+void window_change(uint32_t how, uint32_t width, uint32_t height) {
+    switch (how) {
+        case 0: SDL_SetWindowFullscreen(window, false); SDL_SetWindowSize(window, (int)width, (int)height); break;
+        case 1: SDL_SetWindowFullscreen(window, true); break;
+        case 2: SDL_SetWindowFullscreen(window, false); break;
+        case 3: SDL_MinimizeWindow(window); break;
+        default: SDL_RestoreWindow(window); break;
+    }
 }
 
 void window_capture(uint32_t yes) { SDL_SetWindowRelativeMouseMode(window, yes != 0); }
