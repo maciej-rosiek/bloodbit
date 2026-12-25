@@ -3,17 +3,78 @@ namespace pixel
 
 const LEVELS: f32 = 5.0
 
+/// Rays all round a light. A power of two.
+const RAYS: u64 = 1024
+
+/// A shape that stops the lights after it until `dark`, for example `space.outline(body)`. A light inside of it shines out.
+pub fn Screen.wall(mut me: Screen, corners: [geo.Vec2]) {
+    if corners.len() < 3 { return }
+    let off = me.corner.real()
+    let area: f32 = 0.0
+    for i in 1..corners.len() - 1 { area += corners[i].sub(corners[0]).cross(corners[i + 1].sub(corners[0])) }
+    for i in 0..corners.len() {
+        let a = corners[i].sub(off)
+        let b = corners[if i + 1 == corners.len() { 0 } else { i + 1 }].sub(off)
+        me.sides.push(if area > 0.0 { (a, b) } else { (b, a) })
+    }
+}
+
+/// Where a way points, from 0 to 4 for a whole turn. It grows as an angle does, and needs no arc tangent.
+@inline(always) fn turn_of(x: f32, y: f32) -> f32 {
+    let whole = std.f32.abs(x) + std.f32.abs(y)
+    if whole == 0.0 { return 0.0 }
+    let part = y / whole
+    if x < 0.0 { 2.0 - part } else if y < 0.0 { 4.0 + part } else { part }
+}
+
+/// How far each ray comes, squared. Empty when nothing is near.
+fn Screen.free(me: Screen, middle: geo.Vec2, reach: f32) -> Vec<f32> {
+    let free: Vec<f32> = []
+    for (from_, to) in me.sides {
+        let a = from_.sub(middle)
+        let b = to.sub(middle)
+        // The front of a side has its corners against the turn.
+        let gap = b.cross(a)
+        if !(gap > 0.0) || geo.closest_on_segment(geo.Vec2.ZERO, a, b).length_squared() >= reach * reach { continue }
+        if free.len() == 0 { free = Vec.filled(RAYS, std.f32.INFINITY) }
+        let edge = a.sub(b)
+        let wide = edge.length()
+        let first = turn_of(b.x, b.y) * (RAYS.to_f32() / 4.0) - 0.5
+        let last = turn_of(a.x, a.y) * (RAYS.to_f32() / 4.0) - 0.5
+        if last < first { last += RAYS.to_f32() }
+        for i in geo.ceil_whole(first)..geo.ceil_whole(last) {
+            let ray = i.to_u64() % RAYS
+            let part = (ray.to_f32() + 0.5) * 4.0 / RAYS.to_f32()
+            let x = if part < 2.0 { 1.0 - part } else { part - 3.0 }
+            let y = if part < 1.0 { part } else if part < 3.0 { 2.0 - part } else { part - 4.0 }
+            let along = x * edge.y - y * edge.x
+            if along <= 0.0 { continue }
+            let long = std.f32.sqrt(x * x + y * y)
+            // Straight into the wall, so flat light shows the skin too, but not far round a corner.
+            let into = me.soak * long * wide / along
+            let far = gap / along * long + (if into < me.soak * 3.0 { into } else { me.soak * 3.0 })
+            if far * far < free[ray] { free[ray] = far * far }
+        }
+    }
+    free
+}
+
 /// A light that shines so many pixels far. It counts when `dark` is called.
 pub fn Screen.light(mut me: Screen, at: geo.Vec2, reach: f32, colour: u32 = 0xffe2b0, strength: f32 = 1.0) {
     let whole = (me.width * me.height).to_u64() * 3
     if me.light.len() != whole { me.light = Vec.filled(whole, 0.0) }
     let middle = at.sub(me.corner.real())
     let c = geo.hex(colour)
+    let free = me.free(middle, reach)
     for y in most(round(middle.y - reach), 0)..least(round(middle.y + reach) + 1, me.height) {
         for x in most(round(middle.x - reach), 0)..least(round(middle.x + reach) + 1, me.width) {
             let (across, down) = ((x.to_f32() - middle.x) / reach, (y.to_f32() - middle.y) / reach)
             let far = across * across + down * down
             if far >= 1.0 { continue }
+            if free.len() == RAYS {
+                let (right, below) = (x.to_f32() + 0.5 - middle.x, y.to_f32() + 0.5 - middle.y)
+                if right * right + below * below > free[(turn_of(right, below) * (RAYS.to_f32() / 4.0)).to_u64() & (RAYS - 1)] { continue }
+            }
             let level = std.f32.floor((1.0 - far) * strength * LEVELS + grain(x, y)) / LEVELS
             let i = (y * me.width + x).to_u64() * 3
             me.light[i] += level * c.r
@@ -36,4 +97,5 @@ pub fn Screen.dark(mut me: Screen, colour: u32) {
         }
     }
     me.light.clear()
+    me.sides.clear()
 }

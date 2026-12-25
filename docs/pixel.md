@@ -50,6 +50,7 @@ screen.say("score 20", at, size: 2, middle: true, shade: .Some(0))        // `pi
 screen.follow(hero_at, app.seconds, low, high)                            // moves `screen.look` softly, inside of the world
 screen.shake(3.0)                                                         // ends by itself
 screen.light(at, 60.0); screen.dark(0x303050)                             // lights first, then the dark takes all else
+for one in walls { screen.wall(space.outline(one)) }                       // before the lights: any shape that stops them; `screen.soak` is how deep its skin is lit
 screen.over()                                                             // from here places count from the corner of the picture: points, words
 screen.whole = false                                                      // fills the window; else each pixel is the same whole number of pixels of the window
 screen.show(mut app)                                                      // the last call of a turn; `pixel.sheet(320, 180)` is a picture without a window
@@ -114,6 +115,7 @@ game plays: `app.sounds.live(numbers)` in each turn, with as many numbers as `ap
 - Weight: four small steps in each step, with soft contacts that keep the pushes of the step before (the "soft step" way that Erin Catto wrote
   about). Bodies that rest for half a second fall asleep together and cost almost nothing.
 - Bodies without weight always stop a fast body. Between two bodies with weight `fast: true` does it.
+- A light first finds how far each of its rays comes, and then a pixel only looks at its own ray. So many walls cost little.
 - The processor paints, and the card gets one small picture for each frame. The scene of `bloodbit` stays there: models and pixels can be in one game.
 - The same input gives the same state, so `tools/bit`, tapes and `bloodbit.trial` work as in other games.
 
@@ -128,10 +130,11 @@ One thread, release, on an Apple M4 Pro: `blood build toys.measure.main --releas
 | 1,000 bodies that lie | 0.05 ms |
 | 1,000 sprites of 8 x 8 pixels | 0.07 ms |
 | 10 lights and the dark, in a picture of 320 x 180 | 0.26 ms |
+| The same between 100 walls | 0.37 ms |
 
 ## Limits
 
 - A `poly` is convex and has up to eight corners. Weld some for other forms.
-- Light goes through walls: there are no shadows.
+- Only a `wall` stops light: sprites and maps do not by themselves. A light has 1024 rays, so the shadows of very far ones (more than 300 pixels) get steps.
 - One thread does the steps.
 - `bump` and `flat` do not know each other: a body is in one of them.
