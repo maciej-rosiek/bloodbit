@@ -16,7 +16,7 @@ pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
     Ball { radius: f32 },
     Box { size: geo.Vec3 },
     Capsule { radius: f32, height: f32 },
-    /// Triangles that `Space.solid` keeps. They stop all other shapes from both sides, but not one another.
+    /// Triangles that `Space.solid` keeps, or the heights of `Space.land`. They stop all other shapes from both sides, but not one another.
     Solid { index: u32 },
     /// Many shapes in one body, from `Space.group`.
     Group { index: u32 },
@@ -51,8 +51,8 @@ pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
 /// The turn of the shape that asks, the layers that it can meet, one body that it does not meet, and how near a body must be to touch.
 @derive(Copy, std.Show) pub struct Asked { pub turn: geo.Quat = geo.Quat.IDENTITY, pub layers: u32 = ALL, pub but: Body = Body.NONE, pub spare: f32 = 0.0 }
 
-/// Triangles, or simple shapes in a group.
-struct Solid { points: Vec<geo.Vec3> = [], corners: Vec<u32> = [], cores: Vec<Core> = [], tree: Tree }
+/// Triangles, a map of heights, or simple shapes in a group.
+struct Solid { points: Vec<geo.Vec3> = [], corners: Vec<u32> = [], cores: Vec<Core> = [], tree: Tree, land: Option<Heights> = Option.None }
 
 @derive(Copy) struct Held { shape: Shape, at: geo.Vec3, turn: geo.Quat, layer: u32, meets: u32, tag: u64, grip: f32, bounce: f32, leaf: u32, mover: u32, age: u32, alive: bool }
 
@@ -184,12 +184,11 @@ fn Space.room(space: Space, held: Held) -> (geo.Vec3, geo.Vec3) {
         let (middle, half) = core.room()
         return (middle.sub(half), middle.add(half))
     }
-    let tree = if held.shape.many() is .Some(index) { space.solids[index].tree } else { space.tree }
-    if tree.root == NOTHING { return (held.at, held.at) }
-    let whole = tree.branches[tree.root.to_u64()]
-    let half = whole.high.sub(whole.low).scale(0.5)
+    let index = held.shape.many() ?? return (held.at, held.at)
+    let (low, high) = space.solids[index].room() ?? return (held.at, held.at)
+    let half = high.sub(low).scale(0.5)
     let basis = held.turn.basis()
-    let middle = held.at.add(basis.apply(whole.low.add(half)))
+    let middle = held.at.add(basis.apply(low.add(half)))
     let round = basis.x.abs().scale(half.x).add(basis.y.abs().scale(half.y)).add(basis.z.abs().scale(half.z))
     (middle.sub(round), middle.add(round))
 }
@@ -203,6 +202,7 @@ fn Shape.many(shape: Shape) -> Option<u64> {
 
 fn Solid.part(solid: Solid, item: u32) -> Core {
     if solid.cores.len() > 0 { return solid.cores[item.to_u64()] }
+    if solid.land is .Some(land) { return land.part(item) }
     let first = item.to_u64() * 3
     let at = solid.points[solid.corners[first].to_u64()]
     Core { kind: .Triangle, at, x: solid.points[solid.corners[first + 1].to_u64()].sub(at), y: solid.points[solid.corners[first + 2].to_u64()].sub(at) }
@@ -270,7 +270,7 @@ fn Solid.meets(solid: Solid, core: Core, way: geo.Vec3, longest: f32) -> Option<
     let best: Option<(f32, Near)> = Option.None
     let thin = core.kind == .Point && core.round == 0.0 && solid.cores.len() == 0
     let line = geo.Ray { from_: core.at, way }
-    solid.tree.along(middle, way, half, { item, reached =>
+    solid.along(middle, way, half, { item, reached =>
         let limit = std.f32.min(longest, reached)
         let part = solid.part(item)
         let met = if thin { through(line, part, limit) } else { reach(core, way, part, limit) }
@@ -334,7 +334,7 @@ fn Solid.around(solid: Solid, core: Core, spare: f32) -> Found {
     let (middle, half) = core.room()
     let room = half.add(geo.vec3(spare, spare, spare))
     let found = Found {}
-    solid.tree.near(middle.sub(room), middle.add(room), { item =>
+    solid.near(middle.sub(room), middle.add(room), { item =>
         let one = near(core, solid.part(item))
         if one.gap <= spare { found.add(one) }
     })

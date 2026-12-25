@@ -6,6 +6,7 @@
 let space = bump.Space {}
 let ball = space.add(bump.Shape.Ball { radius: 0.5 }, at)                                   // also Box { size }, Capsule { radius, height }
 let crate = space.add(bump.Shape.Box { size }, at, turn: turn, layer: 2, tag: 7)            // layers are bits, the tag is a number of your own
+let hill = space.add(space.land(heights, 129, 1.0), at)                                     // a map of heights with 129 in a row, 1 m apart; see land.md
 let rock = app.scene.body(node, mut space)                                                  // the triangles of a node and of all below it
 space.move_to(ball, at); space.put(rock, at, turn); space.remove(crate)
 
@@ -62,7 +63,7 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
 - A move goes forward by the distance that is certainly free, until it touches (conservative advancement). It ends less than a millimetre
   before the body, so the next question starts outside.
 - All bodies are in one tree of boxes. A body that moves less than 10 cm keeps its place there. Triangles have a tree of their own, made at
-  once. A space is always up to date, there is nothing to call before a question.
+  once; a map of heights needs none. A space is always up to date, there is nothing to call before a question.
 - Questions only read the space, so many threads can ask at the same time.
 - A walker slides along walls, climbs steps up to `step`, stays on the ground when it goes down, and slides off slopes above `steepest`.
 - Weight: four small steps in each step, with soft contacts that keep the pushes of the step before (the "soft step" way that Erin Catto wrote

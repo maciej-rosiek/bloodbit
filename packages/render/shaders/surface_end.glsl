@@ -44,7 +44,11 @@ void main() {
     look_vertex();
 #endif
 #ifdef MOTION
+#ifdef STANDS_STILL
+    mat4 old_model = MODEL_MATRIX;
+#else
     mat4 old_model = given_row == row ? MODEL_MATRIX : model_at(row < engine_half.x ? row + engine_half.x : row - engine_half.x);
+#endif
     vec3 moved = ((old_model - MODEL_MATRIX) * vec4(given_place, 1.0)).xyz;
 #ifdef WORLD_COORDS
     vec3 old_place = VERTEX + moved;

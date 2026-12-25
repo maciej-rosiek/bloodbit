@@ -1,0 +1,94 @@
+/// A map of heights as plain data. The middle of the map is the middle of the world.
+namespace land
+
+/// `numbers` are metres, row by row along z, each row along x. `cell` is the way between two of them.
+pub struct Field { pub across: u64, pub along: u64, pub cell: f32, pub numbers: Vec<f32> }
+
+/// One place of a land. `slope` is 0 on flat ground, 1 at 45 degrees, and more where it is steeper.
+@derive(Copy, std.Show) pub struct Spot { pub x: f32, pub z: f32, pub height: f32, pub slope: f32 }
+
+/// Asks `make` for the height at each place, in metres from the middle: `land.Field.new(1025, 1025, 2.0, { x, z => ... })`.
+pub fn Field.new(across: u64, along: u64, cell: f32, make: |f32, f32| -> f32) -> Field requires across > 1 && along > 1 && cell > 0.0 {
+    let field = Field { across, along, cell, numbers: Vec.with_capacity(across * along) }
+    for z in 0..along { for x in 0..across { field.numbers.push(make(field.x(x), field.z(z))) } }
+    field
+}
+
+/// Reads a file of whole numbers with 16 bits, the lower byte first (`.r16`, `.raw`), as most programs for lands write them. 0 becomes `low` and 65535 `high`.
+pub fn Field.read(bytes: [u8], across: u64, cell: f32, low: f32, high: f32) -> Option<Field> {
+    if across < 2 || cell <= 0.0 || bytes.len() < across * 4 || bytes.len() % (across * 2) != 0 { return .None }
+    let numbers: Vec<f32> = Vec.with_capacity(bytes.len() / 2)
+    for i in 0..bytes.len() / 2 { numbers.push(low + (bytes[i * 2].to_u32() + bytes[i * 2 + 1].to_u32() * 256).to_f32() / 65535.0 * (high - low)) }
+    .Some(Field { across, along: numbers.len() / across, cell, numbers })
+}
+
+/// Metres along x and along z.
+pub fn Field.size(me: Field) -> geo.Vec2 { geo.vec2((me.across - 1).to_f32() * me.cell, (me.along - 1).to_f32() * me.cell) }
+
+fn Field.x(me: Field, column: u64) -> f32 { (column.to_f32() - (me.across - 1).to_f32() * 0.5) * me.cell }
+fn Field.z(me: Field, row: u64) -> f32 { (row.to_f32() - (me.along - 1).to_f32() * 0.5) * me.cell }
+
+fn square(at: f32, count: u64) -> (u64, f32) {
+    let inside = geo.clamp(at, 0.0, (count - 1).to_f32())
+    let first = std.num.min(inside.to_u64(), count - 2)
+    (first, inside - first.to_f32())
+}
+
+/// The height of the ground at a place, exactly as a body meets it. Beside the land it is that of the rim.
+pub fn Field.height(me: Field, x: f32, z: f32) -> f32 {
+    let (column, u) = square(x / me.cell + (me.across - 1).to_f32() * 0.5, me.across)
+    let (row, v) = square(z / me.cell + (me.along - 1).to_f32() * 0.5, me.along)
+    let first = row * me.across + column
+    let near = me.numbers[first]
+    let far = me.numbers[first + me.across + 1]
+    if u > v { let side = me.numbers[first + 1]; near + (side - near) * u + (far - side) * v } else { let side = me.numbers[first + me.across]; near + (side - near) * v + (far - side) * u }
+}
+
+/// The place on the ground above or below a place.
+pub fn Field.on(me: Field, at: geo.Vec3) -> geo.Vec3 { geo.vec3(at.x, me.height(at.x, at.z), at.z) }
+
+/// Where the ground looks to, soft over the triangles.
+pub fn Field.normal(me: Field, x: f32, z: f32) -> geo.Vec3 {
+    let far = me.cell
+    geo.vec3(me.height(x - far, z) - me.height(x + far, z), 2.0 * far, me.height(x, z - far) - me.height(x, z + far)).normalized()
+}
+
+fn Field.normal_at(me: Field, column: u64, row: u64) -> geo.Vec3 {
+    let left = if column > 0 { column - 1 } else { 0 }
+    let right = std.num.min(column + 1, me.across - 1)
+    let back = if row > 0 { row - 1 } else { 0 }
+    let front = std.num.min(row + 1, me.along - 1)
+    let by_x = (me.numbers[row * me.across + right] - me.numbers[row * me.across + left]) / ((right - left).to_f32() * me.cell)
+    let by_z = (me.numbers[front * me.across + column] - me.numbers[back * me.across + column]) / ((front - back).to_f32() * me.cell)
+    geo.vec3(-by_x, 1.0, -by_z).normalized()
+}
+
+pub fn Field.spot(me: Field, x: f32, z: f32) -> Spot { spot_of(x, z, me.height(x, z), me.normal(x, z)) }
+
+fn Field.spot_at(me: Field, column: u64, row: u64) -> Spot { spot_of(me.x(column), me.z(row), me.numbers[row * me.across + column], me.normal_at(column, row)) }
+
+fn spot_of(x: f32, z: f32, height: f32, normal: geo.Vec3) -> Spot { Spot { x, z, height, slope: std.f32.sqrt(normal.x * normal.x + normal.z * normal.z) / std.f32.max(normal.y, 0.001) } }
+
+/// Some columns and rows of a map; the last ones do not count.
+@derive(Copy) struct Part { left: u64, back: u64, right: u64, front: u64 }
+
+fn Field.whole(me: Field) -> Part { Part { left: 0, back: 0, right: me.across, front: me.along } }
+
+/// All heights that are at most so far away from a place.
+fn Field.around(me: Field, at: geo.Vec3, radius: f32) -> Part {
+    let x = at.x / me.cell + (me.across - 1).to_f32() * 0.5
+    let z = at.z / me.cell + (me.along - 1).to_f32() * 0.5
+    let far = radius / me.cell
+    let part = Part { left: first_in(x - far), back: first_in(z - far), right: end_in(x + far, me.across), front: end_in(z + far, me.along) }
+    if part.left >= part.right || part.back >= part.front { Part { left: 0, back: 0, right: 0, front: 0 } } else { part }
+}
+
+fn first_in(place: f32) -> u64 { std.f32.max(std.f32.ceil(place), 0.0).to_u64() }
+fn end_in(place: f32, count: u64) -> u64 { std.f32.min(std.f32.max(std.f32.floor(place) + 1.0, 0.0), count.to_f32()).to_u64() }
+
+fn Part.empty(part: Part) -> bool { part.right <= part.left }
+
+/// One more on each side.
+fn Part.wider(part: Part, field: Field) -> Part {
+    Part { left: if part.left > 0 { part.left - 1 } else { 0 }, back: if part.back > 0 { part.back - 1 } else { 0 }, right: std.num.min(part.right + 1, field.across), front: std.num.min(part.front + 1, field.along) }
+}

@@ -44,6 +44,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Bodies, line and shape casts, touches | (Rapier) | `bump.Space`, `Scene.body`, [docs/bump.md](bump.md) |
 | Bodies with weight, friction, joints with motors, breaking, sleep | (Rapier) | `Space.step`, `hinge`, `pin`, `weld`, `rope` |
 | A character that walks, climbs steps and slides along walls | (Rapier) | `bump.Walker`, `Walk.step` |
+| Large lands: a map of heights with levels of detail, four paints, a body, digging | (none) | `land.Land`, `Space.land`, [docs/land.md](land.md), `examples/alps` |
 | Ways round walls, over stairs and bridges, for one walker or for thousands | (recast-navigation) | `ways.Map`, `Flow`, `Crowd`, [docs/ways.md](ways.md), `examples/town` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
@@ -175,7 +176,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
-- **Terrain**: a land from a map of heights, with levels of detail, materials and bodies that stand on it.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([pixel.md](pixel.md)), most of it found while `underbough` was made:
@@ -301,7 +301,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
 12. **Large worlds that load in parts.**
     - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-    - First: "Loading while the game runs" and "Terrain" from the list above, and places that stay exact far from the middle of the world.
+    - First: "Loading while the game runs" from the list above, a land that comes in parts from the disk, and places that stay exact far from the middle of the world.
     - Platforms: all; the web has one thread and less memory, so it sees less far.
     - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
 13. **Matter that moves**: water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.

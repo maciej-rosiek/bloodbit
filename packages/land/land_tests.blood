@@ -1,0 +1,93 @@
+namespace land
+
+fn hills(x: f32, z: f32) -> f32 { std.f32.sin(x * 0.05) * 9.0 + std.f32.cos(z * 0.031) * 14.0 + std.f32.sin((x + z) * 0.21) * 1.5 }
+
+fn small(mut scene: bloodbit.Scene) -> Land {
+    let field = Field.new(200, 131, 2.0, { x, z => hills(x, z) })
+    Land.new(mut scene, move field, [Paint {}])
+}
+
+test "the height at a place is the one that a line meets there" {
+    let scene = bloodbit.Scene {}
+    let land = small(mut scene)
+    let space = bump.Space {}
+    let ground = land.body(mut space)
+    let chance = geo.Chance.new(3)
+    for _ in 0..500 {
+        let at = geo.vec3((chance.single() - 0.5) * 397.0, 100.0, (chance.single() - 0.5) * 259.0)
+        assert space.ray(at, geo.vec3(0.0, -200.0, 0.0)) is .Some(hit) && hit.body == ground && std.f32.abs(hit.at.y - land.field.height(at.x, at.z)) < 0.01
+        assert std.f32.abs(land.field.height(at.x, at.z) - hills(at.x, at.z)) < 0.4
+    }
+    assert land.field.on(geo.vec3(9000.0, 5.0, 0.0)).y == land.field.height(199.0, 0.0)
+}
+
+test "a file of 16 bits becomes a field" {
+    let field = Field.read([0u8, 0, 255, 255, 0, 128, 0, 0, 0, 0, 0, 0], 3, 1.0, -10.0, 90.0) ?? Field.new(2, 2, 1.0, { _, _ => 0.0 })
+    assert field.across == 3 && field.along == 2 && field.numbers[0] == -10.0 && field.numbers[1] == 90.0 && std.f32.abs(field.numbers[2] - 40.0) < 0.01
+    assert Field.read([0u8, 0, 1], 3, 1.0, 0.0, 1.0) is .None
+}
+
+/// How far a place is, as the shader counts it.
+fn far(eye: geo.Vec4, x: f32, z: f32) -> f32 { std.f32.sqrt((x - eye.x) * (x - eye.x) + (z - eye.z) * (z - eye.z) + eye.y * eye.y) }
+
+test "the squares lie side by side without a gap, and fit where their sizes differ" {
+    let scene = bloodbit.Scene {}
+    let field = Field.new(1100, 700, 1.0, { x, z => hills(x, z) })
+    let land = Land.new(mut scene, move field, [Paint {}])
+    let chance = geo.Chance.new(8)
+    for _ in 0..12 {
+        let eye = land.eye(geo.vec3((chance.single() - 0.5) * 1300.0, chance.single() * 260.0, (chance.single() - 0.5) * 900.0))
+        let laid = land.squares(eye)
+        let (across, along) = (land.boxes[0].across, land.boxes[0].along)
+        let levels: Vec<u64> = Vec.filled(across * along, 99)
+        for one in laid {
+            let left = ((one.at.x - one.size.x * 0.5 - land.field.x(0)) / 32.0 + 0.5).to_u64()
+            let back = ((one.at.z - one.size.z * 0.5 - land.field.z(0)) / 32.0 + 0.5).to_u64()
+            for z in back..std.num.min(back + (1u64 << one.level), along) { for x in left..std.num.min(left + (1u64 << one.level), across) { assert levels[z * across + x] == 99; levels[z * across + x] = one.level } }
+        }
+        for z in 0..along { for x in 0..across {
+            let level = levels[z * across + x]
+            assert level != 99
+            for (dx, dz) in [(1u64, 0u64), (0, 1)] {
+                if x + dx >= across || z + dz >= along { continue }
+                let other = levels[(z + dz) * across + x + dx]
+                if other == level { continue }
+                let fine = std.num.min(level, other)
+                assert std.num.max(level, other) == fine + 1
+                for k in 0..33u64 {
+                    let at_x = land.field.x(0) + ((x + dx) * 32 + (if dx == 0 { k } else { 0 })).to_f32()
+                    let at_z = land.field.z(0) + ((z + dz) * 32 + (if dz == 0 { k } else { 0 })).to_f32()
+                    let share = far(eye, at_x, at_z) / (eye.w * (1u64 << fine).to_f32())
+                    assert share >= 0.999 && share <= 1.601
+                }
+            }
+        } }
+    }
+}
+
+test "digging changes the field, the body and the room of the squares" {
+    let scene = bloodbit.Scene {}
+    let land = small(mut scene)
+    let space = bump.Space {}
+    let _ = land.body(mut space)
+    let at = geo.vec3(20.0, 0.0, 30.0)
+    let before = land.field.height(20.0, 30.0)
+    land.form(mut scene, mut space, at, 8.0, { spot => spot.height - 30.0 })
+    assert std.f32.abs(land.field.height(20.0, 30.0) - before + 30.0) < 0.6
+    assert space.ray(geo.vec3(20.0, 100.0, 30.0), geo.vec3(0.0, -200.0, 0.0)) is .Some(hit) && std.f32.abs(hit.at.y - land.field.height(20.0, 30.0)) < 0.01
+    for level in 0..land.boxes.len() {
+        let low = std.f32.INFINITY
+        for one in land.boxes[level].ends { low = std.f32.min(low, one.0) }
+        assert low < before - 25.0
+    }
+    land.form(mut scene, mut space, geo.vec3(5000.0, 0.0, 0.0), 8.0, { _ => 0.0 })
+    land.form(mut scene, mut space, at, 8.0, { _ => -9000.0 })
+    assert land.field.height(20.0, 30.0) >= land.low
+}
+
+test "the look of each number of paints reads without a mistake" {
+    let picture = bloodbit.Texture { index: 1, age: 0 }
+    for paints in [[Paint {}].to_vec(), [Paint { picture }, Paint { picture, normal: picture }].to_vec(), [Paint { picture, normal: picture }, Paint {}, Paint { picture }, Paint { normal: picture }].to_vec()] {
+        assert stage.Look.read(land_text(paints)).faults.len() == 0
+    }
+}

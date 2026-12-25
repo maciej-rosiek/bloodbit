@@ -1,0 +1,114 @@
+/// The look of a land: a flat square of corners takes its heights, its slopes and its paints from pictures.
+namespace land
+
+/// What the ground is made of. A land has up to four of them.
+@derive(Copy, std.Show) pub struct Paint {
+    pub colour: u32 = 0xffffff
+    pub roughness: f32 = 0.95
+    /// How many metres one picture covers.
+    pub metres: f32 = 4.0
+    pub picture: bloodbit.Texture = bloodbit.Texture.NONE
+    pub normal: bloodbit.Texture = bloodbit.Texture.NONE
+    pub normal_depth: f32 = 1.0
+    /// The picture and the normals of a material: `app.material("grass")`.
+    pub material: Option<bloodbit.Material> = Option.None
+}
+
+const PAINTS: u64 = 4
+
+const START: str = "shader_type spatial;
+render_mode world_vertex_coords, stands_still;
+uniform sampler2D heights : filter_nearest, repeat_disable;
+uniform sampler2D slopes : filter_linear_mipmap, repeat_disable;
+uniform sampler2D covers : filter_linear_mipmap, repeat_disable;
+uniform vec4 size;
+uniform vec2 depth;
+uniform vec4 eye;
+varying vec3 spot;
+float height_at(vec2 at) {
+    vec3 parts = texelFetch(heights, ivec2(clamp(at, vec2(0.0), size.xy) + 0.5), 0).rgb;
+    return depth.x + dot(parts, vec3(255.0 * 65536.0, 255.0 * 256.0, 255.0)) / 16777215.0 * depth.y;
+}
+vec3 slope_at(vec2 place) { return (clamp(place / size.z + size.xy * 0.5, vec2(0.0), size.xy) + 0.5).xyx / (size.xyx + 1.0); }
+void vertex() {
+    float wide = MODEL_MATRIX[0].x;
+    float step = floor(wide / (32.0 * size.z) + 0.5);
+    vec2 first = floor((MODEL_MATRIX[3].xz - wide * 0.5) / size.z + size.xy * 0.5 + 0.5);
+    vec2 at = min(first + CUSTOM0.xy * step, size.xy);
+    vec2 other = min(first + (CUSTOM0.xy - mod(CUSTOM0.xy, 2.0)) * step, size.xy);
+    vec2 way = (at - size.xy * 0.5) * size.z - eye.xz;
+    float share = clamp(sqrt(dot(way, way) + eye.y * eye.y) / (eye.w * step) * 5.0 - 4.0, 0.0, 1.0);
+    vec2 place = (mix(at, other, share) - size.xy * 0.5) * size.z;
+    spot = vec3(place.x, mix(height_at(at), height_at(other), share), place.y);
+    VERTEX = spot;
+    vec2 lean = textureLod(slopes, slope_at(place).xy, 0.0).rg * 2.0 - 1.0;
+    NORMAL = vec3(lean.x, sqrt(max(1.0 - dot(lean, lean), 0.0001)), lean.y);
+}
+"
+
+const MIDDLE: str = "void fragment() {
+    vec2 at = slope_at(spot.xz).xy;
+    vec2 flat_lean = texture(slopes, at).rg * 2.0 - 1.0;
+    vec3 normal = vec3(flat_lean.x, sqrt(max(1.0 - dot(flat_lean, flat_lean), 0.0001)), flat_lean.y);
+    vec4 much = texture(covers, at);
+    vec3 sides = pow(abs(normal), vec3(6.0));
+    sides /= sides.x + sides.y + sides.z;
+    vec2 top = spot.xz;
+    vec2 left = vec2(spot.z, -spot.y);
+    vec2 front = vec2(spot.x, -spot.y);
+    vec2 top_x = dFdx(top), top_y = dFdy(top), left_x = dFdx(left), left_y = dFdy(left), front_x = dFdx(front), front_y = dFdy(front);
+    float far = length(VERTEX);
+    vec3 colour = vec3(0.0);
+    vec3 lean = vec3(0.0);
+    float rough = 0.0;
+    float whole = 0.0001;
+"
+
+const END: str = "    ALBEDO = colour / whole;
+    ROUGHNESS = rough / whole;
+    NORMAL = normalize(mat3(VIEW_MATRIX) * (normal + lean / whole));
+}
+"
+
+/// One paint from one side. Far away its picture gets larger, so that nobody sees it again and again.
+fn side(i: u64, weight: str, plane: str, tilt: str, pictured: bool, bent: bool) -> str {
+    let text = "        if (sides.$weight > 0.02) {\n"
+    if pictured { text = "$text            if (away < 1.0) one += textureGrad(picture$i, $plane / metres$i, ${plane}_x / metres$i, ${plane}_y / metres$i).rgb * (sides.$weight * (1.0 - away));
+            if (away > 0.0) one += textureGrad(picture$i, $plane / metres$i * 0.13, ${plane}_x / metres$i * 0.13, ${plane}_y / metres$i * 0.13).rgb * (sides.$weight * away);\n" }
+    if bent { text = "$text            bump = textureGrad(normal$i, $plane / metres$i, ${plane}_x / metres$i, ${plane}_y / metres$i);
+            tilt = (vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0) * (sides.$weight * bend$i);
+            turn += $tilt;\n" }
+    "$text        }\n"
+}
+
+fn paint_text(i: u64, pictured: bool, bent: bool) -> str {
+    let part = ["r", "g", "b", "a"][i]
+    let sides = if pictured || bent { "${side(i, "y", "top", "vec3(tilt.x, 0.0, -tilt.y)", pictured, bent)}${side(i, "x", "left", "vec3(0.0, tilt.y, tilt.x)", pictured, bent)}${side(i, "z", "front", "vec3(tilt, 0.0)", pictured, bent)}" } else { "" }
+    "    if (much.$part > 0.004) {
+        vec3 one = vec3(${if pictured { "0.0" } else { "1.0" }}), turn = vec3(0.0);
+        vec4 bump;
+        vec2 tilt;
+        float away = smoothstep(6.0, 40.0, far / metres$i);
+$sides        float force = much.$part * (0.15 + dot(one, vec3(0.6)));
+        colour += one * paint$i.rgb * force;
+        lean += turn * force;
+        rough += rough$i * force;
+        whole += force;
+    }
+"
+}
+
+fn land_text(paints: [Paint]) -> str {
+    let names = ""
+    let body = ""
+    for i in 0..paints.len() {
+        let paint = paints[i]
+        let pictured = paint.picture != bloodbit.Texture.NONE || paint.material.is_some()
+        let bent = paint.normal != bloodbit.Texture.NONE || paint.material.is_some()
+        names = "${names}uniform vec4 paint$i : source_color;\nuniform float metres$i;\nuniform float rough$i;\nuniform float bend$i;\n"
+        if pictured { names = "${names}uniform sampler2D picture$i : source_color, filter_linear_mipmap_anisotropic;\n" }
+        if bent { names = "${names}uniform sampler2D normal$i : filter_linear_mipmap_anisotropic;\n" }
+        body = "$body${paint_text(i, pictured, bent)}"
+    }
+    "$START$names$MIDDLE$body$END"
+}

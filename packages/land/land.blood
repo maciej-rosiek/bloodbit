@@ -1,0 +1,280 @@
+/// A land in the scene. One flat square of 32 x 32 is drawn many times: small near the eye, and twice as wide with each step away. The card
+/// lifts its corners to the heights, and moves each second corner to its neighbour before the next step, so no gap and no jump is seen.
+namespace land
+
+const SIDE: u64 = 32
+/// The reach of the smallest squares, in cells. With less than 151 two neighbours would not fit together.
+const FINE: f32 = 160.0
+
+/// The lowest and the highest ground in squares of one size, row by row.
+struct Boxes { across: u64, along: u64, ends: Vec<(f32, f32)> }
+
+pub struct Land {
+    pub field: Field
+    /// The ground as a body, once `body` made it.
+    pub ground: bump.Body = bump.Body.NONE
+    paints: Vec<Paint>
+    material: bloodbit.Material
+    square: bloodbit.Geometry
+    nodes: Vec<bloodbit.Node> = []
+    /// So many of the nodes are seen.
+    seen: u64 = 0
+    boxes: Vec<Boxes> = []
+    heights: bloodbit.Texture
+    slopes: bloodbit.Texture
+    covers: bloodbit.Texture
+    height_bytes: Vec<u8>
+    slope_bytes: Vec<u8>
+    cover_bytes: Vec<u8>
+    low: f32
+    high: f32
+    pictures: [bloodbit.Texture; 8] = [bloodbit.Texture.NONE; 8]
+}
+
+fn square_mesh() -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let side = SIDE.to_f32()
+    for z in 0..SIDE + 1 {
+        for x in 0..SIDE + 1 {
+            let high = if (x + z) % 2 == 0 { -0.5 } else { 0.5 }
+            let _ = mesh.corner(stage.Corner { place: geo.vec3(x.to_f32() / side - 0.5, high, z.to_f32() / side - 0.5), custom: geo.vec4(x.to_f32(), z.to_f32(), 0.0, 0.0) })
+        }
+    }
+    for z in 0..SIDE.to_u32() {
+        for x in 0..SIDE.to_u32() {
+            let a = z * (SIDE.to_u32() + 1) + x
+            let c = a + SIDE.to_u32() + 1
+            mesh.triangle(a, a + 1, c + 1)
+            mesh.triangle(a, c + 1, c)
+        }
+    }
+    mesh.level(1e9, [0i32, 1, 2])
+    mesh
+}
+
+/// Shows the field. Weights of the paints come from `cover`; until then all is of the first paint. `room` is how far below and above the first heights `form` can go.
+pub fn Land.new(mut scene: bloodbit.Scene, move field: Field, paints: [Paint], room: f32 = 50.0) -> Land requires paints.len() > 0 && paints.len() <= PAINTS {
+    let low = std.f32.INFINITY
+    let high = std.f32.NEG_INFINITY
+    for one in field.numbers { low = std.f32.min(low, one); high = std.f32.max(high, one) }
+    let (width, height) = (field.across.to_u32(), field.along.to_u32())
+    let count = field.numbers.len() * 4
+    let covers: Vec<u8> = Vec.filled(count, 0u8)
+    for i in 0..count / 4 { covers[i * 4] = 255 }
+    let empty: Vec<u8> = Vec.filled(count, 0u8)
+    let material = scene.shader(land_text(paints))
+    let me = Land {
+        heights: scene.texture(bloodbit.Pixels { width, height, bytes: empty.clone(), single: true })
+        slopes: scene.texture(bloodbit.Pixels { width, height, bytes: empty.clone() })
+        covers: scene.texture(bloodbit.Pixels { width, height, bytes: covers.clone() })
+        height_bytes: empty.clone(), slope_bytes: move empty, cover_bytes: move covers, material, paints: paints.to_vec()
+        square: scene.geometry(square_mesh()), low: low - room, high: high + room, field: move field
+    }
+    scene.give(material, "size", [(me.field.across - 1).to_f32(), (me.field.along - 1).to_f32(), me.field.cell, 0.0])
+    scene.give(material, "depth", [me.low, me.high - me.low])
+    scene.give_texture(material, "heights", me.heights)
+    scene.give_texture(material, "slopes", me.slopes)
+    scene.give_texture(material, "covers", me.covers)
+    for i in 0..paints.len() {
+        let paint = paints[i]
+        let colour = geo.hex(paint.colour)
+        scene.give(material, "paint$i", [colour.r, colour.g, colour.b, 1.0])
+        scene.give(material, "metres$i", [paint.metres])
+        scene.give(material, "rough$i", [paint.roughness])
+        scene.give(material, "bend$i", [paint.normal_depth])
+    }
+    me.wear(mut scene)
+    let whole = me.field.whole()
+    me.write(mut scene, whole)
+    let across = (me.field.across - 2) / SIDE + 1
+    let along = (me.field.along - 2) / SIDE + 1
+    while true {
+        me.boxes.push(Boxes { across, along, ends: Vec.filled(across * along, (0.0, 0.0)) })
+        if across == 1 && along == 1 { break }
+        across = (across + 1) / 2
+        along = (along + 1) / 2
+    }
+    me.measure(whole)
+    me
+}
+
+/// Gives the look the pictures of its paints. Those of a material come when its file is read.
+fn Land.wear(mut me: Land, mut scene: bloodbit.Scene) {
+    for i in 0..me.paints.len() {
+        let paint = me.paints[i]
+        let picture = if paint.material is .Some(material) { scene.picture_of(material, "picture") } else { paint.picture }
+        let normal = if paint.material is .Some(material) { scene.picture_of(material, "bumps") } else { paint.normal }
+        if picture != me.pictures[i * 2] { me.pictures[i * 2] = picture; scene.give_texture(me.material, "picture$i", picture) }
+        if normal != me.pictures[i * 2 + 1] { me.pictures[i * 2 + 1] = normal; scene.give_texture(me.material, "normal$i", normal) }
+        if paint.material.is_some() { scene.give(me.material, "bend$i", [if normal == bloodbit.Texture.NONE { 0.0 } else { paint.normal_depth }]) }
+    }
+}
+
+/// Writes the heights of a part, and the slopes of it and of its rim, into their pictures.
+fn Land.write(mut me: Land, mut scene: bloodbit.Scene, part: Part) {
+    let long = me.high - me.low
+    for z in part.back..part.front {
+        for x in part.left..part.right {
+            let at = z * me.field.across + x
+            let share = geo.clamp((me.field.numbers[at] - me.low) / long, 0.0, 1.0)
+            let whole = (share.to_f64() * 16777215.0 + 0.5).to_u32()
+            me.height_bytes[at * 4] = (whole >> 16).to_u8()
+            me.height_bytes[at * 4 + 1] = (whole >> 8 & 255).to_u8()
+            me.height_bytes[at * 4 + 2] = (whole & 255).to_u8()
+        }
+    }
+    let wider = part.wider(me.field)
+    for z in wider.back..wider.front {
+        for x in wider.left..wider.right {
+            let at = (z * me.field.across + x) * 4
+            let normal = me.field.normal_at(x, z)
+            me.slope_bytes[at] = byte_of(normal.x * 0.5 + 0.5)
+            me.slope_bytes[at + 1] = byte_of(normal.z * 0.5 + 0.5)
+        }
+    }
+    scene.repaint(me.heights, me.height_bytes.clone())
+    scene.repaint(me.slopes, me.slope_bytes.clone())
+}
+
+fn byte_of(share: f32) -> u8 { (geo.clamp(share, 0.0, 1.0) * 255.0 + 0.5).to_u8() }
+
+/// The lowest and the highest ground of all squares that a part touches.
+fn Land.measure(mut me: Land, part: Part) {
+    if part.empty() { return }
+    let wider = part.wider(me.field)
+    let (left, right) = (wider.left / SIDE, (wider.right - 1) / SIDE)
+    let (back, front) = (wider.back / SIDE, (wider.front - 1) / SIDE)
+    for level in 0..me.boxes.len() {
+        for z in back..std.num.min(front + 1, me.boxes[level].along) {
+            for x in left..std.num.min(right + 1, me.boxes[level].across) {
+                let ends = if level == 0 { me.field.ends(x * SIDE, z * SIDE) } else { me.boxes[level - 1].four(x * 2, z * 2) }
+                let across = me.boxes[level].across
+                me.boxes[level].ends[z * across + x] = ends
+            }
+        }
+        left /= 2
+        right /= 2
+        back /= 2
+        front /= 2
+    }
+}
+
+fn Field.ends(me: Field, left: u64, back: u64) -> (f32, f32) {
+    let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for z in back..std.num.min(back + SIDE + 1, me.along) {
+        for x in left..std.num.min(left + SIDE + 1, me.across) {
+            let one = me.numbers[z * me.across + x]
+            low = std.f32.min(low, one)
+            high = std.f32.max(high, one)
+        }
+    }
+    (low, high)
+}
+
+fn Boxes.four(boxes: Boxes, left: u64, back: u64) -> (f32, f32) {
+    let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for z in back..std.num.min(back + 2, boxes.along) {
+        for x in left..std.num.min(left + 2, boxes.across) {
+            let one = boxes.ends[z * boxes.across + x]
+            low = std.f32.min(low, one.0)
+            high = std.f32.max(high, one.1)
+        }
+    }
+    (low, high)
+}
+
+/// How much of each paint lies where: `land.cover(mut scene, { spot => [grass, rock, sand, snow] })`. The numbers go from 0 to 1.
+pub fn Land.cover(mut me: Land, mut scene: bloodbit.Scene, make: |Spot| -> [f32; 4]) { me.lay(mut scene, me.field.whole(), make) }
+
+/// The same only round a place, for a path or a burnt circle.
+pub fn Land.cover_near(mut me: Land, mut scene: bloodbit.Scene, at: geo.Vec3, radius: f32, make: |Spot| -> [f32; 4]) { me.lay(mut scene, me.field.around(at, radius), make) }
+
+fn Land.lay(mut me: Land, mut scene: bloodbit.Scene, part: Part, make: |Spot| -> [f32; 4]) {
+    if part.empty() { return }
+    for z in part.back..part.front {
+        for x in part.left..part.right {
+            let much = make(me.field.spot_at(x, z))
+            for k in 0..PAINTS { me.cover_bytes[(z * me.field.across + x) * 4 + k] = if k < me.paints.len() { byte_of(much[k]) } else { 0 } }
+        }
+    }
+    scene.repaint(me.covers, me.cover_bytes.clone())
+}
+
+/// Other heights round a place, also for the body: `land.form(mut scene, mut space, at, 3.0, { spot => spot.height - 1.0 })` digs.
+pub fn Land.form(mut me: Land, mut scene: bloodbit.Scene, mut space: bump.Space, at: geo.Vec3, radius: f32, make: |Spot| -> f32) {
+    let part = me.field.around(at, radius)
+    if part.empty() { return }
+    let new: Vec<f32> = []
+    for z in part.back..part.front { for x in part.left..part.right { new.push(geo.clamp(make(me.field.spot_at(x, z)), me.low, me.high)) } }
+    let across = part.right - part.left
+    for i in 0..new.len() { me.field.numbers[(part.back + i / across) * me.field.across + part.left + i % across] = new[i] }
+    me.write(mut scene, part)
+    me.measure(part)
+    space.form(me.ground, part.left, part.back, across, new)
+}
+
+/// Puts the ground into the space as a body. Lines, walkers and bodies with weight meet the same triangles as the eye sees near it.
+pub fn Land.body(mut me: Land, mut space: bump.Space, layer: u32 = 1) -> bump.Body {
+    let shape = space.land(me.field.numbers.clone(), me.field.across, me.field.cell)
+    me.ground = space.add(shape, geo.Vec3.ZERO, layer: layer, grip: 0.8)
+    me.ground
+}
+
+/// The numbers of the eye that the choice needs: its place, how far it is above all ground, and the reach of the smallest squares.
+fn Land.eye(me: Land, at: geo.Vec3) -> geo.Vec4 {
+    let highest = me.boxes[me.boxes.len() - 1].ends[0].1
+    geo.vec4(at.x, std.f32.max(at.y - highest, 0.0), at.z, FINE * me.field.cell)
+}
+
+/// Lays the squares for the eye of the scene. Call it in each turn, after the camera moved.
+pub fn Land.show(mut me: Land, mut scene: bloodbit.Scene) {
+    me.wear(mut scene)
+    let eye = me.eye(if scene.alive(scene.eye) { scene.world_position(scene.eye) } else { geo.Vec3.ZERO })
+    scene.give(me.material, "eye", [eye.x, eye.y, eye.z, eye.w])
+    let laid = me.squares(eye)
+    for i in 0..laid.len() {
+        let one = laid[i]
+        if i == me.nodes.len() { me.nodes.push(scene.mesh(me.square, material: me.material)) } else if i >= me.seen { scene.show(me.nodes[i], true) }
+        scene.move_to(me.nodes[i], one.at)
+        scene.stretch_to(me.nodes[i], one.size)
+    }
+    for i in laid.len()..me.seen { scene.show(me.nodes[i], false) }
+    me.seen = laid.len()
+}
+
+@derive(Copy) struct Laid { at: geo.Vec3, size: geo.Vec3, level: u64 }
+
+fn Land.squares(me: Land, eye: geo.Vec4) -> Vec<Laid> {
+    let laid: Vec<Laid> = []
+    me.divide(eye, me.boxes.len() - 1, 0, 0, mut laid)
+    laid
+}
+
+fn Land.divide(me: Land, eye: geo.Vec4, level: u64, x: u64, z: u64, mut laid: Vec<Laid>) {
+    let wide = (SIDE << level).to_f32() * me.field.cell
+    let left = me.field.x(0) + x.to_f32() * wide
+    let back = me.field.z(0) + z.to_f32() * wide
+    if level > 0 {
+        let by_x = std.f32.max(std.f32.max(left - eye.x, eye.x - left - wide), 0.0)
+        let by_z = std.f32.max(std.f32.max(back - eye.z, eye.z - back - wide), 0.0)
+        if std.f32.sqrt(by_x * by_x + by_z * by_z + eye.y * eye.y) < eye.w * (1u64 << (level - 1)).to_f32() {
+            for (dx, dz) in [(0u64, 0u64), (1, 0), (0, 1), (1, 1)] {
+                let below = (x * 2 + dx, z * 2 + dz)
+                if below.0 < me.boxes[level - 1].across && below.1 < me.boxes[level - 1].along { me.divide(eye, level - 1, below.0, below.1, mut laid) }
+            }
+            return
+        }
+    }
+    let (low, high) = me.boxes[level].ends[z * me.boxes[level].across + x]
+    laid.push(Laid { at: geo.vec3(left + wide * 0.5, (low + high) * 0.5, back + wide * 0.5), size: geo.vec3(wide, std.f32.max(high - low, 0.01), wide), level })
+}
+
+/// Takes the land out of the scene and gives its field back. Its body stays until `space.remove(land.ground)`.
+pub fn Land.leave(move me: Land, mut scene: bloodbit.Scene) -> Field {
+    for node in me.nodes { scene.remove(node) }
+    scene.free_geometry(me.square)
+    scene.free_material(me.material)
+    for texture in [me.heights, me.slopes, me.covers] { scene.free_texture(texture) }
+    let Land { field, .. } = move me
+    field
+}

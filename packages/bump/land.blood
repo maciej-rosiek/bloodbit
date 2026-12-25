@@ -1,0 +1,155 @@
+/// Lands from a map of heights: two triangles for each square, made only when somebody asks for them, so a large land needs no tree.
+namespace bump
+
+/// `numbers` go row by row along z, each row along x. The middle of the map is the place of the body.
+struct Heights { across: u64, along: u64, cell: f32, numbers: Vec<f32>, low: f32, high: f32 }
+
+/// So much is added to a move, in squares, so that a line exactly between two squares meets one of them.
+const RIM: f32 = 0.001
+
+/// Keeps a map of heights as a shape for bodies without weight. `across` is the count of the heights in a row, `cell` the metres between two of them.
+pub fn Space.land(mut space: Space, move heights: Vec<f32>, across: u64, cell: f32) -> Shape requires across > 1 && heights.len() >= across * 2 && heights.len() % across == 0 && cell > 0.0 {
+    let (low, high) = ends(heights)
+    let along = heights.len() / across
+    Shape.Solid { index: space.keep(Solid { tree: Tree {}, land: .Some(Heights { across, along, cell, numbers: heights, low, high }) }) }
+}
+
+/// Gives a part of a land new heights: rows of `across` numbers, the first one at the column `x` and the row `z` of the map. Bodies that sleep on it wake up.
+pub fn Space.form(mut space: Space, body: Body, x: u64, z: u64, across: u64, heights: [f32]) {
+    if !space.alive(body) || across == 0 { return }
+    let index = space.held[body.index.to_u64()].shape.many() ?? return
+    if space.solids[index].land is .Some(land) { if x + across > land.across || z + heights.len() / across > land.along { return } } else { return }
+    space.solids[index].form(x, z, across, heights)
+    space.wake_around(body)
+    space.lay(body.index.to_u64())
+}
+
+fn Solid.form(mut solid: Solid, x: u64, z: u64, across: u64, heights: [f32]) {
+    let land = std.mem.take(mut solid.land) ?? return
+    let (low, high) = ends(heights)
+    land.low = less(land.low, low)
+    land.high = more(land.high, high)
+    for i in 0..heights.len() { land.numbers[(z + i / across) * land.across + x + i % across] = heights[i] }
+    solid.land = .Some(move land)
+}
+
+fn ends(numbers: [f32]) -> (f32, f32) {
+    let low = std.f32.INFINITY
+    let high = std.f32.NEG_INFINITY
+    for one in numbers { low = less(low, one); high = more(high, one) }
+    (low, high)
+}
+
+fn Heights.half(land: Heights) -> geo.Vec3 { geo.vec3((land.across - 1).to_f32() * land.cell * 0.5, 0.0, (land.along - 1).to_f32() * land.cell * 0.5) }
+
+fn Heights.room(land: Heights) -> (geo.Vec3, geo.Vec3) {
+    let half = land.half()
+    (geo.vec3(-half.x, land.low, -half.z), geo.vec3(half.x, land.high, half.z))
+}
+
+fn Heights.place(land: Heights, x: u64, z: u64) -> geo.Vec3 {
+    let half = land.half()
+    geo.vec3(x.to_f32() * land.cell - half.x, land.numbers[z * land.across + x], z.to_f32() * land.cell - half.z)
+}
+
+/// Each square is cut from its first corner to the one across.
+fn Heights.part(land: Heights, item: u32) -> Core {
+    let square = (item / 2).to_u64()
+    let x = square % (land.across - 1)
+    let z = square / (land.across - 1)
+    let at = land.place(x, z)
+    let far = land.place(x + 1, z + 1).sub(at)
+    if item % 2 == 0 { Core { kind: .Triangle, at, x: land.place(x, z + 1).sub(at), y: far } } else { Core { kind: .Triangle, at, x: far, y: land.place(x + 1, z).sub(at) } }
+}
+
+/// The squares from `low` to `high`, in squares from the first corner; nothing when they are beside the land.
+fn squares(low: f32, high: f32, count: u64) -> Option<(u64, u64)> {
+    if !(high >= 0.0) || !(low <= count.to_f32()) { return .None }
+    .Some((more(low, 0.0).to_u64(), std.num.min(more(less(high, count.to_f32()), 0.0).to_u64(), count - 1)))
+}
+
+fn Heights.crosses(land: Heights, x: u64, z: u64, low: f32, high: f32) -> bool {
+    let first = z * land.across + x
+    let a = land.numbers[first]
+    let b = land.numbers[first + 1]
+    let c = land.numbers[first + land.across]
+    let d = land.numbers[first + land.across + 1]
+    less(less(a, b), less(c, d)) <= high && more(more(a, b), more(c, d)) >= low
+}
+
+/// Calls `see` with each triangle whose square meets this box.
+fn Heights.near(land: Heights, low: geo.Vec3, high: geo.Vec3, see: |u32|) {
+    if low.y > land.high || high.y < land.low { return }
+    let half = land.half()
+    let (left, right) = squares((low.x + half.x) / land.cell, (high.x + half.x) / land.cell, land.across - 1) ?? return
+    let (back, front) = squares((low.z + half.z) / land.cell, (high.z + half.z) / land.cell, land.along - 1) ?? return
+    for z in back..front + 1 {
+        for x in left..right + 1 {
+            if !land.crosses(x, z, low.y, high.y) { continue }
+            let item = ((z * (land.across - 1) + x) * 2).to_u32()
+            see(item)
+            see(item + 1)
+        }
+    }
+}
+
+/// From one share of the way to another.
+@derive(Copy) struct Span { from_: f32, to: f32 }
+
+/// The part of a move in which a box of this half size is between `low` and `high`.
+fn span(start: f32, run: f32, low: f32, high: f32) -> Span {
+    if std.f32.abs(run) < 1e-9 { return if start >= low && start <= high { Span { from_: 0.0, to: 1.0 } } else { Span { from_: 1.0, to: 0.0 } } }
+    let one = (low - start) / run
+    let other = (high - start) / run
+    Span { from_: more(less(one, other), 0.0), to: less(more(one, other), 1.0) }
+}
+
+/// Like `Tree.along`: goes over the land in strips across the longer side of the way.
+fn Heights.along_way(land: Heights, from_: geo.Vec3, way: geo.Vec3, half: geo.Vec3, see: |u32, f32| -> f32) {
+    let over = span(from_.y, way.y, land.low - half.y, land.high + half.y)
+    if over.from_ > over.to { return }
+    let size = land.half()
+    let start = geo.vec3((from_.x + size.x) / land.cell, 0.0, (from_.z + size.z) / land.cell)
+    let run = geo.vec3(way.x / land.cell, 0.0, way.z / land.cell)
+    let room = geo.vec3(half.x / land.cell + RIM, 0.0, half.z / land.cell + RIM)
+    let by_x = std.f32.abs(run.x) >= std.f32.abs(run.z)
+    let main = if by_x { geo.vec3(start.x, run.x, room.x) } else { geo.vec3(start.z, run.z, room.z) }
+    let side = if by_x { geo.vec3(start.z, run.z, room.z) } else { geo.vec3(start.x, run.x, room.x) }
+    let (strips, squares_across) = if by_x { (land.across - 1, land.along - 1) } else { (land.along - 1, land.across - 1) }
+    let one = main.x + main.y * over.from_
+    let other = main.x + main.y * over.to
+    let (first, last) = squares(less(one, other) - main.z, more(one, other) + main.z, strips) ?? return
+    let reach: f32 = over.to
+    for i in 0..last - first + 1 {
+        let strip = if main.y >= 0.0 { first + i } else { last - i }
+        let part = span(main.x, main.y, strip.to_f32() - main.z, strip.to_f32() + 1.0 + main.z)
+        if part.from_ > reach { return }
+        let from_share = more(part.from_, over.from_)
+        let to_share = less(part.to, reach)
+        if from_share > to_share { continue }
+        let near = side.x + side.y * from_share
+        let far = side.x + side.y * to_share
+        let (low, high) = squares(less(near, far) - side.z, more(near, far) + side.z, squares_across) ?? continue
+        let above = from_.y + way.y * from_share
+        let below = from_.y + way.y * to_share
+        for k in low..high + 1 {
+            let (x, z) = if by_x { (strip, k) } else { (k, strip) }
+            if !land.crosses(x, z, less(above, below) - half.y, more(above, below) + half.y) { continue }
+            let item = ((z * (land.across - 1) + x) * 2).to_u32()
+            reach = less(reach, see(item, reach))
+            reach = less(reach, see(item + 1, reach))
+        }
+    }
+}
+
+/// Calls `see` with each part whose box meets this one.
+fn Solid.near(solid: Solid, low: geo.Vec3, high: geo.Vec3, see: |u32|) { if solid.land is .Some(land) { land.near(low, high, see) } else { solid.tree.near(low, high, see) } }
+
+fn Solid.along(solid: Solid, from_: geo.Vec3, way: geo.Vec3, half: geo.Vec3, see: |u32, f32| -> f32) { if solid.land is .Some(land) { land.along_way(from_, way, half, see) } else { solid.tree.along(from_, way, half, see) } }
+
+fn Solid.room(solid: Solid) -> Option<(geo.Vec3, geo.Vec3)> {
+    if solid.land is .Some(land) { return .Some(land.room()) }
+    if solid.tree.root == NOTHING { return .None }
+    let whole = solid.tree.branches[solid.tree.root.to_u64()]
+    .Some((whole.low, whole.high))
+}

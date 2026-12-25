@@ -1,0 +1,91 @@
+namespace bump
+
+const ACROSS: u64 = 41
+const ALONG: u64 = 31
+
+fn hilly(mut chance: geo.Chance) -> Vec<f32> {
+    let heights: Vec<f32> = []
+    for z in 0..ALONG { for x in 0..ACROSS { heights.push(std.f32.sin(x.to_f32() * 0.4) * 1.5 + std.f32.cos(z.to_f32() * 0.5) + chance.single() * 0.4) } }
+    heights
+}
+
+/// The same land as triangles with a tree.
+fn triangles(mut space: Space, heights: Vec<f32>) -> Shape {
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    for z in 0..ALONG { for x in 0..ACROSS { points.push(geo.vec3(x.to_f32() * 0.5 - 10.0, heights[z * ACROSS + x], z.to_f32() * 0.5 - 7.5)) } }
+    for z in 0..ALONG - 1 { for x in 0..ACROSS - 1 {
+        let a = (z * ACROSS + x).to_u32()
+        let below = a + ACROSS.to_u32()
+        for corner in [a, below, below + 1, a, below + 1, a + 1] { corners.push(corner) }
+    } }
+    space.solid(move points, move corners)
+}
+
+fn same(one: Option<Hit>, other: Option<Hit>) -> bool {
+    if one is .Some(a) { if other is .Some(b) { return std.f32.abs(a.distance - b.distance) < 0.003 }; return false }
+    other is .None
+}
+
+test "a land meets lines, shapes and touches like its triangles" {
+    let chance = geo.Chance.new(5)
+    let heights = hilly(mut chance)
+    let turn = geo.Quat.turned(geo.vec3(0.3, 1.0, 0.1).normalized(), 0.8)
+    let one = Space {}
+    let land = one.land(heights.clone(), ACROSS, 0.5)
+    let _ = one.add(land, geo.vec3(3.0, 1.0, -2.0), turn: turn)
+    let other = Space {}
+    let plain = triangles(mut other, heights)
+    let _ = other.add(plain, geo.vec3(3.0, 1.0, -2.0), turn: turn)
+    let hits: u64 = 0
+    for i in 0..3000u64 {
+        let from_ = spot(mut chance, 16.0)
+        let way = if i % 7 == 0 { geo.vec3(0.0, -30.0, 0.0) } else { spot(mut chance, 22.0) }
+        let ray = one.ray(from_, way)
+        assert same(ray, other.ray(from_, way))
+        if ray is .Some(_) { hits += 1 }
+        let shape = any_shape(mut chance)
+        if i % 5 == 0 { assert same(one.sweep(shape, from_, way), other.sweep(shape, from_, way)) }
+        let here = geo.vec3(from_.x, from_.y * 0.2, from_.z)
+        let deep: [f32; 2] = [0.0; 2]
+        one.touches(shape, here, { touch => deep[0] = more(deep[0], touch.deep) })
+        other.touches(shape, here, { touch => deep[1] = more(deep[1], touch.deep) })
+        assert std.f32.abs(deep[0] - deep[1]) < 0.001
+    }
+    assert hits > 200
+}
+
+test "bodies lie on a land and fall into a new hole" {
+    let space = Space {}
+    let flat: Vec<f32> = Vec.filled(21 * 21, 0.0)
+    let shape = space.land(move flat, 21, 1.0)
+    let land = space.add(shape, geo.Vec3.ZERO)
+    let crate = space.add(Shape.Box { size: geo.vec3(1.0, 1.0, 1.0) }, geo.vec3(0.2, 1.5, 0.3), heavy: 10.0)
+    let ball = space.add(Shape.Ball { radius: 0.4 }, geo.vec3(6.0, 60.0, 6.0), heavy: 5.0)
+    for _ in 0..360 { space.step(1.0 / 60.0) }
+    assert std.f32.abs(space.at(crate).y - 0.5) < 0.02 && std.f32.abs(space.at(ball).y - 0.4) < 0.02
+    assert space.asleep(crate)
+    let hole: Vec<f32> = Vec.filled(7 * 7, -3.0)
+    space.form(land, 7, 7, 7, hole)
+    assert !space.asleep(crate)
+    for _ in 0..240 { space.step(1.0 / 60.0) }
+    assert std.f32.abs(space.at(crate).y + 2.5) < 0.02 && std.f32.abs(space.at(ball).y - 0.4) < 0.02
+    space.form(land, 18, 0, 7, hole)
+    assert space.ray(geo.vec3(9.0, 5.0, -9.0), geo.vec3(0.0, -9.0, 0.0)) is .Some(hit) && std.f32.abs(hit.distance - 5.0) < 0.001
+}
+
+test "a walker goes over a hill and stays on it" {
+    let heights: Vec<f32> = []
+    for z in 0..41u64 { for x in 0..41u64 { heights.push(3.0 * std.f32.exp(-((x.to_f32() - 20.0) * (x.to_f32() - 20.0) + (z.to_f32() - 20.0) * (z.to_f32() - 20.0)) / 60.0)) } }
+    let space = Space {}
+    let shape = space.land(move heights, 41, 1.0)
+    let _ = space.add(shape, geo.Vec3.ZERO)
+    let walker = Walker { at: geo.vec3(-15.0, 0.1, 0.3) }
+    let highest: f32 = 0.0
+    for i in 0..600u64 {
+        walker.walk(space, geo.vec3(3.0, 0.0, 0.0), 1.0 / 60.0)
+        highest = more(highest, walker.at.y)
+        assert i < 30 || walker.stands()
+    }
+    assert walker.at.x > 14.0 && highest > 2.8 && highest < 3.1
+}

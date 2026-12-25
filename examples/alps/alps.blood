@@ -1,0 +1,106 @@
+/// Mountains round a lake. W, A, S, D walk, the mouse looks, Shift runs, Space jumps. A click rolls a boulder, E blows a hole into the ground.
+namespace alps
+
+const TREES: i32 = 60000
+const SUN: geo.Vec3 = geo.Vec3 { x: -4.0, y: 7.0, z: -2.0 }
+const EYES: f32 = 1.7
+
+struct Boulder { body: bump.Body, node: bloodbit.Node }
+
+struct Alps {
+    hills: land.Land
+    space: bump.Space
+    walker: bump.Walker
+    walk: bloodbit.Walk
+    boulders: Vec<Boulder> = []
+    beat: bloodbit.Steady = bloodbit.Steady {}
+}
+
+fn fir() -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let bark = geo.hex(0x5a4636)
+    for ring in 0..5i32 {
+        let up = ring.to_f32()
+        let wide = if ring == 0 { 0.035 } else { 0.27 - up * 0.045 }
+        let low = if ring == 0 { 0.0 } else { up * 0.19 - 0.05 }
+        let high = if ring == 0 { 0.3 } else { low + 0.36 }
+        let shade = 0.7 + up * 0.09
+        let colour = if ring == 0 { bark } else { geo.rgb(0.23 * shade, 0.36 * shade, 0.2 * shade) }
+        for side in 0..7i32 {
+            let turn = side.to_f32() * 0.8976 + up
+            let one = geo.vec3(std.f32.cos(turn) * wide, low, std.f32.sin(turn) * wide)
+            let other = geo.vec3(std.f32.cos(turn + 0.8976) * wide, low, std.f32.sin(turn + 0.8976) * wide)
+            mesh.facet(one, geo.vec3(0.0, high, 0.0), other, colour)
+        }
+    }
+    mesh
+}
+
+/// Trees in some woods, but not before the eyes at the start.
+fn plant(mut scene: bloodbit.Scene, field: land.Field, start: geo.Vec3) {
+    let needles = scene.material(roughness: 1.0, both_sides: true)
+    let tree = scene.geometry(fir())
+    let size = field.size()
+    for one in 0..TREES {
+        let x = (chance(one, 1, 70) - 0.5) * size.x
+        let z = (chance(one, 2, 70) - 0.5) * size.y
+        let spot = field.spot(x, z)
+        let wood = noise(x * 0.009 + 300.0, z * 0.009 + 300.0, 33).y * 0.75 + noise(x * 0.05 + 300.0, z * 0.05 + 300.0, 34).y * 0.25
+        if wood < 0.46 || spot.slope > 0.75 || spot.height < WATER + 3.0 || spot.height > 120.0 + wood * 50.0 || start.distance_to(geo.vec3(x, start.y, z)) < 45.0 { continue }
+        scene.mesh(tree, material: needles, at: .{ x, y: spot.height - 0.3, z }, turn: .{ y: chance(one, 3, 70) * 6.28 }, size: 7.0 + chance(one, 4, 70) * 9.0)
+    }
+}
+
+impl bloodbit.Game for Alps {
+    fn start(mut app: bloodbit.App) -> Alps {
+        app.hints(true, way: "Walk")
+        app.action("roll", "Boulder", mouse: [.Left], pad: [.RightShoulder])
+        app.action("blow", "Blow a hole", keys: [.E], pad: [.West])
+        app.scene.camera(angle: 55.0, near: 0.2, far: 4000.0)
+        app.scene.sun(at: SUN, colour: 0xffeed6, energy: 2.6, reach: 700.0)
+        app.scene.sky = .Some(.{ top: 0x3a6fb8, horizon: 0xc6d8e8, energy: 0.7 })
+        app.scene.fog = .Some(.{ colour: 0xb4c8dc, density: 0.0005, glow: 0.4 })
+        let hills = new_land(mut app.scene)
+        let start = lookout(hills.field, SUN.normalized())
+        plant(mut app.scene, hills.field, start)
+        app.scene.plane(2560.0, 2560.0, at: .{ y: WATER }, colour: 0x24505c, roughness: 0.08)
+        let space = bump.Space {}
+        let _ = hills.body(mut space)
+        Alps { walker: bump.Walker { at: start, steepest: 0.95 }, walk: bloodbit.Walk { at: start.add(.{ y: EYES }), turn: std.f32.atan2(start.x, start.z - 120.0), lift: -0.02, speed: 4.0, fast: 4.0 }, hills: move hills, space: move space }
+    }
+
+    fn turn(mut me: Alps, mut app: bloodbit.App) {
+        let dry = (me.walker.at, me.walk.at)
+        me.walk.step(mut app, me.space, mut me.walker)
+        if me.hills.field.height(me.walker.at.x, me.walker.at.z) < WATER - 0.8 { me.walker.at = dry.0; me.walk.at = dry.1 }
+        if app.input.does("roll") && app.every(0.25) { me.roll(mut app.scene) }
+        if app.input.did("blow") { me.blow(mut app.scene) }
+        for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }
+        for one in me.boulders {
+            app.scene.move_to(one.node, me.space.at(one.body))
+            app.scene.set_turn(one.node, me.space.turn(one.body))
+        }
+        me.hills.show(mut app.scene)
+    }
+}
+
+fn Alps.roll(mut me: Alps, mut scene: bloodbit.Scene) {
+    let way = me.walk.turn().apply(geo.Vec3.FORWARD)
+    let radius = 0.5 + chance(me.boulders.len().to_i32(), 1, 5) * 0.6
+    let at = me.walk.at.add(way.scale(2.5))
+    let body = me.space.add(bump.Shape.Ball { radius }, at, heavy: radius * radius * radius * 9000.0, speed: way.scale(14.0), bounce: 0.2, layer: 2)
+    me.boulders.push(Boulder { body, node: scene.sphere(radius, at: at, colour: 0x8d867c, roughness: 0.9) })
+}
+
+/// A hole with a rim where the eyes look to.
+fn Alps.blow(mut me: Alps, mut scene: bloodbit.Scene) {
+    let hit = me.space.ray(me.walk.at, me.walk.turn().apply(geo.Vec3.FORWARD).scale(600.0), layers: 1) ?? return
+    let middle = hit.at
+    me.hills.form(mut scene, mut me.space, middle, 14.0, { spot =>
+        let far = std.f32.sqrt((spot.x - middle.x) * (spot.x - middle.x) + (spot.z - middle.z) * (spot.z - middle.z))
+        spot.height + (if far < 9.0 { -5.0 * (1.0 - far * far / 81.0) } else { 0.0 }) + 1.2 * std.f32.exp(-(far - 9.5) * (far - 9.5) * 0.25)
+    })
+    me.hills.cover_near(mut scene, middle, 11.0, { _ => [0.0, 0.25, 0.75, 0.0] })
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Alps>() } }

@@ -1,0 +1,133 @@
+/// The heights of the mountains, and the pictures of what they are made of. All of it comes from numbers.
+namespace alps
+
+const WATER: f32 = 0.0
+
+@overflow(wrap)
+fn chance(x: i32, z: i32, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65535.0
+}
+
+/// Soft noise from 0 to 1 and how it rises along x and z. With `round` it starts again after so many steps.
+fn noise(x: f32, z: f32, seed: u32, round: i32 = 0) -> geo.Vec3 {
+    let column = std.f32.floor(x)
+    let row = std.f32.floor(z)
+    let u = x - column
+    let v = z - row
+    let left = column.to_i32()
+    let back = row.to_i32()
+    let right = if round > 0 { (left + 1) % round } else { left + 1 }
+    let front = if round > 0 { (back + 1) % round } else { back + 1 }
+    let a = chance(left, back, seed)
+    let b = chance(right, back, seed)
+    let c = chance(left, front, seed)
+    let d = chance(right, front, seed)
+    let across = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    let along = v * v * v * (v * (v * 6.0 - 15.0) + 10.0)
+    let twist = a - b - c + d
+    let slope_x = 30.0 * u * u * (u * (u - 2.0) + 1.0) * (b - a + twist * along)
+    let slope_z = 30.0 * v * v * (v * (v - 2.0) + 1.0) * (c - a + twist * across)
+    geo.vec3(slope_x, a + (b - a) * across + (c - a) * along + twist * across * along, slope_z)
+}
+
+/// Mountains whose steep sides get less of the small noise, as rain leaves them (after Inigo Quilez), round a valley with a lake.
+fn height(x: f32, z: f32) -> f32 {
+    let at = geo.vec2(x * 0.0021 + 40.0, z * 0.0021 + 40.0)
+    let sum: f32 = 0.0
+    let much: f32 = 1.0
+    let slope = geo.vec2(0.0, 0.0)
+    for i in 0..9u32 {
+        let one = noise(at.x, at.y, i + 3)
+        slope = slope.add(geo.vec2(one.x, one.z))
+        sum += much * one.y / (1.0 + slope.dot(slope))
+        much *= 0.5
+        at = geo.vec2(at.x * 1.6 - at.y * 1.2, at.x * 1.2 + at.y * 1.6 + 1200.0)
+    }
+    let middle = std.f32.sqrt(x * x * 0.45 + (z - 120.0) * (z - 120.0))
+    let far = bloodbit.clamp((middle - 90.0) / 620.0, 0.0, 1.0)
+    let rise = far * far * (3.0 - 2.0 * far)
+    sum * (70.0 + 400.0 * rise) - 34.0 - 26.0 * (1.0 - rise)
+}
+
+/// Grass, rock, gravel and snow at a place.
+fn paints(spot: land.Spot) -> [f32; 4] {
+    let wild = noise(spot.x * 0.03 + 900.0, spot.z * 0.03 + 900.0, 21).y - 0.5
+    let steep = bloodbit.clamp((spot.slope - 0.85 + wild * 0.3) * 4.0, 0.0, 1.0)
+    let snow = bloodbit.clamp((spot.height - 175.0 + wild * 60.0) * 0.04, 0.0, 1.0) * bloodbit.clamp((1.15 - spot.slope) * 3.0, 0.0, 1.0)
+    let shore = bloodbit.clamp((WATER + 2.6 + wild * 3.0 - spot.height) * 0.7, 0.0, 1.0)
+    let scree = std.f32.max(shore, bloodbit.clamp((spot.height - 130.0 + wild * 80.0) * 0.02, 0.0, 0.8))
+    let rest = 1.0 - snow
+    [rest * (1.0 - steep) * (1.0 - scree), rest * steep, rest * (1.0 - steep) * scree, snow]
+}
+
+const SIDE: i32 = 256
+
+/// Noise with so many bumps on a picture, whose right side goes on at the left one.
+fn round(at: geo.Vec3, count: i32, seed: u32) -> f32 { noise(at.x * count.to_f32(), at.y * count.to_f32(), seed, count).y }
+
+/// How bright and how high one paint is at a place of its picture, from 0 to 1.
+fn grain(kind: u32, x: i32, y: i32) -> f32 {
+    let at = geo.vec3(x.to_f32() / SIDE.to_f32(), y.to_f32() / SIDE.to_f32(), 0.0)
+    let first = kind * 50
+    match kind {
+        0 => round(at, 6, first + 1) * 0.2 + round(at, 31, first + 2) * 0.25 + round(at, 97, first + 3) * 0.55
+        1 => {
+            let crack = std.f32.abs(round(at, 5, first + 1) - 0.5) + std.f32.abs(round(at, 11, first + 2) - 0.5) * 0.6
+            bloodbit.clamp(crack * 1.5, 0.0, 0.6) + round(at, 27, first + 3) * 0.25 + round(at, 90, first + 4) * 0.15
+        }
+        2 => { let stones = round(at, 38, first + 1); stones * stones * 0.7 + round(at, 12, first + 2) * 0.15 + round(at, 100, first + 3) * 0.15 }
+        _ => round(at, 5, first + 1) * 0.5 + round(at, 17, first + 2) * 0.35 + round(at, 80, first + 3) * 0.15
+    }
+}
+
+fn pixel(x: i32, y: i32) -> u64 { ((y + SIDE) % SIDE * SIDE + (x + SIDE) % SIDE).to_u64() }
+
+fn painted(mut scene: bloodbit.Scene, kind: u32, dark: u32, light: u32, deep: f32) -> (bloodbit.Texture, bloodbit.Texture) {
+    let grains: Vec<f32> = []
+    for y in 0..SIDE { for x in 0..SIDE { grains.push(grain(kind, x, y)) } }
+    let colours: Vec<u8> = []
+    let normals: Vec<u8> = []
+    let (low, high) = (geo.hex(dark), geo.hex(light))
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let much = grains[pixel(x, y)]
+            for one in [bloodbit.mix(low.r, high.r, much), bloodbit.mix(low.g, high.g, much), bloodbit.mix(low.b, high.b, much), 1.0] { colours.push((one * 255.0).to_u8()) }
+            let normal = geo.vec3((grains[pixel(x - 1, y)] - grains[pixel(x + 1, y)]) * deep, (grains[pixel(x, y + 1)] - grains[pixel(x, y - 1)]) * deep, 1.0).normalized()
+            for one in [normal.x, normal.y, normal.z, 1.0] { normals.push((one * 127.5 + 127.5).to_u8()) }
+        }
+    }
+    let (width, height) = (SIDE.to_u32(), SIDE.to_u32())
+    (scene.texture(bloodbit.Pixels { width, height, bytes: move colours }), scene.texture(bloodbit.Pixels { width, height, bytes: move normals }))
+}
+
+fn new_land(mut scene: bloodbit.Scene) -> land.Land {
+    let grass = painted(mut scene, 0, 0x3f5229, 0x8c9c55, 2.0)
+    let rock = painted(mut scene, 1, 0x4d4a47, 0xaaa39a, 5.0)
+    let gravel = painted(mut scene, 2, 0x6e6656, 0xcfc4ac, 4.0)
+    let snow = painted(mut scene, 3, 0xd6e2ee, 0xffffff, 0.8)
+    let field = land.Field.new(1025, 1025, 2.5, { x, z => height(x, z) })
+    let hills = land.Land.new(mut scene, move field, [
+        land.Paint { picture: grass.0, normal: grass.1, metres: 3.0 }
+        land.Paint { picture: rock.0, normal: rock.1, metres: 9.0, roughness: 0.85 }
+        land.Paint { picture: gravel.0, normal: gravel.1, metres: 4.0 }
+        land.Paint { picture: snow.0, normal: snow.1, metres: 6.0, roughness: 0.6 }
+    ])
+    hills.cover(mut scene, { spot => paints(spot) })
+    hills
+}
+
+/// A meadow over the lake, in the light.
+fn lookout(field: land.Field, sun: geo.Vec3) -> geo.Vec3 {
+    let best = geo.Vec3.ZERO
+    let least = std.f32.INFINITY
+    for i in 0..400i32 {
+        let turn = std.f32.sin(i.to_f32() * 0.05) * 1.2
+        let far = 240.0 + i.to_f32() * 0.7
+        let spot = field.spot(std.f32.sin(turn) * far, 120.0 + std.f32.cos(turn) * far)
+        let bad = std.f32.abs(spot.height - 42.0) + spot.slope * 40.0 - field.normal(spot.x, spot.z).dot(sun) * 30.0
+        if bad < least { least = bad; best = geo.vec3(spot.x, spot.height, spot.z) }
+    }
+    best
+}
