@@ -68,7 +68,7 @@ Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 - **Place**: the model stands on the ground. Its middle moves to the origin only when the origin lies outside of it. `--origin keep` changes nothing.
 - **Front**: glTF looks along +z and this engine along -z, so the model turns round. `--front +x` helps when a file is made in another way.
 - **Shape**: missing normals, corners that are there twice, triangles without a surface, and up to ten simpler shapes for far away.
-- **Pictures**: the longest side is 1024 (`--texture`), with smaller copies, packed as BC3 (a quarter of the room). Occlusion, roughness and metal
+- **Pictures**: the longest side is 1024 (`--texture`), with smaller copies, packed as BC3 (a quarter of the room; the web page unpacks them for a card without BC3). Occlusion, roughness and metal
   from up to three pictures become one. Smoothness becomes roughness, and a normal map for DirectX is turned round.
 - **Clips**: keys that a straight line replaces go away, tracks that move nothing too, and `Armature|Run` becomes `Run`. `--clips walk,run` keeps only some.
 

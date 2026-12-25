@@ -59,6 +59,46 @@ const STORE_DISCARD = 1;
 const STORE_NOTHING = 2;
 const VERTEX_STAGE = 2;
 
+const UNPACKED = { "bc3-rgba-unorm": "rgba8unorm", "bc3-rgba-unorm-srgb": "rgba8unorm-srgb" };
+
+/// The pixels of BC3 blocks: 8 bytes of alpha and 8 bytes of colour for each 4 by 4 pixels.
+export function unpackBc3(from, width, height, depth) {
+    const to = new Uint8Array(width * height * depth * 4);
+    const across = Math.ceil(width / 4), down = Math.ceil(height / 4);
+    const alphas = new Uint8Array(8), colours = new Uint8Array(12);
+    let at = 0;
+    for (let block = 0; block < across * down * depth; block++, at += 16) {
+        const layer = Math.floor(block / (across * down)), left = (block % across) * 4, top = (Math.floor(block / across) % down) * 4;
+        const a = from[at], b = from[at + 1];
+        alphas[0] = a;
+        alphas[1] = b;
+        for (let i = 1; i < 7; i++) alphas[i + 1] = a > b ? ((7 - i) * a + i * b + 3) / 7 : i < 5 ? ((5 - i) * a + i * b + 2) / 5 : i === 5 ? 0 : 255;
+        for (let end = 0; end < 2; end++) {
+            const word = from[at + 8 + end * 2] | from[at + 9 + end * 2] << 8;
+            const red = word >> 11, green = word >> 5 & 63, blue = word & 31;
+            colours[end * 3] = red << 3 | red >> 2;
+            colours[end * 3 + 1] = green << 2 | green >> 4;
+            colours[end * 3 + 2] = blue << 3 | blue >> 2;
+        }
+        for (let part = 0; part < 3; part++) {
+            colours[6 + part] = (2 * colours[part] + colours[3 + part] + 1) / 3;
+            colours[9 + part] = (colours[part] + 2 * colours[3 + part] + 1) / 3;
+        }
+        for (let y = 0; y < 4 && top + y < height; y++) {
+            const row = from[at + 12 + y], first = at + 2 + (y >> 1) * 3;
+            const steps = (from[first] | from[first + 1] << 8 | from[first + 2] << 16) >> (y & 1) * 12;
+            for (let x = 0; x < 4 && left + x < width; x++) {
+                const pixel = ((layer * height + top + y) * width + left + x) * 4, colour = (row >> x * 2 & 3) * 3;
+                to[pixel] = colours[colour];
+                to[pixel + 1] = colours[colour + 1];
+                to[pixel + 2] = colours[colour + 2];
+                to[pixel + 3] = alphas[steps >> x * 3 & 7];
+            }
+        }
+    }
+    return to;
+}
+
 const samplesOf = (count) => (count > 1 ? 4 : 1);
 
 export async function openCard() {
@@ -71,11 +111,15 @@ export async function openCard() {
         requiredLimits: { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables },
     });
     const { vendor, architecture, description } = adapter.info;
-    return { device, name: description || [vendor, architecture].filter(Boolean).join(" ") || "WebGPU" };
+    // Phones have no BC pictures, and SwiftShader forgets the conversion when it reads a plain one as sRGB.
+    const unpacks = !device.features.has("texture-compression-bc") || (adapter.info.isFallbackAdapter ?? adapter.isFallbackAdapter ?? false);
+    return { device, unpacks, name: description || [vendor, architecture].filter(Boolean).join(" ") || "WebGPU" };
 }
 
 export function gpuCalls({ memory, card, canvas, complain }) {
     const { device } = card;
+    const formatOf = (number) => (card.unpacks && UNPACKED[FORMATS[number]]) || FORMATS[number];
+    const unpacked = new WeakSet();
     const { queue } = device;
     const context = canvas.getContext("webgpu");
     const screenFormat = navigator.gpu.getPreferredCanvasFormat();
@@ -120,11 +164,17 @@ export function gpuCalls({ memory, card, canvas, complain }) {
     });
     const copyToTexture = (texture, region, data) => {
         const { format } = texture;
+        const origin = texture.dimension === "3d" ? [region.x, region.y, region.z] : [region.x, region.y, region.layer];
+        if (unpacked.has(texture)) {
+            const { width, height, depth } = region;
+            const blocks = memory.bytes(data, Math.ceil(width / 4) * Math.ceil(height / 4) * depth * 16);
+            queue.writeTexture({ texture, mipLevel: region.mip, origin }, unpackBc3(blocks, width, height, depth), { bytesPerRow: width * 4, rowsPerImage: height }, [width, height, depth]);
+            return;
+        }
         const packed = format.startsWith("bc");
         const bytesPerRow = packed ? Math.ceil(region.width / 4) * 16 : region.width * PIXEL_BYTES[format];
         const rowsPerImage = packed ? Math.ceil(region.height / 4) : region.height;
         const size = packed ? [Math.ceil(region.width / 4) * 4, Math.ceil(region.height / 4) * 4, region.depth] : [region.width, region.height, region.depth];
-        const origin = texture.dimension === "3d" ? [region.x, region.y, region.z] : [region.x, region.y, region.layer];
         queue.writeTexture({ texture, mipLevel: region.mip, origin }, memory.bytes(data, bytesPerRow * rowsPerImage * region.depth), { bytesPerRow, rowsPerImage }, size);
     };
 
@@ -170,9 +220,9 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_texture(_, desc, to) {
             const shape = memory.read(desc, TEXTURE);
             const volume = shape.kind === 2;
-            const format = FORMATS[shape.format];
+            const format = formatOf(shape.format);
             const drawn = (shape.usage & ~1) !== 0;
-            return give(to, device.createTexture({
+            const texture = device.createTexture({
                 format,
                 size: [shape.width, shape.height, volume ? shape.depth : shape.layers],
                 dimension: volume ? "3d" : "2d",
@@ -180,7 +230,9 @@ export function gpuCalls({ memory, card, canvas, complain }) {
                 sampleCount: samplesOf(shape.samples),
                 usage: GPUTextureUsage.TEXTURE_BINDING | (drawn ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.COPY_DST),
                 viewFormats: !drawn && LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
-            }));
+            });
+            if (format !== FORMATS[shape.format]) unpacked.add(texture);
+            return give(to, texture);
         },
         gpu_texture_view(desc, to) {
             const wish = memory.read(desc, TEXTURE_VIEW);
@@ -188,7 +240,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             if (texture.screen) return give(to, { texture });
             const painted = wish.kind === COLOUR_VIEW || wish.kind === DEPTH_VIEW;
             const view = texture.createView({
-                format: FORMATS[wish.format] ?? texture.format,
+                format: formatOf(wish.format) ?? texture.format,
                 dimension: texture.dimension === "3d" ? "3d" : wish.kind === 1 ? "2d-array" : "2d",
                 ...(painted && { mipLevelCount: 1, arrayLayerCount: 1 }),
             });

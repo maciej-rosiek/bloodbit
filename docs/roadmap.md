@@ -117,7 +117,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another skeleton** of the same kind, for example the dances of Mixamo on a knight of KayKit.
 2. **Shape keys** (morph targets): `add` leaves them out and says so.
-3. **Packed pictures for phones**: a card without BC pictures needs ASTC or plain ones.
+3. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
 4. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
 5. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
