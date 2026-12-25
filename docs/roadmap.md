@@ -32,7 +32,10 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Picking | `Raycaster` | `App.pick`, `Scene.cast` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
-| Motion of each pixel, motion blur, views of depth, normals, motion and light | (`examples/jsm`) | `Scene.motion_blur`, `Scene.view` |
+| Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
+| Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
+| Bloom | `UnrealBloomPass` | `Scene.bloom` |
+| Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
@@ -131,8 +134,6 @@ An agent finds an asset online and brings it into a game with one command. This 
 5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 7. **Particles and sprites**: pictures that face the camera, thousands in one draw.
-8. **Fog**, near and high.
-9. **Ambient occlusion** (SSAO) and **bloom**.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Assets made ready once**: compressed textures, prepared meshes, and loading while the game runs.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
@@ -175,7 +176,6 @@ that here.
    - Platforms: mesh shaders where the card has them, else compute and indirect draws. The web gets the second way with limits for memory.
      A card that can do neither draws the normal levels of detail.
    - Small step: one dense model, clusters coloured by level.
-4. **Ambient occlusion** (SSAO, later GTAO): small, so it stays in the normal list.
 5. **Global illumination.**
    - Gives: light that comes back from walls, without baking.
    - First: the frame plan with motion, depth and normals. Later 6.

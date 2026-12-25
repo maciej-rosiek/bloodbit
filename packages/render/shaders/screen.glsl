@@ -10,6 +10,10 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     mat4 screen_before;
     // The brightness, the tone, the length of the blur, the seconds.
     vec4 screen_tone;
+    // How much is added, how bright a thing must be, how wide the rim is.
+    vec4 screen_bloom;
+    // The metres, the strength, 1 for a camera without depth.
+    vec4 screen_occlusion;
 };
 
 // Where a pixel is, as the camera sees it. `at` runs from 0 to 1 over the picture.

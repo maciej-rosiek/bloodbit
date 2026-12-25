@@ -3,6 +3,9 @@
 layout(set = 0, binding = 0) uniform texture2D light;
 layout(set = 0, binding = 1) uniform texture3D grades;
 layout(set = 0, binding = 2) uniform sampler smooth_sampler;
+#ifdef BLOOM
+layout(set = 0, binding = 4) uniform texture2D rim;
+#endif
 layout(location = 0) out vec4 painted;
 
 // Keeps the colours and only bends what is brighter than the screen: Khronos PBR Neutral, as three.js (MIT) has it.
@@ -20,7 +23,11 @@ vec3 neutral(vec3 light) {
 vec3 filmic(vec3 light) { return light * (2.51 * light + 0.03) / (light * (2.43 * light + 0.59) + 0.14); }
 
 void main() {
-    vec3 bright = max(texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb * screen_tone.x, 0.0);
+    vec3 seen = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
+#ifdef BLOOM
+    seen += textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / screen_size.xy, 0.0).rgb * screen_bloom.x;
+#endif
+    vec3 bright = max(seen * screen_tone.x, 0.0);
     if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
     vec3 linear = clamp(bright, 0.0, 1.0);
     vec3 shown = mix(1.055 * pow(linear, vec3(1.0 / 2.4)) - 0.055, linear * 12.92, lessThan(linear, vec3(0.0031308)));

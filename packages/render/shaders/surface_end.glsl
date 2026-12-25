@@ -242,6 +242,18 @@ vec3 engine_bump(vec3 normal, vec3 texel, vec2 at, float much) {
     return normalize(mat3(x * inversesqrt(size), y * inversesqrt(size), normal) * turn);
 }
 
+// How much fog lies before a place that the camera sees, and its colour.
+vec4 engine_fog_before(vec3 place) {
+    if (engine_fog.w <= 0.0) return vec4(0.0);
+    vec3 from = engine_parallel ? vec3(place.xy, 0.0) : vec3(0.0);
+    vec3 way = mat3(INV_VIEW_MATRIX) * (place - from);
+    float far = length(way);
+    way /= max(far, 0.0001);
+    return vec4(engine_fog_colour(way), engine_fog_amount((INV_VIEW_MATRIX * vec4(from, 1.0)).y, way, far));
+}
+
+float engine_brightness(vec3 light) { return dot(light, vec3(0.2126, 0.7152, 0.0722)); }
+
 void main() {
     FRONT_FACING = gl_FrontFacing;
     NORMAL = normalize(seen_normal);
@@ -265,6 +277,7 @@ void main() {
     if (ALPHA < ALPHA_SCISSOR_THRESHOLD) discard;
 #endif
 #ifndef DEPTH_ONLY
+    vec3 around = vec3(0.0);
 #ifdef UNSHADED
     painted_light = vec4(ALBEDO + EMISSION, ALPHA);
 #else
@@ -275,13 +288,28 @@ void main() {
     engine_shine();
     for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
-    DIFFUSE_LIGHT += engine_sky_seen(NORMAL, 1.0) * (AO * (1.0 - METALLIC));
-    SPECULAR_LIGHT += engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_sky_shine(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
+    vec3 matt = engine_sky_seen(NORMAL, 1.0) * (AO * (1.0 - METALLIC));
+    vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_sky_shine(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
+    around = ALBEDO * matt + shine;
+    DIFFUSE_LIGHT += matt;
+    SPECULAR_LIGHT += shine;
 #endif
     painted_light = vec4(ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT + EMISSION, ALPHA);
 #endif
+#ifndef NO_FOG
+    vec4 fog = engine_fog_before(seen_place);
+#ifdef ADDED
+    painted_light.rgb *= 1.0 - fog.a;
+#elif defined(MULTIPLIED)
+    painted_light.rgb = mix(painted_light.rgb, vec3(1.0), fog.a);
+#else
+    painted_light.rgb = mix(painted_light.rgb, fog.rgb, fog.a);
+    around *= 1.0 - fog.a;
+#endif
+#endif
 #ifdef SOLID
-    painted_light.a = 1.0;
+    // How much of the light comes from everywhere: dark corners take only from that.
+    painted_light.a = clamp(engine_brightness(around) / max(engine_brightness(painted_light.rgb), 0.0001), 0.0, 1.0);
     painted_normal = vec4(NORMAL * 0.5 + 0.5, ROUGHNESS);
 #ifdef MOTION
     painted_motion = (seen_now.xy / seen_now.w - seen_before.xy / seen_before.w) * 0.5;

@@ -65,6 +65,9 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     mat4 engine_lamp_views[24];
     // From the world to where it was on the last picture.
     mat4 engine_before;
+    // The colour and the density; the height of the ground, how much thinner with each metre, the glow of the sun.
+    vec4 engine_fog;
+    vec4 engine_fog_shape;
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;
@@ -77,4 +80,28 @@ vec3 engine_sky_light(vec3 top, vec3 middle, vec3 ground, vec3 way, float rough)
     float wide = mix(0.02, 1.0, rough);
     vec3 above = mix(middle, top, pow(clamp(way.y, 0.0, 1.0), 0.55) * (1.0 - 0.6 * rough));
     return mix(ground, above, smoothstep(-wide, wide, way.y));
+}
+
+// The colour of the fog in a way of the world, and how much of it lies over so many metres from a height.
+vec3 engine_fog_colour(vec3 way) {
+    vec3 sun = mat3(INV_VIEW_MATRIX) * engine_sun_way.xyz;
+    float glow = pow(max(dot(way, sun), 0.0), 12.0) * engine_fog_shape.z;
+    return engine_fog.rgb + engine_sun_colour.rgb * glow;
+}
+
+float engine_fog_amount(float height, vec3 way, float far) {
+    float metres = far;
+    float thinner = engine_fog_shape.y;
+    if (thinner > 0.0) {
+        float rise = way.y * thinner;
+        metres = exp(-clamp((height - engine_fog_shape.x) * thinner, -20.0, 60.0)) * (abs(rise * far) < 0.001 ? far : (1.0 - exp(-clamp(rise * far, -20.0, 60.0))) / rise);
+    }
+    return 1.0 - exp(-engine_fog.w * metres);
+}
+
+// The sky stays free above, and goes into the fog at the horizon.
+vec3 engine_sky_fog(vec3 sky, vec3 way) {
+    if (engine_fog.w <= 0.0) return sky;
+    float eye = INV_VIEW_MATRIX[3].y;
+    return mix(sky, engine_fog_colour(way), engine_fog_amount(eye, vec3(way.x, 0.0, way.z), 2000.0) * exp(-max(way.y, 0.0) * 9.0));
 }

@@ -6,7 +6,10 @@ namespace render
     SunShadow, LampShadow
     Colour, Normal, Motion, Depth
     FlatDepth, FlatNormal, FlatLight, FlatMotion
+    Occlusion, SoftOcclusion
     Light, Blurred
+    /// The bright parts of the light, each time half as large, and the rims that they make, each time twice as large.
+    Glow(u32), Rim(u32)
     Toned, Edges, Weights, Soft, Large, Shown
 }
 
@@ -47,8 +50,13 @@ pub struct Part {
     pub smooth: bool = false
     pub grows: bool = false
     pub motion_blur: bool = false
+    pub bloom: bool = false
+    pub occlusion: bool = false
     pub view: stage.View = stage.View.Picture
 }
+
+/// So many times the bright parts get half as large.
+const BLOOMS: u32 = 6
 
 pub struct Plan { pub parts: Vec<Part> = [], pub images: Vec<Image> = [] }
 
@@ -64,13 +72,31 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     let many = if wish.samples > 1 { "MANY" } else { "" }
     parts.push(Part { name: "flatten", shader: "flatten", define: many.clone(), reads: [image(.Depth), image(.Normal), image(.Colour)], paints: [.FlatDepth, .FlatNormal, .FlatLight] })
     parts.push(Part { name: "flatten motion", shader: "flatten_motion", define: many.clone(), reads: [image(.Depth), image(.Motion), .Numbers], paints: [.FlatMotion] })
+    if wish.occlusion {
+        let dark = then(mut parts, "occlusion", "occlusion", [image(.FlatDepth), image(.FlatNormal), .Numbers], .Occlusion)
+        let soft = then(mut parts, "soft occlusion", "occlusion_soft", [image(dark), image(.FlatDepth), .Numbers], .SoftOcclusion)
+        parts.push(Part { name: "darken", shader: "occlusion_over", reads: [image(soft), image(.FlatDepth), image(.FlatLight), .Numbers], paints: [.Colour], over: .Multiply })
+    }
     let seen = shadows.clone()
     if wish.looks_read { for one in [Image.FlatDepth, .FlatNormal, .FlatLight] { seen.push(image(one)) } }
     let light: Image = if wish.samples > 1 { .Light } else { .Colour }
     seen.push(image(.Depth))
     parts.push(Part { name: "blended", work: .Blended, reads: move seen, paints: if wish.samples > 1 { [.Colour, .Light] } else { [.Colour] } })
     if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
-    let now = then(mut parts, "tone", "finish", [image(light), .Grades, .Smooth, .Numbers], .Toned)
+    if wish.bloom {
+        for i in 0..BLOOMS {
+            let _ = then(mut parts, "bloom", "bloom_down", [image(if i == 0 { light } else { .Glow(i - 1) }), .Smooth, .Numbers], .Glow(i))
+            if i == 0 { parts[parts.len() - 1].define = "FIRST" }
+        }
+        for i in 1..BLOOMS {
+            let at = BLOOMS - 1 - i
+            let _ = then(mut parts, "bloom", "bloom_up", [image(.Glow(at)), image(if i == 1 { .Glow(at + 1) } else { .Rim(at + 1) }), .Smooth, .Numbers], .Rim(at))
+        }
+    }
+    let toned: Vec<Read> = [image(light), .Grades, .Smooth, .Numbers]
+    if wish.bloom { toned.push(image(.Rim(0))) }
+    let now = then(mut parts, "tone", "finish", move toned, .Toned)
+    if wish.bloom { parts[parts.len() - 1].define = "BLOOM" }
     if wish.smooth {
         let edges = then(mut parts, "edges", "smaa_edges", [image(now), .Smooth], .Edges)
         let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)
