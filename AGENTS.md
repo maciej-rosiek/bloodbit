@@ -15,6 +15,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
+- `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, and pushes when all is good. A red CI sends an e-mail to the owner.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
