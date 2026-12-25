@@ -47,6 +47,8 @@ function Build-Nri {
     if (Test-Path -LiteralPath "$to\lib\NRI.lib") { return }
     $work = New-WorkFolder
     git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
+    $formats = "$work\src\Source\VK\SwapChainVK.hpp"
+    (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;") | Set-Content -NoNewline $formats
     cmake -S "$work\src" -B "$work\build" -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_D3D11_SUPPORT=OFF -DNRI_ENABLE_D3D12_SUPPORT=OFF; Stop-OnFailure "cmake for NRI"
     cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building NRI"
     New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\Extensions" | Out-Null

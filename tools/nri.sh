@@ -6,9 +6,11 @@ VERSION=v192
 here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 git clone -q --depth 1 -b $VERSION https://github.com/NVIDIA-RTX/NRI.git "$work/src"
+change() { sed "$2" "$work/src/$1" > "$work/changed" && mv "$work/changed" "$work/src/$1"; }
+# Blue first, as screens have it: the window of Mesa on Windows shows red and blue exchanged when red is first.
+change Source/VK/SwapChainVK.hpp 's|priority = 3;|priority = 5;|'
 if [ "$(uname)" = Darwin ]; then
     # The Vulkan of macOS is MoltenVK, a file beside the program, without the loader and the SDK of Vulkan.
-    change() { sed "$2" "$work/src/$1" > "$work/changed" && mv "$work/changed" "$work/src/$1"; }
     change Source/Shared/SharedExternal.h 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|'
     change CMakeLists.txt 's|find_package(Vulkan REQUIRED)||'
     change Source/Creation/Creation.cpp 's|std::array<const char\*, 2> instanceExtensions = {\(.*\), VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}|std::array<const char*, 1> instanceExtensions = {\1}|; /flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR/d'

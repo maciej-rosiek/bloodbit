@@ -1,4 +1,6 @@
-"""Compares pictures with those of docs/pictures: `python tools/compare.py dist/pictures`. Fails when one is missing or differs by more than cards differ."""
+"""Compares pictures with those of docs/pictures: `python tools/compare.py dist/pictures`. Fails when one is missing or differs by more than cards differ.
+`python tools/compare.py --screen dist/pictures/window.png cube` looks for the two main colours of an example in a picture of a whole screen."""
+import collections
 import pathlib
 import struct
 import sys
@@ -7,6 +9,8 @@ import zlib
 MEAN = 1.5
 FAR = 32
 FAR_PART = 0.01
+NEAR_COLOUR = 10
+SCREEN_PART = 0.15
 
 
 def rows(path):
@@ -58,6 +62,31 @@ def compare(ours, theirs):
             far += sum(1 for one in apart if one > FAR)
     return total / seen, far / seen
 
+
+def colours(path):
+    seen = collections.Counter()
+    for row in list(rows(path))[::4]:
+        seen.update(zip(row[::12], row[1::12], row[2::12]))
+    return seen
+
+
+def on_screen(screen, name):
+    seen = colours(screen)
+    main = colours(pathlib.Path(f"docs/pictures/{name}.png"))
+    good = True
+    for _ in range(2):
+        colour = main.most_common(1)[0][0]
+        near = [one for one in main if all(abs(a - b) <= NEAR_COLOUR * 2 for a, b in zip(one, colour))]
+        for one in near:
+            del main[one]
+        part = sum(count for one, count in seen.items() if all(abs(a - b) <= NEAR_COLOUR for a, b in zip(one, colour))) / seen.total()
+        print(f"{name}: {part:.0%} of the screen has the colour {colour}")
+        good = good and part >= SCREEN_PART
+    return good
+
+
+if sys.argv[1] == "--screen":
+    sys.exit(0 if on_screen(pathlib.Path(sys.argv[2]), sys.argv[3]) else 1)
 
 failed = False
 folder = pathlib.Path(sys.argv[1])

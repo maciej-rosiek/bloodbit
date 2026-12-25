@@ -17,6 +17,11 @@ Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.0/m
 7z e -y "-o$to" "$to\loader.zip" "VulkanRT-X64-1.4.370.0-Components\x64\vulkan-1.dll" | Out-Null
 7z e -y "-o$to" "$to\mesa.7z" "x64\*.dll" "x64\lvp_icd.x86_64.json" | Out-Null
 Copy-Item "$to\vulkan-1.dll" "$root\dist"
+foreach ($needed in "libz-1.dll", "libzstd.dll") {
+    $found = where.exe $needed | Select-Object -First 1
+    if (-not $found) { throw "the driver needs $needed" }
+    Copy-Item $found $to
+}
 $driver = "$to\lvp_icd.x86_64.json"
 if ($env:GITHUB_ACTIONS) {
     $drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
