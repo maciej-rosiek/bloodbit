@@ -1,0 +1,56 @@
+/// Lines of sight and what they meet.
+namespace geo
+
+@derive(Copy, Eq) pub struct Ray { pub from_: Vec3 = Vec3.ZERO, pub way: Vec3 = Vec3.FORWARD }
+
+pub fn Ray.at(ray: Ray, distance: f32) -> Vec3 { ray.from_.add(ray.way.scale(distance)) }
+
+/// The same line for somebody who stands in another place. Distances count in lengths of the new `way`, so they stay the same numbers.
+pub fn Ray.seen_from(ray: Ray, place: Transform) -> Ray {
+    let back = place.inverse()
+    Ray { from_: back.apply(ray.from_), way: back.basis.apply(ray.way) }
+}
+
+/// How far the box is; 0 inside it.
+pub fn Ray.meets_box(ray: Ray, room: Aabb) -> Option<f32> {
+    let end = room.end()
+    let near: f32 = 0.0
+    let far = std.f32.INFINITY
+    for i in 0..3i32 {
+        let from_ = ray.from_.part(i)
+        let way = ray.way.part(i)
+        let low = room.at.part(i)
+        let high = end.part(i)
+        if way == 0.0 { if from_ < low || from_ > high { return .None }; continue }
+        let one = (low - from_) / way
+        let other = (high - from_) / way
+        near = std.f32.max(near, std.f32.min(one, other))
+        far = std.f32.min(far, std.f32.max(one, other))
+    }
+    if near <= far { .Some(near) } else { .None }
+}
+
+pub fn Ray.meets_plane(ray: Ray, plane: Plane) -> Option<f32> {
+    let towards = plane.normal.dot(ray.way)
+    if std.f32.abs(towards) < 1e-9 { return .None }
+    let distance = (plane.d - plane.normal.dot(ray.from_)) / towards
+    if distance >= 0.0 { .Some(distance) } else { .None }
+}
+
+/// How far the triangle is, and the shares of `b` and `c` in the point; from both sides.
+pub fn Ray.meets_triangle(ray: Ray, a: Vec3, b: Vec3, c: Vec3) -> Option<Vec3> {
+    let ab = b.sub(a)
+    let ac = c.sub(a)
+    let across = ray.way.cross(ac)
+    let size = ab.dot(across)
+    if size == 0.0 { return .None }
+    let to = ray.from_.sub(a)
+    let u = to.dot(across) / size
+    if u < 0.0 || u > 1.0 { return .None }
+    let along = to.cross(ab)
+    let v = ray.way.dot(along) / size
+    if v < 0.0 || u + v > 1.0 { return .None }
+    let distance = ac.dot(along) / size
+    if distance < 0.0 { return .None }
+    .Some(vec3(distance, u, v))
+}

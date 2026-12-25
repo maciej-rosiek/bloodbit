@@ -1,0 +1,152 @@
+/// The basic shapes. Each stands round the middle of its own space.
+namespace stage
+
+fn placed_corner(place: geo.Vec3, normal: geo.Vec3, uv: geo.Vec2) -> Corner { Corner { place, normal, uv } }
+
+/// Lies on the ground and looks up.
+pub fn plane(width: f32, depth: f32) -> Mesh {
+    let mesh = Mesh {}
+    for at in [geo.vec2(-0.5, -0.5), geo.vec2(0.5, -0.5), geo.vec2(0.5, 0.5), geo.vec2(-0.5, 0.5)] {
+        let _ = mesh.corner(placed_corner(geo.vec3(at.x * width, 0.0, at.y * depth), geo.Vec3.UP, at.add(geo.vec2(0.5, 0.5))))
+    }
+    mesh.triangle(0, 1, 2)
+    mesh.triangle(0, 2, 3)
+    mesh
+}
+
+/// Stands upright and looks along z.
+pub fn quad(width: f32, height: f32) -> Mesh {
+    let mesh = Mesh {}
+    for at in [geo.vec2(-0.5, -0.5), geo.vec2(0.5, -0.5), geo.vec2(0.5, 0.5), geo.vec2(-0.5, 0.5)] {
+        let _ = mesh.corner(placed_corner(geo.vec3(at.x * width, -at.y * height, 0.0), geo.Vec3.BACK, at.add(geo.vec2(0.5, 0.5))))
+    }
+    mesh.triangle(0, 1, 2)
+    mesh.triangle(0, 2, 3)
+    mesh
+}
+
+pub fn box(size: geo.Vec3) -> Mesh {
+    let mesh = Mesh {}
+    let half = size.scale(0.5)
+    for normal in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] {
+        let up = if normal.y != 0.0 { geo.Vec3.FORWARD } else { geo.Vec3.UP }
+        let right = up.cross(normal)
+        let first = mesh.corners()
+        for at in [geo.vec2(-1.0, 1.0), geo.vec2(1.0, 1.0), geo.vec2(1.0, -1.0), geo.vec2(-1.0, -1.0)] {
+            let _ = mesh.corner(placed_corner(normal.add(right.scale(at.x)).add(up.scale(at.y)).mul(half), normal, geo.vec2((at.x + 1.0) / 2.0, (1.0 - at.y) / 2.0)))
+        }
+        mesh.triangle(first, first + 1, first + 2)
+        mesh.triangle(first, first + 2, first + 3)
+    }
+    mesh
+}
+
+/// Adds the triangles of a net of corners: `across` columns and `down` rows, with one more corner each way.
+fn weave(mut mesh: Mesh, first: u32, across: u32, down: u32) {
+    for j in 0..down {
+        for i in 0..across {
+            let a = first + j * (across + 1) + i
+            mesh.triangle(a, a + across + 2, a + across + 1)
+            mesh.triangle(a, a + 1, a + across + 2)
+        }
+    }
+}
+
+/// A pipe with a radius at each end; one of them can be 0. `rings` more rows of corners lie between the ends.
+pub struct Cylinder { pub top: f32 = 0.5, pub bottom: f32 = 0.5, pub height: f32 = 1.0, pub around: u32 = 48, pub rings: u32 = 0, pub cap_top: bool = true, pub cap_bottom: bool = true }
+
+pub fn Cylinder.mesh(shape: Cylinder) -> Mesh {
+    let mesh = Mesh {}
+    let around = shape.around
+    let rows = shape.rings + 1
+    let height = shape.height
+    for j in 0..rows + 1 {
+        let v = j.to_f32() / rows.to_f32()
+        let radius = geo.mix(shape.top, shape.bottom, v)
+        for i in 0..around + 1 {
+            let u = i.to_f32() / around.to_f32()
+            let x = geo.sin(u * geo.TAU)
+            let z = geo.cos(u * geo.TAU)
+            let _ = mesh.corner(placed_corner(geo.vec3(x * radius, height * (0.5 - v), z * radius), geo.vec3(x * height, shape.bottom - shape.top, z * height).normalized(), geo.vec2(u, v)))
+        }
+    }
+    weave(mut mesh, 0, around, rows)
+    for top in [true, false] {
+        let radius = if top { shape.top } else { shape.bottom }
+        if !(if top { shape.cap_top } else { shape.cap_bottom }) || radius <= 0.0 { continue }
+        let y = if top { height / 2.0 } else { -height / 2.0 }
+        let normal = if top { geo.Vec3.UP } else { geo.Vec3.DOWN }
+        let middle = mesh.corner(placed_corner(geo.vec3(0.0, y, 0.0), normal, geo.vec2(0.5, 0.5)))
+        for i in 0..around + 1 {
+            let angle = i.to_f32() / around.to_f32() * geo.TAU
+            let x = geo.sin(angle)
+            let z = geo.cos(angle)
+            let here = mesh.corner(placed_corner(geo.vec3(x * radius, y, z * radius), normal, geo.vec2(0.5 + x / 2.0, 0.5 + (if top { z } else { -z }) / 2.0)))
+            if i > 0 { if top { mesh.triangle(middle, here, here - 1) } else { mesh.triangle(middle, here - 1, here) } }
+        }
+    }
+    mesh
+}
+
+/// A ball, or an egg when its height is not twice its radius.
+pub fn ball(radius: f32, height: f32, around: u32, rings: u32) -> Mesh {
+    let mesh = Mesh {}
+    let rows = rings + 1
+    let half = height / 2.0
+    for j in 0..rows + 1 {
+        let v = j.to_f32() / rows.to_f32()
+        let wide = geo.sin(v * geo.PI)
+        let high = geo.cos(v * geo.PI)
+        for i in 0..around + 1 {
+            let u = i.to_f32() / around.to_f32()
+            let x = geo.sin(u * geo.TAU)
+            let z = geo.cos(u * geo.TAU)
+            let _ = mesh.corner(placed_corner(geo.vec3(x * wide * radius, high * half, z * wide * radius), geo.vec3(x * wide * half, high * radius, z * wide * half).normalized(), geo.vec2(u, v)))
+        }
+    }
+    weave(mut mesh, 0, around, rows)
+    mesh
+}
+
+/// A ring that lies on the ground: `radius` to the middle of its pipe, and `pipe` as the radius of the pipe.
+pub fn torus(radius: f32, pipe: f32, around: u32, sides: u32) -> Mesh {
+    let mesh = Mesh {}
+    for j in 0..sides + 1 {
+        let v = j.to_f32() / sides.to_f32()
+        let out = -geo.cos(v * geo.TAU)
+        let high = geo.sin(v * geo.TAU)
+        for i in 0..around + 1 {
+            let u = i.to_f32() / around.to_f32()
+            let x = geo.sin(u * geo.TAU)
+            let z = geo.cos(u * geo.TAU)
+            let wide = radius + out * pipe
+            let _ = mesh.corner(placed_corner(geo.vec3(x * wide, high * pipe, z * wide), geo.vec3(x * out, high, z * out), geo.vec2(u, v)))
+        }
+    }
+    weave(mut mesh, 0, around, sides)
+    mesh
+}
+
+/// A pipe with half a ball at each end; `height` is the whole height.
+pub fn capsule(radius: f32, height: f32, around: u32, rings: u32) -> Mesh {
+    let mesh = Mesh {}
+    let straight = std.f32.max(height / 2.0 - radius, 0.0)
+    let whole = geo.PI * radius + straight * 2.0
+    for half in 0..2u32 {
+        for j in 0..rings + 1 {
+            let part = j.to_f32() / rings.to_f32()
+            let angle = (part + half.to_f32()) * geo.PI / 2.0
+            let wide = geo.sin(angle)
+            let high = geo.cos(angle)
+            let lift = if half == 0 { straight } else { -straight }
+            let v = (angle * radius + half.to_f32() * straight * 2.0) / whole
+            for i in 0..around + 1 {
+                let u = i.to_f32() / around.to_f32()
+                let normal = geo.vec3(geo.sin(u * geo.TAU) * wide, high, geo.cos(u * geo.TAU) * wide)
+                let _ = mesh.corner(placed_corner(normal.scale(radius).add(geo.vec3(0.0, lift, 0.0)), normal, geo.vec2(u, v)))
+            }
+        }
+    }
+    weave(mut mesh, 0, around, rings * 2 + 1)
+    mesh
+}

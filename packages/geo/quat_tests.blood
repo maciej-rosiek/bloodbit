@@ -1,0 +1,52 @@
+namespace geo
+
+test "a quaternion turns as a basis does" {
+    let angles = vec3(0.4, -1.1, 2.3)
+    let turn = Quat.from_euler(angles)
+    let basis = Basis.from_euler(angles)
+    for v in [vec3(1.0, 2.0, 3.0), vec3(-2.0, 0.5, 0.1)] { assert(turn.apply(v).distance_to(basis.apply(v)) < 0.0001) }
+    assert(Quat.of_basis(basis).nearly(turn))
+    assert(turn.mul(turn.inverse()).nearly(Quat.IDENTITY))
+}
+
+test "the turn of a basis is right for half turns, stretches and mirrors" {
+    for axis in [Vec3.RIGHT, Vec3.UP, Vec3.BACK] {
+        let turn = Quat.turned(axis, PI)
+        assert(Quat.of_basis(turn.basis().scaled_local(vec3(2.0, 3.0, 0.5))).nearly(turn))
+    }
+}
+
+test "half of a turn is the turn by half the angle" {
+    let from_ = Quat.turned(Vec3.UP, 0.2)
+    let to = Quat.turned(Vec3.UP, 1.4)
+    assert(from_.slerp(to, 0.5).nearly(Quat.turned(Vec3.UP, 0.8)))
+    assert(from_.slerp(to, 0.0).nearly(from_))
+    assert(from_.slerp(to, 1.0).nearly(to))
+}
+
+test "who looks along a way has it before him" {
+    for way in [vec3(1.0, 0.0, 0.0), vec3(0.3, -0.8, 0.2), Vec3.DOWN, Vec3.UP, Vec3.BACK] {
+        let turn = Quat.looking(way, Vec3.UP)
+        assert(turn.apply(Vec3.FORWARD).distance_to(way.normalized()) < 0.0001)
+        assert(std.f32.abs(turn.apply(Vec3.RIGHT).y) < 0.0001)
+    }
+    assert(Quat.looking(vec3(0.3, -0.8, 0.2), Vec3.UP).apply(Vec3.UP).y > 0.0)
+}
+
+test "a ray meets boxes, planes and triangles where they are" {
+    let ray = Ray { from_: vec3(0.0, 0.0, 5.0), way: Vec3.FORWARD }
+    assert(ray.meets_box(Aabb { at: vec3(-1.0, -1.0, -1.0), size: vec3(2.0, 2.0, 2.0) }) == .Some(4.0))
+    assert(ray.meets_box(Aabb { at: vec3(2.0, -1.0, -1.0), size: Vec3.ONE }) == .None)
+    assert(ray.meets_box(Aabb { at: vec3(-1.0, -1.0, 6.0), size: vec3(2.0, 2.0, 2.0) }) == .None)
+    assert(ray.meets_plane(Plane { normal: Vec3.BACK, d: 2.0 }) == .Some(3.0))
+    let hit = ray.meets_triangle(vec3(-1.0, -1.0, 1.0), vec3(3.0, -1.0, 1.0), vec3(-1.0, 3.0, 1.0)) ?? Vec3.ZERO
+    assert(hit == vec3(4.0, 0.25, 0.25))
+    assert(ray.meets_triangle(vec3(1.0, 1.0, 1.0), vec3(3.0, 1.0, 1.0), vec3(1.0, 3.0, 1.0)) == .None)
+}
+
+test "a ray seen from a stretched and turned place meets at the same distance" {
+    let place = placed(vec3(3.0, 1.0, 0.0), Quat.turned(Vec3.UP, PI / 2.0), vec3(2.0, 2.0, 2.0))
+    let ray = Ray { from_: vec3(3.0, 1.0, 10.0), way: Vec3.FORWARD }
+    let near = ray.seen_from(place).meets_box(Aabb { at: vec3(-0.5, -0.5, -0.5), size: Vec3.ONE }) ?? 0.0
+    assert(std.f32.abs(near - 9.0) < 0.001)
+}

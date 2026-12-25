@@ -52,112 +52,17 @@ pub fn Engine.sphere_mesh_set_radius(mut e: Engine, node: u64, value: f32) { e.m
 pub fn Engine.sphere_mesh_set_rings(mut e: Engine, node: u64, value: i32) { e.meshes[row(node)].rings = value; e.meshes[row(node)].stale = true }
 pub fn Engine.primitive_mesh_set_material(mut e: Engine, node: u64, value: u64) { e.meshes[row(node)].material = value; e.meshes[row(node)].stale = true }
 
-fn corner(place: geo.Vec3, normal: geo.Vec3, uv: geo.Vec2) -> stage.Corner { stage.Corner { place, normal, uv } }
-
-fn flat_mesh(data: MeshData) -> stage.Mesh {
-    let mesh = stage.Mesh {}
-    let w = data.size.x / 2.0
-    let h = data.size.z / 2.0
-    let first: u32 = 0
-    for at in [geo.vec2(-1.0, -1.0), geo.vec2(1.0, -1.0), geo.vec2(1.0, 1.0), geo.vec2(-1.0, 1.0)] {
-        let uv = at.add(geo.Vec2.ONE).scale(0.5)
-        let made = if data.solid == .Plane { corner(geo.vec3(at.x * w, 0.0, at.y * h), geo.Vec3.UP, uv) } else { corner(geo.vec3(at.x * w, -at.y * h, 0.0), geo.Vec3.BACK, uv) }
-        let _ = mesh.corner(made)
-    }
-    mesh.triangle(first, 1, 2)
-    mesh.triangle(first, 2, 3)
-    mesh
-}
-
-fn box_mesh(size: geo.Vec3) -> stage.Mesh {
-    let mesh = stage.Mesh {}
-    let half = size.scale(0.5)
-    for normal in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] {
-        let up = if normal.y != 0.0 { geo.Vec3.FORWARD } else { geo.Vec3.UP }
-        let right = up.cross(normal)
-        let first = mesh.corners()
-        for at in [geo.vec2(-1.0, 1.0), geo.vec2(1.0, 1.0), geo.vec2(1.0, -1.0), geo.vec2(-1.0, -1.0)] {
-            let _ = mesh.corner(corner(normal.add(right.scale(at.x)).add(up.scale(at.y)).mul(half), normal, geo.vec2((at.x + 1.0) / 2.0, (1.0 - at.y) / 2.0)))
-        }
-        mesh.triangle(first, first + 1, first + 2)
-        mesh.triangle(first, first + 2, first + 3)
-    }
-    mesh
-}
-
-/// Adds the triangles of a net of corners: `across` columns and `down` rows, with one more corner each way.
-fn weave(mut mesh: stage.Mesh, first: u32, across: u32, down: u32) {
-    for j in 0..down {
-        for i in 0..across {
-            let a = first + j * (across + 1) + i
-            mesh.triangle(a, a + across + 2, a + across + 1)
-            mesh.triangle(a, a + 1, a + across + 2)
-        }
-    }
-}
-
-fn cylinder_mesh(data: MeshData) -> stage.Mesh {
-    let mesh = stage.Mesh {}
-    let around = data.around.to_u32()
-    let rings = data.rings.to_u32() + 1
-    let height = data.size.y
-    for j in 0..rings + 1 {
-        let v = j.to_f32() / rings.to_f32()
-        let radius = geo.mix(data.top, data.bottom, v)
-        for i in 0..around + 1 {
-            let u = i.to_f32() / around.to_f32()
-            let x = geo.sin(u * geo.TAU)
-            let z = geo.cos(u * geo.TAU)
-            let _ = mesh.corner(corner(geo.vec3(x * radius, height * (0.5 - v), z * radius), geo.vec3(x * height, data.bottom - data.top, z * height).normalized(), geo.vec2(u, v * 0.5)))
-        }
-    }
-    let first: u32 = 0
-    weave(mut mesh, first, around, rings)
-    for top in [true, false] {
-        let radius = if top { data.top } else { data.bottom }
-        if !(if top { data.cap_top } else { data.cap_bottom }) || radius <= 0.0 { continue }
-        let y = if top { height / 2.0 } else { -height / 2.0 }
-        let normal = if top { geo.Vec3.UP } else { geo.Vec3.DOWN }
-        let middle = mesh.corner(corner(geo.vec3(0.0, y, 0.0), normal, geo.vec2(0.25, 0.75)))
-        for i in 0..around + 1 {
-            let angle = i.to_f32() / around.to_f32() * geo.TAU
-            let here = mesh.corner(corner(geo.vec3(geo.sin(angle) * radius, y, geo.cos(angle) * radius), normal, geo.vec2(0.25, 0.75)))
-            if i > 0 { if top { mesh.triangle(middle, here, here - 1) } else { mesh.triangle(middle, here - 1, here) } }
-        }
-    }
-    mesh
-}
-
-fn ball_mesh(data: MeshData) -> stage.Mesh {
-    let mesh = stage.Mesh {}
-    let around = data.around.to_u32()
-    let rings = data.rings.to_u32() + 1
-    for j in 0..rings + 1 {
-        let v = j.to_f32() / rings.to_f32()
-        let wide = geo.sin(v * geo.PI)
-        let high = geo.cos(v * geo.PI)
-        for i in 0..around + 1 {
-            let u = i.to_f32() / around.to_f32()
-            let x = geo.sin(u * geo.TAU)
-            let z = geo.cos(u * geo.TAU)
-            let _ = mesh.corner(corner(geo.vec3(x * wide * data.top, high * data.size.y / 2.0, z * wide * data.top), geo.vec3(x * wide * data.size.y / 2.0, high * data.top, z * wide * data.size.y / 2.0).normalized(), geo.vec2(u, v)))
-        }
-    }
-    let first: u32 = 0
-    weave(mut mesh, first, around, rings)
-    mesh
-}
-
 /// Makes the triangles of a box, a ball and so on after its numbers changed.
 fn Engine.shape(mut e: Engine, mesh: u64) {
     let at = row(mesh)
     if !e.meshes[at].stale { return }
     e.meshes[at].stale = false
     let made = match e.meshes[at].solid {
-        .Box => box_mesh(e.meshes[at].size),
-        .Cylinder => cylinder_mesh(e.meshes[at]),
-        .Ball => ball_mesh(e.meshes[at]),
-        _ => flat_mesh(e.meshes[at]),
+        .Box => stage.box(e.meshes[at].size),
+        .Cylinder => stage.Cylinder { top: e.meshes[at].top, bottom: e.meshes[at].bottom, height: e.meshes[at].size.y, around: e.meshes[at].around.to_u32(), rings: e.meshes[at].rings.to_u32(), cap_top: e.meshes[at].cap_top, cap_bottom: e.meshes[at].cap_bottom }.mesh(),
+        .Ball => stage.ball(e.meshes[at].top, e.meshes[at].size.y, e.meshes[at].around.to_u32(), e.meshes[at].rings.to_u32()),
+        .Plane => stage.plane(e.meshes[at].size.x, e.meshes[at].size.z),
+        _ => stage.quad(e.meshes[at].size.x, e.meshes[at].size.z),
     }
     let material = e.meshes[at].material
     e.drop_surfaces(at)

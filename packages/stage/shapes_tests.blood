@@ -1,0 +1,43 @@
+namespace stage
+
+/// How far the triangles look away from the middle, the room they fill, and whether each agrees with the normals of its corners.
+fn measured(mesh: Mesh) -> (f32, bool) {
+    let volume: f32 = 0.0
+    let agrees = true
+    for i in 0..mesh.indices.len() / 3 {
+        let corners: [u32; 3] = [mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2]]
+        let a = mesh.place(corners[0])
+        let b = mesh.place(corners[1])
+        let c = mesh.place(corners[2])
+        let front = c.sub(a).cross(b.sub(a))
+        volume += front.dot(a) / 6.0
+        if front.length() < 0.000001 { continue }
+        for corner in corners {
+            let at = corner.to_u64() * CORNER
+            let normal = geo.vec3(mesh.numbers[at + 3], mesh.numbers[at + 4], mesh.numbers[at + 5])
+            if front.normalized().dot(normal) < 0.5 || std.f32.abs(normal.length() - 1.0) > 0.001 { agrees = false }
+        }
+    }
+    (volume, agrees)
+}
+
+fn holds(mesh: Mesh, volume: f32, size: geo.Vec3) -> bool {
+    let (found, agrees) = measured(mesh)
+    agrees && std.f32.abs(found - volume) < volume * 0.03 && mesh.high.sub(mesh.low).distance_to(size) < 0.02
+}
+
+test "the solid shapes are closed, look outside and have their size" {
+    assert(holds(box(geo.vec3(1.0, 2.0, 3.0)), 6.0, geo.vec3(1.0, 2.0, 3.0)))
+    assert(holds(ball(0.5, 1.0, 64, 32), geo.PI / 6.0, geo.Vec3.ONE))
+    assert(holds(Cylinder { height: 2.0 }.mesh(), geo.PI / 2.0, geo.vec3(1.0, 2.0, 1.0)))
+    assert(holds(Cylinder { top: 0.0, height: 3.0, rings: 3 }.mesh(), geo.PI / 4.0, geo.vec3(1.0, 3.0, 1.0)))
+    assert(holds(torus(1.0, 0.25, 64, 32), 2.0 * geo.PI * geo.PI * 0.0625, geo.vec3(2.5, 0.5, 2.5)))
+    assert(holds(capsule(0.5, 2.0, 48, 12), geo.PI * 0.25 + geo.PI / 6.0, geo.vec3(1.0, 2.0, 1.0)))
+}
+
+test "flat shapes look up and forward" {
+    let ground = plane(2.0, 4.0)
+    assert(measured(ground).1 && ground.high == geo.vec3(1.0, 0.0, 2.0) && ground.numbers[4] == 1.0)
+    let wall = quad(2.0, 4.0)
+    assert(measured(wall).1 && wall.high == geo.vec3(1.0, 2.0, 0.0) && wall.numbers[5] == 1.0)
+}
