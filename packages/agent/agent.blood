@@ -12,7 +12,7 @@ const IDLE: u64 = 900000000000
 /// A turn or a picture that takes longer is a mistake.
 const HANGS: u64 = 20000000000
 
-pub bundle Machine = { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl }
+pub bundle Machine = { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, sampler.Sampler }
 
 struct Run<G> {
     play: bloodbit.Play<G>
@@ -29,6 +29,8 @@ struct Run<G> {
     tell: fn(G) -> str
     /// The picture on the card is not the one of this turn.
     stale: bool = true
+    /// The last report, for `expect report.frame < 8`.
+    measurement: Option<Measured> = Option.None
 }
 
 /// Until when the present turn must be over, on the clock; 0 when the game waits for steps.
@@ -72,7 +74,8 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
         match std.hot.try_box_claim<bloodbit.Ground>(state) { .Claimed { value } => value, _ => return host.OTHER_SHAPE }
     }
     let tape = Tape.read(std.sys.Fs.read_text("$folder/tape") ?? "")
-    let goal = tape.length
+    let goal = tape.here ?? tape.length
+    tape.here = .None
     let run = Run { play: ground.play<G>(tape.seed)?, tape: move tape, folder: folder.clone(), tell }
     run.take_notes()
     run.turns(goal, lines, watch)?
@@ -109,7 +112,7 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
 fn Run.say<G>(mut me: Run<G>, line: str) { me.said = if me.said == "" { line.clone() } else { "${me.said}\n$line" } }
 
 fn Run.answer<G>(me: Run<G>) needs { std.sys.Fs } {
-    std.sys.Fs.write_atomic("${me.folder}/tape", std.bytes.of_str(me.tape.text())) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/tape", std.bytes.of_str("${me.tape.text()}\n${me.turn()} here")) ?? {}
     std.sys.Fs.write_atomic("${me.folder}/answer", std.bytes.of_str("${me.said}\n")) ?? {}
 }
 

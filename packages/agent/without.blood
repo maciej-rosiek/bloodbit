@@ -1,0 +1,129 @@
+/// `without`: switches one part of the picture off after another and measures what that saves.
+namespace agent
+
+/// So often each part is off, always beside a picture with everything.
+const TRIES: u64 = 9
+
+enum Part { Whole, Shadows, Bloom, Fog, Occlusion, Blur, Edges, HalfSize, Nodes { name: str, nodes: Vec<bloodbit.Node> } }
+
+/// What the parts had before, to give it back.
+struct Before {
+    bloom: Option<bloodbit.Bloom>
+    fog: Option<bloodbit.Fog>
+    occlusion: Option<bloodbit.Occlusion>
+    blur: f32
+    samples: u32
+    smooth: bool
+    sharpness: f32
+    lights: Vec<(bloodbit.Node, bloodbit.Light)>
+    shown: Vec<bool>
+}
+
+fn before(app: bloodbit.App) -> Before {
+    let lights: Vec<(bloodbit.Node, bloodbit.Light)> = []
+    let shown: Vec<bool> = []
+    for i in 0..app.scene.entries.len() {
+        let one = app.scene.entries[i]
+        shown.push(one.shown)
+        if one.alive && one.what is .Light(light) && light.shadow { lights.push((bloodbit.Node { index: i.to_u32(), age: one.age }, light)) }
+    }
+    let screen = app.menu.ui.screen
+    Before { bloom: app.scene.bloom, fog: app.scene.fog, occlusion: app.scene.occlusion, blur: app.scene.motion_blur, samples: screen.samples, smooth: screen.smooth, sharpness: screen.sharpness, lights, shown }
+}
+
+fn Part.name(me: Part) -> str {
+    match me { .Whole => "everything", .Shadows => "shadows", .Bloom => "bloom", .Fog => "fog", .Occlusion => "occlusion", .Blur => "motion blur", .Edges => "smooth edges", .HalfSize => "3 of 4 pixels", .Nodes { name, .. } => name.clone() }
+}
+
+fn Part.switch(me: Part, mut app: bloodbit.App, old: Before, on: bool) {
+    match me {
+        .Whole => {}
+        .Shadows => for one in old.lights { app.scene.set_light(one.0, bloodbit.Light { shadow: on, ..one.1 }) },
+        .Bloom => app.scene.bloom = if on { old.bloom } else { .None },
+        .Fog => app.scene.fog = if on { old.fog } else { .None },
+        .Occlusion => app.scene.occlusion = if on { old.occlusion } else { .None },
+        .Blur => app.scene.motion_blur = if on { old.blur } else { 0.0 },
+        .Edges => { app.menu.ui.screen.samples = if on { old.samples } else { 1 }; app.menu.ui.screen.smooth = on && old.smooth }
+        .HalfSize => app.menu.ui.screen.sharpness = if on { old.sharpness } else { old.sharpness / 2.0 },
+        .Nodes { nodes, .. } => for node in nodes { app.scene.show(node, on && old.shown[node.index.to_u64()]) },
+    }
+}
+
+fn Run.without<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let parts: Vec<Part> = [.Whole]
+    let old = before(me.play.app)
+    if words.names() {
+        while words.names() {
+            let name = words.word("a node")?
+            let names = me.names()
+            let nodes: Vec<bloodbit.Node> = []
+            for index in names.named.keys_view() { if names.name(index) == name || without_numbers(names.name(index)) == name { nodes.push(bloodbit.Node { index, age: me.play.app.scene.entries[index.to_u64()].age }) } }
+            if nodes.len() == 0 { let _ = me.node(name)? }
+            parts.push(.Nodes { name, nodes: move nodes })
+        }
+    } else {
+        if old.lights.len() > 0 { parts.push(.Shadows) }
+        if old.bloom is .Some(_) { parts.push(.Bloom) }
+        if old.fog is .Some(_) { parts.push(.Fog) }
+        if old.occlusion is .Some(_) { parts.push(.Occlusion) }
+        if old.blur > 0.0 { parts.push(.Blur) }
+        if old.samples > 1 || old.smooth { parts.push(.Edges) }
+        parts.push(.HalfSize)
+        let (found, _) = me.costs(watch)?
+        let sums = (1.0f64, 1.0f64)
+        for one in found { sums = (sums.0 + one.triangles, sums.1 + one.pixels.to_f64()) }
+        found.sort_by({ (a: Cost, b: Cost) -> std.Ordering => b.nodes.len().cmp(a.nodes.len()) })
+        for one in found { if one.triangles > sums.0 * 0.1 || one.pixels.to_f64() > sums.1 * 0.1 || one.nodes.len() > 50 { if parts.len() < 14 { parts.push(.Nodes { name: one.words(), nodes: one.nodes.clone() }) } } }
+    }
+    let card: Vec<Series> = []
+    let processor: Vec<Series> = []
+    for one in parts { card.push(Series { name: "card", values: [] }); processor.push(Series { name: "processor", values: [] }) }
+    me.play.machine.renderer.device.time()?
+    let begun = std.sys.Clock.now()
+    for round in 0..TRIES + 1 {
+        for i in 0..parts.len() {
+            parts[i].switch(mut me.play.app, old, false)
+            let (drawing, thinking) = me.still(lines, watch)?
+            parts[i].switch(mut me.play.app, old, true)
+            if round > 0 { card[i].values.push(drawing); processor[i].values.push(thinking) }
+        }
+        if round > 3 && std.sys.Clock.now() - begun > ENOUGH { break }
+    }
+    me.stale = true
+    let rows: Vec<(f64, Vec<str>)> = []
+    let nothing: Vec<str> = []
+    let whole = (middle_of(card[0].values), middle_of(processor[0].values))
+    for i in 1..parts.len() {
+        let saved = (difference(card[i], card[0], 0.03), difference(processor[i], processor[0], 0.05))
+        if saved.0 is .None && saved.1 is .None { nothing.push(parts[i].name()); continue }
+        rows.push((saved.0 ?? 0.0, [parts[i].name(), saving(saved.0, whole.0), saving(saved.1, whole.1)]))
+    }
+    rows.sort_by({ (a: (f64, Vec<str>), b: (f64, Vec<str>)) -> std.Ordering => if a.0 > b.0 { .Less } else if a.0 < b.0 { .Greater } else { .Equal } })
+    me.say("the still picture of ${me.when()}: card ${rounded(whole.0, 2)} ms, processor ${rounded(whole.1, 2)} ms (scene to stage and drawing)")
+    for line in warnings(me.play.machine.renderer.device.name, load()) { me.say(line) }
+    let all: Vec<Vec<str>> = [["without", "saves of the card", "of the processor"]]
+    for one in rows { all.push(one.1.clone()) }
+    if rows.len() > 0 { me.say(table(all)) }
+    if nothing.len() > 0 { me.say("no saving larger than chance: ${std.text.join(nothing, ", ")}") }
+}
+
+fn saving(step: Option<f64>, whole: f64) -> str { if step is .Some(step) { "${rounded(step, 2)} ms (${rounded(step * 100.0 / std.f64.max(whole, 0.0001), 0)} %)" } else { "-" } }
+
+/// The milliseconds of the card and of the processor for one picture where nothing moves.
+fn Run.still<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) -> (f64, f64) needs { Machine } fails { gpu.Error } {
+    let card: Vec<f64> = []
+    let processor: Vec<f64> = []
+    for i in 0..7 {
+        let start = std.sys.Clock.now()
+        me.painted(watch)?
+        let spent = std.sys.Clock.now() - start - me.play.machine.held_up
+        if i == 0 { me.play.machine.exchange(lines, mut me.play.app.menu.ui) }
+        if i < 2 { continue }
+        processor.push(spent.to_f64() / 1000000.0)
+        if i < 4 { continue }
+        let sum = 0.0
+        for part in me.play.machine.renderer.device.spent { sum += part.1 }
+        card.push(sum)
+    }
+    (sorted(card)[0], sorted(processor)[0])
+}

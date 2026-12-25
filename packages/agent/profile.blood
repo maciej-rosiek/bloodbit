@@ -1,0 +1,96 @@
+/// `profile`: which functions the processor works in while the game plays.
+namespace agent
+
+/// A sample after so many microseconds of work.
+const EACH: u32 = 1000
+/// The turns are played again until there are so many samples, but not longer than `LONGEST`.
+const SAMPLES: u64 = 1500
+const LONGEST: u64 = 6000000000
+
+/// One function: the samples in itself, and those in it or in what it calls.
+struct Function { name: str, own: u64 = 0, below: u64 = 0 }
+
+/// The functions of some samples, the one with the most own ones first.
+fn functions(samples: [sampler.Sample]) -> Vec<Function> {
+    let places: std.Map<str, u64> = std.Map.new()
+    let all: Vec<Function> = []
+    for sample in samples {
+        let seen: std.Set<str> = std.Set.new()
+        for i in 0..sample.names.len() {
+            let name = sample.names[i]
+            if name.starts_with("agent.") { break }
+            if i > 0 && name.starts_with("<") { continue }
+            let at = places.lookup(name) ?? { all.push(Function { name: name.clone() }); places.insert(name.clone(), all.len() - 1); all.len() - 1 }
+            if i == 0 { all[at].own += 1 }
+            if !seen.contains(name) { all[at].below += 1; let _ = seen.insert(name.clone()) }
+        }
+    }
+    all.sort_by({ (a: Function, b: Function) -> std.Ordering => b.own.cmp(a.own) })
+    all
+}
+
+/// Who called a function, the most frequent first.
+fn callers(samples: [sampler.Sample], name: str) -> str {
+    let found: Vec<Function> = []
+    for sample in samples {
+        if sample.names.len() == 0 || sample.names[0] != name { continue }
+        let caller = "?"
+        for i in 1..sample.names.len() { if !sample.names[i].starts_with("<") && sample.names[i] != name { caller = sample.names[i].clone(); break } }
+        let known = false
+        for one in mut found { if one.name == caller { one.own += 1; known = true } }
+        if !known { found.push(Function { name: move caller, own: 1 }) }
+    }
+    found.sort_by({ (a: Function, b: Function) -> std.Ordering => b.own.cmp(a.own) })
+    let words: Vec<str> = []
+    for one in found { if words.len() < 2 { words.push(one.name.clone()) } }
+    std.text.join(words, ", ")
+}
+
+fn Run.profile<G: bloodbit.Game>(mut me: Run<G>, seconds: f64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let count = std.num.max(turns_of(seconds), 10)
+    let start = me.turn()
+    let length = me.tape.length
+    let begun = std.sys.Clock.now()
+    let samples: Vec<sampler.Sample> = []
+    let frames: u64 = 0
+    let rounds: u64 = 0
+    while rounds < 40 && (rounds < 1 || samples.len() < SAMPLES && std.sys.Clock.now() - begun < LONGEST) {
+        me.go_to(start, lines, watch)?
+        for _ in 0..4 { me.painted(watch)?; me.play.machine.exchange(lines, mut me.play.app.menu.ui) }
+        if sampler.Sampler.start(EACH) == 0 { fail Trouble { message: "`profile` works on Linux and macOS only; `report` tells the time of each part of the frame" } }
+        let trouble: Option<gpu.Error> = .None
+        for _ in 0..count {
+            try { me.one_turn(lines, watch)?; me.painted(watch)? } catch { gpu.Error { message } => { trouble = .Some(gpu.Error { message }); break } }
+            frames += 1
+            if me.play.app.menu.ui.closing is .Some(_) || std.sys.Clock.now() - begun > LONGEST { break }
+        }
+        for one in sampler.samples() { samples.push(one.clone()) }
+        if trouble is .Some(gpu.Error { message }) { fail gpu.Error { message: message.clone() } }
+        rounds += 1
+    }
+    me.go_to(start, lines, watch)?
+    me.tape.length = length
+    if samples.len() < 20 { fail Trouble { message: "only ${samples.len()} samples in $frames frames: the processor has almost nothing to do; try more seconds" } }
+    let mine: Vec<sampler.Sample> = []
+    let others: Vec<sampler.Sample> = []
+    for one in samples { if one.mine { mine.push(one.clone()) } else { others.push(one.clone()) } }
+    let kind = if (std.sys.Fs.read_text("${me.folder}/built") ?? "").contains("fast") { "" } else { ", development build" }
+    me.say("$frames frames from ${me.when()} on, ${samples.len()} samples, one for each ms of work$kind; ${percent(others.len(), samples.len())} in other threads")
+    me.say(profile_text(mine, others))
+}
+
+fn profile_text(mine: [sampler.Sample], others: [sampler.Sample]) -> str {
+    let all = functions(mine)
+    let rows: Vec<Vec<str>> = [["itself", "with what it calls", "function", "called by"]]
+    for one in all { if rows.len() < 13 && one.own * 100 >= mine.len() { rows.push([percent(one.own, mine.len()), percent(one.below, mine.len()), one.name.clone(), callers(mine, one.name)]) } }
+    let deep = all.clone()
+    deep.sort_by({ (a: Function, b: Function) -> std.Ordering => b.below.cmp(a.below) })
+    let wide: Vec<str> = []
+    for one in deep { if wide.len() < 14 && one.below * 100 >= mine.len() * 3 && one.below * 100 < mine.len() * 97 && !one.name.starts_with("<") { wide.push("${one.name} ${percent(one.below, mine.len())}") } }
+    let lines: Vec<str> = [table(rows)]
+    if wide.len() > 0 { lines.push("with what they call: ${std.text.join(wide, ", ")}") }
+    let words: Vec<str> = []
+    for one in functions(others) { if words.len() < 6 && one.own * 50 >= others.len() { words.push("${one.name} ${percent(one.own, others.len())}") } }
+    if words.len() > 0 && others.len() * 20 > mine.len() { lines.push("other threads: ${std.text.join(words, ", ")}") }
+    std.text.join(lines, "\n")
+}

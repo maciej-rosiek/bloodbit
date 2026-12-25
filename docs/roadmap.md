@@ -55,6 +55,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
+| What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
 ## In the lower packages, not yet in `bloodbit`
@@ -98,20 +99,15 @@ Blood needs more code than C# or JavaScript for the same thing, and more code co
 
 ### What is slow, and what went wrong, as text
 
-1. **A report of a run** in about 20 lines: the mean, the worst 1 % and the worst frame; the time of the processor and of the card for
-   each part of the frame; draw calls, triangles, memory for each kind. At the end the most expensive things by name (node, material,
-   shader, texture, system), each with its share.
-2. **"Why was this frame slow"**: the slow frames of a run and what was different (a shader made, a file loaded, memory taken, many new
-   nodes).
-3. **Two runs compared**: only the differences that are larger than the noise. A broken limit in the CI prints this report.
-4. **The code of the game by function**, and what it allocates, in the same form. First with what Blood and `perf` give.
-5. **Parts switched off to measure them** (shadows, one light, one material, half the size): one command, one table.
-6. **State on request**: a node with all values, a value over time, a log with a filter, a stop when a condition is true, and after a crash
-   the last seconds of input and state in a file that can be played again.
+1. **A report of a run**: done, `report`. Left: memory for each kind.
+2. **"Why was this frame slow"**: done, in `report`.
+3. **Two runs compared**: done, `report as old`, `report against old`.
+4. **The code of the game by function**: done, `profile`, on Linux and macOS. Left: what each function allocates.
+5. **Parts switched off to measure them**: done, `without`.
+6. **State on request**: done, `see`, `value`, `follow`, `until`, `load crash`. Left: a log with a filter.
 7. **Views of a frame**: normals, depth, overdraw, light only, wires, one pass alone. Messages of the Vulkan validation with the name of the
    node or shader. A RenderDoc capture on request, if RenderDoc is installed.
-8. The measuring costs almost nothing when it is off, and says what it costs when it is on. Numbers from software drawing or from a busy
-   computer are marked.
+8. The measuring costs almost nothing when it is off: done. Numbers from software drawing, a development build or a busy computer are marked.
 
 ## Assets from online platforms
 

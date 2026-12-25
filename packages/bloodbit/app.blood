@@ -69,6 +69,7 @@ pub struct Play<G> {
     game: G
     /// The file where a normal run writes down what the player does.
     tape: str = ""
+    pub laps: Laps = Laps {}
 }
 
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os, std.sys.Env } {
@@ -120,18 +121,25 @@ pub fn Play.turn<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f6
 }
 
 fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    play.laps.begin()
     play.app.input.next_frame()
     for event in events { let used = play.machine.take_event(event, mut play.app.menu.ui)?; play.app.feel(event, used) }
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
     play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.seconds = seconds.to_f32()
     play.app.time += play.app.seconds
+    play.laps.end("input")
     play.app.scene.advance(play.app.seconds)
+    play.laps.end("movements")
     turn(mut play.game, mut play.app)
+    play.laps.end("game")
     let shapes = G.shapes(play.game)
     if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
+    play.laps.end("shapes")
     play.app.menu.ui.turn(seconds)
+    play.laps.end("menus")
     play.machine.exchange(lines, mut play.app.menu.ui)
+    play.laps.end("coarse geometries")
     play.app.read_files()
     play.app.menu.read_pictures(play.app.place)
     play.app.paint_words()
@@ -139,13 +147,18 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     let notes = play.app.sounds.notes(play.app.scene, play.app.menu.ui.screen.frames)
     let orders = play.app.sounds.orders(play.app.scene)
     if play.machine.sing(lines, seconds, move orders, notes) is .Some(ended) { play.app.sounds.end(ended) } else { play.app.sounds.advance(seconds) }
+    play.laps.end("files and sounds")
 }
 
 /// Draws what the last turn left. False when the window changed its size and there is no picture.
 pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.app.scene.set_stage(mut play.app.shown, mut play.app.menu.ui.stage)
+    play.laps.end("scene to stage")
     let paper = play.machine.set_stage(seconds, mut play.app.menu.ui)?
-    play.machine.draw(paper, mut play.app.menu.ui)?
+    play.laps.end("menus to stage")
+    let drawn = play.machine.draw(paper, mut play.app.menu.ui)?
+    play.laps.end("drawing")
+    drawn
 }
 
 fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {

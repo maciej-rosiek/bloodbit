@@ -1,0 +1,209 @@
+/// `report`: what a frame costs, and who costs it.
+namespace agent
+
+/// The same turns are played so often, and the best time of each turn counts.
+const ROUNDS: u64 = 3
+/// No new round begins after so many nanoseconds.
+const ENOUGH: u64 = 5000000000
+/// How many frames the card is behind.
+const BEHIND: u64 = 2
+
+/// A round is over after so many nanoseconds, when it has some turns.
+const ROUND: u64 = 1500000000
+const LEAST: u64 = 20
+/// The card needs so long to work at its full clock.
+const WARM: u64 = 400000000
+
+const MEGABYTE: f64 = 1048576.0
+
+fn Run.report<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let count = std.num.max(turns_of(if words.counts() { words.number("seconds")? } else { 2.0 }), 10)
+    let name = ""
+    let old: Option<Measured> = .None
+    while true {
+        if words.takes("as") { name = words.word("a name for this report")? }
+        else if words.takes("against") {
+            let wanted = words.word("the name of a report")?
+            old = .Some(Measured.read(std.sys.Fs.read_text("${me.folder}/$wanted.report") ?? fail Trouble { message: "no report `$wanted`: `report as $wanted` keeps one" }))
+        } else { break }
+    }
+    let (first, whole, rounds) = me.measured(count, lines, watch)?
+    if name != "" { std.sys.Fs.write_atomic("${me.folder}/$name.report", std.bytes.of_str(whole.text())) ?? {} }
+    let turns = whole.values("frame").len()
+    me.say("${me.when()} to ${rounded(me.tape.seconds(whole.start + turns), 2)} s, $turns turns, the best of $rounds rounds, ${whole.about}")
+    for line in warnings(whole.about, whole.mean("load")) { me.say(line) }
+    if old is .Some(old) {
+        if old.start != whole.start { me.say("careful: the other report begins in turn ${old.start}, this one in turn ${whole.start}") }
+        if old.about != whole.about { me.say("careful: the other report is of ${old.about}") }
+        me.say(compared(old, whole))
+        me.measurement = .Some(move whole)
+        return
+    }
+    me.say(summary(whole))
+    me.who(watch)?
+    let start = whole.start
+    for line in whole.slow({ turn => "${rounded(me.tape.seconds(start + turn), 2)} s" }) { me.say(line) }
+    for line in first_times(first, whole, { turn => "${rounded(me.tape.seconds(start + turn), 2)} s" }) { me.say(line) }
+    me.measurement = .Some(move whole)
+}
+
+/// The turns that come, measured several times. The game is then where it was.
+fn Run.measured<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, watch: Watch) -> (Measured, Measured, u64) needs { Machine } fails { gpu.Error } {
+    let start = me.turn()
+    let length = me.tape.length
+    let begun = std.sys.Clock.now()
+    std.sys.Fs.write_atomic("${me.folder}/playing", std.bytes.of_str(me.tape.up_to(start + count))) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/beat", std.bytes.of_str("$start\n${".".repeat(count)}")) ?? {}
+    me.play.machine.renderer.device.time()?
+    me.play.laps.on = true
+    defer me.play.laps.on = false
+    let rounds: Vec<Measured> = []
+    while rounds.len() < ROUNDS && (rounds.len() < 2 || std.sys.Clock.now() - begun < ENOUGH) {
+        me.go_to(start, lines, watch)?
+        rounds.push(me.round(if rounds.len() == 0 { count } else { rounds[0].values("frame").len() }, rounds.len() == 0, lines, watch)?)
+    }
+    me.go_to(start, lines, watch)?
+    me.tape.length = length
+    (rounds[0].clone(), merged(rounds), rounds.len())
+}
+
+fn Run.round<G: bloodbit.Game>(mut me: Run<G>, count: u64, first: bool, lines: host.Lines, watch: Watch) -> Measured needs { Machine } fails { gpu.Error } {
+    let size = me.play.app.menu.ui.screen.size
+    let found = Measured { start: me.turn(), about: "${size.x.to_u64()}x${size.y.to_u64()}, ${me.play.machine.renderer.device.name}${if (std.sys.Fs.read_text("${me.folder}/built") ?? "").contains("fast") { "" } else { ", development build" }}" }
+    let begun = std.sys.Clock.now()
+    let load = load()
+    for i in 0..2000u32 { if i > 3 && std.sys.Clock.now() - begun > if first { WARM } else { WARM / 4 } { break }; me.painted(watch)?; me.play.machine.exchange(lines, mut me.play.app.menu.ui) }
+    let frames: std.Map<u64, u64> = std.Map.new()
+    let started = std.sys.Clock.now()
+    let count = count
+    let i: u64 = 0
+    while i < count + BEHIND {
+        if first && i >= LEAST && i < count && std.sys.Clock.now() - started > ROUND { count = i }
+        let lost = lost_time()
+        let before = std.sys.Clock.now()
+        if i < count { me.one_turn(lines, watch)? }
+        me.painted(watch)?
+        let spent = (std.sys.Clock.now() - before).to_f64() / 1000000.0
+        let sent = me.play.machine.renderer.device.frame - 1
+        if i < count { frames.insert(sent, i); me.note_frame(mut found, i, spent); found.put("lost", i, lost_time() - lost); found.put("load", i, load) }
+        if frames.lookup(sent - BEHIND) is .Some(turn) {
+            for part in me.play.machine.renderer.device.spent { found.put("card.${part.0}", turn, part.1); found.put("card", turn, part.1) }
+        }
+        if me.play.app.menu.ui.closing is .Some(_) { break }
+        i += 1
+    }
+    found
+}
+
+fn Run.painted<G: bloodbit.Game>(mut me: Run<G>, watch: Watch) needs { Machine } fails { gpu.Error } {
+    watch.until.store(std.sys.Clock.now() + 3 * HANGS, .Relaxed)
+    let _ = me.play.paint(0.0)?
+}
+
+fn Run.note_frame<G: bloodbit.Game>(me: Run<G>, mut to: Measured, turn: u64, spent: f64) {
+    let waited = me.play.machine.held_up.to_f64() / 1000000.0
+    to.put("frame", turn, spent)
+    to.put("wait", turn, waited)
+    to.put("processor", turn, spent - waited)
+    let allocations: u64 = 0
+    for lap in me.play.laps.parts {
+        to.put("processor.${lap.name}", turn, if lap.name == "drawing" { lap.spent - waited } else { lap.spent })
+        allocations += lap.allocations
+    }
+    let renderer = me.play.machine.renderer
+    let nodes: u64 = 0
+    for one in me.play.app.scene.entries { if one.alive { nodes += 1 } }
+    to.put("allocations", turn, allocations.to_f64())
+    to.put("draws", turn, renderer.drawn_calls.to_f64())
+    to.put("triangles", turn, renderer.drawn_triangles.to_f64())
+    to.put("nodes", turn, nodes.to_f64())
+    to.put("shaders", turn, renderer.ready_looks().to_f64())
+    to.put("card memory", turn, renderer.device.filled.to_f64() / MEGABYTE)
+    to.put("memory", turn, (std.perf.rss_bytes() ?? 0).to_f64() / MEGABYTE)
+}
+
+/// How many programs want each thread of this computer; 0 when nobody knows.
+fn load() -> f64 needs { std.sys.Fs } {
+    let threads: u64 = 0
+    for line in (std.sys.Fs.read_text("/proc/cpuinfo") ?? "").lines() { if line.starts_with("processor") { threads += 1 } }
+    if threads == 0 { 0.0 } else { (number_in((std.sys.Fs.read_text("/proc/loadavg") ?? "").split(" ")[0]) ?? 0.0) / threads.to_f64() }
+}
+
+/// The milliseconds in which this thread wanted to work and another program had the processor.
+fn lost_time() -> f64 needs { std.sys.Fs } {
+    let words = (std.sys.Fs.read_text("/proc/thread-self/schedstat") ?? "").split(" ")
+    if words.len() < 2 { 0.0 } else { (number_in(words[1]) ?? 0.0) / 1000000.0 }
+}
+
+/// What makes the numbers worse than those of a player.
+fn warnings(about: str, load: f64) -> Vec<str> {
+    let found: Vec<str> = []
+    for name in ["llvmpipe", "lavapipe", "SwiftShader", "Basic Render"] { if about.contains(name) { found.push("careful: the processor draws here, so the times of the card say nothing about a graphics card") } }
+    if about.contains("development") { found.push("careful: in a development build the processor takes about twice as long; `tools/bit GAME fast report` measures what players get") }
+    if load > BUSY { found.push("careful: the computer is busy (${rounded(load, 1)} programs want each thread), so times are longer") }
+    found
+}
+
+fn summary(whole: Measured) -> str {
+    let frame = whole.values("frame")
+    let mean = mean_of(frame)
+    let (processor, card, wait) = (whole.mean("processor"), whole.mean("card"), whole.mean("wait"))
+    let limit = if wait > mean * 0.15 { "the card is the limit: the processor waits ${rounded(wait, 2)} ms for it" } else { "the processor is the limit" }
+    std.text.join([
+        "frame      ${rounded(mean, 2)} ms (${rounded(1000.0 / std.f64.max(mean, 0.001), 0)} a second), worst 1 % ${rounded(worst_of(frame), 2)} ms; $limit"
+        "processor  ${rounded(processor, 2)} ms: ${whole.parts("processor")}"
+        "card       ${rounded(card, 2)} ms: ${whole.parts("card")}"
+        "a frame    ${rounded(whole.mean("draws"), 0)} draws, ${rounded(whole.mean("triangles"), 0)} triangles, ${rounded(whole.mean("nodes"), 0)} nodes, ${rounded(whole.mean("shaders"), 0)} shaders, ${rounded(whole.mean("allocations"), 0)} allocations"
+        "memory     ${rounded(whole.mean("memory"), 0)} MB, on the card ${rounded(whole.mean("card memory"), 0)} MB"
+    ], "\n")
+}
+
+/// Frames that are slow only when they come the first time, such as those that make a shader.
+fn first_times(first: Measured, whole: Measured, second: |u64| -> str) -> Vec<str> {
+    let once = first.values("frame")
+    let best = whole.values("frame")
+    let found: Vec<(u64, f64)> = []
+    for i in 0..std.num.min(once.len(), best.len()) { if once[i] > best[i] * 3.0 + 4.0 { found.push((i, once[i])) } }
+    found.sort_by({ (a: (u64, f64), b: (u64, f64)) -> std.Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let lines: Vec<str> = []
+    if found.len() == 0 { return lines }
+    lines.push("slow only in the first round, ${found.len()} frames (a new shader, or another program on this computer):")
+    for one in found { if lines.len() < 4 { lines.push("  ${second(one.0)}: ${rounded(one.1, 1)} ms, ${first.special(one.0)}") } }
+    lines
+}
+
+/// The names with the most triangles and pixels in the picture of this turn.
+fn Run.who<G: bloodbit.Game>(mut me: Run<G>, watch: Watch) needs { Machine } fails { gpu.Error } {
+    let (found, sight) = me.costs(watch)?
+    let triangles: Vec<(str, f64)> = []
+    let pixels: Vec<(str, f64)> = []
+    let (all, covered) = (0.0f64, 0.0f64)
+    for one in found {
+        triangles.push((one.words(), one.triangles))
+        pixels.push((one.words(), one.pixels.to_f64()))
+        all += one.triangles
+        covered += one.pixels.to_f64()
+    }
+    if all > 0.0 { me.say("triangles  ${shares(triangles, all)}") }
+    if covered > 0.0 { me.say("pixels     ${shares(pixels, covered)}; the nodes cover each pixel ${rounded(covered / (sight.width * sight.height).to_f64(), 1)} times") }
+}
+
+fn Run.costs<G: bloodbit.Game>(mut me: Run<G>, watch: Watch) -> (Vec<Cost>, Sight) needs { Machine } fails { gpu.Error } {
+    me.play.machine.renderer.tallies = true
+    me.painted(watch)?
+    me.play.machine.renderer.tallies = false
+    me.stale = true
+    let sight = Sight.of(me.play.app.scene, me.play.app.aspect())
+    (costs_of(me.play.app, me.names(), me.facts(), me.play.machine.renderer.tally, sight), move sight)
+}
+
+/// `report.frame` is the mean of the last report, `report.worst` its worst hundredth, `report.card.sun_shadow` a part of it.
+fn Run.reported<G>(me: Run<G>, name: str) -> str fails { Trouble } {
+    if me.measurement is .Some(whole) {
+        if name == "worst" { return rounded(worst_of(whole.values("frame")), 3) }
+        let names: Vec<str> = ["worst"]
+        for one in whole.all { if one.name.replace(" ", "_") == name { return rounded(mean_of(one.values), 3) }; names.push(one.name.replace(" ", "_")) }
+        fail Trouble { message: "no `report.$name`; there are: ${std.text.join(names, " ")}" }
+    }
+    fail Trouble { message: "`report.$name` needs a `report` before it" }
+}

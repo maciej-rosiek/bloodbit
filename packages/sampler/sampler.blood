@@ -1,0 +1,57 @@
+/// Asks a few hundred times for each second of work which function runs, and names it.
+namespace sampler
+
+pub shareable extern service Sampler {
+    /// `each`: so many microseconds of work lie between two samples. The thread that calls it is the one whose callers are noted. 0 when this system cannot do it.
+    fn start(each: u32) -> i32 = "sampler_start"
+    /// The number of samples.
+    fn stop() -> u64 = "sampler_stop"
+    /// The addresses of one sample, the innermost first. `mine` is 1 when it is of the thread that called `start`.
+    fn read(index: u64, mut mine: u32, mut to: [u64]) -> u64 = "sampler_read"
+    fn free() = "sampler_free"
+    fn name(at: u64, mut to: [u8]) -> u64 = "sampler_name"
+    fn forget() = "sampler_forget"
+}
+
+pub struct Sample { pub mine: bool, pub names: Vec<str> }
+
+/// All samples since `Sampler.start`, with the names of the functions.
+pub fn samples() -> Vec<Sample> needs { Sampler } {
+    let count = Sampler.stop()
+    let known: std.Map<u64, str> = std.Map.new()
+    let all: Vec<Sample> = []
+    let places: Vec<u64> = Vec.filled(48, 0)
+    for i in 0..count {
+        let mine: u32 = 0
+        let deep = Sampler.read(i, mut mine, mut places)
+        let names: Vec<str> = []
+        for k in 0..deep {
+            if known.lookup(places[k]) is .Some(name) { names.push(name); continue }
+            let letters: Vec<u8> = Vec.filled(400, 0)
+            let length = Sampler.name(places[k], mut letters)
+            letters.truncate(length)
+            let symbol = letters.into_str() ?? ""
+            let name = readable(symbol)
+            known.insert(places[k], name.clone())
+            names.push(name)
+        }
+        all.push(Sample { mine: mine == 1, names: move names })
+    }
+    Sampler.free()
+    Sampler.forget()
+    all
+}
+
+fn is_hex(text: str) -> bool { for letter in std.bytes.of_str(text) { if !(letter >= 48 && letter <= 57 || letter >= 97 && letter <= 102) { return false } }; true }
+
+/// `blood$geo_geo.Quat.turned$9b28` is `geo.Quat.turned`.
+pub fn readable(symbol: str) -> str {
+    if !symbol.starts_with("blood$$") { return symbol.clone() }
+    let parts = symbol.split("$$")
+    let name = parts[1].clone()
+    for i in 0..name.len() { if name.byte(i) == 95 { name = name[i + 1..name.len()].clone(); break } }
+    let last = name.len()
+    for i in 0..name.len() { if name.byte(i) == 95 { last = i } }
+    if last + 12 < name.len() && is_hex(name[last + 1..name.len()]) { name = name[0..last].clone() }
+    name
+}

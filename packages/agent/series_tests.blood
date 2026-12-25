@@ -1,0 +1,59 @@
+namespace agent
+
+/// So many turns of a game whose drawing takes `drawing` ms, with a small shake.
+fn sample(drawing: f64, bloom: f64) -> Measured {
+    let found = Measured { start: 60, about: "100x100, a card" }
+    for i in 0u64..40 {
+        let shake = (i * 7 % 5).to_f64() * 0.01
+        found.put("frame", i, drawing + 1.0 + shake)
+        found.put("processor.game", i, 1.0)
+        found.put("processor.drawing", i, drawing + shake)
+        found.put("card.bloom", i, bloom)
+        found.put("draws", i, 12.0)
+    }
+    found
+}
+
+test "the best of the rounds counts, and how far they are apart" {
+    let whole = merged([sample(3.0, 0.5), sample(2.0, 0.5), sample(2.1, 0.4)])
+    assert std.f64.abs(whole.mean("processor.drawing") - 2.02) < 0.001
+    assert std.f64.abs(whole.mean("card.bloom") - 0.4) < 0.001
+    let at = whole.place("processor.drawing") ?? 99
+    assert std.f64.abs(whole.all[at].spread - 0.1) < 0.001
+}
+
+test "a report is the same after it was in a file" {
+    let kept = Measured.read(merged([sample(2.0, 0.5)]).text())
+    assert kept.start == 60
+    assert kept.about == "100x100, a card"
+    assert kept.values("processor.drawing").len() == 40
+    assert std.f64.abs(kept.mean("frame") - 3.02) < 0.001
+}
+
+test "only differences larger than chance are told" {
+    let text = compared(sample(2.0, 0.5), sample(2.8, 0.5))
+    assert text.contains("processor.drawing  2.02 ms  2.82 ms  +0.8 ms, +40 %")
+    assert !text.contains("card.bloom")
+    assert compared(sample(2.0, 0.5), sample(2.01, 0.5)).starts_with("no difference larger than chance: frame, draws")
+}
+
+test "a round that another program held up hides no large difference" {
+    let old = sample(2.0, 0.5)
+    let new = sample(6.0, 0.5)
+    for one in mut new.all { one.spread = 20.0 }
+    assert compared(old, new).contains("processor.drawing")
+}
+
+test "a slow frame tells what was special" {
+    let found = sample(2.0, 0.5)
+    for i in 0u64..40 { found.put("nodes", i, if i < 7 { 10.0 } else { 90.0 }) }
+    found.put("frame", 7, 5.0)
+    found.put("processor.game", 7, 5.0)
+    let lines = found.slow({ turn => "turn $turn" })
+    assert lines[0].starts_with("1 of 40 frames")
+    assert lines[1].contains("turn 7: 8.04 ms, processor.game +5, nodes 10 -> 90")
+}
+
+test "the parts of a sum come with their share" {
+    assert sample(3.0, 0.5).parts("processor") == "drawing 3.02 (75 %), game 1 (25 %)"
+}

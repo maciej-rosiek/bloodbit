@@ -14,6 +14,10 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys and mouse, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
 - A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`.
+- When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, and why some
+  frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it
+  `report against old`: that tells only differences larger than chance. For true numbers `tools/bit GAME fast report`. Read the lines with
+  "careful": the shared computer is often busy. `expect report.draws < 20` is a limit in a test, see `examples/coins/limits.txt`.
 - The same input gives the same state, because `tools/bit` plays with even turns of 1/60 s and a fixed seed. So the whole state is a tape of the input:
   `save NAME` and `load NAME`. `same` checks the rule for your game. After a crash, `load crash` plays into it again. A run with
   `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.

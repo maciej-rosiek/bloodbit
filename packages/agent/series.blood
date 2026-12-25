@@ -1,0 +1,188 @@
+/// What was measured in many turns: a row of numbers for each thing, such as `card.solid`, and words for them.
+namespace agent
+
+pub struct Series {
+    pub name: str
+    pub values: Vec<f64>
+    /// How far two rounds over the same turns were apart.
+    pub spread: f64 = 0.0
+}
+
+pub struct Measured {
+    /// The first turn, and in which picture it was.
+    pub start: u64 = 0
+    pub about: str = ""
+    pub all: Vec<Series> = []
+}
+
+/// From this share on the computer has no free threads for the game.
+const BUSY: f64 = 0.7
+
+/// Times below this many milliseconds are not a difference.
+const NOTHING: f64 = 0.02
+
+fn sorted(values: [f64]) -> Vec<f64> {
+    let all = values.to_vec()
+    all.sort_by({ (a: f64, b: f64) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    all
+}
+
+fn middle_of(values: [f64]) -> f64 { let all = sorted(values); if all.len() == 0 { 0.0 } else { (all[(all.len() - 1) / 2] + all[all.len() / 2]) / 2.0 } }
+
+fn mean_of(values: [f64]) -> f64 { let sum = 0.0; for one in values { sum += one }; sum / std.num.max(values.len(), 1).to_f64() }
+
+/// The mean of the largest hundredth, at least of one.
+fn worst_of(values: [f64]) -> f64 { let all = sorted(values); let count = (all.len() + 99) / 100; mean_of(all[all.len() - count..all.len()]) }
+
+/// Milliseconds, or a number that has no unit.
+fn is_time(name: str) -> bool { name == "frame" || name == "wait" || name == "lost" || name == "processor" || name == "card" || name.starts_with("processor.") || name.starts_with("card.") }
+
+fn Measured.put(mut me: Measured, name: str, turn: u64, value: f64) {
+    let at = me.place(name) ?? { me.all.push(Series { name: name.clone(), values: [] }); me.all.len() - 1 }
+    while me.all[at].values.len() <= turn { me.all[at].values.push(0.0) }
+    me.all[at].values[turn] += value
+}
+
+fn Measured.place(me: Measured, name: str) -> Option<u64> { for i in 0..me.all.len() { if me.all[i].name == name { return .Some(i) } }; .None }
+fn Measured.values(me: Measured, name: str) -> Vec<f64> { if me.place(name) is .Some(at) { me.all[at].values.clone() } else { [] } }
+
+fn Measured.mean(me: Measured, name: str) -> f64 { mean_of(me.values(name)) }
+
+/// The best of several rounds over the same turns: what another program took from a round is not in it.
+fn merged(rounds: [Measured]) -> Measured {
+    let whole = Measured { start: rounds[0].start, about: rounds[0].about.clone() }
+    for round in rounds {
+        for one in round.all {
+            if whole.place(one.name) is .Some(_) { continue }
+            let best: Vec<f64> = []
+            let middles: Vec<f64> = []
+            for other in rounds {
+                let values = other.values(one.name)
+                while values.len() < one.values.len() { values.push(0.0) }
+                middles.push(middle_of(values))
+                for i in 0..values.len() { if i >= best.len() { best.push(values[i]) } else { best[i] = std.f64.min(best[i], values[i]) } }
+            }
+            let close = sorted(middles)
+            whole.all.push(Series { name: one.name.clone(), values: move best, spread: if close.len() > 1 { close[1] - close[0] } else { 0.0 } })
+        }
+    }
+    whole
+}
+
+fn Measured.text(me: Measured) -> str {
+    let lines: Vec<str> = ["${me.start} ${me.about}"]
+    for one in me.all {
+        let words: Vec<str> = [one.name.replace(" ", "_"), "${one.spread}"]
+        for value in one.values { words.push(rounded(value, 4)) }
+        lines.push(std.text.join(words, " "))
+    }
+    std.text.join(lines, "\n")
+}
+
+fn Measured.read(text: str) -> Measured {
+    let whole = Measured {}
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() < 2 { continue }
+        if whole.about == "" { whole.start = std.num.parse_u64(words[0]) ?? 0; whole.about = std.text.join(words[1..words.len()].to_vec(), " "); continue }
+        let values: Vec<f64> = []
+        for word in words[2..words.len()] { values.push(number_in(word) ?? 0.0) }
+        whole.all.push(Series { name: words[0].replace("_", " "), values: move values, spread: number_in(words[1]) ?? 0.0 })
+    }
+    whole
+}
+
+/// How much more the second row has, when that is no chance: the same turns are compared one by one, and the difference must be larger than what these differences and the rounds vary.
+/// `least` is the part of the old value that is always chance.
+fn difference(old: Series, new: Series, least: f64) -> Option<f64> {
+    let steps: Vec<f64> = []
+    for i in 0..std.num.min(old.values.len(), new.values.len()) { steps.push(new.values[i] - old.values[i]) }
+    if steps.len() == 0 { return .None }
+    let step = middle_of(steps)
+    let off: Vec<f64> = []
+    for one in steps { off.push(std.f64.abs(one - step)) }
+    let chance = 1.4826 * 1.2533 * middle_of(off) / std.f64.sqrt(steps.len().to_f64())
+    let large = if is_time(new.name) { std.f64.max(NOTHING, std.f64.abs(middle_of(old.values)) * least) } else { std.f64.abs(middle_of(old.values)) * if new.name == "memory" { 0.1 } else { 0.01 } }
+    let rounds = std.f64.min(old.spread, middle_of(old.values) * 0.3) + std.f64.min(new.spread, middle_of(new.values) * 0.3)
+    if std.f64.abs(step) <= std.f64.max(large, 3.0 * chance + rounds) { .None } else { .Some(step) }
+}
+
+/// What of a difference between two reports is only the computer: more when it was busy.
+fn least_of(name: str, old: Measured, new: Measured) -> f64 {
+    let busy = std.f64.max(old.mean("load"), new.mean("load")) > BUSY
+    if name.starts_with("card") { if busy { 0.1 } else { 0.05 } } else { if busy { 0.3 } else { 0.05 } }
+}
+
+/// The rows that differ. The others are only counted.
+fn compared(old: Measured, new: Measured) -> str {
+    let rows: Vec<Vec<str>> = [["", "before", "now", "difference"]]
+    let equal: u64 = 0
+    let main: Vec<str> = []
+    let factors: Vec<f64> = []
+    for one in new.all {
+        if one.name == "load" || one.name == "lost" { continue }
+        let before = if old.place(one.name) is .Some(at) { old.all[at].clone() } else { Series { name: one.name.clone(), values: Vec.filled(one.values.len(), 0.0f64) } }
+        let (a, b) = (middle_of(before.values), middle_of(one.values))
+        if one.name.starts_with("card.") && a > 0.0 && b > 0.0 { factors.push(b / a) }
+        if difference(before, one, least_of(one.name, old, new)) is .Some(step) {
+            let sign = if step > 0.0 { "+" } else { "" }
+            rows.push([one.name.clone(), amount(one.name, a), amount(one.name, b), "$sign${amount(one.name, step)}${if a > 0.0 { ", $sign${rounded(step * 100.0 / a, 0)} %" } else { "" }}"])
+        } else if one.name == "frame" || one.name == "processor" || one.name == "card" || one.name == "draws" || one.name == "triangles" { main.push(one.name.clone()) } else { equal += 1 }
+    }
+    for one in old.all { if new.place(one.name) is .None && middle_of(one.values) > 0.0 { rows.push([one.name.clone(), amount(one.name, middle_of(one.values)), "gone", ""]) } }
+    let lines: Vec<str> = []
+    if rows.len() > 1 { lines.push(table(rows)) }
+    main.push("$equal other rows")
+    lines.push("no difference larger than chance: ${std.text.join(main, ", ")}")
+    let order = sorted(factors)
+    if order.len() > 2 && (order[0] > 1.4 || order[order.len() - 1] < 0.7) { lines.push("careful: all parts of the card changed together, so its clock probably did; make both reports again") }
+    std.text.join(lines, "\n")
+}
+
+/// A value with its unit.
+fn amount(name: str, value: f64) -> str { if is_time(name) { "${rounded(value, 2)} ms" } else if name.contains("memory") { "${rounded(value, 1)} MB" } else { rounded(value, 0) } }
+
+/// The parts of a sum, the largest first: `solid 1.9 (49 %), sun shadow 0.7 (18 %)`. Small ones are only counted.
+fn Measured.parts(me: Measured, group: str) -> str {
+    let found: Vec<(str, f64)> = []
+    let sum = 0.0
+    for one in me.all { if one.name.starts_with("$group.") { let mean = mean_of(one.values); sum += mean; found.push((one.name[group.len() + 1..one.name.len()].clone(), mean)) } }
+    found.sort_by({ (a: (str, f64), b: (str, f64)) -> std.Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let words: Vec<str> = []
+    let small = 0.0
+    for one in found { if one.1 >= sum * 0.02 && words.len() < 8 { words.push("${one.0} ${rounded(one.1, 2)} (${rounded(one.1 * 100.0 / sum, 0)} %)") } else { small += one.1 } }
+    if small > 0.0 { words.push("others ${rounded(small, 2)}") }
+    std.text.join(words, ", ")
+}
+
+/// The slowest frames, with what they had more than the frames usually have.
+fn Measured.slow(me: Measured, second: |u64| -> str) -> Vec<str> {
+    let frames = me.values("frame")
+    let usual = middle_of(frames)
+    let found: Vec<(u64, f64)> = []
+    for i in 0..frames.len() { if frames[i] > usual * 1.5 && frames[i] > usual + 0.5 { found.push((i, frames[i])) } }
+    found.sort_by({ (a: (u64, f64), b: (u64, f64)) -> std.Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let lines: Vec<str> = []
+    if found.len() == 0 { return lines }
+    lines.push("${found.len()} of ${frames.len()} frames are slower than usual (${rounded(usual, 2)} ms):")
+    for one in found { if lines.len() < 4 { lines.push("  ${second(one.0)}: ${rounded(one.1, 2)} ms, ${me.special(one.0)}") } }
+    lines
+}
+
+/// What is different in one frame: the parts that took longer, and what came new.
+fn Measured.special(me: Measured, turn: u64) -> str {
+    let longer: Vec<(str, f64)> = []
+    let words: Vec<str> = []
+    for one in me.all {
+        if turn >= one.values.len() { continue }
+        let more = one.values[turn] - middle_of(one.values)
+        let label = if one.name == "wait" { "waiting for the card" } else if one.name == "lost" { "other programs had the processor" } else { one.name.clone() }
+        if one.name.contains(".") || label != one.name { if more > 0.1 { longer.push((label, more)) } }
+        else if !is_time(one.name) && one.name != "memory" && one.name != "allocations" && turn > 0 && one.values[turn] > one.values[turn - 1] * 1.05 + 1.0 { words.push("${one.name} ${amount(one.name, one.values[turn - 1])} -> ${amount(one.name, one.values[turn])}") }
+    }
+    longer.sort_by({ (a: (str, f64), b: (str, f64)) -> std.Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let all: Vec<str> = []
+    for one in longer { if all.len() < 3 { all.push("${one.0} +${rounded(one.1, 2)}") } }
+    for word in words { all.push(word.clone()) }
+    if all.len() == 0 { "nothing in the game was different" } else { std.text.join(all, ", ") }
+}

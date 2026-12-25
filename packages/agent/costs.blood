@@ -1,0 +1,57 @@
+/// Which names of the game the triangles and the pixels belong to.
+namespace agent
+
+/// All nodes with one name, such as the 64 of `wood`.
+struct Cost { name: str, nodes: Vec<bloodbit.Node> = [], triangles: f64 = 0.0, pixels: u64 = 0 }
+
+/// The name that the game itself gave to a node or to what carries it; of a model that is the model and not its hand.
+fn holder(scene: bloodbit.Scene, names: Names, known: std.Set<u32>, node: bloodbit.Node) -> str {
+    let at = node
+    while true {
+        if known.contains(at.index) || scene.entries[at.index.to_u64()].variable != "" { return without_numbers(names.name(at.index)) }
+        let above = scene.parent(at)
+        if !scene.alive(above) { return if scene.entries[at.index.to_u64()].own_name() != "" { without_numbers(names.name(at.index)) } else { "without a name" } }
+        at = above
+    }
+    ""
+}
+
+/// The last picture by names, the most triangles first. `tally` says how many triangles each thing of the stage had.
+fn costs_of(app: bloodbit.App, names: Names, facts: Facts, tally: [(u32, u64)], sight: Sight) -> Vec<Cost> {
+    let known: std.Set<u32> = std.Set.new()
+    for one in facts.nodes { let _ = known.insert(one.1) }
+    let sums: std.Map<u32, u64> = std.Map.new()
+    for one in tally { sums.insert(one.0, (sums.lookup(one.0) ?? 0) + one.1) }
+    let sharing: std.Map<u32, u32> = std.Map.new()
+    let things: Vec<Option<u32>> = []
+    for i in 0..app.scene.entries.len() {
+        let thing: Option<u32> = if app.scene.entries[i].alive { app.scene.thing_of(app.shown, i.to_u32()) } else { .None }
+        if thing is .Some(thing) { sharing.insert(thing, (sharing.lookup(thing) ?? 0) + 1) }
+        things.push(thing)
+    }
+    let found: Vec<Cost> = []
+    let places: std.Map<str, u64> = std.Map.new()
+    for i in 0..things.len() {
+        let thing = things[i] ?? continue
+        let node = bloodbit.Node { index: i.to_u32(), age: app.scene.entries[i].age }
+        let name = holder(app.scene, names, known, node)
+        let at = places.lookup(name) ?? { found.push(Cost { name: name.clone() }); places.insert(name.clone(), found.len() - 1); found.len() - 1 }
+        found[at].nodes.push(node)
+        found[at].triangles += (sums.lookup(thing) ?? 0).to_f64() / (sharing.lookup(thing) ?? 1).to_f64()
+        if sight.node(i.to_u32()) is .Some(seen) { found[at].pixels += sight.all[seen].covered }
+    }
+    for one in mut found { if one.name == "without a name" && one.nodes.len() == 1 { one.name = names.name(one.nodes[0].index) } }
+    found.sort_by({ (a: Cost, b: Cost) -> std.Ordering => if a.triangles > b.triangles { .Less } else if a.triangles < b.triangles { .Greater } else { .Equal } })
+    found
+}
+
+fn Cost.words(me: Cost) -> str { if me.nodes.len() > 1 { "${me.name}[${me.nodes.len()}]" } else { me.name.clone() } }
+
+/// `crowd[200] 61 %, floor 20 %`: the largest parts of a sum.
+fn shares(all: [(str, f64)], sum: f64) -> str {
+    let rows = all.to_vec()
+    rows.sort_by({ (a: (str, f64), b: (str, f64)) -> std.Ordering => if a.1 > b.1 { .Less } else if a.1 < b.1 { .Greater } else { .Equal } })
+    let words: Vec<str> = []
+    for one in rows { if words.len() < 6 && one.1 > 0.0 && one.1 >= sum * 0.01 { words.push("${one.0} ${rounded(one.1 * 100.0 / sum, 0)} %") } }
+    std.text.join(words, ", ")
+}

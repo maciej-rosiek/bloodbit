@@ -5,11 +5,14 @@ namespace bit
 const PATIENCE: u64 = 120000000000
 
 /// Another number makes all copies new, after a change of what `with_words` writes.
-const FORM: str = "5"
+const FORM: str = "6"
 
 /// `above` has the program that loads a game, for all games. The copy of the sources (`tree`) is of one game: Blood checks everything again when the
 /// packages of a workspace change.
-pub struct Live { work: Workshop, game: Game, above: str, folder: str, tree: str, cold: bool }
+pub struct Live { work: Workshop, game: Game, above: str, folder: str, tree: str, cold: bool
+    /// Builds with all optimisations, for `report`: that takes about 20 s.
+    pub fast: bool = false
+}
 
 pub fn Live.new(work: Workshop, game: Game) -> Live needs { std.sys.Env } {
     let above = "${work.root}/dist/live"
@@ -45,7 +48,7 @@ fn Live.program(me: Live) -> str { if me.cold { "${me.folder}/play" } else { "${
 /// What `main.blood` of the package `live_GAME` in the copy says: a door to the game for the package `hot`, and a program that needs no library.
 fn Live.door(me: Live, tells: bool) -> str {
     let teller = if !tells { "{ _ => \"\" }" } else if me.game.crowd { "{ game => \"$${game.rules}\" }" } else { "{ game => \"$$game\" }" }
-    let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine } { agent.play_on<${me.game.kind}>(mut state) $teller }"
+    let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine, sampler.Sampler } { agent.play_on<${me.game.kind}>(mut state) $teller }"
     "namespace live\n\n@export(\"play_on\")\npub fn play_on(mut state: u64) -> i32 { $play }\n\npub fn main() -> u8 { let state: u64 = 0; ($play).to_u8() }\n"
 }
 
@@ -56,7 +59,7 @@ fn Live.prepare(me: Live, tells: bool) needs { std.sys.Fs } fails { std.sys.IoEr
     let old = std.sys.Fs.read_text("${me.work.root}/workspace.blood") ?? ""
     let toolchain = if between(old, "toolchain: \"", "\"") is .Some(version) { "\n    toolchain: \"$version\"" } else { "" }
     put("${me.tree}/workspace.blood", "Workspace {\n    members: [${std.text.join(members, ", ")}]$toolchain\n}\n")?
-    put("${me.tree}/live/package.blood", "Package {\n    name: \"live\"\n    entry: \"live.main\"\n    deps: [Dep { name: \"${me.game.name}\", allow_ffi: true }, Dep { name: \"bloodbit\", allow_ffi: true }, Dep { name: \"agent\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"play_on\"] }\n}\n")?
+    put("${me.tree}/live/package.blood", "Package {\n    name: \"live\"\n    entry: \"live.main\"\n    deps: [Dep { name: \"${me.game.name}\", allow_ffi: true }, Dep { name: \"bloodbit\", allow_ffi: true }, Dep { name: \"sampler\", allow_ffi: true }, Dep { name: \"agent\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"play_on\"] }\n}\n")?
     put("${me.tree}/live/main.blood", me.door(tells))?
 }
 
@@ -85,7 +88,9 @@ fn Live.build_program(me: Live, base: u64) -> Option<str> needs { std.sys.Fs, st
 fn Live.build(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
     for tells in [true, false] {
         me.prepare(tells)?
-        let (fine, said) = me.blood(if me.cold { ["build", "live.main", "--dev", "-o", me.program()] } else { ["build", "live.play_on", "--dev", "--emit", "dylib", "-o", "${me.folder}/${library()}"] })?
+        let words: Vec<str> = if me.cold { ["build", "live.main", "-o", me.program()] } else { ["build", "live.play_on", "--emit", "dylib", "-o", "${me.folder}/${library()}"] }
+        if !me.fast { words.push("--dev") }
+        let (fine, said) = me.blood(words)?
         if fine { return .None }
         if !said.contains("Show") || !tells { return .Some(shortened(said)) }
         let again = Versions { games: [] }
@@ -108,8 +113,10 @@ fn Live.renew(me: Live, was: str) -> (str, Option<str>) needs { std.sys.Fs, std.
     copy_folder(me.work.root, me.tree, "", true, mut versions)?
     if versions.text() != old { std.sys.Fs.write_atomic("${me.folder}/versions", std.bytes.of_str(versions.text()))? }
     let now = "${versions.of(me.game.folder)}${if me.cold { " cold" } else { "" }}"
+    if "$now fast" == was { return (was.clone(), .None) }
+    if me.fast { now.push(" fast") }
     if now == was { return (now, .None) }
-    let code = now.split(" ")[0..3].to_vec() != was.split(" ")[0..std.num.min(3, was.split(" ").len())].to_vec() || me.cold
+    let code = now.split(" ")[0..3].to_vec() != was.split(" ")[0..std.num.min(3, was.split(" ").len())].to_vec() || me.cold || me.fast || was.ends_with(" fast")
     if !code { return (now, .None) }
     me.prepare(true)?
     let trouble = me.build_program(versions.stamp)?
