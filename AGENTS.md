@@ -135,7 +135,7 @@ library, the input so far (`tape`), the last pictures and the `log`.
 - A game names only what differs: good first values everywhere, and code that repeats in the examples moves into the engine. Short is not cryptic: full words, and one way to do each thing.
 - A feature is done when agents can find it: a line in `docs/api.md`, or a page of its own in `docs` that this file links. `tools/check.sh` fails for a public name
   that nothing explains, and for a call in the documents that is not in the code.
-- It also has an example, a test and a picture that somebody looked at. Then its row in `docs/roadmap.md` changes, and `README.md` gets its picture when a new example shows it.
+- It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and `README.md` gets its picture when a new example shows it.
 - `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, with a link to its page on the site. Instructions go into this file.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.

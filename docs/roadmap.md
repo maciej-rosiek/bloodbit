@@ -10,6 +10,7 @@ The order of the work: "Made for agents"; glTF together with
 "Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
+This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
 "Have" means: with an example that ran and a picture that somebody looked at.
 
 ## Have
@@ -59,6 +60,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
+| The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
 ## In the lower packages, not yet in `bloodbit`
@@ -74,32 +76,19 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 ## Made for agents
 
-1. **One command for all**: done, `tools/bit`, and `tools\bloodbit.ps1 bit` on Windows, where the game starts again instead of taking the new code.
-2. **The scene as text**: done, the steps `see`, `why`, `value`, `follow`, `until`, `expect`.
-3. **Pictures that cost few tokens**: done, `look`, `views`, `moments`, `diff`.
-4. **Time under control**: done, `at`, `save`, `load`, `same`, `load crash`. A state is the input that leads to it, so a jump back plays from the start.
-5. **Several values at once**: done, `values PATH 0 0.5 1`. Left: values of a constant in the code.
-6. **Tests of the rules of a game** without a graphics card, faster than real time: done, `bloodbit.trial`.
-7. **Errors that help**: the file, the line, the wrong value and the likely repair. Checks for NaN, missing files and wrong sizes at the
-   border of the API. A game that nobody watches never hangs: it ends with an error.
-8. **A small text of the API**: one file of at most about 5,000 tokens, made from the code and checked by the CI, and short examples that
-   the CI runs. One way to do each thing, with the names of three.js where they fit.
-9. **Everything as text files**: scenes, materials, settings. No binary project files.
-10. **Limits in the CI**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
-11. **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
-12. **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
+What works is in the table above. Open:
 
-### What is slow, and what went wrong, as text
-
-1. **A report of a run**: done, `report`. Left: memory for each kind.
-2. **"Why was this frame slow"**: done, in `report`.
-3. **Two runs compared**: done, `report as old`, `report against old`.
-4. **The code of the game by function**: done, `profile`, on Linux and macOS. Left: what each function allocates.
-5. **Parts switched off to measure them**: done, `without`.
-6. **State on request**: done, `see`, `value`, `follow`, `until`, `load crash`. Left: a log with a filter.
-7. **Views of a frame**: `layers` shows depth, normals and light. Left: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the
-   node or shader. A RenderDoc capture on request, if RenderDoc is installed.
-8. The measuring costs almost nothing when it is off: done. Numbers from software drawing, a development build or a busy computer are marked.
+- **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
+- **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
+- **Tests of Windows at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)), later also of macOS, with the CI as an additional check.
+- **Errors that help** ([#21](https://github.com/maciej-rosiek/bloodbit/issues/21)): the file, the line, the wrong value and the likely repair. Checks for NaN and wrong sizes at the
+  border of the API. A game that nobody watches never hangs: it ends with an error.
+- **Everything as text files**: scenes, materials, settings. No binary project files.
+- **Limits in the CI**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
+- **Several values of a constant in the code** at once, as `values` does for a field.
+- **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
+- **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
+  request, if RenderDoc is installed.
 
 ## Assets from online platforms
 
@@ -114,23 +103,22 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 
 ## Missing, by value for a small game
 
-0. **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
-0. **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line.
-0. **Content files** ([#26](https://github.com/maciej-rosiek/bloodbit/issues/26)): text into a struct, errors with file and line, new values in an open game.
-1. **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
-10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
-12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
-13. **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
-17. **Terrain**, and **ways to walk**: package `ways` is there (`docs/ways.md`), its example `town` is not finished.
-19. **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
-20. **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-21. **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
+- **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
+- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line.
+- **Content files** ([#26](https://github.com/maciej-rosiek/bloodbit/issues/26)): text into a struct, errors with file and line, new values in an open game.
+- **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
+- **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
+- **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
+- **Terrain**, and **ways to walk**: package `ways` is there (`docs/ways.md`), its example `town` is not finished.
+- **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
+- **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
+- **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
 
 ## Large goals
 
 Each one is a project of its own. They come after the list above; only the first small steps and the choices that keep them possible come
 earlier. One rule for all: the game asks for a feature, the engine asks the card at the start, and falls back by itself. The API stays the
-same on all platforms. So the `gpu` package gets, in this order: storage buffers, compute, indirect draws, and one table of what the card can do.
+same on all platforms.
 
 What the platforms can do (read in December 2026):
 
@@ -144,11 +132,9 @@ What the platforms can do (read in December 2026):
 Metal itself has mesh shaders and ray tracing. To use them, the engine needs the Metal part of NRI in place of Vulkan on macOS. Nobody tried
 that here.
 
-1. **Entities and systems as data**, as in Unity DOTS: done, see [ecs.md](ecs.md). Left: entities as parents of nodes, and drawing between two fixed steps.
-2. **Drawing decided by the graphics card.**
-   - Gives: the card throws away what is hidden, for whole things and for clusters of triangles. Works without mesh shaders. The base for 3.
-   - First: compute, storage buffers, indirect draws, the frame plan, one buffer with all things.
-   - Platforms: all. The web makes one indirect draw for each group in place of one for all.
+1. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
+2. **The card leaves out what stands behind something** ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)). It leaves out already what is outside of the picture.
+   - Gives: less work in cities and rooms, later for clusters of triangles. The base for 3. The plan is in [drawing.md](drawing.md).
    - Small step: an example with 100,000 boxes behind a wall, with the number of drawn ones.
 3. **Virtual geometry**, like Nanite.
    - Gives: models with millions of triangles at the cost of the pixels; each cluster has its own detail.
