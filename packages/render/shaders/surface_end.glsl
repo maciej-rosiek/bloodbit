@@ -99,6 +99,116 @@ vec3 engine_tinted(vec3 colour, vec3 place) {
     return mix(colour, paint.rgb, paint.a);
 }
 
+float engine_lamp_at(vec2 at, vec2 low, vec2 high, float depth) {
+    return textureLod(sampler2DShadow(engine_lamp_map, engine_shadow_compare), vec3(clamp(at, low, high), depth), 0.0);
+}
+
+// 1 where a lamp shines, 0 where something stands before it.
+float engine_lamplight(int first, float metres, vec3 lamp, vec3 place, vec3 normal, float away, bool all_ways) {
+    vec3 world = (INV_VIEW_MATRIX * vec4(place + normal * max(away * metres * 2.0, 0.004), 1.0)).xyz;
+    if (all_ways) {
+        vec3 way = world - (INV_VIEW_MATRIX * vec4(lamp, 1.0)).xyz;
+        vec3 far = abs(way);
+        if (far.x >= far.y && far.x >= far.z) first += way.x > 0.0 ? 0 : 1;
+        else if (far.y >= far.z) first += way.y > 0.0 ? 2 : 3;
+        else first += way.z > 0.0 ? 4 : 5;
+    }
+    vec4 clip = engine_lamp_views[first] * vec4(world, 1.0);
+    if (clip.w <= 0.0) return 1.0;
+    vec3 seen = clip.xyz / clip.w;
+    vec2 at = vec2(seen.x * 0.5 + 0.5, 0.5 - seen.y * 0.5);
+    if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0)))) return 1.0;
+    float side = engine_counts.y;
+    float pixel = 1.0 / (engine_counts.z * side);
+    vec2 low = vec2(first % int(side), first / int(side)) / side;
+    vec2 high = low + 1.0 / side - pixel * 0.5;
+    at = low + at / side;
+    low += pixel * 0.5;
+    if (!engine_soft_shadow) return engine_lamp_at(at, low, high, seen.z);
+    float light = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) light += engine_lamp_at(at + vec2(x, y) * pixel, low, high, seen.z);
+    return light / 9.0;
+}
+
+// The usual light: a matt part, and a shine with the GGX shape.
+void engine_light() {
+    float to_light = dot(NORMAL, LIGHT);
+    if (to_light <= 0.0 || ATTENUATION <= 0.0) return;
+    vec3 light = LIGHT_COLOR * (to_light * ATTENUATION);
+    vec3 half_way = normalize(LIGHT + VIEW);
+    float to_eye = max(dot(NORMAL, VIEW), 0.0001);
+    float to_half = max(dot(NORMAL, half_way), 0.0);
+    float rough = max(ROUGHNESS * ROUGHNESS, 0.002);
+    float square = rough * rough;
+    float under = to_half * to_half * (square - 1.0) + 1.0;
+    float spread = square / (PI * under * under);
+    float seen = 0.5 / max(to_light * sqrt(square + (1.0 - square) * to_eye * to_eye) + to_eye * sqrt(square + (1.0 - square) * to_light * to_light), 0.000001);
+    vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
+    vec3 shine = base + (1.0 - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
+    DIFFUSE_LIGHT += light * (1.0 - shine) * (1.0 - METALLIC) / PI;
+    SPECULAR_LIGHT += light * spread * seen * shine;
+}
+
+void engine_shine() {
+#ifdef HAS_LIGHT
+    look_light();
+#else
+    engine_light();
+#endif
+}
+
+void engine_lamp(int number) {
+    vec4 place = engine_lamps[number * 4];
+    vec4 way = engine_lamps[number * 4 + 1];
+    vec4 colour = engine_lamps[number * 4 + 2];
+    vec4 more = engine_lamps[number * 4 + 3];
+    LIGHT = way.xyz;
+    ATTENUATION = 1.0;
+    LIGHT_COLOR = colour.rgb * PI;
+    if (place.w > 0.5) {
+        vec3 to = place.xyz - seen_place;
+        float away = length(to);
+        if (away >= colour.w) return;
+        LIGHT = to / max(away, 0.0001);
+        float rim = 1.0 - pow(away / colour.w, 4.0);
+        ATTENUATION = rim * rim / max(away * away, 0.0001);
+        if (place.w > 1.5) {
+            float cone = clamp((dot(way.xyz, LIGHT) - way.w) * more.x, 0.0, 1.0);
+            ATTENUATION *= cone * cone;
+        }
+        if (ATTENUATION <= 0.0) return;
+        if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, seen_place, normalize(seen_normal), away, place.w < 1.5);
+    }
+    engine_shine();
+}
+
+// Part of the light of the sky that a surface throws back, after Karis; the numbers are those of DFGApprox in three.js (MIT).
+vec3 engine_sky_shine(vec3 base) {
+    vec4 r = ROUGHNESS * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * clamp(dot(NORMAL, VIEW), 0.0, 1.0))) * r.x + r.y;
+    vec2 part = vec2(-1.04, 1.04) * a + r.zw;
+    return base * part.x + part.y;
+}
+
+vec3 engine_sky_seen(vec3 way, float rough) { return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, mat3(INV_VIEW_MATRIX) * way, rough); }
+
+// Turns the normal by a picture whose green part points up; the ways of the picture on the surface come from the neighbour pixels.
+vec3 engine_bump(vec3 normal, vec3 texel, vec2 at, float much) {
+    vec3 across = dFdx(seen_place);
+    vec3 up = -dFdy(seen_place);
+    vec2 at_across = dFdx(at);
+    vec2 at_up = -dFdy(at);
+    vec3 side = cross(up, normal);
+    vec3 other = cross(normal, across);
+    vec3 x = side * at_across.x + other * at_up.x;
+    vec3 y = side * at_across.y + other * at_up.y;
+    float size = max(dot(x, x), dot(y, y));
+    if (size <= 0.0) return normal;
+    vec3 turn = texel * 2.0 - 1.0;
+    turn = vec3(turn.x * much, -turn.y * much, max(turn.z, 0.001));
+    return normalize(mat3(x * inversesqrt(size), y * inversesqrt(size), normal) * turn);
+}
+
 void main() {
     FRONT_FACING = gl_FrontFacing;
     NORMAL = normalize(seen_normal);
@@ -117,6 +227,9 @@ void main() {
 #ifdef HAS_FRAGMENT
     look_fragment();
 #endif
+#if defined(BUMPED) && !defined(DEPTH_ONLY)
+    NORMAL = engine_bump(NORMAL, NORMAL_MAP, UV, NORMAL_MAP_DEPTH);
+#endif
 #ifdef SCISSOR
     if (ALPHA < ALPHA_SCISSOR_THRESHOLD) discard;
 #endif
@@ -128,13 +241,11 @@ void main() {
     LIGHT = engine_sun_way.xyz;
     LIGHT_COLOR = engine_sun_colour.rgb * PI;
     ATTENUATION = engine_sunlight(seen_place, normalize(seen_normal));
-#ifdef HAS_LIGHT
-    look_light();
-#else
-    DIFFUSE_LIGHT = LIGHT_COLOR * (max(dot(NORMAL, LIGHT), 0.0) * ATTENUATION / PI);
-#endif
+    engine_shine();
+    for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
-    DIFFUSE_LIGHT += engine_ambient_light.rgb;
+    DIFFUSE_LIGHT += engine_sky_seen(NORMAL, 1.0) * (AO * (1.0 - METALLIC));
+    SPECULAR_LIGHT += engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_sky_shine(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
 #endif
     painted_light = vec4(ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT + EMISSION, ALPHA);
 #endif

@@ -100,8 +100,8 @@ void gpu_set_vertices(NriCommandBuffer* commands, uint32_t slot, const NriBuffer
     core.CmdSetVertexBuffers(commands, slot, &desc, 1);
 }
 void gpu_set_indices(NriCommandBuffer* commands, const NriBuffer* buffer, uint64_t offset) { core.CmdSetIndexBuffer(commands, buffer, offset, NriIndexType_UINT32); }
-void gpu_set_view(NriCommandBuffer* commands, float width, float height) {
-    NriViewport desc = {0, 0, width, height, 0, 1, false};
+void gpu_set_view(NriCommandBuffer* commands, float x, float y, float width, float height) {
+    NriViewport desc = {x, y, width, height, 0, 1, false};
     core.CmdSetViewports(commands, &desc, 1);
 }
 void gpu_set_clip(NriCommandBuffer* commands, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {

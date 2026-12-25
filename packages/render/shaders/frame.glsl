@@ -55,8 +55,24 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // w: 1 when a tint lies over the world.
     vec4 engine_tint_middle;
     vec4 engine_tint_extent;
+    // x: how many lamps, y: how many shadow pictures lie side by side, z: the pixels of one of them.
+    vec4 engine_counts;
+    vec4 engine_sky_top;
+    vec4 engine_sky_middle;
+    vec4 engine_sky_ground;
+    // Four for each lamp: place and kind; the way to it and the cosine of the rim; colour and reach; the softness, the first shadow picture, the size of its pixels.
+    vec4 engine_lamps[256];
+    mat4 engine_lamp_views[24];
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;
 layout(set = 0, binding = 4) uniform texture2D engine_tint;
 layout(set = 0, binding = 5) uniform sampler engine_tint_sampler;
+layout(set = 0, binding = 6) uniform texture2D engine_lamp_map;
+
+// The light that comes from a way: a sky over a ground, and rough surfaces see much of it at once.
+vec3 engine_sky_light(vec3 top, vec3 middle, vec3 ground, vec3 way, float rough) {
+    float wide = mix(0.02, 1.0, rough);
+    vec3 above = mix(middle, top, pow(clamp(way.y, 0.0, 1.0), 0.55) * (1.0 - 0.6 * rough));
+    return mix(ground, above, smoothstep(-wide, wide, way.y));
+}

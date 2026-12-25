@@ -2,7 +2,9 @@
 /// then the light as the colours of a screen.
 namespace render
 
-const FRAME: u64 = 112
+const FRAME: u64 = 1532
+/// So many of them come before those about the lamps.
+const FRAME_START: u64 = 108
 /// The bytes for the numbers that every look can read.
 const GLOBALS: u64 = 4096
 
@@ -38,6 +40,8 @@ struct Program {
     pub scale: f32 = 1.0
     pub shadow_size: u32 = 4096
     pub soft_shadow: bool = true
+    /// The side of the picture that the shadows of all lamps share.
+    pub lamp_size: u32 = 4096
 }
 
 /// The pictures that one size of view needs.
@@ -82,6 +86,9 @@ pub struct Renderer {
     sun: Eye
     compare: gpu.Sampler
     tint: Option<u32> = Option.None
+    no_shadow: gpu.Picture
+    lamps: Lamps = Lamps {}
+    brightness: f32 = 1.0
     camera_bound: bool = false
     shadow: gpu.Picture
     flatten_layout: gpu.GroupLayout
@@ -134,8 +141,8 @@ fn whole_pipeline(mut device: gpu.Device, layout: gpu.GroupLayout, texts: Texts,
 }
 
 /// What every look can read, for one eye.
-fn seen_by(numbers: gpu.Buffer, shadow: gpu.Picture, compare: gpu.Sampler, globals: gpu.Buffer, tint: gpu.Picture, smooth: gpu.Sampler) -> Vec<gpu.Bound> {
-    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth)]
+fn seen_by(numbers: gpu.Buffer, shadow: gpu.Picture, compare: gpu.Sampler, globals: gpu.Buffer, tint: gpu.Picture, smooth: gpu.Sampler, lamps: gpu.Picture) -> Vec<gpu.Bound> {
+    [.Uniform(numbers, FRAME * 4), .View(shadow.view), .Sampler(compare), .Uniform(globals, GLOBALS), .Light(tint.view), .Sampler(smooth), .View(lamps.view)]
 }
 
 fn whole(mut device: gpu.Device, texts: Texts, name: str, text: str, move slots: Vec<gpu.Slot>, to: gpu.Format) -> Whole needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -172,7 +179,7 @@ fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Nati
 fn flatten_text(texts: Texts, samples: u32) -> str { if samples > 1 { "#define MANY 1\n${texts.flatten}" } else { texts.flatten.clone() } }
 
 pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality) -> Renderer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let frame_layout = device.group_layout([.Uniform, .Texture, .Sampler, .Uniform, .Texture, .Sampler])?
+    let frame_layout = device.group_layout([.Uniform, .Texture, .Sampler, .Uniform, .Texture, .Sampler, .Texture])?
     let shadow = shadow_map(mut device, quality.shadow_size)?
     let no_shadow = device.picture(gpu.TextureShape { width: 1, height: 1, format: .Depth, drawn: true })?
     let compare = device.sampler(gpu.SamplerShape { compare: true })?
@@ -191,11 +198,11 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality
     let eyes: Vec<Eye> = []
     for map in [shadow, no_shadow] {
         let numbers = device.buffer(gpu.UNIFORM, FRAME * 4)?
-        eyes.push(Eye { numbers, group: device.group(frame_layout, seen_by(numbers, map, compare, globals, blank, smooth))? })
+        eyes.push(Eye { numbers, group: device.group(frame_layout, seen_by(numbers, map, compare, globals, blank, smooth, no_shadow))? })
     }
     let printer = Printer.new(mut device, texts.paper)?
     let finishers = Finishers.new(mut device, texts)?
-    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], sun: eyes[1], compare, shadow, finishers: move finishers, flatten_layout: move flatten_layout, flatten_pipeline, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, blank, blank_array, quality }
+    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], sun: eyes[1], compare, shadow, no_shadow, finishers: move finishers, flatten_layout: move flatten_layout, flatten_pipeline, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, blank, blank_array, quality }
 }
 
 /// Draws from now on with another quality.
@@ -224,6 +231,7 @@ pub fn Renderer.take_quality(mut me: Renderer, quality: Quality) needs { gpu.Nat
         me.shadow = shadow_map(mut me.device, quality.shadow_size)?
         me.camera_bound = false
     }
+    if old.lamp_size != quality.lamp_size { me.drop_lamp_map() }
     me.drop_view()
 }
 
@@ -236,7 +244,7 @@ pub fn Renderer.grade(mut me: Renderer, size: u32, colours: [u8]) needs { gpu.Na
 }
 
 /// How much brighter the picture is than the light, before the table of colours.
-pub fn Renderer.brighten(mut me: Renderer, much: f32) needs { gpu.Native, std.Unsafe } { me.device.write_floats(me.finishers.changes, 0, [much, 0.0, 0.0, 0.0]) }
+pub fn Renderer.brighten(mut me: Renderer, much: f32) { me.brightness = much }
 
 fn flat_of(flat: stage.Flat) -> gpu.Flat { match flat { .Plain => .Plain, .Array => .Array } }
 
@@ -281,6 +289,7 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, index:
         (look.mode("skip_vertex_transform"), "OWN_TRANSFORM")
         (look.mode("world_vertex_coords"), "WORLD_COORDS")
         (look.code.contains("ALPHA_SCISSOR_THRESHOLD"), "SCISSOR")
+        (look.code.contains("NORMAL_MAP"), "BUMPED")
     ] { if yes { defines = "$defines#define $name 1\n" } }
     let take = "\n#ifdef IN_FRAGMENT\nvoid take_varyings() {\n"
     for name in look.kept { take = "$take    $name = ${name}_seen;\n" }
@@ -567,7 +576,7 @@ fn push_matrix(mut to: Vec<f32>, m: geo.Matrix) {
 /// How the sun sees what the camera sees between the lowest and the highest place, and the metres it sees across.
 priv fn sun_view(scene: stage.Stage, aspect: f32, pixels: f32) -> (geo.Matrix, geo.Matrix, f32) {
     let z = scene.sun.way.normalized()
-    let x = geo.Vec3.UP.cross(z).normalized()
+    let x = (if std.f32.abs(z.y) > 0.9999 { geo.Vec3.BACK } else { geo.Vec3.UP }).cross(z).normalized()
     let y = z.cross(x)
     let turn = geo.Basis { x, y, z }.transposed()
     let low = geo.Vec3.INF
@@ -575,14 +584,15 @@ priv fn sun_view(scene: stage.Stage, aspect: f32, pixels: f32) -> (geo.Matrix, g
     for corner in [geo.vec2(0.0, 0.0), geo.vec2(1.0, 0.0), geo.vec2(0.0, 1.0), geo.vec2(1.0, 1.0)] {
         let (from_, way) = scene.camera.ray(corner, aspect)
         for height in [scene.lowest, scene.highest] {
-            let far = scene.camera.far
+            let far = std.f32.min(scene.camera.far, scene.sun.reach)
             let distance = if way.y < -0.0001 { geo.clamp((height - from_.y) / way.y, 0.0, far) } else { far }
             let seen = turn.apply(from_.add(way.scale(distance)))
             low = low.min(seen)
             high = high.max(seen)
         }
     }
-    let width = std.f32.max(high.x - low.x, high.y - low.y)
+    // The width goes in steps, so that shadows do not crawl when the camera turns.
+    let width = std.f32.pow(2.0, std.f32.ceil(std.f32.log2(std.f32.max(high.x - low.x, high.y - low.y)) * 8.0) / 8.0)
     let step = width / pixels
     // The middle moves in whole pixels of the shadow map, so that shadows do not crawl when the camera moves.
     let middle_x = std.f32.floor((low.x + high.x) / 2.0 / step) * step
@@ -601,7 +611,7 @@ fn Renderer.sync_tint(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, 
     let picture = me.blank
     if now is .Some(at) { if me.pictures[at.to_u64()] is .Some(shown) { picture = shown.picture } }
     me.device.free_group(me.camera.group)
-    me.camera.group = me.device.group(me.frame_layout, seen_by(me.camera.numbers, me.shadow, me.compare, me.globals, picture, me.smooth))?
+    me.camera.group = me.device.group(me.frame_layout, seen_by(me.camera.numbers, me.shadow, me.compare, me.globals, picture, me.smooth, me.lamps.map ?? me.no_shadow))?
 }
 
 /// Writes what a frame tells every look, as the camera or as the sun sees it.
@@ -617,6 +627,7 @@ fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.
     for number in [way.x, way.y, way.z, if scene.sun.shadow { 1.0 } else { 0.0 }, colour.r, colour.g, colour.b, across * pixel, ambient.r, ambient.g, ambient.b, 1.0, width.to_f32(), height.to_f32(), scene.time, pixel, yes(for_shadow), yes(!scene.camera.perspective || for_shadow), yes(me.quality.soft_shadow), 0.0] { numbers.push(number) }
     let tint = scene.tint ?? stage.Tint { picture: 0, middle: geo.Vec3.ZERO, extent: geo.Vec3.ONE }
     for number in [tint.middle.x, tint.middle.y, tint.middle.z, if scene.tint is .Some(_) { 1.0 } else { 0.0 }, tint.extent.x, tint.extent.y, tint.extent.z, 0.0] { numbers.push(number) }
+    if !for_shadow { me.push_lights(scene, view, mut numbers) }
     me.device.write_floats(eye.numbers, 0, numbers)
 }
 
@@ -632,6 +643,7 @@ fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height
     me.write_eye(scene, me.camera, place.inverse().matrix(), place.matrix(), scene.camera.projection(aspect), sun, across, width, height, false)
     me.write_eye(scene, me.sun, sun_view, sun_view.unproject(), sun_projection, sun, across, me.quality.shadow_size, me.quality.shadow_size, true)
     me.device.write_floats(me.globals, 0, scene.globals.numbers)
+    me.device.write_floats(me.finishers.changes, 0, [me.brightness * scene.exposure, match scene.tone { .Clip => 0.0f32, .Neutral => 1.0, .Filmic => 2.0 }, 0.0, 0.0])
     scene.camera.projection(aspect).mul(place.inverse().matrix())
 }
 
@@ -654,7 +666,11 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
         if (scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()].blend != .Solid) != blended { continue }
         if me.held[i] is .Some(held) { if sight.catches(held.room) { order.push(i.to_u32()) } }
     }
-    order.sort_by_key { i => (scene.materials[scene.things[i.to_u64()].material.to_u64()].order, scene.materials[scene.things[i.to_u64()].material.to_u64()].rank, i) }
+    let eye = scene.camera.place.origin
+    let ahead = scene.camera.place.basis.z.neg()
+    let near: Vec<i64> = Vec.filled(scene.things.len(), 0)
+    if blended { for i in order { if me.held[i.to_u64()] is .Some(held) { if held.room.size.y < EVERYWHERE { near[i.to_u64()] = -(held.room.middle().sub(eye).dot(ahead) * 1000.0).to_i64() } } } }
+    order.sort_by_key { i => (scene.materials[scene.things[i.to_u64()].material.to_u64()].order, near[i.to_u64()], scene.materials[scene.things[i.to_u64()].material.to_u64()].rank, i) }
     let last: u32 = 0xffffffff
     let last_material: u32 = 0xffffffff
     for i in order {
@@ -687,6 +703,7 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     let width = view.width
     let height = view.height
     me.sync_pictures(scene)?
+    me.sync_lamps(scene)?
     me.sync_tint(scene)?
     me.sync_materials(scene)?
     me.sweep(scene)
@@ -706,6 +723,7 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
         me.draw(mut pass, scene, me.casters(scene, seen), Detail { eye: .Some(eye), ..detail }, false, true)
         pass.end()
     }
+    me.draw_lamp_shadows(scene, Detail { eye: .Some(eye), ..detail })
     let sky = scene.background.to_linear()
     let solid = me.device.pass([gpu.Paint { view: view.colour.view, clear: .Some([sky.r, sky.g, sky.b, 1.0]) }, gpu.Paint { view: view.normal.view, clear: .Some([0.5, 0.5, 1.0, 0.0]) }], .Some(gpu.DepthPaint { view: view.depth.view, clear: true }))
     solid.group(0, me.camera.group)

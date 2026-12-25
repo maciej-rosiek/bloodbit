@@ -1,0 +1,115 @@
+/// The lamps of a scene and their shadows. All shadows lie side by side in one picture.
+namespace render
+
+/// How a lamp sees the world in one of its shadow pictures.
+@derive(Copy) struct LampView { view: geo.Matrix, projection: geo.Matrix }
+
+struct Lamps {
+    map: Option<gpu.Picture> = Option.None
+    eyes: Vec<Eye> = []
+    views: Vec<LampView> = []
+    /// For each lamp its first picture, or -1.
+    firsts: Vec<i32> = []
+    /// How many pictures lie side by side.
+    side: u32 = 1
+}
+
+const NEAR: f32 = 0.05
+/// The pictures of a point overlap a little, so that no light falls through their edges.
+const WIDER: f32 = 1.03
+
+fn seen_from(at: geo.Vec3, way: geo.Vec3, tangent: f32, reach: f32) -> LampView {
+    let turn = geo.Quat.looking(way, geo.Vec3.UP)
+    let place = geo.placed(at, turn, geo.Vec3.ONE)
+    LampView { view: place.inverse().matrix(), projection: geo.Matrix.perspective(2.0 * std.f32.atan2(tangent, 1.0), 1.0, NEAR, std.f32.max(reach, NEAR * 2.0)) }
+}
+
+fn tangent_of(lamp: stage.Lamp) -> f32 { if lamp.kind == .Point { WIDER } else { std.f32.tan(geo.clamp(lamp.cone, 0.01, 1.4)) * WIDER } }
+
+/// The shadow pictures of all lamps, and for each lamp its first one. Lamps that come too late get none.
+fn planned(lamps: [stage.Lamp]) -> (Vec<LampView>, Vec<i32>) {
+    let views: Vec<LampView> = []
+    let firsts: Vec<i32> = []
+    for i in 0..std.num.min(lamps.len(), stage.LAMPS) {
+        let lamp = lamps[i]
+        let needed: u64 = match lamp.kind { .Way => 0, .Point => 6, .Spot => 1 }
+        if !lamp.shadow || needed == 0 || views.len() + needed > stage.LAMP_VIEWS { firsts.push(-1); continue }
+        firsts.push(views.len().to_i32())
+        if lamp.kind == .Spot { views.push(seen_from(lamp.at, lamp.way, tangent_of(lamp), lamp.reach)); continue }
+        for way in [geo.Vec3.RIGHT, geo.Vec3.LEFT, geo.Vec3.UP, geo.Vec3.DOWN, geo.Vec3.BACK, geo.Vec3.FORWARD] { views.push(seen_from(lamp.at, way, tangent_of(lamp), lamp.reach)) }
+    }
+    (views, firsts)
+}
+
+fn side_for(pictures: u64) -> u32 {
+    let side: u32 = 1
+    while (side * side).to_u64() < pictures { side += 1 }
+    side
+}
+
+fn Renderer.drop_lamp_map(mut me: Renderer) {
+    if me.lamps.map is .Some(map) { me.device.free_picture(map) }
+    me.lamps.map = .None
+    me.camera_bound = false
+}
+
+fn Renderer.sync_lamps(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let (views, firsts) = planned(scene.lamps)
+    me.lamps.side = side_for(views.len())
+    me.lamps.views = move views
+    me.lamps.firsts = move firsts
+    if me.lamps.views.len() == 0 { return }
+    if me.lamps.map is .None {
+        me.lamps.map = .Some(shadow_map(mut me.device, me.quality.lamp_size)?)
+        me.camera_bound = false
+    }
+    while me.lamps.eyes.len() < me.lamps.views.len() {
+        let numbers = me.device.buffer(gpu.UNIFORM, FRAME * 4)?
+        me.lamps.eyes.push(Eye { numbers, group: me.device.group(me.frame_layout, seen_by(numbers, me.no_shadow, me.compare, me.globals, me.blank, me.smooth, me.no_shadow))? })
+    }
+}
+
+/// The light of the sky and of the lamps, as the camera sees them.
+fn Renderer.push_lights(me: Renderer, scene: stage.Stage, view: geo.Matrix, mut numbers: Vec<f32>) {
+    let count = me.lamps.firsts.len()
+    let tile = (me.quality.lamp_size / me.lamps.side).to_f32()
+    for number in [count.to_f32(), me.lamps.side.to_f32(), tile, 0.0] { numbers.push(number) }
+    let ambient = scene.ambient.to_linear().scale(scene.ambient_energy)
+    let dark = geo.Colour.BLACK
+    let sky = scene.sky ?? stage.Sky { top: dark, middle: dark, ground: dark }
+    for colour in [sky.top, sky.middle, sky.ground] {
+        let light = colour.to_linear().scale(sky.energy).add(ambient)
+        for number in [light.r, light.g, light.b, 1.0] { numbers.push(number) }
+    }
+    for i in 0..count {
+        let lamp = scene.lamps[i]
+        let at = view.apply(lamp.at.with_w(1.0))
+        let way = view.apply(lamp.way.normalized().neg().with_w(0.0))
+        let colour = lamp.colour.to_linear().scale(lamp.energy)
+        let rim = geo.cos(lamp.cone)
+        let inner = geo.cos(lamp.cone * (1.0 - geo.clamp(lamp.soft, 0.01, 1.0)))
+        let kind: f32 = match lamp.kind { .Way => 0.0, .Point => 1.0, .Spot => 2.0 }
+        for number in [at.x, at.y, at.z, kind, way.x, way.y, way.z, rim, colour.r, colour.g, colour.b, lamp.reach, 1.0 / std.f32.max(inner - rim, 0.0001), me.lamps.firsts[i].to_f32(), 2.0 * tangent_of(lamp) / tile, 0.0] { numbers.push(number) }
+    }
+    while numbers.len() < FRAME_START + 16 + stage.LAMPS * 16 { numbers.push(0.0) }
+    for one in me.lamps.views { push_matrix(mut numbers, one.projection.mul(one.view)) }
+}
+
+fn Renderer.draw_lamp_shadows(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } {
+    let count = me.lamps.views.len()
+    if count == 0 { return }
+    let map = me.lamps.map ?? return
+    let tile = me.quality.lamp_size / me.lamps.side
+    for i in 0..count {
+        let one = me.lamps.views[i]
+        me.write_eye(scene, me.lamps.eyes[i], one.view, geo.Matrix {}, one.projection, geo.Matrix {}, 1.0, tile, tile, true)
+    }
+    let pass = me.device.pass([], .Some(gpu.DepthPaint { view: map.view, clear: true }))
+    for i in 0..count {
+        let one = me.lamps.views[i]
+        pass.part(i.to_u32() % me.lamps.side * tile, i.to_u32() / me.lamps.side * tile, tile, tile)
+        pass.group(0, me.lamps.eyes[i].group)
+        me.draw(mut pass, scene, Sight { sides: sides_of(one.projection.mul(one.view)) }, detail, false, true)
+    }
+    pass.end()
+}
