@@ -77,6 +77,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
+| Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
@@ -105,7 +106,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
-| Lists, scroll boxes, themes, 2D drawing | `engine` | a short API; labels over 3D places |
 | Softer edges (SMAA) | `app.menu.ui.screen.smooth` | an example |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
 | Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
@@ -185,7 +185,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
 - **Loading while the game runs** ([#30](https://github.com/maciej-rosiek/bloodbit/issues/30)): a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** ([#31](https://github.com/maciej-rosiek/bloodbit/issues/31)) of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.

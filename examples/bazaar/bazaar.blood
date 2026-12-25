@@ -1,0 +1,225 @@
+/// A market. Walk to a trader or to the chest and press E. Things are dragged from cell to cell. Escape opens the pause menu.
+namespace bazaar
+
+const WARES: [(str, u32); 5] = [("apple", 3), ("bread", 5), ("fish", 8), ("cheese", 12), ("pot", 20)]
+const EDGE: f32 = 11.0
+/// What the hero walks round: x, z and radius.
+const ROUND: [(f32, f32, f32); 5] = [(-6.0, -5.0, 2.1), (0.0, -7.0, 2.1), (6.0, -5.0, 2.1), (4.0, 2.0, 1.4), (6.2, 2.4, 1.0)]
+
+struct Place { node: bloodbit.Node, name: str, sells: Vec<u64> = [], mood: bloodbit.Control = bloodbit.Control {} }
+
+struct Bazaar {
+    hero: bloodbit.Node
+    places: Vec<Place>
+    gold: u32 = 60
+    tongue: Tongue = Tongue.English
+    purse: bloodbit.Control
+    welcome: bloodbit.Control
+    about: bloodbit.Control
+    speak: bloodbit.Control
+    mine: bloodbit.Control
+    mine_title: bloodbit.Control
+    mine_box: bloodbit.Control
+    chest: bloodbit.Control
+    chest_title: bloodbit.Control
+    chest_box: bloodbit.Control
+    stall: bloodbit.Control = bloodbit.Control {}
+    buys: Vec<(bloodbit.Control, u64)> = []
+    open: Option<u64> = .None
+}
+
+fn stall(mut app: bloodbit.App, x: f32, z: f32, turn: f32, cloth: u32) {
+    let all = app.scene.group(at: .{ x, z }, turn: .{ y: turn })
+    app.scene.box(3.2, 0.9, 1.0, parent: all, at: .{ y: 0.45 }, colour: 0x8a5a32, roughness: 0.85)
+    for (i, k) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] { app.scene.cylinder(0.06, 2.6, parent: all, at: .{ x: i * 1.5, y: 1.3, z: k * 0.8 - 0.5 }, colour: 0x5d3b20) }
+    for i in 0..8 {
+        app.scene.box(0.4, 0.05, 2.1, parent: all, at: .{ x: i.to_f32() * 0.4 - 1.4, y: 2.62, z: -0.4 }, turn: .{ x: 0.16 }, colour: if i % 2 == 0 { cloth } else { 0xf3e7cf }, roughness: 0.95)
+    }
+    for i in 0..5 {
+        let x = i.to_f32() * 0.6 - 1.2
+        app.scene.box(0.5, 0.16, 0.7, parent: all, at: .{ x, y: 0.98 }, colour: 0xb98a55)
+        for k in 0..4 { app.scene.sphere(0.12, parent: all, at: .{ x: x - 0.11 + (k % 2).to_f32() * 0.22, y: 1.1, z: (k / 2).to_f32() * 0.26 - 0.13 }, colour: [0xd9372cu32, 0xe9a13b, 0x6aa84f, 0xf2d15c, 0xb8643a][i], roughness: 0.5) }
+    }
+}
+
+fn figure(mut app: bloodbit.App, x: f32, z: f32, turn: f32, cloth: u32) -> bloodbit.Node {
+    let all = app.scene.group(at: .{ x, z }, turn: .{ y: turn })
+    app.scene.cone(0.42, 1.25, parent: all, at: .{ y: 0.62 }, colour: cloth, roughness: 0.9)
+    app.scene.sphere(0.24, parent: all, at: .{ y: 1.38 }, colour: 0xd9a77c, roughness: 0.7)
+    app.scene.cylinder(0.3, 0.05, parent: all, at: .{ y: 1.53 }, colour: 0x4a3220)
+    app.scene.cylinder(0.17, 0.2, parent: all, at: .{ y: 1.63 }, colour: 0x4a3220)
+    app.scene.sphere(0.05, parent: all, at: .{ y: 1.38, z: -0.23 }, colour: 0xc58d63)
+    all
+}
+
+fn Bazaar.speaks(mut me: Bazaar, mut app: bloodbit.App) {
+    app.say(me.speak, me.tongue.name())
+    app.say(me.welcome, me.tongue.welcome())
+    app.say(me.about, me.tongue.about())
+    app.say(me.mine_title, me.tongue.bag())
+    app.say(me.chest_title, me.tongue.chest())
+    for bag in [me.mine, me.chest] { for i in 0..12u64 { if app.menu.goods(bag, i) is .Some(there) { app.menu.lay(bag, i, .Some(bloodbit.Goods { words: me.tongue.ware(there.icon), ..there })) } } }
+}
+
+/// The list of all that a trader sells.
+fn Bazaar.show_stall(mut me: Bazaar, mut app: bloodbit.App, at: u64) {
+    me.stall = app.menu.panel(.Left, 24.0)
+    let title = app.menu.label(me.stall, me.places[at].name)
+    app.menu.letters(title, 22, 0xffd98a)
+    let list = app.menu.list(me.stall, 300.0, 250.0)
+    me.buys.clear()
+    for round in 0..3u32 { for ware in me.places[at].sells {
+        let (icon, price) = WARES[ware]
+        let much = [1u32, 5, 10][round.to_u64()]
+        let row = app.menu.row(list)
+        let words = app.menu.label(row, "[$icon] $much × ${me.tongue.ware(icon)}")
+        app.menu.size(words, 150.0, 0.0)
+        let buy = app.menu.button(row, "${me.tongue.buy()} ${price * much} [coin]")
+        app.menu.enable(buy, price * much <= me.gold)
+        me.buys.push((buy, ware * 100 + much.to_u64()))
+    } }
+    app.menu.open(me.stall, .Left)
+}
+
+fn Bazaar.come(mut me: Bazaar, mut app: bloodbit.App, at: u64) {
+    me.leave(mut app)
+    me.open = .Some(at)
+    app.menu.open(me.mine_box, .Right)
+    if me.places[at].sells.len() > 0 { me.show_stall(mut app, at) } else { app.menu.open(me.chest_box, .Left) }
+}
+
+fn Bazaar.leave(mut me: Bazaar, mut app: bloodbit.App) {
+    if me.open is .None { return }
+    me.open = .None
+    app.menu.close(me.mine_box, .Right)
+    app.menu.close(me.chest_box, .Left)
+    app.menu.remove(me.stall)
+    me.buys.clear()
+}
+
+fn Bazaar.trade(mut me: Bazaar, mut app: bloodbit.App) {
+    let at = me.open ?? return
+    let buys = me.buys.clone()
+    for (button, what) in buys {
+        if !app.clicked(button) { continue }
+        let (icon, price) = WARES[what / 100]
+        let count = (what % 100).to_u32()
+        if price * count > me.gold || !app.menu.give(me.mine, bloodbit.Goods { icon: icon.clone(), count, words: me.tongue.ware(icon) }) { return }
+        me.gold -= price * count
+        app.menu.tween(me.purse, .Count(me.gold.to_f64()), seconds: 0.6, ease: .Out)
+        let mood = me.places[at].mood
+        app.menu.tween(mood, .Fill(app.menu.value(mood) + 0.2), seconds: 0.5)
+        for (other, ware) in buys { app.menu.enable(other, WARES[ware / 100].1 * (ware % 100).to_u32() <= me.gold) }
+    }
+}
+
+fn Bazaar.walk(mut me: Bazaar, mut app: bloodbit.App) {
+    let way = app.input.way()
+    if way.length() > 0.1 {
+        let at = app.scene.position(me.hero)
+        let next = bloodbit.vec3(bloodbit.clamp(at.x + way.x * 4.5 * app.seconds, -EDGE, EDGE), 0.0, bloodbit.clamp(at.z - way.y * 4.5 * app.seconds, -EDGE, EDGE))
+        for (x, z, radius) in ROUND {
+            let away = bloodbit.vec3(next.x - x, 0.0, next.z - z)
+            if away.length() < radius { next = bloodbit.vec3(x, 0.0, z).add(away.normalized().scale(radius)) }
+        }
+        app.scene.move_to(me.hero, next)
+        app.scene.turn_to(me.hero, y: std.f32.atan2(-way.x, way.y))
+    }
+    let at = app.scene.position(me.hero)
+    app.scene.move_to(app.scene.eye, x: at.x * 0.7, y: 9.0, z: at.z * 0.7 + 10.5)
+}
+
+/// The trader or the chest that the hero can reach.
+fn Bazaar.near(me: Bazaar, app: bloodbit.App) -> Option<u64> {
+    for i in 0..me.places.len() { if app.scene.world_position(me.places[i].node).sub(app.scene.position(me.hero)).length() < 4.6 { return .Some(i) } }
+    .None
+}
+
+fn ground_of_map() -> Vec<bloodbit.Stroke> {
+    let all: Vec<bloodbit.Stroke> = [bloodbit.Stroke.box(-12.0, -12.0, 24.0, 24.0, 0x9a7b52)]
+    for (x, z) in [(-6.0f32, -5.0f32), (0.0, -7.0), (6.0, -5.0)] { all.push(bloodbit.Stroke.box(x - 1.6, z - 0.6, 3.2, 1.2, 0x5d3b20)) }
+    all.push(bloodbit.Stroke.disc(4.0, 2.0, 1.1, 0x4f9fc4))
+    all
+}
+
+impl bloodbit.Game for Bazaar {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Bazaar" } }
+
+    fn start(mut app: bloodbit.App) -> Bazaar {
+        app.menu.style(bloodbit.Style { words: 0xf5e6c8, box: 0x2f1d12, clear: 0.04, button: 0x7d4c25, mark: 0xe9a13b, size: 17, corner: 7, rim_colour: 0xa56a36, box_picture: "examples/bazaar/box.svg", button_picture: "examples/bazaar/plank.svg", cut: 18 })
+        app.menu.letters_from("examples/bazaar/noto_sans_sc.ttf")
+        app.menu.icon("coin", "examples/bazaar/coin.svg")
+        for (icon, _) in WARES { app.menu.icon(icon, "examples/bazaar/$icon.svg") }
+        app.action("open", "Look", keys: [.E], pad: [.South])
+        app.hints(true, way: "Walk", at: .Bottom)
+        app.pause_menu()
+
+        app.scene.sun(at: .{ x: -5.0, y: 9.0, z: 6.0 }, colour: 0xffdca8, energy: 1.7, reach: 60.0)
+        app.scene.camera(at: .{ y: 9.0, z: 10.5 }, to: .{ y: 0.5, z: -1.5 }, angle: 45.0)
+        app.scene.box(24.0, 0.5, 24.0, at: .{ y: -0.25 }, colour: 0xb08a58, roughness: 1.0)
+        app.scene.plane(300.0, 300.0, at: .{ y: -0.3 }, colour: 0x9c7a4c, roughness: 1.0)
+        for i in 0..40 { app.scene.cylinder(0.3 + app.chance.single() * 0.35, 0.03, at: .{ x: app.chance.single() * 22.0 - 11.0, z: app.chance.single() * 14.0 - 3.0 }, colour: 0x9f7c4e, roughness: 1.0) }
+        let places: Vec<Place> = []
+        for (name, x, z, turn, cloth, sells) in [("Amira", -6.0f32, -5.0f32, 0.5f32, 0xb5302au32, [0u64, 1, 3]), ("Bao", 0.0, -7.0, 0.0, 0x2f7596, [2, 0, 4]), ("Clara", 6.0, -5.0, -0.5, 0x4c8a3f, [1, 3, 4])] {
+            stall(mut app, x, z, turn, cloth)
+            let node = figure(mut app, x - bloodbit.sin(turn) * 1.2, z - bloodbit.cos(turn) * 1.2, turn + bloodbit.PI, cloth)
+            let sign = app.sign(node, 2.15)
+            let words = app.menu.label(sign, name)
+            app.menu.letters(words, 17, 0xffe7b0)
+            let mood = app.menu.bar(sign, 0.2, 0x7cc25a)
+            app.menu.size(mood, 84.0, 9.0)
+            places.push(Place { node, name: name.clone(), sells: sells.to_vec(), mood })
+        }
+        app.scene.cylinder(1.0, 0.9, at: .{ x: 4.0, y: 0.45, z: 2.0 }, colour: 0x8d8478, roughness: 0.95)
+        app.scene.cylinder(0.8, 0.02, at: .{ x: 4.0, y: 0.91, z: 2.0 }, colour: 0x2f7fa8, roughness: 0.05)
+        let chest = app.scene.box(1.1, 0.6, 0.7, at: .{ x: 6.2, y: 0.3, z: 2.4 }, turn: .{ y: -0.4 }, colour: 0x7d4c25)
+        app.scene.box(1.14, 0.08, 0.74, parent: chest, at: .{ y: 0.22 }, colour: 0xe2b45c, metalness: 0.8, roughness: 0.35)
+        let over = app.sign(chest, 1.1)
+        app.menu.label(over, "[pot]")
+        places.push(Place { node: chest, name: "Chest" })
+        let hero = figure(mut app, 0.0, -0.6, 0.0, 0x3b4a8c)
+
+        let head = app.menu.panel(.TopLeft, 16.0, 20.0)
+        let welcome = app.menu.label(head, "")
+        app.menu.letters(welcome, 22, 0xffd98a)
+        let about = app.menu.text(head, "", 330.0)
+        let line = app.menu.row(head)
+        let purse = app.menu.label(line, "[coin] 60")
+        app.menu.size(purse, 90.0, 0.0)
+        let speak = app.menu.button(line, "")
+        app.menu.hint(speak, "English · العربية · 中文")
+
+        let map = app.map(app.menu.panel(.TopRight, 16.0, 18.0), hero, 170.0, metres: 28.0, ground: 0x6f5a3c, clear: 0.0)
+        app.map_ground(map, ground_of_map())
+        for place in places { app.map_mark(map, place.node, if place.sells.len() > 0 { 0x7cc25a } else { 0xe9a13b }, 4.0, true) }
+
+        let mine_box = app.menu.panel(.Right, 24.0, 20.0)
+        let mine_title = app.menu.label(mine_box, "")
+        let mine = app.menu.bag(mine_box, 4, 12, 58.0)
+        app.menu.give(mine, bloodbit.Goods { icon: "bread", count: 2 })
+        let chest_box = app.menu.panel(.Left, 24.0, 20.0)
+        let chest_title = app.menu.label(chest_box, "")
+        let chest_bag = app.menu.bag(chest_box, 4, 12, 58.0)
+        app.menu.give(chest_bag, bloodbit.Goods { icon: "cheese", count: 3 })
+        app.menu.show(mine_box, false)
+        app.menu.show(chest_box, false)
+        let game = Bazaar { hero, places: move places, purse, welcome, about, speak, mine, mine_title, mine_box, chest: chest_bag, chest_title, chest_box }
+        game.speaks(mut app)
+        game
+    }
+
+    fn turn(mut me: Bazaar, mut app: bloodbit.App) {
+        me.walk(mut app)
+        if app.clicked(me.speak) {
+            me.tongue = me.tongue.next()
+            me.speaks(mut app)
+            if me.open is .Some(at) { me.come(mut app, at) }
+        }
+        let near = me.near(app)
+        if app.input.did("open") { if me.open is .Some(_) { me.leave(mut app) } else if near is .Some(at) { me.come(mut app, at) } }
+        if me.open != near { me.leave(mut app) }
+        me.trade(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Bazaar>() } }

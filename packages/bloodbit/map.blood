@@ -1,0 +1,83 @@
+/// A small map: the ground from above, the player in its middle, and marks for other things.
+namespace bloodbit
+
+/// How much of the world the map shows across in metres, whether it turns with the player, and its colours.
+pub struct MapLook { pub metres: f32 = 60.0, pub turns: bool = false, pub ground: u32 = 0x1c2430, pub clear: f32 = 0.25, pub colour: u32 = WHITE }
+
+struct MapMark { node: Node, colour: u32, radius: f32, stays: bool }
+struct SmallMap { on: Control, around: Node, size: f32, look: MapLook, marks: Vec<MapMark> = [], ground: Vec<Stroke> = [] }
+
+/// A square map, `size` points wide, round a node: `let map = app.map(app.menu.panel(.TopRight), player)`. What lies towards `AHEAD` is above.
+pub fn App.map(mut app: App, parent: Control, around: Node, size: f32 = 160.0, move look: MapLook = MapLook {}) -> Control {
+    let made = app.menu.drawing(parent, size, size)
+    app.menu.maps.push(SmallMap { on: made, around, size, look: move look })
+    made
+}
+
+/// A dot for a node on the map. With `stays` it waits at the edge while the node is farther away. It goes when the node is removed or hidden.
+pub fn App.map_mark(mut app: App, map: Control, node: Node, colour: u32, radius: f32 = 4.0, stays: bool = false) {
+    for i in 0..app.menu.maps.len() {
+        if app.menu.maps[i].on != map { continue }
+        app.menu.maps[i].marks.retain({ (one: MapMark) -> bool => one.node != node })
+        app.menu.maps[i].marks.push(MapMark { node, colour, radius, stays })
+    }
+}
+
+/// The ground of the map: walls, water and ways as shapes in metres, with x and z of the world as x and y.
+pub fn App.map_ground(mut app: App, map: Control, strokes: [Stroke]) {
+    for i in 0..app.menu.maps.len() { if app.menu.maps[i].on == map { app.menu.maps[i].ground = strokes.to_vec() } }
+}
+
+/// From metres of the world to points of the map.
+@derive(Copy) struct MapView { middle: geo.Vec2, by: f32, right: geo.Vec2, half: f32 }
+
+fn MapView.at(view: MapView, x: f32, y: f32) -> geo.Vec2 {
+    let far = geo.vec2(x, y).sub(view.middle)
+    geo.vec2(far.x * view.right.x + far.y * view.right.y, far.y * view.right.x - far.x * view.right.y).scale(view.by).add(geo.vec2(view.half, view.half))
+}
+
+fn MapView.stroke(view: MapView, stroke: Stroke) -> Stroke {
+    match stroke {
+        .Disc { x, y, radius, colour, clear } => { let at = view.at(x, y); .Disc { x: at.x, y: at.y, radius: radius * view.by, colour, clear } }
+        .Box { x, y, width, height, colour, clear } => .Shape { corners: [view.at(x, y), view.at(x + width, y), view.at(x + width, y + height), view.at(x, y + height)], colour, clear },
+        .Line { x, y, to_x, to_y, wide, colour, clear } => { let (a, b) = (view.at(x, y), view.at(to_x, to_y)); .Line { x: a.x, y: a.y, to_x: b.x, to_y: b.y, wide: std.f32.max(wide * view.by, 1.0), colour, clear } }
+        .Shape { corners, colour, clear } => .Shape { corners: [view.at(one.x, one.y) for one in corners], colour, clear }
+    }
+}
+
+fn App.draw_maps(mut app: App) {
+    if app.menu.maps.len() == 0 { return }
+    let maps = std.mem.take(mut app.menu.maps)
+    for one in move maps {
+        if !app.menu.lives(one.on) { continue }
+        if app.scene.alive(one.around) {
+            let strokes = app.map_strokes(one)
+            app.menu.draw(one.on, strokes)
+        }
+        app.menu.maps.push(one)
+    }
+}
+
+fn App.map_strokes(app: App, map: SmallMap) -> Vec<Stroke> {
+    let place = app.scene.world(map.around)
+    let ahead = place.basis.apply(AHEAD)
+    let far = std.f32.max(geo.vec2(ahead.x, ahead.z).length(), 0.0001)
+    let way = geo.vec2(ahead.x / far, ahead.z / far)
+    let view = MapView { middle: geo.vec2(place.origin.x, place.origin.z), by: map.size / map.look.metres, right: if map.look.turns { geo.vec2(-way.y, way.x) } else { geo.vec2(1.0, 0.0) }, half: map.size / 2.0 }
+    let strokes: Vec<Stroke> = [.Box { x: 0.0, y: 0.0, width: map.size, height: map.size, colour: map.look.ground, clear: map.look.clear }]
+    for one in map.ground { strokes.push(view.stroke(one)) }
+    for mark in map.marks {
+        if !app.scene.alive(mark.node) || !app.scene.shown(mark.node) { continue }
+        let there = app.scene.world_position(mark.node)
+        let at = view.at(there.x, there.z)
+        let edge = mark.radius + 1.0
+        let held = geo.vec2(geo.clamp(at.x, edge, map.size - edge), geo.clamp(at.y, edge, map.size - edge))
+        if held != at && !mark.stays { continue }
+        strokes.push(.Disc { x: held.x, y: held.y, radius: if held == at { mark.radius } else { mark.radius * 0.7 }, colour: mark.colour, clear: 0.0 })
+    }
+    let up = if map.look.turns { geo.vec2(0.0, -1.0) } else { way }
+    let aside = geo.vec2(-up.y, up.x)
+    let middle = geo.vec2(view.half, view.half)
+    strokes.push(.Shape { corners: [middle.add(up.scale(8.0)), middle.sub(up.scale(5.0)).add(aside.scale(5.0)), middle.sub(up.scale(5.0)).sub(aside.scale(5.0))], colour: map.look.colour, clear: 0.0 })
+    strokes
+}

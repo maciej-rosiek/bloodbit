@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [models and files](assets.md), [content files](content.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [models and files](assets.md), [content files](content.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -108,6 +108,12 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - One line: `app.label("Score")` (at 16, 12), `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
 - More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner`, in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
   `menu.slider`, `menu.bar` (with a colour), `menu.field`, `menu.picture` (a file), `menu.image` (from `Pixels`; `menu.repaint` changes it). Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
+- Look: `menu.style(bloodbit.Style { box: 0x2f1d12, mark: 0xe9a13b, font: "assets/pirata.ttf" })` for all menus, or for one panel. More to all of this: [menus.md](menus.md).
+- More parts: `menu.list(panel, 300.0, 250.0)` scrolls, `menu.text(panel, words, 330.0)` breaks lines, `menu.drawing` and `menu.draw` show shapes (`Stroke`), `app.sign(node, 2.0)` is a column over a node.
+- Movement: `menu.open(panel, .Left)`, `menu.close(panel, .Left)`, `menu.tween(label, .Count(250.0), seconds: 0.6)`, also `.Fill`, `.Fade`, `.Slide`.
+- Icons in words: `menu.icon("coin", "assets/coin.png")`, then `"12 [coin]"`. Arabic and Hebrew work at once, Chinese after `menu.letters_from("assets/noto.ttf")`.
+- Ready: `app.pause_menu()` (go on, settings with sound, picture and keys, start again, quit), `app.settings(panel)`, `menu.bag(panel, 6, 24)` with `menu.give`, `menu.take`, `menu.goods`, `menu.lay`,
+  and `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`.
 
 - Frames a second: `BLOODBIT_METER=1` shows them in the lower right corner of the window, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
   the card, the draws and the triangles. All examples have it. For a finished game it is off.

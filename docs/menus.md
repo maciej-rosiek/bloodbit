@@ -1,0 +1,56 @@
+# Menus
+
+`app.menu` puts panels, words, buttons, lists and more on the window. Mouse, fingers, keys and gamepad work in all of them. The example
+[`bazaar`](../examples/bazaar/bazaar.blood) uses everything on this page. The names of all calls: `tools/bit api Menu`.
+
+## A look of your own
+
+```blood
+app.menu.style(bloodbit.Style { words: 0xf5e6c8, box: 0x2f1d12, button: 0x7d4c25, mark: 0xe9a13b, size: 17, corner: 7, font: "assets/pirata.ttf" })
+```
+
+One call in `start` changes all menus, also the hints and the pause menu. Fields that you do not name keep a dark, quiet look. `box_picture` and `button_picture` are
+pictures as frames: their corners of `cut` pixels keep their size. A second value gives the look to one panel only: `app.menu.style(look, panel)`. Without a call the menus look as before.
+
+## Lists and long words
+
+`menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view.
+`menu.text(panel, words, 330.0)` breaks long words into lines of that width.
+
+## Signs over things
+
+```blood
+let sign = app.sign(guard, 2.0)          // 2 metres over the node
+app.menu.label(sign, "Guard")
+let health = app.menu.bar(sign, 1.0, 0x7cc25a)
+```
+
+The sign follows the node in every frame, behind all panels. It is gone while the node is hidden, behind the camera, or more than `far` metres away (40 at first), and is removed
+with the node. Walls do not hide it: `app.scene.cast` tells whether something is between, and `app.menu.show(sign, false)` hides the sign.
+
+## Movement
+
+`menu.open(panel, .Left)` lets a panel come from the left and become clear, `menu.close(panel, .Left)` takes it away again. `menu.tween(control, change, seconds: 0.6, ease: .Out)` has the
+changes `.Count(250.0)` (the first number in the words of a label), `.Fill(0.5)` (a bar or a slider), `.Fade(0.4)` and `.Slide(x, y)`. `menu.tweening(control)` asks.
+
+## Icons and languages
+
+After `menu.icon("coin", "assets/coin.png")` the words `"12 [coin]"` show the picture, in labels, buttons and hints. Give the names before the words that use them.
+`menu.icon_image` takes the picture from numbers.
+
+Latin, Greek, Cyrillic, Hebrew and Arabic letters are always there. Arabic letters are joined, and lines run from right to left where they must. For Chinese, Japanese or
+Korean give a font: `menu.letters_from("assets/noto.ttf")` (TrueType). Such fonts have some megabytes; one with only the letters of the game has some kilobytes.
+A field in which the player writes shows Arabic letters unjoined and from left to right. Letters of India and Thailand, which change their shape in other ways, are not joined.
+
+## Parts that are ready
+
+- **Pause**: `app.pause_menu()` in `start` is all. Escape, the button Start or a small button on a phone opens it: go on, settings, start again, quit. While it is open `turn` is not called,
+  tweens, particles, clips and the sounds of things stand still. Water and grass, which move by a shader, go on. `app.pause(true)` opens it from the game, `app.paused()` asks,
+  `app.start_again()` begins the game again. `bloodbit.PauseWords` has the words for another language; a line with no words is not there.
+- **Settings**: sound, the fineness of the picture, the whole screen, and the first key of each `app.action` that has keys. The player presses a key, and an action that had it gets the old one.
+  All of it stays with `app.save`. They are in the pause menu; `app.settings(panel)` puts them into a menu of your own.
+- **Bags**: `let bag = menu.bag(panel, 6, 24)` is a grid of cells. `menu.give(bag, bloodbit.Goods { icon: "apple", count: 3, words: "Apple" })`, `menu.take(bag, "apple", 2)`, `menu.lay(bag, cell, goods)`
+  and `menu.goods(bag, cell)`. The player drags a thing to another cell, also of another bag, or presses one cell and then the other. `menu.changed(bag)` tells it to the game.
+- **Small map**: `let map = app.map(panel, hero, 170.0, metres: 60.0)` shows the hero in the middle. `app.map_mark(map, node, 0x7cc25a)` adds a dot, and `app.map_ground(map, shapes)` the ground in metres:
+  `bloodbit.Stroke.box`, `disc`, `line` and `shape`. `turns: true` turns the map with the hero.
+- **Shapes of your own**: `let place = menu.drawing(panel, 200.0, 100.0)`, then `menu.draw(place, [bloodbit.Stroke.disc(50.0, 50.0, 20.0, 0xff8800)])`, as often as it changes.

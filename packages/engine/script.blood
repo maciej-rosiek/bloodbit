@@ -1,0 +1,111 @@
+/// Letters that change with their neighbours, and lines that run from right to left: Arabic and Hebrew.
+namespace engine
+
+/// The letters of Arabic with the first of their forms that stand alone, at the end, at the start and in the middle, and how many forms there are. Two forms join only to the letter before.
+const ARABIC: [(u32, u32, u32); 40] = [
+    (0x621, 0xfe80, 1), (0x622, 0xfe81, 2), (0x623, 0xfe83, 2), (0x624, 0xfe85, 2), (0x625, 0xfe87, 2), (0x626, 0xfe89, 4), (0x627, 0xfe8d, 2), (0x628, 0xfe8f, 4),
+    (0x629, 0xfe93, 2), (0x62a, 0xfe95, 4), (0x62b, 0xfe99, 4), (0x62c, 0xfe9d, 4), (0x62d, 0xfea1, 4), (0x62e, 0xfea5, 4), (0x62f, 0xfea9, 2), (0x630, 0xfeab, 2),
+    (0x631, 0xfead, 2), (0x632, 0xfeaf, 2), (0x633, 0xfeb1, 4), (0x634, 0xfeb5, 4), (0x635, 0xfeb9, 4), (0x636, 0xfebd, 4), (0x637, 0xfec1, 4), (0x638, 0xfec5, 4),
+    (0x639, 0xfec9, 4), (0x63a, 0xfecd, 4), (0x641, 0xfed1, 4), (0x642, 0xfed5, 4), (0x643, 0xfed9, 4), (0x644, 0xfedd, 4), (0x645, 0xfee1, 4), (0x646, 0xfee5, 4),
+    (0x647, 0xfee9, 4), (0x648, 0xfeed, 2), (0x649, 0xfeef, 2), (0x64a, 0xfef1, 4), (0x67e, 0xfb56, 4), (0x686, 0xfb7a, 4), (0x6a9, 0xfb8e, 4), (0x6af, 0xfb92, 4),
+]
+
+/// The letters that become one with a lam before them.
+const WITH_LAM: [(u32, u32); 4] = [(0x622, 0xfef5), (0x623, 0xfef7), (0x625, 0xfef9), (0x627, 0xfefb)]
+const LAM: u32 = 0x644
+
+/// Small marks over and under a letter do not part it from the next one.
+fn is_mark(letter: u32) -> bool { letter >= 0x64b && letter <= 0x65f || letter == 0x670 }
+
+fn forms_of(letter: u32) -> (u32, u32) {
+    for (one, first, count) in ARABIC { if one == letter { return (first, count) } }
+    (0, 0)
+}
+
+/// Whether a letter runs from right to left.
+fn runs_left(letter: u32) -> bool { letter >= 0x590 && letter <= 0x8ff || letter >= 0xfb1d && letter <= 0xfdff || letter >= 0xfe70 && letter <= 0xfeff }
+
+/// Whether a letter runs from left to right. Signs and spaces do neither.
+fn runs_right(letter: u32) -> bool { letter >= 65 && letter <= 90 || letter >= 97 && letter <= 122 || letter >= 0xc0 && !runs_left(letter) && !(letter >= 0x2000 && letter <= 0x2bff) || is_digit(letter) }
+fn is_digit(letter: u32) -> bool { letter >= 48 && letter <= 57 }
+
+/// Chinese, Japanese and Korean: a line can end after each letter.
+fn stands_alone(letter: u32) -> bool { letter >= 0x2e80 && letter <= 0x9fff || letter >= 0xac00 && letter <= 0xd7a3 || letter >= 0xff00 && letter <= 0xffef || letter >= 0x20000 && letter <= 0x3ffff }
+
+/// Signs that never begin a line.
+fn ends_words(letter: u32) -> bool { [0x3001u32, 0x3002, 0xff0c, 0xff01, 0xff1f, 0xff1a, 0xff1b, 0x300d, 0x300f, 0xff09, 0x3011, 0x30fc].to_vec().contains(letter) }
+
+/// Gives each letter of Arabic the form that its neighbours want.
+fn joined(move letters: Vec<u32>) -> Vec<u32> {
+    let any = false
+    for letter in letters { if letter >= 0x621 && letter <= 0x6af { any = true; break } }
+    if !any { return letters }
+    let all: Vec<u32> = []
+    let joins = false
+    let i: u64 = 0
+    while i < letters.len() {
+        let letter = letters[i]
+        if is_mark(letter) { all.push(letter); i += 1; continue }
+        let (first, count) = forms_of(letter)
+        if count == 0 { all.push(letter); joins = letter == 0x640; i += 1; continue }
+        let next = i + 1
+        while next < letters.len() && is_mark(letters[next]) { next += 1 }
+        let after = if next < letters.len() { letters[next] } else { 0 }
+        if letter == LAM && next == i + 1 {
+            let whole: u32 = 0
+            for (one, form) in WITH_LAM { if one == after { whole = form } }
+            if whole != 0 { all.push(whole + (if joins { 1 } else { 0 })); joins = false; i += 2; continue }
+        }
+        let onward = count == 4 && (after == 0x640 || forms_of(after).1 > 1)
+        let back = joins && count > 1
+        all.push(first + (if onward && back { 3u32 } else if onward { 2 } else if back { 1 } else { 0 }))
+        joins = onward
+        i += 1
+    }
+    all
+}
+
+/// The letters of a text as they are drawn, still in the order in which they are read.
+fn shown_letters(text: str) -> Vec<u32> { joined(letters_of(text)) }
+
+/// Whether a line begins on the right: its first letter that has a way runs to the left.
+fn begins_right(letters: [u32]) -> bool {
+    for letter in letters { if runs_left(letter) { return true }; if runs_right(letter) && !is_digit(letter) { return false } }
+    false
+}
+
+/// A line in the order in which its letters stand from left to right.
+fn laid(letters: [u32]) -> Vec<u32> {
+    let any = false
+    for letter in letters { if runs_left(letter) { any = true; break } }
+    if !any { return letters.to_vec() }
+    let right = begins_right(letters)
+    // The way of each letter; a sign between two letters of the same way goes with them, and others go with the line.
+    let ways: Vec<bool> = [if runs_left(letter) { true } else if runs_right(letter) { false } else { right } for letter in letters]
+    let i: u64 = 0
+    let before = right
+    while i < letters.len() {
+        if runs_left(letters[i]) || runs_right(letters[i]) { before = ways[i]; i += 1; continue }
+        let end = i
+        while end < letters.len() && !runs_left(letters[end]) && !runs_right(letters[end]) { end += 1 }
+        let after = if end < letters.len() { ways[end] } else { right }
+        for k in i..end { ways[k] = if before == after { before } else { right } }
+        i = end
+    }
+    let runs: Vec<Vec<u32>> = []
+    let start: u64 = 0
+    for k in 1..letters.len() + 1 {
+        if k < letters.len() && ways[k] == ways[start] { continue }
+        let run = letters[start..k].to_vec()
+        if ways[start] { run.reverse(); for n in 0..run.len() { run[n] = mirrored(run[n]) } }
+        runs.push(move run)
+        start = k
+    }
+    if right { runs.reverse() }
+    let all: Vec<u32> = []
+    for run in runs { all.append_copy(run) }
+    all
+}
+
+/// A bracket turns with the line.
+fn mirrored(letter: u32) -> u32 { match letter { 40 => 41, 41 => 40, 91 => 93, 93 => 91, 60 => 62, 62 => 60, 0xab => 0xbb, 0xbb => 0xab, _ => letter } }

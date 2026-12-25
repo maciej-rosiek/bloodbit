@@ -1,7 +1,7 @@
 /// The looks of menus: colours, numbers, fonts, frames and icons by the kind of control.
 namespace engine
 
-@derive(Copy, Eq) enum Frame { Empty, Flat, Line }
+@derive(Copy, Eq) enum Frame { Empty, Flat, Line, Picture }
 
 /// How a box is filled and framed. Fours run left, top, right, bottom; corners from top left, clockwise.
 @derive(Copy) pub struct Style {
@@ -20,12 +20,16 @@ namespace engine
     upright: bool = false
     before: f32 = 1.0
     after: f32 = 1.0
+    /// A picture as a frame, and how wide its edges are.
+    picture: u64 = 0
+    cut: f32 = 0.0
 }
 
 fn Style.margin(style: Style, side: u64) -> f32 {
     if style.margins[side] >= 0.0 { return style.margins[side] }
     match style.frame {
         .Empty => 0.0,
+        .Picture => style.cut,
         .Flat => style.rims[side].to_f32(),
         .Line => if style.upright == (side % 2 == 0) { style.thick.to_f32() / 2.0 } else { 0.0 },
     }
@@ -35,8 +39,18 @@ fn Style.least(style: Style) -> geo.Vec2 { geo.vec2(style.margin(0) + style.marg
 fn Engine.keep_style(mut e: Engine, style: Style) -> u64 { e.styles.push(style); handle(STYLES, e.styles.len()) }
 pub fn Engine.new_style_box_flat(mut e: Engine) -> u64 { e.keep_style(Style { frame: .Flat }) }
 pub fn Engine.style_box_set_content_margin_all(mut e: Engine, node: u64, offset: f32) { e.styles[row(node)].margins = [offset, offset, offset, offset] }
+/// The room round what is in the box: left, above, right, below.
+pub fn Engine.style_box_set_content_margins(mut e: Engine, node: u64, room: [f32; 4]) { e.styles[row(node)].margins = room }
+pub fn Engine.new_style_box_empty(mut e: Engine) -> u64 { e.keep_style(Style {}) }
 pub fn Engine.style_box_flat_set_bg_color(mut e: Engine, node: u64, value: geo.Colour) { e.styles[row(node)].fill = value }
 pub fn Engine.style_box_flat_set_corner_radius_all(mut e: Engine, node: u64, radius: i32) { e.styles[row(node)].corners = [radius, radius, radius, radius] }
+
+pub fn Engine.style_box_flat_set_border(mut e: Engine, node: u64, width: i32, colour: geo.Colour) { e.styles[row(node)].rims = [width, width, width, width]; e.styles[row(node)].rim = colour }
+/// A frame without a middle, a little outside of its control.
+pub fn Engine.style_box_flat_set_open(mut e: Engine, node: u64, outside: f32) { e.styles[row(node)].filled = false; e.styles[row(node)].expand = [outside, outside, outside, outside] }
+/// A picture as a frame: its corners of `cut` pixels keep their size.
+pub fn Engine.new_style_box_texture(mut e: Engine, texture: u64, cut: f32) -> u64 { e.keep_style(Style { frame: .Picture, picture: texture, cut, fill: geo.Colour.WHITE }) }
+pub fn Engine.style_box_tint(mut e: Engine, node: u64, colour: geo.Colour) { e.styles[row(node)].fill = colour }
 
 /// What controls look like, by kind and name: the key has the number of the kind above the number of the name.
 pub struct Theme {
@@ -65,6 +79,25 @@ pub fn Engine.theme_db_set_fallback_font(mut e: Engine, font: u64) {
 }
 
 const DEFAULT_THEME: u64 = THEMES << 32 | 1
+
+/// The theme of all controls that have no other one.
+pub fn default_theme() -> u64 { DEFAULT_THEME }
+pub fn Engine.theme_set_font(mut e: Engine, theme: u64, font: u64) { e.themes[row(theme)].font = font }
+pub fn Engine.theme_set_font_size(mut e: Engine, theme: u64, size: i32) { e.themes[row(theme)].font_size = size }
+/// Lays and draws all controls again after a theme changed.
+pub fn Engine.themes_changed(mut e: Engine) { for one in e.family(ROOT) { if e.class(one).control() { e.reword(one) } } }
+
+/// Letters that the font does not have come from the usual one.
+pub fn Engine.font_stands_before_usual(mut e: Engine, font: u64) { e.fonts[row(font)].fallback = e.theme_db_fallback_font() }
+
+/// Letters that no other font has come from this one.
+pub fn Engine.add_fallback_font(mut e: Engine, font: u64) {
+    let at = e.theme_db_fallback_font()
+    if at == 0 || at == font { return }
+    while e.fonts[row(at)].fallback != 0 { at = e.fonts[row(at)].fallback; if at == font { return } }
+    e.fonts[row(at)].fallback = font
+    e.themes_changed()
+}
 
 fn colour_of(text: str) -> geo.Colour { geo.Colour.of_code(text) }
 fn whole(text: str) -> i32 { std.num.parse_i32(text) ?? 0 }

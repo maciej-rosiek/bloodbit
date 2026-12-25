@@ -1,0 +1,47 @@
+/// Signs over things: names, health bars and prompts that follow a node.
+namespace bloodbit
+
+@derive(Copy) struct Sign { node: Node, up: f32, far: f32, column: Control, hidden: bool = false }
+
+/// Hides a sign for as long as the game wants, or lets it follow its node again. False when the control is no sign.
+fn Menu.show_sign(mut me: Menu, control: Control, shown: bool) -> bool {
+    for i in 0..me.signs.len() { if me.signs[i].column == control { me.signs[i].hidden = !shown; return true } }
+    false
+}
+
+/// A column that stays over a node, `up` metres above it: `let sign = app.sign(guard); app.menu.label(sign, "Guard")`. It is behind all panels, its words keep their size,
+/// and it is gone while the node is hidden, behind the camera or more than `far` metres away. Walls do not hide it; `app.menu.show(sign, false)` does. It is removed with the node.
+pub fn App.sign(mut app: App, node: Node, up: f32 = 2.0, far: f32 = 40.0) -> Control {
+    if !app.menu.lives(app.menu.behind) {
+        let layer = app.menu.ui.new_canvas_layer()
+        app.menu.ui.canvas_layer_set_layer_(layer, -1)
+        app.menu.behind = app.menu.put(Control {}, layer)
+    }
+    let column = app.menu.column(app.menu.behind)
+    app.menu.ui.control_add_theme_constant_override(column.number, "separation", 3)
+    app.menu.ui.canvas_item_set_visible(column.number, false)
+    app.menu.signs.push(Sign { node, up, far, column })
+    column
+}
+
+fn Menu.is_sign(me: Menu, control: Control) -> bool {
+    for one in me.signs { if one.column == control { return true } }
+    false
+}
+
+fn App.place_signs(mut app: App) {
+    if app.menu.signs.len() == 0 { return }
+    let size = app.size()
+    let aspect = app.aspect()
+    let signs = std.mem.take(mut app.menu.signs)
+    for one in signs {
+        if !app.menu.lives(one.column) { continue }
+        if !app.scene.alive(one.node) { app.menu.remove(one.column); continue }
+        app.menu.signs.push(one)
+        let at = app.scene.seen(app.scene.world_position(one.node).add(geo.vec3(0.0, one.up, 0.0)), aspect)
+        let wide = app.menu.ui.control_get_combined_minimum_size(one.column.number)
+        let shown = !one.hidden && at.z > 0.05 && at.z < one.far && app.scene.shown(one.node) && std.f32.abs(at.x - 0.5) < 1.0 && std.f32.abs(at.y - 0.5) < 1.0
+        app.menu.ui.canvas_item_set_visible(one.column.number, shown)
+        if shown { app.menu.ui.control_set_position(one.column.number, geo.vec2(at.x * size.x - wide.x / 2.0, at.y * size.y - wide.y).round()) }
+    }
+}

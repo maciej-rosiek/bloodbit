@@ -15,6 +15,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [Holographic Radiance Cascades](https://arxiv.org/abs/2505.02041), a paper of Freeman, Sannikov and Margel | (a paper) | its method, with code of our own | `packages/pixel/cascade.blood` |
 | [three.js](https://github.com/mrdoob/three.js) | MIT | small parts ported to GLSL | the neutral tone mapping in `packages/render/shaders/finish.glsl`, the light of the sky on smooth surfaces in `packages/render/shaders/surface_end.glsl` |
 | [Open Sans](https://github.com/googlefonts/opensans) | SIL OFL 1.1 | copy | `packages/engine/theme/OpenSans_SemiBold.ttf` |
+| [Noto Sans SC](https://github.com/notofonts/noto-cjk) | SIL OFL 1.1 | some letters of it | `examples/bazaar/noto_sans_sc.ttf` |
 | [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |
 | [NRI](https://github.com/NVIDIA-RTX/NRI) | MIT | fetched and linked by `tools/setup.sh` | not in this repository |
 | [SDL](https://github.com/libsdl-org/SDL) | zlib | fetched and linked by `tools/setup.sh` | not in this repository |

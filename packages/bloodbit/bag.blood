@@ -1,0 +1,168 @@
+/// Bags: cells with things and their number, which the player moves from one cell to another.
+namespace bloodbit
+
+/// What lies in a cell: the name of an icon (see `menu.icon`), how many, and the words that come under the mouse.
+@derive(Eq, std.Show) pub struct Goods { pub icon: str = "", pub count: u32 = 1, pub words: str = "" }
+
+struct Bag { on: Control, cells: Vec<Control>, counts: Vec<Control>, goods: Vec<Option<Goods>> }
+
+@derive(Copy, Eq) struct Cell { bag: u64, at: u64 }
+
+/// The layer of what the player carries, above all menus.
+const CARRIED: i32 = 50
+
+/// A grid of cells. The player drags a thing to another cell, also of another bag, or presses one cell and then the other, also with the keys or a gamepad. Two of the same icon become one heap.
+/// `menu.changed(bag)` tells that the player moved something, `menu.goods(bag, cell)` what lies in a cell now.
+pub fn Menu.bag(mut me: Menu, parent: Control, columns: u32, cells: u32, size: f32 = 52.0) -> Control {
+    let grid = me.grid(parent, columns)
+    me.ui.control_add_theme_constant_override(grid.number, "h_separation", 6)
+    me.ui.control_add_theme_constant_override(grid.number, "v_separation", 6)
+    let made = Bag { on: grid, cells: [], counts: [], goods: [] }
+    for _ in 0..cells {
+        let cell = me.button(grid, "")
+        me.ui.control_set_custom_minimum_size(cell.number, geo.vec2(size, size))
+        me.ui.control_add_theme_font_size_override(cell.number, "font_size", std.f32.round(size * 0.52).to_i32())
+        let count = me.label(cell, "")
+        me.ui.control_add_theme_constant_override(count.number, "outline_size", 6)
+        me.ui.control_add_theme_color_override(count.number, "font_color", geo.Colour.WHITE)
+        me.ui.control_add_theme_font_size_override(count.number, "font_size", std.f32.round(size * 0.27).to_i32())
+        me.ui.control_set_grow_horizontal(count.number, 0)
+        me.ui.control_set_grow_vertical(count.number, 0)
+        me.ui.control_set_anchors_and_offsets_preset(count.number, 3, 0, 4)
+        made.cells.push(cell)
+        made.counts.push(count)
+        made.goods.push(.None)
+    }
+    me.bags.push(move made)
+    grid
+}
+
+fn Menu.bag_at(me: Menu, bag: Control) -> Option<u64> {
+    for i in 0..me.bags.len() { if me.bags[i].on == bag { return .Some(i) } }
+    .None
+}
+
+/// Puts something into a cell, or takes it out with `.None`.
+pub fn Menu.lay(mut me: Menu, bag: Control, cell: u64, goods: Option<Goods>) {
+    if !me.mine(bag, "lay") { return }
+    let at = me.bag_at(bag) ?? return
+    if cell >= me.bags[at].cells.len() { return }
+    me.bags[at].goods[cell] = goods.clone()
+    me.show_cell(at, cell)
+}
+
+/// What lies in a cell.
+pub fn Menu.goods(me: Menu, bag: Control, cell: u64) -> Option<Goods> {
+    let at = me.bag_at(bag) ?? return .None
+    if cell < me.bags[at].goods.len() { me.bags[at].goods[cell].clone() } else { .None }
+}
+
+/// Puts something on the heap of its kind, or into the first free cell. False when the bag is full.
+pub fn Menu.give(mut me: Menu, bag: Control, goods: Goods) -> bool {
+    let at = me.bag_at(bag) ?? return false
+    let free: Option<u64> = .None
+    for i in 0..me.bags[at].goods.len() {
+        if me.bags[at].goods[i] is .Some(there) {
+            if there.icon == goods.icon { me.lay(bag, i, .Some(Goods { count: there.count + goods.count, ..there })); return true }
+        } else if free is .None { free = .Some(i) }
+    }
+    if free is .Some(i) { me.lay(bag, i, .Some(goods.clone())); true } else { false }
+}
+
+/// Takes so many of an icon out of a bag. False, and nothing is taken, when there are not enough.
+pub fn Menu.take(mut me: Menu, bag: Control, icon: str, count: u32 = 1) -> bool {
+    let at = me.bag_at(bag) ?? return false
+    let all: u32 = 0
+    for one in me.bags[at].goods { if one is .Some(there) { if there.icon == icon { all += there.count } } }
+    if all < count { return false }
+    let left = count
+    for i in 0..me.bags[at].goods.len() {
+        let there = me.goods(bag, i) ?? continue
+        if there.icon != icon || left == 0 { continue }
+        let some = std.num.min(left, there.count)
+        left -= some
+        me.lay(bag, i, if there.count == some { .None } else { .Some(Goods { count: there.count - some, ..there }) })
+    }
+    true
+}
+
+fn Menu.show_cell(mut me: Menu, bag: u64, cell: u64) {
+    let goods = me.bags[bag].goods[cell].clone() ?? Goods { count: 0 }
+    let (button, count) = (me.bags[bag].cells[cell], me.bags[bag].counts[cell])
+    me.say(button, if goods.icon == "" { "" } else { "[${goods.icon}]" })
+    me.say(count, if goods.count > 1 { "${goods.count}" } else { "" })
+    me.hint(button, goods.words)
+}
+
+fn Menu.cell_of(me: Menu, control: u64) -> Option<Cell> {
+    if control == 0 { return .None }
+    for i in 0..me.bags.len() { for k in 0..me.bags[i].cells.len() { if me.bags[i].cells[k].number == control { return .Some(Cell { bag: i, at: k }) } } }
+    .None
+}
+
+fn Menu.exchange(mut me: Menu, a: Cell, b: Cell) {
+    let first = me.bags[a.bag].goods[a.at].clone()
+    let second = me.bags[b.bag].goods[b.at].clone()
+    if a == b || first is .None { return }
+    let joined: Option<u32> = .None
+    if first is .Some(one) { if second is .Some(two) { if one.icon == two.icon { joined = .Some(one.count + two.count) } } }
+    if joined is .Some(count) {
+        if first is .Some(one) { me.bags[b.bag].goods[b.at] = .Some(Goods { count, ..one }) }
+        me.bags[a.bag].goods[a.at] = .None
+    } else {
+        me.bags[b.bag].goods[b.at] = first.clone()
+        me.bags[a.bag].goods[a.at] = second.clone()
+    }
+    me.show_cell(a.bag, a.at)
+    me.show_cell(b.bag, b.at)
+    for one in [me.bags[a.bag].on.number, me.bags[b.bag].on.number] { if !me.signals.contains(one) { me.signals.push(one) } }
+}
+
+/// Moves what the player drags or carries.
+fn Menu.carry(mut me: Menu) {
+    if me.bags.len() == 0 { return }
+    let lost = false
+    for one in me.bags { if !me.lives(one.on) { lost = true } }
+    if lost {
+        me.carried = .None
+        me.gripped = .None
+        let bags = std.mem.take(mut me.bags)
+        for one in move bags { if me.lives(one.on) { me.bags.push(one) } }
+    }
+    let was = me.gripped
+    let over = me.cell_of(me.ui.hands.hovered)
+    me.gripped = if me.ui.hands.drags { .None } else if me.cell_of(me.ui.hands.held) is .Some(cell) { if me.bags[cell.bag].goods[cell.at] is .Some(_) { .Some(cell) } else { .None } } else { .None }
+    let pressed: Option<Cell> = .None
+    for signal in me.signals { if me.cell_of(signal) is .Some(cell) { pressed = .Some(cell) } }
+    if was is .Some(a) && me.ui.hands.held == 0 && !me.ui.hands.drags && over is .Some(b) && a != b {
+        me.exchange(a, b)
+        me.carried = .None
+    } else if pressed is .Some(cell) {
+        if me.carried is .Some(from_) { me.exchange(from_, cell); me.carried = .None } else if me.bags[cell.bag].goods[cell.at] is .Some(_) { me.carried = .Some(cell) }
+    }
+    let dragged = if me.gripped is .Some(cell) { if over is .Some(there) { there != cell } else { true } } else { false }
+    let moving = if dragged { me.gripped } else { me.carried }
+    for i in 0..me.bags.len() { for k in 0..me.bags[i].cells.len() {
+        let there = moving is .Some(cell) && cell == Cell { bag: i, at: k }
+        me.ui.canvas_item_set_strength(me.bags[i].cells[k].number, if there { 0.45 } else { 1.0 })
+    } }
+    me.show_ghost(moving)
+}
+
+fn Menu.show_ghost(mut me: Menu, moving: Option<Cell>) {
+    let cell = moving ?? { if me.lives(me.ghost) { me.show(me.ghost, false) }; return }
+    if !me.lives(me.ghost) {
+        let layer = me.ui.new_canvas_layer()
+        me.ui.canvas_layer_set_layer_(layer, CARRIED)
+        let above = me.put(Control {}, layer)
+        me.ghost = me.label(above, "")
+    }
+    let button = me.bags[cell.bag].cells[cell.at]
+    let size = me.ui.control_size(button.number)
+    me.ui.control_add_theme_font_size_override(me.ghost.number, "font_size", std.f32.round(size.y * 0.6).to_i32())
+    me.say(me.ghost, me.ui.said(button.number))
+    me.show(me.ghost, true)
+    let by = me.ui.control_get_combined_minimum_size(me.ghost.number)
+    let at = if me.ui.hands.focus_hidden { me.ui.hands.at } else { me.ui.middle(if me.ui.hands.focus != 0 && me.lives(Control { number: me.ui.hands.focus }) { me.ui.hands.focus } else { button.number }).sub(geo.vec2(0.0, size.y * 0.5)) }
+    me.ui.control_set_position(me.ghost.number, at.sub(by.scale(0.5)))
+}

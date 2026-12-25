@@ -492,8 +492,52 @@ fn letters_of(text: str) -> Vec<u32> {
     all
 }
 
+/// Pictures in words have numbers that no letter has, from here on.
+const SIGNS: u32 = 0xf0000
+
+/// A picture that can stand in words under a name. The same name again changes the picture.
+pub fn Engine.new_sign(mut e: Engine, name: str, texture: u64) {
+    let known = false
+    for i in 0..e.signs.len() { if e.signs[i].0 == name { e.signs[i].1 = texture; known = true } }
+    if !known { e.signs.push((name.clone(), texture)) }
+    e.themes_changed()
+}
+
+/// The letter of a picture.
+fn sign_letter(at: u64) -> str {
+    let number = SIGNS + at.to_u32()
+    let letter = std.bytes.of_str("")
+    for byte in [240 | number >> 18, 128 | (number >> 12 & 63), 128 | (number >> 6 & 63), 128 | (number & 63)] { letter.push_byte(byte.to_u8()) }
+    letter.to_str() ?? ""
+}
+
+/// Words in which `[name]` became the picture with that name.
+pub fn Engine.signed(e: Engine, words: str) -> str {
+    let made = words.clone()
+    if e.signs.len() == 0 || !words.contains("[") { return made }
+    for i in 0..e.signs.len() { made = made.replace("[${e.signs[i].0}]", sign_letter(i)) }
+    made
+}
+
+/// Words in which each picture became its name again.
+fn Engine.named(e: Engine, words: str) -> str {
+    let made = words.clone()
+    for i in 0..e.signs.len() { made = made.replace(sign_letter(i), "[${e.signs[i].0}]") }
+    made
+}
+
+fn Engine.sign_of(e: Engine, letter: u32) -> u64 { let at = (letter - SIGNS).to_u64(); if at < e.signs.len() { e.signs[at].1 } else { 0 } }
+
+/// As high as the letters round it.
+fn Engine.sign_size(e: Engine, letter: u32, size: i32) -> geo.Vec2 {
+    let high = std.f32.round(size.to_f32() * 1.15)
+    let whole = e.texture_size(e.sign_of(letter))
+    geo.vec2(if whole.y > 0.0 { high * whole.x / whole.y } else { high }, high)
+}
+
 /// The font that has the letter: the given one or the one behind it.
 fn Engine.font_for(e: Engine, font: u64, letter: u32) -> u64 {
+    if letter >= SIGNS { return font }
     let at = font
     while at != 0 {
         if e.fonts[row(at)].glyph(letter) != 0 { return at }
@@ -514,6 +558,7 @@ fn Engine.steps(mut e: Engine, font: u64, size: i32, letters: [u32]) -> Vec<f32>
     let before: u32 = 0
     let before_font: u64 = 0
     for letter in letters {
+        if letter >= SIGNS { all.push(std.f32.ceil(e.sign_size(letter, size).x) + 2.0); before = 0; continue }
         let from_ = e.font_for(font, letter)
         let at = row(from_)
         let by = size.to_f32() / e.fonts[at].units
@@ -530,7 +575,7 @@ fn Engine.steps(mut e: Engine, font: u64, size: i32, letters: [u32]) -> Vec<f32>
     let of: u64 = 0
     for i in 0..letters.len() {
         let from_ = e.font_for(font, letters[i])
-        if from_ != of || letters[i] <= 32 || letters[i] == 160 { rest = 0.0 }
+        if from_ != of || letters[i] >= SIGNS || letters[i] <= 32 || letters[i] == 160 { rest = 0.0 }
         of = from_
         if !e.whole_steps(from_, size) { continue }
         let wished = rest + all[i]
@@ -546,7 +591,7 @@ fn Engine.whole_steps(e: Engine, font: u64, size: i32) -> bool { size > 20 || e.
 
 fn Engine.width_of(mut e: Engine, font: u64, size: i32, text: str) -> f32 {
     let sum: f32 = 0.0
-    for step in e.steps(font, size, letters_of(text)) { sum += step }
+    for step in e.steps(font, size, shown_letters(text)) { sum += step }
     std.f32.ceil(sum)
 }
 
@@ -566,7 +611,7 @@ pub fn Engine.font_file_load_dynamic_font(mut e: Engine, node: u64, path: str) -
 
 /// Breaks a text into lines, at its own line ends and between words where a line would be too wide.
 fn Engine.break_lines(mut e: Engine, font: u64, size: i32, text: str, width: f32, wraps: bool) -> Vec<Line> {
-    let letters = letters_of(text)
+    let letters = shown_letters(text)
     let steps = e.steps(font, size, letters)
     let lines: Vec<Line> = []
     let start: u64 = 0
@@ -605,6 +650,7 @@ fn Engine.break_lines(mut e: Engine, font: u64, size: i32, text: str, width: f32
             next_start = i + 1
             next_sum = sum + steps[i]
         }
+        if stands_alone(letters[i]) && !ends_words(letters[i]) && i > start && letters[i - 1] != 32 { last_end = i; last_width = sum; next_start = i; next_sum = sum }
         sum += steps[i]
         if (letters[i] == 45 || letters[i] == 8211) && i + 1 < letters.len() { last_end = i + 1; last_width = sum; next_start = i + 1; next_sum = sum }
         i += 1

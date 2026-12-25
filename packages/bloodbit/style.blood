@@ -1,0 +1,211 @@
+/// How menus look: `app.menu.style(bloodbit.Style { box: 0x2b1d14, button: 0x5a3b22, mark: 0xf2b84b, font: "assets/pirata.ttf" })` in `start`.
+namespace bloodbit
+
+/// The look of all menus, or of one control with all that is in it. Colours are 0xrrggbb. Pictures and fonts are files.
+pub struct Style {
+    pub words: u32 = 0xeceef2
+    /// The words on buttons and in fields; without a colour the same as `words`.
+    pub button_words: Option<u32> = .None
+    /// The size of the letters in points.
+    pub size: u32 = 16
+    pub font: str = ""
+    /// The colour of panels, and how much of the game is seen through them, from 0 to 1.
+    pub box: u32 = 0x14161c
+    pub clear: f32 = 0.12
+    pub button: u32 = 0x2d313b
+    /// The colour of what is chosen: a full bar, a check that is on, the frame of the control that has the keys.
+    pub mark: u32 = 0x5b8def
+    /// How round the corners are, in points.
+    pub corner: u32 = 8
+    pub rim: u32 = 0
+    pub rim_colour: u32 = 0x4a5060
+    /// Pictures as frames. Their corners of `cut` pixels keep their size, and the rest is stretched.
+    pub box_picture: str = ""
+    pub button_picture: str = ""
+    pub cut: u32 = 16
+}
+
+struct Look { on: Control, style: Style, theme: u64, box_texture: u64 = 0, button_texture: u64 = 0 }
+
+/// A file that the loop still has to read for the menus.
+enum Awaited { Font(u64, str), Box(u64, str), Button(u64, str), Letters(str), Icon(str, str) }
+
+/// Gives all menus a look, also those that are there already, or only one control with what is in it. Call it in `start`.
+pub fn Menu.style(mut me: Menu, move look: Style, on: Control = Control {}) {
+    if on.number != 0 && !me.mine(on, "style") { return }
+    let at = me.looks.len()
+    for i in 0..me.looks.len() { if me.looks[i].on == on { at = i } }
+    let theme = if at < me.looks.len() { me.looks[at].theme } else if on.number == 0 { engine.default_theme() } else { me.ui.new_theme() }
+    if look.font != "" { me.awaited.push(.Font(at, look.font.clone())) }
+    if look.box_picture != "" { me.awaited.push(.Box(at, look.box_picture.clone())) }
+    if look.button_picture != "" { me.awaited.push(.Button(at, look.button_picture.clone())) }
+    let made = Look { on, style: move look, theme }
+    if at < me.looks.len() { me.looks[at] = move made } else { me.looks.push(move made) }
+    me.dress(at)
+    if on.number != 0 { me.ui.control_set_theme(me.whole(on), theme) }
+}
+
+/// Letters that the usual font does not have, for example Chinese ones, come from this file (TrueType). Latin, Greek, Cyrillic, Hebrew and Arabic letters are there without it.
+pub fn Menu.letters_from(mut me: Menu, path: str) { me.awaited.push(.Letters(path.clone())) }
+
+/// A small picture for words: after `menu.icon("coin", "assets/coin.png")` the words `"12 [coin]"` show it, in labels, buttons and hints. Name it before the words that use it.
+pub fn Menu.icon(mut me: Menu, name: str, path: str) {
+    me.ui.new_sign(name, 0)
+    me.awaited.push(.Icon(name.clone(), path.clone()))
+}
+
+/// The same with a picture from numbers.
+pub fn Menu.icon_image(mut me: Menu, name: str, pixels: Pixels) {
+    let image = me.ui.image_create_from_data(pixels.width.to_i32(), pixels.height.to_i32(), false, RGBA, pixels.bytes)
+    let texture = me.ui.image_texture_create_from_image(image)
+    me.ui.godot_object_dispose(image)
+    me.ui.new_sign(name, texture)
+}
+
+fn Menu.flat(mut me: Menu, fill: geo.Colour, corner: u32, room: [f32; 4]) -> u64 {
+    let made = me.ui.new_style_box_flat()
+    me.ui.style_box_flat_set_bg_color(made, fill)
+    me.ui.style_box_flat_set_corner_radius_all(made, corner.to_i32())
+    me.ui.style_box_set_content_margins(made, room)
+    made
+}
+
+/// The look of a panel or a button, as a picture if there is one.
+fn Menu.surface(mut me: Menu, look: Style, texture: u64, fill: geo.Colour, tint: geo.Colour, room: [f32; 4]) -> u64 {
+    if texture != 0 {
+        let made = me.ui.new_style_box_texture(texture, look.cut.to_f32())
+        me.ui.style_box_tint(made, tint)
+        me.ui.style_box_set_content_margins(made, room)
+        return made
+    }
+    let made = me.flat(fill, look.corner, room)
+    if look.rim > 0 { me.ui.style_box_flat_set_border(made, look.rim.to_i32(), geo.hex(look.rim_colour).with_a(fill.a)) }
+    made
+}
+
+fn Menu.dress(mut me: Menu, at: u64) {
+    let look = me.looks[at].style.clone()
+    let theme = me.looks[at].theme
+    let texture = me.looks[at].button_texture
+    let words = geo.hex(look.words)
+    let on_button = geo.hex(look.button_words ?? look.words)
+    let button = geo.hex(look.button)
+    let mark = geo.hex(look.mark)
+    let (white, black) = (geo.Colour.WHITE, geo.Colour.BLACK)
+    let unit = look.size.to_f32() / 16.0
+    let room: [f32; 4] = [12.0 * unit, 5.0 * unit, 12.0 * unit, 5.0 * unit]
+    let close: [f32; 4] = [6.0 * unit, 4.0 * unit, 6.0 * unit, 4.0 * unit]
+    let thin: [f32; 4] = [4.0, 4.0, 4.0, 4.0]
+    let states: [(str, geo.Colour, geo.Colour); 4] = [("normal", button, white), ("hover", button.lerp(on_button, 0.14), white.lerp(black, 0.08)), ("pressed", button.lerp(black, 0.3), white.lerp(black, 0.3)), ("disabled", button.with_a(0.45), white.with_a(0.45))]
+    let around = me.flat(mark, look.corner + 2, thin)
+    me.ui.style_box_flat_set_border(around, 2, mark)
+    me.ui.style_box_flat_set_open(around, 2.0)
+    let bare = me.ui.new_style_box_empty()
+    me.ui.style_box_set_content_margins(bare, close)
+    for (state, fill, tint) in states {
+        let made = me.surface(look, texture, fill, tint, room)
+        me.ui.theme_set_stylebox(theme, state, "Button", made)
+        me.ui.theme_set_stylebox(theme, state, "OptionButton", made)
+        me.ui.theme_set_stylebox(theme, state, "CheckBox", bare)
+    }
+    me.ui.theme_set_stylebox(theme, "hover_pressed", "CheckBox", bare)
+    let field = me.flat(button.lerp(black, 0.35), look.corner, close)
+    me.ui.style_box_flat_set_border(field, std.num.max(look.rim, 1).to_i32(), geo.hex(look.rim_colour))
+    me.ui.theme_set_stylebox(theme, "normal", "LineEdit", field)
+    for kind in ["Button", "OptionButton", "CheckBox", "LineEdit", "HSlider"] { me.ui.theme_set_stylebox(theme, "focus", kind, around) }
+    for (kind, ink) in [("Button", on_button), ("OptionButton", on_button), ("CheckBox", words), ("LineEdit", on_button)] {
+        for name in ["font_color", "font_hover_color", "font_pressed_color", "font_hover_pressed_color", "font_focus_color", "font_selected_color", "caret_color"] { me.ui.theme_set_color(theme, name, kind, ink) }
+        me.ui.theme_set_color(theme, "font_disabled_color", kind, ink.with_a(0.5))
+        me.ui.theme_set_color(theme, "font_placeholder_color", kind, ink.with_a(0.55))
+    }
+    me.ui.theme_set_color(theme, "selection_color", "LineEdit", mark.with_a(0.6))
+    let corner = std.num.min(look.corner, 4)
+    let square = me.flat(button.lerp(black, 0.35), corner, close)
+    me.ui.style_box_flat_set_border(square, 2, words.with_a(0.6))
+    let chosen_square = me.flat(mark, corner, close)
+    me.ui.style_box_flat_set_border(chosen_square, 4, button.lerp(black, 0.35))
+    me.ui.theme_set_stylebox(theme, "box", "CheckBox", square)
+    me.ui.theme_set_stylebox(theme, "box_on", "CheckBox", chosen_square)
+    for kind in ["Label", "TooltipLabel", "PopupMenu"] { me.ui.theme_set_color(theme, "font_color", kind, words) }
+    me.ui.theme_set_color(theme, "font_hover_color", "PopupMenu", words)
+    let tip = me.surface(look, 0, geo.hex(look.box).with_a(0.96), white, close)
+    me.ui.theme_set_stylebox(theme, "panel", "TooltipPanel", tip)
+    me.ui.theme_set_stylebox(theme, "panel", "PopupMenu", tip)
+    let chosen = me.flat(button, look.corner / 2, [0.0, 0.0, 0.0, 0.0])
+    me.ui.theme_set_stylebox(theme, "hover", "PopupMenu", chosen)
+    let rail = me.flat(button, 4, thin)
+    let full = me.flat(mark, 4, thin)
+    let bright = me.flat(mark.lerp(white, 0.2), 4, thin)
+    me.ui.theme_set_stylebox(theme, "slider", "HSlider", rail)
+    me.ui.theme_set_stylebox(theme, "grabber_area", "HSlider", full)
+    me.ui.theme_set_stylebox(theme, "grabber_area_highlight", "HSlider", bright)
+    me.ui.theme_set_color(theme, "grabber_color", "HSlider", mark.lerp(white, 0.6))
+    let empty = me.flat(button, look.corner, [0.0, 0.0, 0.0, 0.0])
+    let filled = me.flat(mark, look.corner, [0.0, 0.0, 0.0, 0.0])
+    me.ui.theme_set_stylebox(theme, "background", "ProgressBar", empty)
+    me.ui.theme_set_stylebox(theme, "fill", "ProgressBar", filled)
+    me.ui.theme_set_stylebox(theme, "fill", "PlainBar", filled)
+    for kind in ["VScrollBar", "HScrollBar"] {
+        for (name, fill) in [("scroll", button.with_a(0.5)), ("grabber", words.with_a(0.4)), ("grabber_highlight", words.with_a(0.65)), ("grabber_pressed", mark)] {
+            let made = me.flat(fill, 4, thin)
+            me.ui.theme_set_stylebox(theme, name, kind, made)
+        }
+    }
+    me.ui.theme_set_font_size(theme, look.size.to_i32())
+    me.ui.themes_changed()
+    let panels = std.mem.take(mut me.panels)
+    for (box, space) in panels { if me.ui.lives(box) { me.dress_panel(box, space); me.panels.push((box, space)) } }
+}
+
+/// The look that counts for a control: its own, that of what it is in, or that of all menus.
+fn Menu.look_of(me: Menu, control: u64) -> Option<u64> {
+    let at = control
+    while true {
+        for i in 0..me.looks.len() { let on = me.looks[i].on; if (if on.number == 0 { 0 } else if me.lives(on) { me.whole(on) } else { u64.MAX }) == at { return .Some(i) } }
+        if at == 0 { return .None }
+        at = me.ui.node_get_parent(at)
+    }
+    .None
+}
+
+fn Menu.dress_panel(mut me: Menu, box: u64, room: f32) {
+    let around: [f32; 4] = [room, room, room, room]
+    let made = if me.look_of(box) is .Some(at) {
+        let look = me.looks[at].style.clone()
+        let wide = if me.looks[at].box_texture == 0 { room } else { std.f32.max(room, look.cut.to_f32()) }
+        me.surface(look, me.looks[at].box_texture, geo.hex(look.box).with_a(1.0 - look.clear), geo.Colour.WHITE.with_a(1.0 - look.clear), [wide, wide, wide, wide])
+    } else { me.flat(geo.rgba(0.07, 0.08, 0.1, 0.82), 8, around) }
+    me.ui.control_add_theme_stylebox_override(box, "panel", made)
+}
+
+fn Menu.read_texture(mut me: Menu, path: str, place: Place) -> u64 needs { engine.Os } {
+    let image = me.ui.image_load_from_file(place.file(path))
+    if image == 0 { std.sys.Stdio.eprintln(place.missing(path, PICTURES)); return 0 }
+    let texture = me.ui.image_texture_create_from_image(image)
+    me.ui.godot_object_dispose(image)
+    texture
+}
+
+fn Menu.read_letters(mut me: Menu, path: str, place: Place) -> u64 needs { engine.Os } {
+    let font = me.ui.new_font_file()
+    if me.ui.font_file_load_dynamic_font(font, place.file(path)) == 0 { return font }
+    std.sys.Stdio.eprintln(place.missing(path, "a TrueType font (.ttf)"))
+    0
+}
+
+fn Menu.read_awaited(mut me: Menu, place: Place) needs { engine.Os } {
+    for one in std.mem.take(mut me.awaited) {
+        match one {
+            .Icon(name, path) => { let texture = me.read_texture(path, place); if texture != 0 { me.ui.new_sign(name, texture) } }
+            .Box(at, path) => { me.looks[at].box_texture = me.read_texture(path, place); me.dress(at) }
+            .Button(at, path) => { me.looks[at].button_texture = me.read_texture(path, place); me.dress(at) }
+            .Letters(path) => { let font = me.read_letters(path, place); if font != 0 { me.ui.add_fallback_font(font) } }
+            .Font(at, path) => {
+                let font = me.read_letters(path, place)
+                if font == 0 { continue }
+                if me.looks[at].on.number == 0 { me.ui.theme_db_set_fallback_font(font) } else { me.ui.font_stands_before_usual(font); me.ui.theme_set_font(me.looks[at].theme, font) }
+                me.ui.themes_changed()
+            }
+        }
+    }
+}

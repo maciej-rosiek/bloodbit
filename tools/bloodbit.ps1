@@ -29,7 +29,10 @@ function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what
 function Test-Command([string]$command) { $null -ne (Get-Command $command -ErrorAction SilentlyContinue) }
 
 function Get-Checked([string]$url, [string]$sha256, [string]$file) {
-    Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+    foreach ($pause in 5, 20, 60, 0) {
+        try { Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing; break }
+        catch { if ($pause -eq 0) { throw }; Start-Sleep -Seconds $pause }
+    }
     $found = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
     if ($found -ne $sha256) { Remove-Item -LiteralPath $file; throw "$url has not the expected SHA-256" }
 }

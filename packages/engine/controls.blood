@@ -8,6 +8,8 @@ namespace engine
 pub struct Canvas {
     layer: i32 = 1
     modulate: geo.Colour = geo.Colour.WHITE
+    /// How far it stands from its place, with all that is in it.
+    shift: geo.Vec2 = geo.Vec2.ZERO
     own: geo.Colour = geo.Colour.WHITE
     filter: i64 = 0
     behind: bool = false
@@ -168,11 +170,17 @@ fn Engine.place(e: Engine, node: u64) -> geo.Vec2 {
     let sum = geo.Vec2.ZERO
     let at = node
     while at != 0 && e.class(at).canvas_item() {
-        sum = sum.add(e.nodes[row(at)].box.at)
+        sum = sum.add(e.nodes[row(at)].box.at).add(e.nodes[row(at)].canvas.shift)
         at = e.nodes[row(at)].parent
     }
     sum
 }
+/// Moves a control and all that is in it away from the place that it has in the menu, without a new layout.
+pub fn Engine.canvas_item_set_shift(mut e: Engine, node: u64, value: geo.Vec2) { e.nodes[row(node)].canvas.shift = value }
+pub fn Engine.canvas_item_shift(e: Engine, node: u64) -> geo.Vec2 { e.nodes[row(node)].canvas.shift }
+/// How much of a control and of all that is in it can be seen, from 0 to 1.
+pub fn Engine.canvas_item_set_strength(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].canvas.modulate = e.nodes[row(node)].canvas.modulate.with_a(value) }
+pub fn Engine.canvas_item_strength(e: Engine, node: u64) -> f32 { e.nodes[row(node)].canvas.modulate.a }
 pub fn Engine.canvas_layer_set_layer_(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].canvas.layer = value }
 
 // Where controls are.
@@ -376,6 +384,34 @@ fn Engine.scroll_to(mut e: Engine, node: u64, bar: u64, value: f64) {
     e.range_put(bar, value, true)
     if e.nodes[row(bar)].range.value != old { e.relay(node) }
 }
+
+/// Scrolls all lists round a control so far that the player sees it.
+pub fn Engine.bring_into_view(mut e: Engine, node: u64) {
+    let above = e.nodes[row(node)].parent
+    while above != 0 && e.class(above).control() {
+        if e.class(above) == .Scroll {
+            for (bar, down) in [(e.nodes[row(above)].range.down, true), (e.nodes[row(above)].range.across, false)] {
+                if !e.nodes[row(bar)].visible { continue }
+                let (from_, long) = if down { (e.place(node).y - e.place(above).y, e.nodes[row(node)].box.size.y) } else { (e.place(node).x - e.place(above).x, e.nodes[row(node)].box.size.x) }
+                let range = e.nodes[row(bar)].range
+                let over = from_ + long + 4.0 - range.page.to_f32()
+                if from_ < 4.0 { e.scroll_to(above, bar, range.value + (from_ - 4.0).to_f64()) } else if over > 0.0 { e.scroll_to(above, bar, range.value + over.to_f64()) }
+            }
+            e.lay_out()
+        }
+        above = e.nodes[row(above)].parent
+    }
+}
+
+pub fn Engine.new_scroll_container(mut e: Engine) -> u64 { e.make(.Scroll) }
+/// Whether a control scrolls what is in it.
+pub fn Engine.is_scroll(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node) == .Scroll }
+/// Across and down: 0 the box is as large as what is in it, 1 with a bar when it is needed.
+pub fn Engine.scroll_container_set_modes(mut e: Engine, node: u64, across: i64, down: i64) { e.nodes[row(node)].range.across_mode = across; e.nodes[row(node)].range.down_mode = down; e.touch(node) }
+/// How a control uses the room that it gets: 1 fills it, 3 also takes what others leave.
+pub fn Engine.control_set_flags(mut e: Engine, node: u64, across: i64, down: i64) { e.nodes[row(node)].box.flags = [across, down]; e.touch(node) }
+pub fn Engine.label_set_middle(mut e: Engine, node: u64) { e.nodes[row(node)].words.across = 1; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.label_set_wraps(mut e: Engine, node: u64, wraps: bool) { e.nodes[row(node)].words.wraps = if wraps { 3 } else { 0 }; e.reword(node) }
 
 // Boxes and pictures.
 

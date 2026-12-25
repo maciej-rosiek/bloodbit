@@ -37,6 +37,9 @@ pub struct Sounds {
     last: u64 = 0
     live: Vec<f32> = []
     owed: f64 = 0.0
+    /// How loud the player wants all of it, and whether the sounds of things wait.
+    loudness: f32 = 1.0
+    still: bool = false
 }
 
 const MADE_RATE: u32 = 44100
@@ -106,7 +109,7 @@ fn Sounds.level(me: Sounds, scene: Scene, how: Playback) -> sound.Level {
 fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
     let orders: Vec<sound.Order> = []
     if me.live.len() > 0 { orders.push(sound.Order.Live(std.mem.take(mut me.live))) }
-    if !me.settled { orders.push(.Buses(me.groups.clone())); me.settled = true }
+    if !me.settled { let groups = me.groups.clone(); groups[0].volume *= me.loudness; orders.push(.Buses(groups)); me.settled = true }
     for i in 0..me.voices.len() {
         let one = me.voices[i]
         if one.how.from != Node.NONE && !scene.alive(one.how.from) { me.voices[i].over = true }
@@ -125,7 +128,8 @@ fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
             me.voices[i].started = true
         } else if level != one.level { orders.push(.Level { voice: one.number, level }) }
         me.voices[i].level = level
-        if one.paused != one.told { orders.push(.Pause { voice: one.number, paused: one.paused }); me.voices[i].told = one.paused }
+        let paused = one.paused || me.still && one.how.from != Node.NONE
+        if paused != one.told { orders.push(.Pause { voice: one.number, paused }); me.voices[i].told = paused }
     }
     me.voices.retain { voice => !voice.over }
     orders
@@ -137,7 +141,7 @@ fn Sounds.end(mut me: Sounds, ended: Vec<u64>) { me.voices.retain { voice => !en
 /// Without a mixer a clock ends the voices.
 fn Sounds.advance(mut me: Sounds, seconds: f64) {
     for i in 0..me.voices.len() {
-        if !me.voices[i].started || me.voices[i].paused { continue }
+        if !me.voices[i].started || me.voices[i].paused || me.still && me.voices[i].how.from != Node.NONE { continue }
         me.voices[i].at += seconds * me.voices[i].how.pitch.to_f64()
         if !me.voices[i].how.repeat && me.voices[i].at >= me.clips[me.voices[i].sound.index.to_u64()].seconds { me.voices[i].over = true }
     }

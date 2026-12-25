@@ -1,0 +1,131 @@
+/// Menus that move: panels that slide and fade, bars that fill, numbers that count.
+namespace bloodbit
+
+/// What a control becomes: how much of it is seen (0 to 1), how far it stands from its place in points, the value of a bar or a slider, or the first number in the words of a label.
+@derive(Copy, std.Show) pub enum MenuChange { Fade(f32), Slide(f32, f32), Fill(f32), Count(f64) }
+
+@derive(Copy) struct Glide { on: u64, end: MenuChange, start: Option<[f64; 2]> = .None, motion: Motion, time: f32 = 0.0, over: bool = false, hides: bool = false }
+
+/// So far a panel comes from its side.
+const COMES: f32 = 48.0
+
+fn MenuChange.numbers(change: MenuChange) -> [f64; 2] {
+    match change { .Fade(a) => [a.to_f64(), 0.0], .Slide(x, y) => [x.to_f64(), y.to_f64()], .Fill(a) => [a.to_f64(), 0.0], .Count(a) => [a, 0.0] }
+}
+
+fn MenuChange.kind(change: MenuChange) -> u32 { match change { .Fade(_) => 0, .Slide(_, _) => 1, .Fill(_) => 2, .Count(_) => 3 } }
+
+/// Changes a control from what it is now: `menu.tween(gold, .Count(250.0), bloodbit.Motion { seconds: 0.6 })`. A second tween of the same kind takes the place of the first one.
+pub fn Menu.tween(mut me: Menu, control: Control, end: MenuChange, motion: Motion = Motion { seconds: 0.3 }) {
+    if !me.mine(control, "tween") { return }
+    let on = if end.kind() < 2 { me.whole(control) } else { control.number }
+    me.glide(Glide { on, end, motion })
+}
+
+fn Menu.glide(mut me: Menu, one: Glide) {
+    me.glides.retain({ (old: Glide) -> bool => old.on != one.on || old.end.kind() != one.end.kind() })
+    me.glides.push(one)
+}
+
+/// Whether something of the control still changes.
+pub fn Menu.tweening(me: Menu, control: Control) -> bool {
+    if !me.lives(control) { return false }
+    for one in me.glides { if one.on == control.number || one.on == me.whole(control) { return true } }
+    false
+}
+
+fn Corner.way(from_: Corner) -> geo.Vec2 {
+    let x: f32 = match from_ { .TopLeft | .Left | .BottomLeft => -1.0, .TopRight | .Right | .BottomRight => 1.0, _ => 0.0 }
+    let y: f32 = match from_ { .TopLeft | .Top | .TopRight => -1.0, .BottomLeft | .Bottom | .BottomRight => 1.0, _ => 0.0 }
+    geo.vec2(x, y).scale(COMES)
+}
+
+/// Shows a control that comes from a side of the window and becomes clear. From the `.Middle` it only becomes clear.
+pub fn Menu.open(mut me: Menu, control: Control, from_: Corner = .Middle, seconds: f32 = 0.25) {
+    if !me.mine(control, "open") { return }
+    let on = me.whole(control)
+    if !me.ui.seen(on) || !me.ui.is_shown(on) {
+        me.ui.canvas_item_set_visible(on, true)
+        me.ui.canvas_item_set_strength(on, 0.0)
+        me.ui.canvas_item_set_shift(on, from_.way())
+    }
+    me.glide(Glide { on, end: .Fade(1.0), motion: Motion { seconds, ease: .Out } })
+    me.glide(Glide { on, end: .Slide(0.0, 0.0), motion: Motion { seconds, ease: .Out } })
+}
+
+/// Hides a control: it goes to a side of the window and fades.
+pub fn Menu.close(mut me: Menu, control: Control, to: Corner = .Middle, seconds: f32 = 0.18) {
+    if !me.mine(control, "close") { return }
+    let on = me.whole(control)
+    if !me.ui.is_shown(on) { return }
+    let way = to.way()
+    me.glide(Glide { on, end: .Slide(way.x, way.y), motion: Motion { seconds, ease: .In } })
+    me.glide(Glide { on, end: .Fade(0.0), motion: Motion { seconds, ease: .In }, hides: true })
+}
+
+fn Menu.now(me: Menu, on: u64, like: MenuChange) -> [f64; 2] {
+    match like {
+        .Fade(_) => [me.ui.canvas_item_strength(on).to_f64(), 0.0],
+        .Slide(_, _) => { let at = me.ui.canvas_item_shift(on); [at.x.to_f64(), at.y.to_f64()] }
+        .Fill(_) => [me.ui.range_value(on), 0.0],
+        .Count(_) => { let words = me.ui.said(on); [if number_in(words) is .Some((from_, to)) { std.num.parse_f64(words[from_..to]) ?? 0.0 } else { 0.0 }, 0.0] }
+    }
+}
+
+fn digit(words: str, at: u64) -> bool { at < words.len && words.byte(at) >= 48 && words.byte(at) <= 57 }
+
+/// Where the first number in the words is.
+fn number_in(words: str) -> Option<(u64, u64)> {
+    for i in 0..words.len {
+        if !digit(words, i) { continue }
+        let to = i + 1
+        while digit(words, to) || to < words.len && words.byte(to) == 46 && digit(words, to + 1) { to += 1 }
+        return .Some((if i > 0 && words.byte(i - 1) == 45 { i - 1 } else { i }, to))
+    }
+    .None
+}
+
+/// A number with as many places behind the point as the end of the count has.
+fn counted(value: f64, end: f64) -> str {
+    let places: u64 = 0
+    let much = end
+    while places < 3 && std.f64.abs(much - std.f64.round(much)) > 0.0001 { much *= 10.0; places += 1 }
+    if places == 0 { return "${std.f64.round(value).to_i64()}" }
+    let by = 1.0f64
+    for _ in 0..places { by *= 10.0 }
+    let whole = std.f64.round(std.f64.abs(value) * by).to_u64()
+    let rest = "${whole % by.to_u64()}"
+    while rest.len < places { rest = "0$rest" }
+    "${if value < 0.0 { "-" } else { "" }}${whole / by.to_u64()}.$rest"
+}
+
+fn Menu.set_glide(mut me: Menu, on: u64, end: MenuChange, start: [f64; 2], t: f64) {
+    let goal = end.numbers()
+    let (a, b) = (start[0] + (goal[0] - start[0]) * t, start[1] + (goal[1] - start[1]) * t)
+    match end {
+        .Fade(_) => me.ui.canvas_item_set_strength(on, geo.clamp(a.to_f32(), 0.0, 1.0)),
+        .Slide(_, _) => me.ui.canvas_item_set_shift(on, geo.vec2(a.to_f32(), b.to_f32())),
+        .Fill(_) => me.ui.range_set_value_no_signal(on, a),
+        .Count(_) => {
+            let words = me.ui.said(on)
+            let shown = counted(a, goal[0])
+            let made = if number_in(words) is .Some((from_, to)) { "${words[0..from_]}$shown${words[to..words.len]}" } else { "$words$shown" }
+            me.say(Control { number: on }, made)
+        }
+    }
+}
+
+fn Menu.advance(mut me: Menu, seconds: f32) {
+    for i in 0..me.glides.len() {
+        let one = me.glides[i]
+        if !me.ui.lives(one.on) { me.glides[i].over = true; continue }
+        me.glides[i].time = one.time + seconds
+        let (part, over) = one.motion.part(me.glides[i].time) ?? continue
+        let start = one.start ?? me.now(one.on, one.end)
+        me.glides[i].start = .Some(start)
+        me.set_glide(one.on, one.end, start, one.motion.ease.at(part).to_f64())
+        me.glides[i].over = over
+        if over && one.hides { me.ui.canvas_item_set_visible(one.on, false); me.ui.canvas_item_set_strength(one.on, 1.0); me.ui.canvas_item_set_shift(one.on, geo.Vec2.ZERO) }
+    }
+    me.glides.retain({ (one: Glide) -> bool => !one.over })
+}

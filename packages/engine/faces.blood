@@ -13,6 +13,7 @@ pub fn Engine.draw_face(mut e: Engine, node: u64) {
     match e.class(node) {
         .Panel | .PanelBox | .Scroll => e.draw_frame(node, "panel", whole),
         .Label => e.draw_label(node),
+        .Control => e.draw_strokes(node),
         .Button | .CheckBox | .CheckButton | .OptionButton => e.draw_button(node),
         .ColourRect => { let colour = e.nodes[i].press.colour; e.canvas_item_draw_rect(node, whole, colour, true, -1.0) }
         .TextureRect => e.draw_picture_box(node),
@@ -80,7 +81,7 @@ fn Engine.draw_label(mut e: Engine, node: u64) {
     e.draw_frame(node, "normal", geo.Rect { size: e.nodes[i].box.size })
     let room = geo.Rect { at: geo.vec2(style.margin(0), style.margin(1)), size: e.nodes[i].box.size.sub(style.least()) }
     e.break_label(node)
-    let letters = letters_of(e.nodes[i].words.text)
+    let letters = shown_letters(e.nodes[i].words.text)
     let lines = e.nodes[i].words.lines.clone()
     let height = e.line_height(font, size)
     let gap = e.number_of(node, "line_spacing").to_f32()
@@ -104,7 +105,8 @@ fn Engine.draw_label(mut e: Engine, node: u64) {
             for step in e.steps(font, size, words) { wide += step }
             wide = std.f32.ceil(wide)
         }
-        let x = match e.nodes[i].words.across { 1 => std.f32.floor((room.size.x - wide) / 2.0), 2 => room.size.x - wide, _ => 0.0f32 }
+        let x = match e.nodes[i].words.across { 1 => std.f32.floor((room.size.x - wide) / 2.0), 2 => room.size.x - wide, _ => if begins_right(words) { std.f32.max(room.size.x - wide, 0.0) } else { 0.0f32 } }
+        words = laid(words)
         if cut && x < 0.0 { x = 0.0 }
         let pen = room.at.add(geo.vec2(x, y + e.ascent(font, size)))
         if shade.a > 0.0 {
@@ -162,7 +164,9 @@ fn Engine.draw_button(mut e: Engine, node: u64) {
     let text = e.nodes[i].words.text.clone()
     if class == .CheckBox {
         let icon = e.icon_of("CheckBox", if e.nodes[i].press.down { "checked" } else { "unchecked" })
-        e.draw_picture(node, icon, geo.rect(room.at.x, std.f32.floor((size.y - 16.0) / 2.0), 16.0, 16.0), Option.None, if state == "disabled" { geo.Colour.WHITE.with_a(0.5) } else { geo.Colour.WHITE })
+        let mark = e.colour(node, if e.nodes[i].press.down { "checkbox_checked_color" } else { "checkbox_unchecked_color" })
+        let square = geo.rect(room.at.x, std.f32.floor((size.y - 16.0) / 2.0), 16.0, 16.0)
+        if e.style_of(node, "box") != 0 { e.draw_frame(node, if e.nodes[i].press.down { "box_on" } else { "box" }, square) } else { e.draw_picture(node, icon, square, Option.None, if state == "disabled" { mark.with_a(mark.a * 0.5) } else { mark }) }
         room.at.x += 16.0 + gap
         room.size.x -= 16.0 + gap
     }
@@ -193,9 +197,10 @@ fn Engine.draw_button(mut e: Engine, node: u64) {
     let font = e.font_of(node)
     if font == 0 { return }
     let letter_size = e.font_size_of(node)
-    let letters = letters_of(text)
+    let letters = shown_letters(text)
     let wide = e.width_of(font, letter_size, text)
     if wide > room.size.x + 0.5 && e.nodes[i].words.overrun >= 3 { letters = e.shortened(font, letter_size, letters, room.size.x); wide = room.size.x }
+    letters = laid(letters)
     let x = match e.nodes[i].words.across { 1 => std.f32.floor((room.size.x - wide) / 2.0), 2 => room.size.x - wide, _ => 0.0f32 }
     if e.nodes[i].words.clip && x < 0.0 { x = 0.0 }
     let pen = room.at.add(geo.vec2(x, std.f32.floor((room.size.y - e.line_height(font, letter_size)) / 2.0) + e.ascent(font, letter_size)))
@@ -236,8 +241,9 @@ fn Engine.draw_slider(mut e: Engine, node: u64) {
     let room = size.x - 16.0
     let bright = e.hands.held == node || e.hands.hovered == node
     e.draw_frame(node, if bright { "grabber_area_highlight" } else { "grabber_area" }, geo.rect(0.0, y, std.f32.round(room * part + 8.0), high))
+    if e.hands.focus == node && !e.hands.focus_hidden { e.draw_frame(node, "focus", geo.Rect { size }) }
     let icon = e.icon_of("HSlider", if !e.nodes[i].range.editable { "grabber_disabled" } else if bright { "grabber_highlight" } else { "grabber" })
-    e.draw_picture(node, icon, geo.rect(std.f32.round(room * part), std.f32.floor(size.y / 2.0 - 8.0), 16.0, 16.0), Option.None, geo.Colour.WHITE)
+    e.draw_picture(node, icon, geo.rect(std.f32.round(room * part), std.f32.floor(size.y / 2.0 - 8.0), 16.0, 16.0), Option.None, e.colour(node, "grabber_color"))
 }
 
 /// How far the words of a field are moved to the left so that the pen is seen.

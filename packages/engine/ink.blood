@@ -187,7 +187,7 @@ fn added(a: [f32; 4], b: [f32; 4], times: f32) -> [f32; 4] { [a[0] + b[0] * time
 
 fn Canvas.frame(mut c: Canvas, style: Style, rect: geo.Rect) {
     match style.frame {
-        .Empty => {}
+        .Empty | .Picture => {}
         .Line => {
             let thick = style.thick.to_f32()
             if style.upright { c.block(geo.rect(rect.at.x, rect.at.y - style.before, thick, rect.size.y + style.before + style.after), style.fill) } else { c.block(geo.rect(rect.at.x - style.before, rect.at.y, rect.size.x + style.before + style.after, thick), style.fill) }
@@ -233,8 +233,25 @@ fn Canvas.frame(mut c: Canvas, style: Style, rect: geo.Rect) {
     }
 }
 
+/// A picture whose corners keep their size, and whose edges and middle become as long as the frame.
+fn Engine.draw_cut_picture(mut e: Engine, node: u64, style: Style, rect: geo.Rect) {
+    let size = e.texture_size(style.picture)
+    if size.x <= 0.0 { return }
+    let small = std.f32.min(1.0, std.f32.min(rect.size.x, rect.size.y) / std.f32.max(style.cut * 2.0, 1.0))
+    let cut = std.f32.min(style.cut, std.f32.min(size.x, size.y) / 2.0)
+    let edge = style.cut * small
+    let from_: [[f32; 4]; 2] = [[0.0, cut, size.x - cut, size.x], [0.0, cut, size.y - cut, size.y]]
+    let to: [[f32; 4]; 2] = [[rect.at.x, rect.at.x + edge, rect.end().x - edge, rect.end().x], [rect.at.y, rect.at.y + edge, rect.end().y - edge, rect.end().y]]
+    for y in 0..3u64 { for x in 0..3u64 {
+        let place = geo.rect(to[0][x], to[1][y], to[0][x + 1] - to[0][x], to[1][y + 1] - to[1][y])
+        let part = geo.rect(from_[0][x], from_[1][y], from_[0][x + 1] - from_[0][x], from_[1][y + 1] - from_[1][y])
+        if place.size.x > 0.0 && place.size.y > 0.0 { e.draw_picture(node, style.picture, place, .Some(part), style.fill) }
+    } }
+}
+
 pub fn Engine.canvas_item_draw_style_box(mut e: Engine, node: u64, style_box: u64, rect: geo.Rect) {
     if style_box == 0 { return }
+    if e.styles[row(style_box)].frame == .Picture { e.draw_cut_picture(node, e.styles[row(style_box)], rect); return }
     let at = e.brush(node)
     let style = e.styles[row(style_box)]
     e.nodes[at].canvas.frame(style, rect)
@@ -252,7 +269,14 @@ fn Engine.write_letters(mut e: Engine, node: u64, font: u64, size: i32, pen: geo
     let x = pen.x
     for i in 0..letters.len() {
         let letter = letters[i]
-        if letter > 32 {
+        if letter >= SIGNS {
+            if rim == 0.0 {
+                let shown = e.sign_size(letter, size)
+                let to = geo.Rect { at: geo.vec2(x + 1.0, std.f32.round(pen.y - e.ascent(font, size) * 0.36 - shown.y / 2.0)), size: shown }
+                if inside is .Some(area) && to.shared(area).size.x < shown.x {} else { e.draw_picture(node, e.sign_of(letter), to, Option.None, geo.Colour.WHITE.with_a(colour.a)) }
+                let _ = e.brush(node)
+            }
+        } else if letter > 32 {
             let from_ = e.font_for(font, letter)
             let glyph = e.fonts[row(from_)].glyph(letter)
             let across = x * scale
@@ -283,6 +307,6 @@ fn Engine.draw_words(mut e: Engine, node: u64, font: u64, at: geo.Vec2, text: st
         let wide = e.width_of(font, size, text)
         if alignment == 1 { pen.x += std.f32.floor((width - wide) / 2.0) } else if alignment == 2 { pen.x += width - wide }
     }
-    e.write_letters(node, font, size, pen, letters_of(text), colour, rim, Option.None)
+    e.write_letters(node, font, size, pen, laid(shown_letters(text)), colour, rim, Option.None)
 }
 

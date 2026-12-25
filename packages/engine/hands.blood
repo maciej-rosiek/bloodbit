@@ -23,6 +23,47 @@ pub struct Hands {
     pub handled: bool = false
     /// Where in a bar the mouse took it.
     grip: f32 = 0.0
+    /// The list under the last press, the place of the press and what the list showed then. `drags` when the press became a pull.
+    pulled: u64 = 0
+    pulled_at: geo.Vec2 = geo.Vec2.ZERO
+    pulled_from: [f64; 2] = [0.0, 0.0]
+    drags: bool = false
+    /// The keys stay with the controls in this node.
+    fence: u64 = 0
+}
+
+pub fn Engine.keep_keys_in(mut e: Engine, node: u64) { e.hands.fence = node }
+
+/// So far a finger must go before a press becomes a pull.
+const PULL: f32 = 8.0
+
+/// Notes a press in a list that scrolls, and moves the list with the finger. True while it does.
+fn Engine.pull(mut e: Engine, event: InputEvent) -> bool {
+    if event.kind == .Button && event.button_index == 1 {
+        if !event.pressed { let was = e.hands.drags; e.hands.pulled = 0; e.hands.drags = false; if was { e.hands.held = 0 }; return was }
+        e.hands.pulled = 0
+        let at = e.hands.hovered
+        if at == 0 || [Class.Slider, .LineEdit, .SpinBox, .BarDown, .BarAcross].to_vec().contains(e.class(at)) { return false }
+        while at != 0 && e.class(at).control() && e.class(at) != .Scroll { at = e.nodes[row(at)].parent }
+        if at == 0 || e.class(at) != .Scroll { return false }
+        e.hands.pulled = at
+        e.hands.pulled_at = event.position
+        e.hands.pulled_from = [e.nodes[row(e.nodes[row(at)].range.across)].range.value, e.nodes[row(e.nodes[row(at)].range.down)].range.value]
+        return false
+    }
+    let list = e.hands.pulled
+    if event.kind != .Motion || list == 0 { return false }
+    if !e.lives(list) { e.hands.pulled = 0; e.hands.drags = false; return false }
+    let far = event.position.sub(e.hands.pulled_at)
+    let across = e.nodes[row(list)].range.across
+    let down = e.nodes[row(list)].range.down
+    if !e.hands.drags && !(std.f32.abs(far.y) > PULL && e.nodes[row(down)].visible || std.f32.abs(far.x) > PULL && e.nodes[row(across)].visible) { return false }
+    if !e.hands.drags && e.hands.held != 0 && e.lives(e.hands.held) { e.nodes[row(e.hands.held)].canvas.stale = true }
+    e.hands.drags = true
+    e.hands.held = 0
+    if e.nodes[row(across)].visible { e.scroll_to(list, across, e.hands.pulled_from[0] - far.x.to_f64()) }
+    if e.nodes[row(down)].visible { e.scroll_to(list, down, e.hands.pulled_from[1] - far.y.to_f64()) }
+    true
 }
 
 /// Notes what is held down. The game gets the event after this.
@@ -53,7 +94,7 @@ fn Engine.under(e: Engine, node: u64, above: geo.Vec2, point: geo.Vec2, clip: ge
         return 0
     }
     if e.nodes[i].box.deaf { return 0 }
-    let at = above.add(e.nodes[i].box.at)
+    let at = above.add(e.nodes[i].box.at).add(e.nodes[i].canvas.shift)
     let area = geo.Rect { at, size: e.nodes[i].box.size }
     let inner = if e.nodes[i].box.clip { clip.shared(area) } else { clip }
     if class == .Scroll {

@@ -1,0 +1,146 @@
+/// The pause menu: one line in `start` gives a game a pause, settings, a new start and an end.
+namespace bloodbit
+
+/// What stands in the pause menu. A line without words is not there.
+pub struct PauseWords {
+    pub title: str = "Paused"
+    pub go_on: str = "Go on"
+    pub settings: str = "Settings"
+    pub again: str = "Start again"
+    pub quit: str = "Quit"
+    pub back: str = "Back"
+    pub inside: SettingsWords = SettingsWords {}
+}
+
+struct Pause {
+    words: Option<PauseWords> = .None
+    layer: Control = Control {}
+    main: Control = Control {}
+    settings: Control = Control {}
+    go_on: Control = Control {}
+    to_settings: Control = Control {}
+    back: Control = Control {}
+    again: Control = Control {}
+    quit: Control = Control {}
+    open: bool = false
+    had_mouse: bool = false
+    had_hints: bool = false
+    renewed: bool = false
+}
+
+/// The layer of the pause menu, above the menus of the game.
+const PAUSED: i32 = 40
+
+/// The key Escape, or the button Start of a gamepad, stops the game and opens a menu: go on, settings, start again, quit. A phone gets a small button for it.
+/// While it is open `turn` is not called, tweens, particles, clips and sounds of things stand still, and `app.time` waits. A shader that moves by the clock goes on.
+pub fn App.pause_menu(mut app: App, move words: PauseWords = PauseWords {}) {
+    app.pause.words = .Some(move words)
+    app.read_settings()
+    app.lay_touch()
+}
+
+/// Opens or closes the pause menu, for a button of your own.
+pub fn App.pause(mut app: App, yes: bool) { if yes { app.open_pause() } else { app.close_pause() } }
+pub fn App.paused(app: App) -> bool { app.pause.open }
+
+/// Starts the game again from its `start`, after this turn. What `app.save` kept stays. A trial in a test goes on without it.
+pub fn App.start_again(mut app: App) { app.pause.renewed = true }
+
+fn App.open_pause(mut app: App) {
+    let words = app.pause.words.clone() ?? return
+    if app.pause.open { return }
+    app.pause.open = true
+    app.pause.had_mouse = app.caught
+    app.pause.had_hints = !app.hints.hidden
+    app.caught = false
+    app.sounds.still = true
+    app.hints.hidden = true
+    app.hints.stale = true
+    app.lay_touch()
+    let layer = app.menu.ui.new_canvas_layer()
+    app.menu.ui.canvas_layer_set_layer_(layer, PAUSED)
+    app.pause.layer = app.menu.put(Control {}, layer)
+    app.menu.ui.keep_keys_in(layer)
+    let shade = app.menu.ui.new_panel_container()
+    let dark = app.menu.flat(geo.rgba(0.0, 0.0, 0.0, 0.5), 0, [0.0, 0.0, 0.0, 0.0])
+    app.menu.ui.control_add_theme_stylebox_override(shade, "panel", dark)
+    let behind = app.menu.put(app.pause.layer, shade)
+    app.menu.ui.control_set_anchors_and_offsets_preset(shade, 15, 0, 0)
+    app.menu.open(behind, .Middle, 0.15)
+    let main = app.menu.panel_on(app.pause.layer, .Middle, 0.0, 22.0)
+    app.pause.main = main
+    if words.title != "" { let title = app.menu.label(main, words.title); app.menu.ui.label_set_middle(title.number); app.menu.big(title) }
+    app.pause.go_on = app.menu.wide_button(main, words.go_on)
+    app.pause.to_settings = app.menu.wide_button(main, words.settings)
+    app.pause.again = app.menu.wide_button(main, words.again)
+    app.pause.quit = if std.os.target() is .Wasm { Control {} } else { app.menu.wide_button(main, words.quit) }
+    app.menu.open(main, .Bottom, 0.2)
+    app.menu.focus(app.pause.go_on)
+}
+
+fn Menu.wide_button(mut me: Menu, parent: Control, words: str) -> Control {
+    if words == "" { return Control {} }
+    let made = me.button(parent, words)
+    me.ui.control_set_custom_minimum_size(made.number, geo.vec2(220.0, 36.0))
+    made
+}
+
+fn Menu.big(mut me: Menu, label: Control) {
+    let size = if me.look_of(label.number) is .Some(at) { me.looks[at].style.size } else { 16 }
+    me.ui.control_add_theme_font_size_override(label.number, "font_size", (size * 3 / 2).to_i32())
+}
+
+fn App.close_pause(mut app: App) {
+    if !app.pause.open { return }
+    app.pause.open = false
+    app.settings.waits = ""
+    app.menu.ui.keep_keys_in(0)
+    app.menu.remove(app.pause.layer)
+    app.caught = app.pause.had_mouse
+    app.sounds.still = false
+    app.hints.hidden = !app.pause.had_hints
+    app.hints.stale = true
+    app.lay_touch()
+    app.input.next_frame()
+    app.input.drop_all()
+    app.menu.signals.clear()
+}
+
+fn App.show_settings(mut app: App, yes: bool) {
+    app.menu.show(app.pause.main, !yes)
+    if !yes { app.menu.remove(app.pause.settings); app.settings.waits = ""; app.menu.focus(app.pause.to_settings); return }
+    let words = app.pause.words.clone() ?? PauseWords {}
+    let panel = app.menu.panel_on(app.pause.layer, .Middle, 0.0, 22.0)
+    app.pause.settings = panel
+    let title = app.menu.label(panel, words.settings)
+    app.menu.big(title)
+    let _ = app.settings(panel, words.inside)
+    app.pause.back = app.menu.wide_button(panel, words.back)
+    app.menu.open(panel, .Bottom, 0.2)
+    app.menu.focus(app.settings.sound)
+}
+
+/// What the player did with the pause menu. True while the game stands still.
+fn App.stands(mut app: App) -> bool {
+    if app.pause.words is .None { return false }
+    let key = app.settings.waits == "" && (app.input.pressed(.Escape) || app.input.pad_pressed(.Start, 0))
+    if !app.pause.open { if key { app.open_pause() }; return app.pause.open }
+    let inside = app.menu.lives(app.pause.settings) && !app.menu.ui.is_shown(app.menu.whole(app.pause.main))
+    if inside && (key || app.menu.clicked(app.pause.back)) { app.show_settings(false) } else if key || app.menu.clicked(app.pause.go_on) { app.close_pause() } else if app.menu.clicked(app.pause.to_settings) { app.show_settings(true) } else if app.menu.clicked(app.pause.again) { app.close_pause(); app.start_again() } else if app.menu.clicked(app.pause.quit) { app.quit() }
+    app.pause.open
+}
+
+/// What the menus do before the turn of the game.
+fn App.menus_first(mut app: App) -> bool {
+    app.menu.carry()
+    app.work_settings()
+    app.stands()
+}
+
+/// What the menus do after the turn of the game.
+fn App.menus_last(mut app: App, seconds: f32) {
+    app.lay_hints()
+    app.menu.advance(seconds)
+    app.place_signs()
+    app.draw_maps()
+}

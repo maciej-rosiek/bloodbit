@@ -1,0 +1,157 @@
+/// The settings of a player: the sound, the whole screen, how fine the picture is, and the keys of all actions. They stay when the game ends.
+namespace bloodbit
+
+/// The words of the settings, for a game in another language.
+pub struct SettingsWords {
+    pub sound: str = "Sound"
+    pub full: str = "Whole screen"
+    /// The fineness of the picture, from slow and fine to fast and coarse.
+    pub picture: str = "Picture"
+    pub levels: [str; 3] = ["Fine", "Middle", "Fast"]
+    pub press: str = "Press a key"
+}
+
+/// What the player chose.
+@derive(bind.Pack) struct Chosen { sound: f32 = 1.0, full: bool = false, level: u32 = 0, keys: Vec<(str, i64)> = [] }
+
+struct Settings {
+    chosen: Chosen = Chosen {}
+    read: bool = false
+    words: SettingsWords = SettingsWords {}
+    column: Control = Control {}
+    sound: Control = Control {}
+    full: Control = Control {}
+    level: Control = Control {}
+    keys: Vec<(str, Control)> = []
+    /// The action that waits for its new key.
+    waits: str = ""
+    /// The fineness that the game itself chose.
+    own: Option<(f32, stage.Growth)> = .None
+}
+
+const SETTINGS: str = "bloodbit settings"
+const KEYS: [Key; 63] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z, .Zero, .One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine, .Space, .Escape, .Tab, .Backspace, .Enter, .Delete, .Left, .Up, .Right, .Down, .PageUp, .PageDown, .Shift, .Control, .Alt, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
+
+fn key_of(number: i64) -> Option<Key> {
+    for key in KEYS { if key.number() == number { return .Some(key) } }
+    .None
+}
+
+/// Puts the settings into a panel or a column. `app.pause_menu()` has them already; this is for a menu of your own.
+/// The engine does what the player chooses, keeps it with `app.save`, and does it again when the game starts, as soon as this or `pause_menu` was called.
+pub fn App.settings(mut app: App, parent: Control, move words: SettingsWords = SettingsWords {}) -> Control {
+    app.read_settings()
+    let chosen = app.settings.chosen.clone()
+    let column = app.menu.column(parent)
+    let table = app.menu.grid(column, 2)
+    let _ = app.menu.label(table, words.sound)
+    app.settings.sound = app.menu.slider(table, 0.0, 1.0, chosen.sound)
+    let _ = app.menu.label(table, words.picture)
+    app.settings.level = app.menu.button(table, words.levels[chosen.level.to_u64()])
+    app.settings.full = app.menu.check(column, words.full, chosen.full)
+    app.settings.keys.clear()
+    let named: Vec<(str, str)> = []
+    for (name, shown) in app.hints.all { if app.input.means.lookup_str(name) is .Some(means) && means.keys.len() > 0 { named.push((name.clone(), shown.clone())) } }
+    if named.len() > 0 {
+        let list = if named.len() > 5 { app.menu.list(column, 320.0, 200.0) } else { column }
+        let keys = app.menu.grid(list, 2)
+        for (name, shown) in named {
+            let _ = app.menu.label(keys, shown)
+            let button = app.menu.button(keys, "")
+            app.menu.size(button, 120.0, 0.0)
+            app.settings.keys.push((name.clone(), button))
+        }
+    }
+    app.settings.words = move words
+    app.settings.column = column
+    app.say_keys()
+    column
+}
+
+fn App.say_keys(mut app: App) {
+    let buttons = app.settings.keys.clone()
+    for (name, button) in buttons {
+        let words = if app.settings.waits == name { app.settings.words.press.clone() } else if app.input.means.lookup_str(name) is .Some(means) { if means.keys.len() > 0 { means.keys[0].shown() } else { "" } } else { "" }
+        app.menu.say(button, words)
+    }
+}
+
+/// Takes the settings of the last time and does what they say.
+fn App.read_settings(mut app: App) {
+    if std.mem.replace(mut app.settings.read, true) { return }
+    app.settings.chosen = app.saved<Chosen>(SETTINGS) ?? Chosen {}
+    if app.settings.chosen.level > 2 { app.settings.chosen.level = 0 }
+    if app.settings.chosen.full { app.full_screen(true) }
+    let names = app.hints.all.clone()
+    for (name, _) in names { app.own_key(name) }
+    app.settle_sound()
+}
+
+/// The key that the player gave to an action takes the place of the first key that the game gave to it.
+fn App.own_key(mut app: App, name: str) {
+    for (one, number) in app.settings.chosen.keys.clone() {
+        if one != name { continue }
+        let key = key_of(number) ?? continue
+        let means = (app.input.means.lookup_str(name) ?? continue).clone()
+        if means.keys.len() > 0 { means.keys[0] = key } else { means.keys.push(key) }
+        app.input.bind(name, means)
+    }
+}
+
+fn App.settle_sound(mut app: App) { app.sounds.loudness = app.settings.chosen.sound; app.sounds.settled = false }
+
+fn App.settle_picture(mut app: App) {
+    let level = app.settings.chosen.level
+    let own = app.settings.own ?? { if level == 0 { return }; (app.menu.ui.screen.sharpness, app.menu.ui.screen.growth) }
+    app.settings.own = .Some(own)
+    if level == 0 { app.menu.ui.screen.sharpness = own.0; app.menu.ui.screen.growth = own.1; return }
+    app.menu.ui.screen.sharpness = std.f32.max(own.0 * (if level == 1 { 0.75 } else { 0.5 }), 0.34)
+    if own.0 == 1.0 { app.menu.ui.screen.growth = .Gathered }
+}
+
+/// Gives an action the key that the player pressed. An action that had this key gets the old one.
+fn App.change_key(mut app: App, name: str, key: Key) {
+    let means = (app.input.means.lookup_str(name) ?? return).clone()
+    let old = if means.keys.len() > 0 { means.keys[0] } else { key }
+    let given: Vec<(str, Key)> = [(name.clone(), key)]
+    for (other, _) in app.settings.keys { if other != name && app.input.means.lookup_str(other) is .Some(theirs) && theirs.keys.len() > 0 && theirs.keys[0] == key { given.push((other.clone(), old)) } }
+    for (one, new) in given {
+        app.settings.chosen.keys.retain({ (kept: (str, i64)) -> bool => kept.0 != one })
+        app.settings.chosen.keys.push((one.clone(), new.number()))
+        app.own_key(one)
+    }
+}
+
+/// Does what the player chose in the settings since the last turn.
+fn App.work_settings(mut app: App) {
+    if !app.settings.read { return }
+    if app.settings.own is .None { app.settle_picture() }
+    if !app.menu.lives(app.settings.column) { app.settings.waits = ""; return }
+    let changed = false
+    if app.settings.waits != "" {
+        for key in KEYS {
+            if !app.input.pressed(key) { continue }
+            let name = std.mem.take(mut app.settings.waits)
+            if key != .Escape { app.change_key(name, key); changed = true }
+            for (one, button) in app.settings.keys.clone() { if one == name { app.menu.focus(button) } }
+            app.input.next_frame()
+            app.say_keys()
+            break
+        }
+    }
+    for (name, button) in app.settings.keys.clone() {
+        if !app.menu.clicked(button) { continue }
+        app.settings.waits = name.clone()
+        app.menu.ui.control_grab_focus(0)
+        app.say_keys()
+    }
+    if app.menu.changed(app.settings.sound) { app.settings.chosen.sound = app.menu.value(app.settings.sound); app.settle_sound(); changed = true }
+    if app.menu.changed(app.settings.full) { app.settings.chosen.full = app.menu.on(app.settings.full); app.full_screen(app.settings.chosen.full); changed = true }
+    if app.menu.clicked(app.settings.level) {
+        app.settings.chosen.level = (app.settings.chosen.level + 1) % 3
+        app.menu.say(app.settings.level, app.settings.words.levels[app.settings.chosen.level.to_u64()])
+        app.settle_picture()
+        changed = true
+    }
+    if changed { app.save(SETTINGS, app.settings.chosen) }
+}

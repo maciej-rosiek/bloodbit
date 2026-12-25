@@ -1,0 +1,50 @@
+/// Shapes that a game draws in a control, in points from its top left corner.
+namespace engine
+
+pub enum Stroke {
+    Disc { x: f32, y: f32, radius: f32, colour: geo.Colour }
+    Box { x: f32, y: f32, width: f32, height: f32, colour: geo.Colour }
+    Line { x: f32, y: f32, to_x: f32, to_y: f32, wide: f32, colour: geo.Colour }
+    /// A shape without dents: its corners in their order.
+    Shape { corners: Vec<geo.Vec2>, colour: geo.Colour }
+}
+
+/// All that the control shows from now on.
+pub fn Engine.control_draw(mut e: Engine, node: u64, move strokes: Vec<Stroke>) {
+    e.nodes[row(node)].strokes = move strokes
+    e.nodes[row(node)].canvas.stale = true
+}
+
+/// A drawing shows nothing outside of its own box.
+pub fn Engine.control_set_clip(mut e: Engine, node: u64, yes: bool) { e.nodes[row(node)].box.clip = yes }
+
+fn Engine.draw_strokes(mut e: Engine, node: u64) {
+    if e.nodes[row(node)].strokes.len() == 0 { return }
+    let at = e.brush(node)
+    let strokes = std.mem.take(mut e.nodes[at].strokes)
+    for stroke in strokes {
+        match stroke {
+            .Disc { x, y, radius, colour } => e.nodes[at].canvas.disc(geo.vec2(x, y), radius, colour, true),
+            .Box { x, y, width, height, colour } => e.nodes[at].canvas.block(geo.rect(x, y, width, height), colour),
+            .Line { x, y, to_x, to_y, wide, colour } => {
+                let (a, b) = (geo.vec2(x, y), geo.vec2(to_x, to_y))
+                let way = b.sub(a).normalized()
+                let aside = geo.vec2(-way.y, way.x).scale(wide / 2.0)
+                e.nodes[at].canvas.smooth_shape([a.add(aside), b.add(aside), b.sub(aside), a.sub(aside)], colour)
+            }
+            .Shape { corners, colour } => e.nodes[at].canvas.smooth_shape(corners, colour),
+        }
+    }
+    e.nodes[at].strokes = move strokes
+}
+
+/// Fills a shape and gives it a soft edge of one point.
+fn Canvas.smooth_shape(mut c: Canvas, corners: [geo.Vec2], colour: geo.Colour) {
+    if corners.len() < 3 { return }
+    c.fill(corners, colour)
+    let middle = geo.Vec2.ZERO
+    for one in corners { middle = middle.add(one) }
+    middle = middle.scale(1.0 / corners.len().to_f32())
+    let outer: Vec<geo.Vec2> = [one.add(one.sub(middle).normalized()) for one in corners]
+    c.ring(outer, corners, colour.with_a(0.0), colour)
+}

@@ -72,24 +72,29 @@ pub fn Scene.advance(mut me: Scene, seconds: f32) {
     me.advance_models(seconds)
 }
 
+/// How much of a movement passed after this time, and whether it is over. Nothing before it begins.
+fn Motion.part(motion: Motion, time: f32) -> Option<(f32, bool)> {
+    if time < motion.delay { return .None }
+    let rounds = if motion.seconds > 0.0 { (time - motion.delay) / motion.seconds } else { 1.0 }
+    let round = std.f32.floor(rounds)
+    let part = match motion.repeat {
+        .Once => std.f32.min(rounds, 1.0),
+        .Again => rounds - round,
+        .BackAndForth => if round.to_u64() % 2 == 0 { rounds - round } else { 1.0 - (rounds - round) }
+    }
+    .Some((part, motion.repeat == .Once && rounds >= 1.0))
+}
+
 fn Scene.advance_tweens(mut me: Scene, seconds: f32) {
     for i in 0..me.tweens.len() {
         let one = me.tweens[i]
         if !me.alive(one.node) { me.tweens[i].over = true; continue }
-        let time = one.time + seconds
-        me.tweens[i].time = time
-        if time < one.motion.delay { continue }
+        me.tweens[i].time = one.time + seconds
+        let (part, over) = one.motion.part(me.tweens[i].time) ?? continue
         let start = one.start ?? me.now(one.node, one.end)
         me.tweens[i].start = .Some(start)
-        let rounds = if one.motion.seconds > 0.0 { (time - one.motion.delay) / one.motion.seconds } else { 1.0 }
-        let round = std.f32.floor(rounds)
-        let part = match one.motion.repeat {
-            .Once => std.f32.min(rounds, 1.0),
-            .Again => rounds - round,
-            .BackAndForth => if round.to_u64() % 2 == 0 { rounds - round } else { 1.0 - (rounds - round) }
-        }
         me.set_between(one.node, start, one.end, one.motion.ease.at(part))
-        if one.motion.repeat == .Once && rounds >= 1.0 { me.tweens[i].over = true }
+        if over { me.tweens[i].over = true }
     }
     me.tweens.retain({ (one: Tween) -> bool => !one.over })
 }

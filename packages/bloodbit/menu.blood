@@ -14,8 +14,23 @@ pub struct Menu {
     /// The pictures that `image` made, and their textures.
     pictures: Vec<(u64, u64)> = []
     troubles: Vec<str> = []
+    looks: Vec<Look> = []
+    awaited: Vec<Awaited> = []
+    panels: Vec<(u64, f32)> = []
+    glides: Vec<Glide> = []
+    /// The layer behind all menus, for the signs over things.
+    behind: Control = Control {}
+    signs: Vec<Sign> = []
+    bags: Vec<Bag> = []
+    carried: Option<Cell> = .None
+    gripped: Option<Cell> = .None
+    /// What the player carries between two cells, beside the mouse.
+    ghost: Control = Control {}
+    maps: Vec<SmallMap> = []
 }
 
+/// The colour of a bar that takes its colour from the style.
+const PLAIN: u32 = 0xa6a6a6
 /// Marks the signal that a field sends at the key Enter.
 const SENT: u64 = 9223372036854775808
 /// Four bytes for each pixel, as the engine counts its formats.
@@ -35,14 +50,13 @@ fn Menu.mine(mut me: Menu, control: Control, work: str) -> bool {
 }
 
 /// A box at an edge of the window, `away` points from it, with so much `room` round what is in it. What is put into it lies below each other.
-pub fn Menu.panel(mut me: Menu, at: Corner, away: f32 = 16.0, room: f32 = 14.0) -> Control {
+pub fn Menu.panel(mut me: Menu, at: Corner, away: f32 = 16.0, room: f32 = 14.0) -> Control { me.panel_on(Control {}, at, away, room) }
+
+fn Menu.panel_on(mut me: Menu, layer: Control, at: Corner, away: f32, room: f32) -> Control {
     let box = me.ui.new_panel_container()
-    let look = me.ui.new_style_box_flat()
-    me.ui.style_box_flat_set_bg_color(look, geo.rgba(0.07, 0.08, 0.1, 0.82))
-    me.ui.style_box_flat_set_corner_radius_all(look, 8)
-    me.ui.style_box_set_content_margin_all(look, room)
-    me.ui.control_add_theme_stylebox_override(box, "panel", look)
-    let _ = me.put(Control {}, box)
+    let _ = me.put(layer, box)
+    me.panels.push((box, room))
+    me.dress_panel(box, room)
     let preset: i64 = match at { .TopLeft => 0, .TopRight => 1, .BottomLeft => 2, .BottomRight => 3, .Left => 4, .Top => 5, .Right => 6, .Bottom => 7, .Middle => 8 }
     me.ui.control_set_grow_horizontal(box, match at { .TopLeft | .Left | .BottomLeft => 1, .TopRight | .Right | .BottomRight => 0, _ => 2 })
     me.ui.control_set_grow_vertical(box, match at { .TopLeft | .Top | .TopRight => 1, .BottomLeft | .Bottom | .BottomRight => 0, _ => 2 })
@@ -71,13 +85,14 @@ pub fn Menu.grid(mut me: Menu, parent: Control, columns: u32) -> Control {
 
 pub fn Menu.label(mut me: Menu, parent: Control, words: str) -> Control {
     let made = me.ui.new_label()
-    me.ui.label_set_text(made, words)
+    me.ui.label_set_text(made, me.ui.signed(words))
+    if me.is_sign(parent) { me.ui.label_set_middle(made); me.ui.control_add_theme_constant_override(made, "outline_size", 5) }
     me.put(parent, made)
 }
 
 pub fn Menu.button(mut me: Menu, parent: Control, words: str) -> Control {
     let made = me.ui.new_button()
-    me.ui.button_set_text(made, words)
+    me.ui.button_set_text(made, me.ui.signed(words))
     me.ui.base_button_on_pressed(made, made)
     me.put(parent, made)
 }
@@ -85,7 +100,7 @@ pub fn Menu.button(mut me: Menu, parent: Control, words: str) -> Control {
 /// A box that is on or off.
 pub fn Menu.check(mut me: Menu, parent: Control, words: str, on: bool) -> Control {
     let made = me.ui.new_check_box()
-    me.ui.button_set_text(made, words)
+    me.ui.button_set_text(made, me.ui.signed(words))
     me.ui.base_button_set_pressed_no_signal(made, on)
     me.ui.base_button_on_toggled(made, made)
     me.put(parent, made)
@@ -102,13 +117,34 @@ pub fn Menu.slider(mut me: Menu, parent: Control, low: f32, high: f32, value: f3
     me.put(parent, made)
 }
 
+/// Long words in lines of this width.
+pub fn Menu.text(mut me: Menu, parent: Control, words: str, width: f32) -> Control {
+    let made = me.label(parent, words)
+    me.ui.label_set_wraps(made.number, true)
+    me.ui.control_set_custom_minimum_size(made.number, geo.vec2(width, 0.0))
+    made
+}
+
+/// A list that scrolls when more is in it than fits: with the wheel, a finger, the bar and the keys. What is put into it lies below each other.
+pub fn Menu.list(mut me: Menu, parent: Control, width: f32, height: f32) -> Control {
+    let box = me.ui.new_scroll_container()
+    me.ui.control_set_custom_minimum_size(box, geo.vec2(width, height))
+    me.ui.scroll_container_set_modes(box, 0, 1)
+    let _ = me.put(parent, box)
+    let made = me.column(Control { number: box })
+    me.ui.control_set_flags(made.number, 3, 1)
+    made
+}
+
 /// A bar that is full at 1.
-pub fn Menu.bar(mut me: Menu, parent: Control, value: f32, colour: u32 = 0xa6a6a6) -> Control {
+pub fn Menu.bar(mut me: Menu, parent: Control, value: f32, colour: u32 = PLAIN) -> Control {
     let made = me.ui.new_progress_bar()
-    let look = me.ui.new_style_box_flat()
-    me.ui.style_box_flat_set_bg_color(look, geo.hex(colour))
-    me.ui.style_box_flat_set_corner_radius_all(look, 6)
-    me.ui.control_add_theme_stylebox_override(made, "fill", look)
+    if colour == PLAIN { me.ui.control_set_theme_type_variation(made, "PlainBar") } else {
+        let look = me.ui.new_style_box_flat()
+        me.ui.style_box_flat_set_bg_color(look, geo.hex(colour))
+        me.ui.style_box_flat_set_corner_radius_all(look, 6)
+        me.ui.control_add_theme_stylebox_override(made, "fill", look)
+    }
     me.ui.range_set_min_value(made, 0.0)
     me.ui.range_set_max_value(made, 1.0)
     me.ui.range_set_step(made, 0.0)
@@ -177,12 +213,12 @@ fn Menu.read_pictures(mut me: Menu, place: Place) needs { engine.Os } {
 pub fn Menu.move_to(mut me: Menu, control: Control, x: f32, y: f32) { if me.mine(control, "move_to") { me.ui.control_set_position(control.number, geo.vec2(x, y)) } }
 
 /// At least so large, in points.
-pub fn Menu.size(mut me: Menu, control: Control, width: f32, height: f32) { if me.mine(control, "size") { me.ui.control_set_custom_minimum_size(control.number, geo.vec2(width, height)) } }
+pub fn Menu.size(mut me: Menu, control: Control, width: f32, height: f32) { if me.mine(control, "size") { me.ui.control_set_custom_minimum_size(me.whole_list(control), geo.vec2(width, height)) } }
 
 /// New words for a label, a button or a field.
 pub fn Menu.say(mut me: Menu, control: Control, words: str) {
     if !me.mine(control, "say") { return }
-    if me.ui.is_field(control.number) { me.ui.line_edit_set_text(control.number, words) } else if me.ui.is_button(control.number) { me.ui.button_set_text(control.number, words) } else if me.ui.is_label(control.number) { me.ui.label_set_text(control.number, words) }
+    if me.ui.is_field(control.number) { me.ui.line_edit_set_text(control.number, words) } else if me.ui.is_button(control.number) { me.ui.button_set_text(control.number, me.ui.signed(words)) } else if me.ui.is_label(control.number) { me.ui.label_set_text(control.number, me.ui.signed(words)) }
 }
 
 /// What the player wrote in a field.
@@ -202,13 +238,13 @@ pub fn Menu.changed(me: Menu, control: Control) -> bool { me.signals.contains(co
 /// The player pressed Enter in the field since the last turn.
 pub fn Menu.sent(me: Menu, field: Control) -> bool { me.signals.contains(field.number | SENT) }
 
-pub fn Menu.show(mut me: Menu, control: Control, shown: bool) { if me.mine(control, "show") { me.ui.canvas_item_set_visible(me.whole(control), shown) } }
+pub fn Menu.show(mut me: Menu, control: Control, shown: bool) { if me.mine(control, "show") && !me.show_sign(control, shown) { me.ui.canvas_item_set_visible(me.whole(control), shown) } }
 /// A button that is not enabled is grey, and nobody can press it.
 pub fn Menu.enable(mut me: Menu, button: Control, yes: bool) { if me.mine(button, "enable") && me.ui.is_button(button.number) { me.ui.base_button_set_disabled(button.number, !yes) } }
 /// Words that come when the mouse rests on the control.
-pub fn Menu.hint(mut me: Menu, control: Control, words: str) { if me.mine(control, "hint") { me.ui.control_set_tooltip_text(control.number, words) } }
+pub fn Menu.hint(mut me: Menu, control: Control, words: str) { if me.mine(control, "hint") { me.ui.control_set_tooltip_text(control.number, me.ui.signed(words)) } }
 /// The keys go to this control from now on.
-pub fn Menu.focus(mut me: Menu, control: Control) { if me.mine(control, "focus") { me.ui.control_grab_focus(control.number) } }
+pub fn Menu.focus(mut me: Menu, control: Control) { if me.mine(control, "focus") { me.ui.control_grab_focus(control.number); me.ui.bring_into_view(control.number) } }
 /// Takes the control away with all that is in it.
 pub fn Menu.remove(mut me: Menu, control: Control) { if me.lives(control) { me.ui.node_queue_free(me.whole(control)) } }
 
@@ -225,8 +261,9 @@ pub fn Menu.scale(mut me: Menu, much: f32) { me.ui.window_set_content_scale_fact
 /// A panel is a box with a column in it: the game knows the column, and what happens to all of it happens to the box.
 fn Menu.whole(me: Menu, control: Control) -> u64 {
     let above = me.ui.node_get_parent(control.number)
-    if above != 0 && me.ui.is_panel(above) { above } else { control.number }
+    if above != 0 && (me.ui.is_panel(above) || me.ui.is_scroll(above)) { above } else { control.number }
 }
+fn Menu.whole_list(me: Menu, control: Control) -> u64 { let all = me.whole(control); if me.ui.is_scroll(all) { all } else { control.number } }
 
 /// The player writes in a field, so the keys are not for the game.
 fn Menu.writes(me: Menu) -> bool { me.lives(Control { number: me.ui.hands.focus }) && me.ui.is_field(me.ui.hands.focus) }
