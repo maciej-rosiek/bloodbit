@@ -30,7 +30,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `sh tools/web.sh cube`, then `node tools/browser.mjs dist/cube-web --picture dist/cube.png`.
-- Tests in the CI run only by hand, `gh workflow run check.yml`. `tools/push.sh` is the test.
+- The CI tests each push on Linux, Windows and macOS (`check.yml`), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
@@ -84,7 +84,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 
 ## Four systems
 
-A change must work on Linux and the web: test both here. Do not break Windows and macOS on purpose, but nobody tests them for now ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)).
+A change must work on Linux and the web: test both here. The CI tests Windows and macOS after the push.
 
 - A new C function needs a twin in `packages/web/page`, or the page says which one is missing. A changed struct in `packages/gpu/nri.blood`
   changes the same struct in `gpu.js`.

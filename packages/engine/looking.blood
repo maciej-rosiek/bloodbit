@@ -25,3 +25,75 @@ pub fn Engine.said(e: Engine, node: u64) -> str {
 pub fn Engine.control_size(e: Engine, node: u64) -> geo.Vec2 { e.nodes[row(node)].box.size }
 pub fn Engine.middle(e: Engine, node: u64) -> geo.Vec2 { e.place(node).add(e.nodes[row(node)].box.size.scale(0.5)) }
 
+
+/// A control as it is drawn, in points on the window. `ink` is all that it paints, `left` what the boxes around it leave of that, and `strength` how much it hides of what is behind.
+@derive(Copy) pub struct Drawn { pub node: u64, pub ink: geo.Rect, pub left: geo.Rect, pub strength: f32, pub scrolls: bool }
+
+/// The controls that paint something, in the order of drawing: a later one covers an earlier one.
+pub fn Engine.drawn(e: Engine) -> Vec<Drawn> {
+    let found: Vec<Drawn> = []
+    let room = geo.rect(-1e6, -1e6, 2e6, 2e6)
+    for top in e.layers() {
+        if !e.nodes[row(top)].visible { continue }
+        for child in e.nodes[row(top)].children { e.gather_drawn(child, geo.Vec2.ZERO, 1.0, room, false, mut found) }
+    }
+    found
+}
+
+fn Engine.gather_drawn(e: Engine, node: u64, above: geo.Vec2, tint: f32, clip: geo.Rect, scrolls: bool, mut found: Vec<Drawn>) {
+    let one = e.nodes[row(node)]
+    if !one.visible || !one.inside || one.class == .CanvasLayer { return }
+    if !one.class.canvas_item() {
+        if one.class == .Node { for child in one.children { e.gather_drawn(child, geo.Vec2.ZERO, 1.0, clip, scrolls, mut found) } }
+        return
+    }
+    let at = above.add(one.box.at)
+    let strength = tint * one.canvas.modulate.a
+    if strength <= 0.0 { return }
+    let inner = if one.box.clip { clip.shared(geo.Rect { at, size: one.box.size }) } else { clip }
+    let inside = scrolls || one.class == .Scroll
+    for child in one.children { if e.nodes[row(child)].canvas.behind { e.gather_drawn(child, at, strength, inner, inside, mut found) } }
+    if one.canvas.painted() is .Some((area, much)) {
+        let ink = geo.Rect { at: area.at.add(at), size: area.size }
+        found.push(Drawn { node, ink, left: inner.shared(ink), strength: much * strength * one.canvas.own.a, scrolls })
+    }
+    for child in one.children { if !e.nodes[row(child)].canvas.behind { e.gather_drawn(child, at, strength, inner, inside, mut found) } }
+}
+
+/// The box round all triangles that can be seen, and the strength of the strongest.
+fn Canvas.painted(c: Canvas) -> Option<(geo.Rect, f32)> {
+    let low = geo.vec2(1e9, 1e9)
+    let high = geo.vec2(-1e9, -1e9)
+    let most: f32 = 0.0
+    for t in 0..c.ink.len() / 15 {
+        let strength: f32 = 0.0
+        for k in 0u64..3 { strength = std.f32.max(strength, unpacked(c.ink[t * 15 + k * 5 + 4]).a) }
+        if strength < 0.1 { continue }
+        most = std.f32.max(most, strength)
+        for k in 0u64..3 {
+            let at = geo.vec2(c.ink[t * 15 + k * 5], c.ink[t * 15 + k * 5 + 1])
+            low = low.min(at)
+            high = high.max(at)
+        }
+    }
+    if most == 0.0 { .None } else { .Some((geo.Rect { at: low, size: high.sub(low) }, most)) }
+}
+
+/// Whether a control lies in another one, at any depth.
+pub fn Engine.lies_in(e: Engine, node: u64, above: u64) -> bool {
+    let at = e.nodes[row(node)].parent
+    while at != 0 { if at == above { return true }; at = e.nodes[row(at)].parent }
+    false
+}
+
+/// What a player reads or uses: words, buttons, fields, sliders and bars. Panels and pictures are only behind them.
+pub fn Engine.is_part(e: Engine, node: u64) -> bool {
+    match e.nodes[row(node)].class { .Label | .Button | .CheckBox | .CheckButton | .OptionButton | .LineEdit | .Slider | .SpinBox | .ProgressBar => true, _ => false }
+}
+
+pub fn Engine.kind_of(e: Engine, node: u64) -> str {
+    match e.nodes[row(node)].class {
+        .Label => "label", .Button | .OptionButton => "button", .CheckBox | .CheckButton => "check", .LineEdit => "field", .Slider | .SpinBox => "slider", .ProgressBar => "bar",
+        .TextureRect => "picture", .Panel | .PanelBox | .ColourRect => "panel", _ => "box",
+    }
+}

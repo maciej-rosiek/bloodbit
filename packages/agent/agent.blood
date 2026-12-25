@@ -31,6 +31,10 @@ struct Run<G> {
     stale: bool = true
     /// The last report, for `expect report.frame < 8`.
     measurement: Option<Measured> = Option.None
+    /// What the last `check` found, for `expect check.flicker = 0`.
+    faults: Option<Vec<Fault>> = Option.None
+    /// `check` wants to see how the game ends: it closes after this answer.
+    ending: bool = false
 }
 
 /// Until when the present turn must be over, on the clock; 0 when the game waits for steps.
@@ -98,7 +102,9 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
             gpu.Error { message } => fail gpu.Error { message }
         }
         watch.until.store(0, .Relaxed)
+        if run.ending { std.sys.Fs.write_atomic("$folder/ending", std.bytes.of_str("${run.turn()}\n")) ?? {} }
         run.answer()
+        if run.ending { break }
         asked = std.sys.Clock.now()
         if run.play.app.menu.ui.closing is .Some(_) { break }
     }
@@ -150,16 +156,25 @@ fn Run.one_turn<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watc
     watch.until.store(std.sys.Clock.now() + HANGS, .Relaxed)
     me.give_values()
     let seconds = me.tape.pace(me.turn())
-    let events = me.tape.play(me.turn())
+    let (events, size) = me.tape.play(me.turn())
+    if size is .Some(size) { me.resize(size) }
     me.play.turn(events, seconds, lines)?
     me.play.machine.tidy(mut me.play.app.menu.ui)
+    me.stale = true
+}
+
+fn Run.resize<G>(mut me: Run<G>, size: geo.Vec2) {
+    me.play.app.menu.ui.screen.size = size
+    me.play.app.menu.ui.resized()
     me.stale = true
 }
 
 /// Starts the game again and plays the tape up to a turn.
 fn Run.go_to<G: bloodbit.Game>(mut me: Run<G>, turn: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
     if turn < me.turn() {
+        let guest = me.play.app.scene.guest
         me.play.again(me.tape.seed, lines)?
+        me.play.app.scene.guest = guest
         me.tape.rewind()
         me.stale = true
     }

@@ -1,0 +1,60 @@
+/// Faults of the menus: parts that nobody can read or press, because the window or another part is in the way.
+namespace agent
+
+/// So many points of a part may be hidden: letters have some empty room round them.
+const SPARE: f32 = 3.0
+
+/// A part with a fault. `name` is what the player reads on it.
+struct Clash { text: str, names: Vec<str>, area: geo.Rect }
+
+fn called(ui: engine.Engine, node: u64) -> str {
+    let words = ui.said(node)
+    if words == "" { ui.kind_of(node) } else { "${ui.kind_of(node)} `${words.replace("\n", " ")}`" }
+}
+
+fn names_on(ui: engine.Engine, nodes: [u64]) -> Vec<str> {
+    let names: Vec<str> = []
+    for node in nodes { names.push(if ui.said(node) == "" { ui.kind_of(node) } else { ui.said(node) }) }
+    names
+}
+
+fn outside(ink: geo.Rect, room: geo.Rect) -> bool {
+    ink.at.x < room.at.x - SPARE || ink.at.y < room.at.y - SPARE || ink.end().x > room.end().x + SPARE || ink.end().y > room.end().y + SPARE
+}
+
+fn overlap(a: geo.Rect, b: geo.Rect) -> bool {
+    let both = a.shared(b)
+    both.size.x > SPARE && both.size.y > SPARE
+}
+
+/// What a player cannot see or press in a window of this size. Whatever lies behind a cover over the whole window does not count: another menu is open.
+fn clashes(ui: engine.Engine) -> Vec<Clash> {
+    let window = geo.Rect { size: ui.points() }
+    let found: Vec<Clash> = []
+    let shown: Vec<engine.Drawn> = []
+    for one in ui.drawn() {
+        let covers = one.left.shared(window)
+        if one.strength > 0.2 && covers.size.x * covers.size.y > window.size.x * window.size.y * 0.95 && !ui.is_part(one.node) { shown.clear() }
+        shown.push(one)
+    }
+    for i in 0..shown.len() {
+        let one = shown[i]
+        if !ui.is_part(one.node) { continue }
+        let name = called(ui, one.node)
+        let left = one.left.shared(window)
+        if one.scrolls && (one.left.size.x <= 0.0 || one.left.size.y <= 0.0) { continue }
+        if !one.scrolls && outside(one.ink, one.left) {
+            found.push(Clash { text: "$name is cut by the box around it", names: names_on(ui, [one.node]), area: one.ink })
+        } else if outside(one.left, window) {
+            let gone = left.size.x <= 0.0 || left.size.y <= 0.0
+            found.push(Clash { text: "$name is ${if gone { "outside the window" } else { "cut by the edge of the window" }}", names: names_on(ui, [one.node]), area: one.ink })
+        }
+        for k in i + 1..shown.len() {
+            let other = shown[k]
+            if ui.lies_in(other.node, one.node) || ui.lies_in(one.node, other.node) || !overlap(left, other.left) { continue }
+            if ui.is_part(other.node) { found.push(Clash { text: "$name and ${called(ui, other.node)} lie on top of each other", names: names_on(ui, [one.node, other.node]), area: one.ink.merge(other.ink) }) }
+            else if other.strength > 0.3 { found.push(Clash { text: "$name is behind a ${ui.kind_of(other.node)}", names: names_on(ui, [one.node]), area: one.ink }) }
+        }
+    }
+    found
+}

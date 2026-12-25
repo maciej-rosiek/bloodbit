@@ -1,0 +1,135 @@
+/// What does not stay calm between pictures that should be almost equal: pixels that change back and forth, and parts that jump.
+namespace agent
+
+/// Pictures are searched in squares of so many pixels.
+const SQUARE: u64 = 16
+
+/// A part of the picture with a fault. `much` counts pixels that flicker, or tells how far the colours jump.
+@derive(Copy) struct Spot { area: Area, much: f64 }
+
+fn squares(length: u64) -> u64 { (length + SQUARE - 1) / SQUARE }
+
+/// How often a colour turns round, when each way is at least `least` long.
+@inline fn turns_round(values: [u8], count: u64, least: u8) -> u32 {
+    let low = values[0]
+    let high = values[0]
+    let up: Option<bool> = .None
+    let turns: u32 = 0
+    for i in 1..count {
+        let value = values[i]
+        match up {
+            .None => {
+                low = std.num.min(low, value)
+                high = std.num.max(high, value)
+                if value - low >= least { up = .Some(true); high = value } else if high - value >= least { up = .Some(false); low = value }
+            }
+            .Some(true) => if value > high { high = value } else if high - value >= least { turns += 1; up = .Some(false); low = value },
+            .Some(false) => if value < low { low = value } else if value - low >= least { turns += 1; up = .Some(true); high = value },
+        }
+    }
+    turns
+}
+
+/// The parts where pixels change back and forth at least `often` times, the largest first. A picture that only moves a little changes each pixel in one way.
+fn flicker(shots: [Sheet], least: u8, often: u32) -> Vec<Spot> {
+    if shots.len() < 3 || shots.len() > 16 { return [] }
+    let (width, height) = (shots[0].width, shots[0].height)
+    let across = squares(width)
+    let counts: Vec<f64> = Vec.filled(across * squares(height), 0.0f64)
+    let row = width * 4
+    let values: [u8; 16] = [0; 16]
+    for y in 0..height {
+        let calm = true
+        for shot in shots { if shot.bytes[y * row..(y + 1) * row] != shots[0].bytes[y * row..(y + 1) * row] { calm = false } }
+        if calm { continue }
+        for x in 0..width {
+            for k in 0u64..3 {
+                for i in 0..shots.len() { values[i] = shots[i].bytes[y * row + x * 4 + k] }
+                if turns_round(values, shots.len(), least) >= often { counts[y / SQUARE * across + x / SQUARE] += 1.0; break }
+            }
+        }
+    }
+    spots(counts, width, height, 6.0, 1, true)
+}
+
+/// The mean step of a colour in each square.
+fn steps_between(a: Sheet, b: Sheet) -> Vec<f64> {
+    let across = squares(a.width)
+    let found: Vec<f64> = Vec.filled(across * squares(a.height), 0.0f64)
+    let row = a.width * 4
+    let old: [u8] = a.bytes
+    let new: [u8] = b.bytes
+    for y in 0..a.height {
+        if old[y * row..(y + 1) * row] == new[y * row..(y + 1) * row] { continue }
+        for x in 0..a.width {
+            let at = y * row + x * 4
+            let sum: u64 = 0
+            for k in 0u64..3 { sum += (if new[at + k] > old[at + k] { new[at + k] - old[at + k] } else { old[at + k] - new[at + k] }).to_u64() }
+            found[y / SQUARE * across + x / SQUARE] += sum.to_f64() / (3 * SQUARE * SQUARE).to_f64()
+        }
+    }
+    found
+}
+
+/// The parts that change in one step much more than in the steps before and after it, with the number of the step. `steps` are those of a camera that moves evenly.
+fn jumps(steps: [Vec<f64>], width: u64, height: u64) -> Vec<(u64, Spot)> {
+    let found: Vec<(u64, Spot)> = []
+    if steps.len() < 5 { return found }
+    let across = squares(width)
+    for i in 2..steps.len() - 2 {
+        let much: Vec<f64> = Vec.filled(steps[i].len(), 0.0f64)
+        for at in 0..much.len() {
+            if steps[i][at] < 6.0 { continue }
+            let usual = 0.0
+            for near in [i - 2, i - 1, i + 1, i + 2] { usual = std.f64.max(usual, around(steps[near], at, across)) }
+            if steps[i][at] > usual * 3.0 + 6.0 { much[at] = steps[i][at] }
+        }
+        for spot in spots(much, width, height, 6.0, 2, false) { found.push((i, spot)) }
+    }
+    found.sort_by({ (a: (u64, Spot), b: (u64, Spot)) -> std.Ordering => larger(a.1.much, b.1.much) })
+    found
+}
+
+/// The largest value in a square and in those beside it: what moves comes from there.
+fn around(values: [f64], at: u64, across: u64) -> f64 {
+    let most = values[at]
+    let x = at % across
+    if x > 0 { most = std.f64.max(most, values[at - 1]) }
+    if x + 1 < across { most = std.f64.max(most, values[at + 1]) }
+    if at >= across { most = std.f64.max(most, values[at - across]) }
+    if at + across < values.len() { most = std.f64.max(most, values[at + across]) }
+    most
+}
+
+fn larger(a: f64, b: f64) -> std.Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+
+/// Squares with at least `least` that touch each other become one part. Parts of fewer than `count` squares do not count.
+fn spots(values: [f64], width: u64, height: u64, least: f64, count: u64, add: bool) -> Vec<Spot> {
+    let across = squares(width)
+    let open: Vec<bool> = []
+    for value in values { open.push(value >= least) }
+    let found: Vec<Spot> = []
+    for start in 0..values.len() {
+        if !open[start] { continue }
+        open[start] = false
+        let waits: Vec<u64> = [start]
+        let (left, right, top, bottom) = (start % across, start % across, start / across, start / across)
+        let (sum, most, held) = (0.0f64, 0.0f64, 0u64)
+        while waits.len() > 0 {
+            let at = waits.pop() ?? break
+            let (x, y) = (at % across, at / across)
+            sum += values[at]
+            most = std.f64.max(most, values[at])
+            held += 1
+            left = std.num.min(left, x); right = std.num.max(right, x); top = std.num.min(top, y); bottom = std.num.max(bottom, y)
+            for v in (if y == 0 { 0 } else { y - 1 })..std.num.min(y + 2, values.len() / across) {
+                for u in (if x == 0 { 0 } else { x - 1 })..std.num.min(x + 2, across) { if open[v * across + u] { open[v * across + u] = false; waits.push(v * across + u) } }
+            }
+        }
+        if held < count { continue }
+        let area = Area { x: left * SQUARE, y: top * SQUARE, width: std.num.min((right + 1) * SQUARE, width) - left * SQUARE, height: std.num.min((bottom + 1) * SQUARE, height) - top * SQUARE }
+        found.push(Spot { area, much: if add { sum } else { most } })
+    }
+    found.sort_by({ (a: Spot, b: Spot) -> std.Ordering => larger(a.much, b.much) })
+    found
+}
