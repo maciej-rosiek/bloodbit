@@ -16,7 +16,7 @@ take() {
     [ ! -e "$libs/$name" ] || rm -r "$libs/$name"
     git init -q "$libs/$name"
     git -C "$libs/$name" remote add origin "https://github.com/$repository.git"
-    git -C "$libs/$name" sparse-checkout set --no-cone "$@"
+    (cd "$libs/$name" && MSYS_NO_PATHCONV=1 git sparse-checkout set --no-cone "$@")
     git -C "$libs/$name" fetch -q --depth 1 --filter=blob:none origin "$commit"
     git -C "$libs/$name" -c advice.detachedHead=false checkout -q FETCH_HEAD
     echo "$commit" > "$libs/$name.commit"
