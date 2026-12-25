@@ -20,7 +20,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Orbit and first-person controls | `OrbitControls`, `PointerLockControls` | `Orbit`, `Walk` |
 | Picking | `Raycaster` | `App.pick`, `Scene.cast` |
 | Tweens | (Tween.js) | `Scene.tween` |
-| Tone mapping, exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
+| Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 
 ## In the lower packages, not yet in `bloodbit`
