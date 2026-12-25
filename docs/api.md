@@ -109,6 +109,9 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner`, in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
   `menu.slider`, `menu.bar` (with a colour), `menu.field`, `menu.picture` (a file), `menu.image` (from `Pixels`; `menu.repaint` changes it). Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
 
+- Frames a second: `BLOODBIT_METER=1` shows them in the lower right corner of the window, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
+  the card, the draws and the triangles. All examples have it. For a finished game it is off.
+
 ## Sound
 
 - `let hit = app.sound("hit.ogg")` in `start`, `app.play(hit)` later. `Playback` has volume, pitch, a place or a node, repeats.

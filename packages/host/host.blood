@@ -64,8 +64,11 @@ pub struct Host {
     next_frame: u64 = 0
     /// The paths of the pictures that the hand wants of this frame.
     pub shots: Vec<str> = []
-    /// How long the last frame waited for the graphics card, in nanoseconds.
+    /// How long the last frame waited for the graphics card, and for the window to take the picture, in nanoseconds.
     pub held_up: u64 = 0
+    /// The time from the start of the last frame to the start of this one, and the work of the processor on the last one, in milliseconds.
+    pub took: f64 = 0.0
+    pub worked: f64 = 0.0
     heap: Heap = Heap {}
 }
 
@@ -132,6 +135,7 @@ pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn nee
     if !host.hidden { host.next_frame = hold_back(e.screen.most_frames, host.next_frame) }
     let now = std.sys.Clock.now()
     let passed = std.f64.min((now - host.before).to_f64() / 1000000000.0, 0.1)
+    host.took = (now - host.before).to_f64() / 1000000.0
     host.before = now
     host.shown += 1
     if now - host.second >= 1000000000 {
@@ -142,6 +146,9 @@ pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn nee
     }
     Turn { passed, seconds: host.even ?? passed }
 }
+
+/// The frame is with the card, and the processor has nothing more to do for it.
+pub fn Host.end_work(mut host: Host) needs { std.sys.Clock } { host.worked = (std.sys.Clock.now() - host.before).to_f64() / 1000000.0 - host.held_up.to_f64() / 1000000.0 }
 
 /// What the player did since the last frame, and `more`, which a script of the game did.
 pub fn Host.events(mut host: Host, more: [window.Event], e: engine.Engine) -> Vec<window.Event> needs { window.Sdl } {
@@ -250,7 +257,11 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     let loaded = std.mem.take(mut host.renderer.loaded)
     if host.heap.wants_trim(e.stage.unload(loaded)) { let _ = std.mem.trim_heap() }
     host.finished = .Some(picture)
-    if host.screens.len() > 0 { host.stale = !host.renderer.show(mut host.screens[0])? } else { host.renderer.device.send()? }
+    if host.screens.len() > 0 {
+        let sent = std.sys.Clock.now()
+        host.stale = !host.renderer.show(mut host.screens[0])?
+        host.held_up += std.sys.Clock.now() - sent
+    } else { host.renderer.device.send()? }
     e.screen.on_card = host.renderer.device.filled
     true
 }

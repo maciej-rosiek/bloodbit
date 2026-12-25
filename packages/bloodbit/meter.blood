@@ -1,0 +1,117 @@
+/// The frames a second in a corner of the window, and behind `debug` a small panel with the times of the last frames. All examples have it: `BLOODBIT_METER=1`.
+namespace bloodbit
+
+/// How far back the numbers look, and how often the words change, in milliseconds.
+const REMEMBERED: f64 = 5000.0
+const SAID_EACH: f64 = 500.0
+/// After a longer stop the page was away, and that is no slow frame.
+const ABSENCE: f64 = 1000.0
+
+/// What one frame took, in milliseconds: from its start to the next one, the work of the processor, the wait for the card, and the work of the card, which a browser does not tell.
+@derive(Copy) struct Took { frame: f64, work: f64 = 0.0, wait: f64 = 0.0, card: f64 = 0.0 }
+
+/// `slow` is the time that one frame of a hundred goes over.
+@derive(Copy, std.Show) struct Reading { rate: f64 = 0.0, mean: f64 = 0.0, least: f64 = 0.0, slow: f64 = 0.0, most: f64 = 0.0, work: f64 = 0.0, wait: f64 = 0.0, card: f64 = 0.0 }
+
+struct Meter {
+    on: bool = false
+    open: bool = false
+    frames: std.VecDeque<Took> = std.VecDeque.new<Took>()
+    whole: f64 = 0.0
+    unsaid: f64 = SAID_EACH
+    /// How many points one of the page has, when the panel was made.
+    dense: f32 = 0.0
+    panel: Control = Control {}
+    rate: Control = Control {}
+    link: Control = Control {}
+    names: Control = Control {}
+    values: Control = Control {}
+}
+
+fn Meter.note(mut me: Meter, took: Took) {
+    if took.frame > ABSENCE { return }
+    me.frames.push_back(took)
+    me.whole += took.frame
+    me.unsaid += took.frame
+    while me.whole > REMEMBERED { let old = me.frames.pop_front() ?? break; me.whole -= old.frame }
+}
+
+fn Meter.reading(me: Meter) -> Reading {
+    let count = me.frames.len()
+    if count == 0 { return Reading {} }
+    let times: Vec<f64> = Vec.with_capacity(count)
+    let sum = Took { frame: 0.0 }
+    for i in 0..count { let took = me.frames.get(i) ?? break; times.push(took.frame); sum = Took { frame: sum.frame + took.frame, work: sum.work + took.work, wait: sum.wait + took.wait, card: sum.card + took.card } }
+    times.sort_by({ (a: f64, b: f64) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    let part = 1.0 / count.to_f64()
+    Reading { rate: 1000.0 / (sum.frame * part), mean: sum.frame * part, least: times[0], slow: times[(count - 1) * 99 / 100], most: times[count - 1], work: sum.work * part, wait: sum.wait * part, card: sum.card * part }
+}
+
+fn milliseconds(time: f64) -> str { "${std.f64.round(time * 10.0) / 10.0} ms" }
+
+/// 7007328 as 7,007,328.
+fn in_groups(number: u64) -> str {
+    let digits = "$number"
+    let out = ""
+    for i in 0..digits.len { if i > 0 && (digits.len - i) % 3 == 0 { out.push(",") }; out.push(digits[i..i + 1]) }
+    out
+}
+
+/// The lines of the panel: what a number is, and the number.
+fn Reading.lines(now: Reading) -> Vec<(str, str)> {
+    let lines = [("Last 5 seconds", ""), ("Mean frame", milliseconds(now.mean)), ("Shortest", milliseconds(now.least)), ("Longest", milliseconds(now.most)), ("1 % are over", milliseconds(now.slow)), ("Processor", milliseconds(now.work)), ("Waiting", milliseconds(now.wait))].to_vec()
+    if now.card > 0.0 { lines.push(("Card", milliseconds(now.card))) }
+    lines
+}
+
+/// Lays the panel again when it opens or closes, or when the window goes to a screen with other pixels.
+fn App.lay_meter(mut app: App) {
+    let dense = app.dense()
+    let size = (12.0 * dense).to_u32()
+    app.menu.remove(app.meter.panel)
+    app.meter.dense = dense
+    app.meter.unsaid = SAID_EACH
+    app.meter.panel = app.menu.panel(.BottomRight, 6.0 * dense, 6.0 * dense)
+    if app.meter.open {
+        let row = app.menu.row(app.meter.panel)
+        app.meter.names = app.menu.label(row, "")
+        app.meter.values = app.menu.label(row, "")
+        for one in [app.meter.names, app.meter.values] { app.menu.letters(one, size, 0xced4da) }
+    }
+    let row = app.menu.row(app.meter.panel)
+    app.meter.rate = app.menu.label(row, "")
+    app.meter.link = app.menu.button(row, "debug")
+    app.menu.hint(app.meter.link, "F3")
+    app.menu.ui.control_set_focus_mode(app.meter.link.number, 0)
+    app.menu.letters(app.meter.rate, size)
+    app.menu.letters(app.meter.link, size, 0x8ab8ff)
+}
+
+/// Before each turn: takes the times of the last frame, and shows them twice a second.
+fn Play.show_meter<G>(mut play: Play<G>, events: [window.Event]) needs { gpu.Native } fails { gpu.Error } {
+    if !play.app.meter.on { return }
+    let turned = play.app.menu.clicked(play.app.meter.link)
+    for event in events { if event is .Key { key, pressed, echo, .. } && pressed && !echo && key == Key.F3.number() { turned = !turned } }
+    if turned { play.app.meter.open = !play.app.meter.open }
+    if turned && play.app.meter.open { play.machine.renderer.device.time()? }
+    if turned || play.app.meter.dense != play.app.dense() { play.app.lay_meter() }
+    let card: f64 = 0.0
+    for part in play.machine.renderer.device.spent { card += part.1 }
+    play.app.meter.note(Took { frame: play.machine.took, work: play.machine.worked, wait: play.machine.held_up.to_f64() / 1000000.0, card })
+    if play.app.meter.unsaid < SAID_EACH { return }
+    play.app.meter.unsaid = 0.0
+    let now = play.app.meter.reading()
+    play.app.menu.say(play.app.meter.rate, "${std.f64.round(now.rate).to_u64()} fps")
+    if !play.app.meter.open { return }
+    let screen = play.app.menu.ui.screen
+    let lines = now.lines()
+    lines.push(("Draws", in_groups(play.machine.renderer.drawn_calls.to_u64())))
+    lines.push(("Triangles", in_groups(play.machine.renderer.drawn_triangles)))
+    lines.push(("Pixels", "${screen.size.x.to_u32()} x ${screen.size.y.to_u32()}"))
+    lines.push((screen.card.clone(), ""))
+    let names: Vec<str> = []
+    let values: Vec<str> = []
+    for (name, value) in lines { names.push(name.clone()); values.push(value.clone()) }
+    play.app.menu.say(play.app.meter.names, std.text.join(names, "\n"))
+    play.app.menu.say(play.app.meter.values, std.text.join(values, "\n"))
+}

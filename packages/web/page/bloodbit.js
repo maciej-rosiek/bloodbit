@@ -47,8 +47,7 @@ async function readPack(pack, tell) {
     return JSON.parse(new TextDecoder().decode(bytes.subarray(4, start))).map(([name, size]) => [name, bytes.subarray(at, (at += size))]);
 }
 
-async function readGame() {
-    const { code, packs } = JSON.parse(document.querySelector("#files").textContent);
+async function readGame({ code, packs }) {
     const whole = [code, ...packs].reduce((sum, { size }) => sum + size, 0);
     let had = 0;
     const tell = (size) => {
@@ -59,8 +58,8 @@ async function readGame() {
     return { module, files: new Map(files.flat()) };
 }
 
-function pageCalls(memory, files) {
-    const variables = new URLSearchParams(location.search);
+function pageCalls(memory, files, given) {
+    const variables = new URLSearchParams({ ...given, ...Object.fromEntries(new URLSearchParams(location.search)) });
     const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
     const file = (path, length) => files.get(name(path, length));
     return {
@@ -86,14 +85,15 @@ const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTim
 
 async function play() {
     say("loading", "Loading");
-    const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(), keptFiles()]);
+    const { variables, ...parts } = JSON.parse(document.querySelector("#files").textContent);
+    const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles()]);
     kept.forEach(([path, bytes]) => files.set(path, bytes));
     say("starting", "Starting");
     await nextFrame();
     const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
-    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files), ...windowCalls({ memory, canvas }), ...gpuCalls({ memory, card, canvas, complain }) };
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas }), ...gpuCalls({ memory, card, canvas, complain }) };
     const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
     if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
     const { exports } = await WebAssembly.instantiate(module, { env: calls });

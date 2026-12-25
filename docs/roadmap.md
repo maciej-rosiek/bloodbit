@@ -83,6 +83,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
+| Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
 | What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
 | A wrong use of the engine is told once, with the name of the thing and the repair: a removed node, a freed texture, a number that is none, a wrong name of an action, a clip or a uniform, no camera | (warnings of Three.js) | `packages/bloodbit/faults.blood` |
 | Files that are damaged, a window that changes all the time, a lost card with words and a code of its own | (none) | `tools/broken.sh`, `tools/shake.sh` |

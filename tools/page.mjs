@@ -1,11 +1,12 @@
-// Puts the files of a game into compressed packs with a hash in their names and writes the page that loads them. tools/web.sh calls it: `node tools/page.mjs dist/cube-web`.
+// Puts the files of a game into compressed packs with a hash in their names and writes the page that loads them. tools/web.sh calls it: `node tools/page.mjs dist/cube-web BLOODBIT_METER=1`. The words behind the folder are variables that the game gets when the address of the page does not have them.
 import { createHash } from "node:crypto";
 import { readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { constants, gzipSync } from "node:zlib";
 import { makeShaders } from "./shaders.mjs";
 
-const [folder] = process.argv.slice(2);
+const [folder, ...words] = process.argv.slice(2);
+const variables = Object.fromEntries(words.map((word) => word.split("=")));
 const PARTS = { engine: ["engine"], shaders: ["shaders"], own: ["examples", "assets"] };
 
 async function filesIn(part) {
@@ -39,5 +40,5 @@ await rm(join(folder, "head.html"), { force: true });
 const plain = await readFile(join(folder, "index.html"), "utf8");
 const page = head ? plain.replace("<title>bloodbit</title>\n", "").replace("</style>\n", () => `</style>\n${head}`) : plain;
 const early = [code, ...packs].map(({ path }) => `<link rel="preload" as="fetch" crossorigin href="${path}">\n`).join("");
-await writeFile(join(folder, "index.html"), page.replace("<script id=\"files\" type=\"application/json\"></script>", `${early}<script id="files" type="application/json">${JSON.stringify({ code, packs })}</script>`));
+await writeFile(join(folder, "index.html"), page.replace("<script id=\"files\" type=\"application/json\"></script>", `${early}<script id="files" type="application/json">${JSON.stringify({ code, packs, variables })}</script>`));
 console.log(`A first visit loads ${Math.round([code, ...packs].reduce((sum, { size }) => sum + size, 0) / 1024)} KB.`);

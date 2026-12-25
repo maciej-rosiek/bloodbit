@@ -39,6 +39,7 @@ pub struct App {
     glass: Option<(bool, str)> = .None
     hints: Hints = Hints {}
     was_caught: bool = false
+    meter: Meter = Meter {}
     place: Place = Place {}
 }
 
@@ -114,6 +115,8 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     if tape != "" { std.sys.Fs.write_atomic(tape, std.bytes.of_str("0 seed $seed\n")) ?? { std.sys.Stdio.eprintln("no tape in $tape") } }
     let kept = std.sys.Env.var("BLOODBIT_SAVES") ?? ""
     if kept != "" { app.saves = Saves.read(kept) } else if !machine.hidden { app.saves = Saves.read(app.place.saves(wish.title)) }
+    let wanted = std.sys.Env.var("BLOODBIT_METER") ?? "0"
+    app.meter.on = wanted != "0" && !machine.hidden && tape == "" && std.sys.Env.var("BLOODBIT_PICTURE") is .None
     let game = begin_game<G>(mut app, wish)
     machine.start_clock()
     Play { app: move app, machine: move machine, game: move game, tape }
@@ -124,8 +127,11 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     let time = play.machine.next(lines, mut play.app.menu.ui)
     let events = play.machine.events([], play.app.menu.ui)
     if play.tape != "" { play.write_down(events, time.seconds) }
+    play.show_meter(events)?
     play.turn_with(events, time.seconds, lines, turn)?
-    if !play.paint(time.seconds)? { return play.app.menu.ui.closing is .None }
+    let painted = play.paint(time.seconds)?
+    play.machine.end_work()
+    if !painted { return play.app.menu.ui.closing is .None }
     for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
     play.machine.tidy(mut play.app.menu.ui)
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None

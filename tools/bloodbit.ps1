@@ -176,7 +176,7 @@ try {
     switch ($Do) {
         "setup" { Install-All }
         "build" { Build-Program }
-        "run" { Build-Program; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
+        "run" { Build-Program; if (-not $env:BLOODBIT_METER) { $env:BLOODBIT_METER = "1" }; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
         "bit" { Start-Bit @(@($Name) + $Steps | Where-Object { $_ -ne "" }); exit $LASTEXITCODE }
         "pack" { Build-Finished }
         "check" {
