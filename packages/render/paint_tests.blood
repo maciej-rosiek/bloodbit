@@ -3,8 +3,9 @@ namespace render
 
 const PLAIN: str = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(0.0, 1.0, 0.0); }\n"
 
-fn a_renderer() -> Renderer needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
-    let device = gpu.Device.open(false, "", ".cache/shaders")?
+/// Tests run at the same time, so each has its own folder for its shaders.
+fn a_renderer(name: str) -> Renderer needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let device = gpu.Device.open(false, "", ".cache/$name")?
     Renderer.new(move device, Texts.read("packages/render/shaders")?, Quality { samples: 1, smooth: false, shadow_size: 256, lamp_size: 256, soft_shadow: false })?
 }
 
@@ -537,9 +538,30 @@ fn grows_as_it_should(mut renderer: Renderer, mut scene: stage.Stage) needs { gp
     renderer.take_quality(all)?
 }
 
+/// Everything that rays do, by the card or through a tree of our own.
+fn traces(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene = a_stage(mut scene)
+    traces_outside_the_view(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    traces_what_moves(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    sees_the_sky(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    bends_by_bones(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    traces_pictures(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    shines_as_without_rays(mut renderer, mut scene)?
+}
+
 test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind, hides what is behind a wall, cuts fine meshes and makes a small picture large" {
     provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
-        let renderer = a_renderer()?
+        let renderer = a_renderer("shaders")?
         let scene = stage.Stage {}
         renderer.forget()
         scene = a_stage(mut scene)
@@ -558,62 +580,6 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         tells_of_a_wrong_shader(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)
-        traces_outside_the_view(mut renderer, mut scene)?
-        if renderer.device.ray_queries {
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_what_moves(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            sees_the_sky(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            bends_by_bones(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_pictures(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            shines_as_without_rays(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            renderer.device.ray_queries = false
-            traces_outside_the_view(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_what_moves(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            sees_the_sky(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            bends_by_bones(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_pictures(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            shines_as_without_rays(mut renderer, mut scene)?
-            renderer.device.ray_queries = true
-        } else {
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_what_moves(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            sees_the_sky(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            bends_by_bones(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            traces_pictures(mut renderer, mut scene)?
-            renderer.forget()
-            scene = a_stage(mut scene)
-            shines_as_without_rays(mut renderer, mut scene)?
-        }
-        renderer.forget()
-        scene = a_stage(mut scene)
         leaves_no_memory(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)
@@ -624,5 +590,22 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         grows_as_it_should(mut renderer, mut scene)?
+    }
+}
+
+test "rays show what is there when the card finds what they hit" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("rays")?
+        let scene = stage.Stage {}
+        if renderer.device.ray_queries { traces(mut renderer, mut scene)? }
+    }
+}
+
+test "rays show what is there when a shader finds what they hit" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("traced")?
+        let scene = stage.Stage {}
+        renderer.device.ray_queries = false
+        traces(mut renderer, mut scene)?
     }
 }
