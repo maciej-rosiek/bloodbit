@@ -75,6 +75,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
+| One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
@@ -93,7 +94,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 What works is in the table above. Open:
 
-- **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
 - **Errors that help** ([#21](https://github.com/maciej-rosiek/bloodbit/issues/21)): the file, the line, the wrong value and the likely repair. Checks for NaN and wrong sizes at the
   border of the API. A game that nobody watches never hangs: it ends with an error.
 - **Everything as text files**: scenes, materials, settings. No binary project files.

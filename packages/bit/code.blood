@@ -1,0 +1,382 @@
+/// `tools/bit code`: one function or type with its callers and with what it calls, or the outline of a file.
+namespace bit
+
+const MOST_CALLERS: u64 = 12
+const MOST_PLACES: u64 = 40
+const WIDEST: u64 = 170
+
+/// A function, a type, a constant or a test: its full name, its first line, and its place. Lines count from 1, `above` is where its words begin,
+/// and `given` says that it stands in an `impl` or a `trait`.
+struct Part { name: str, kind: str, file: str, first: str, above: u64, line: u64, end: u64, public: bool = false, given: bool = false }
+
+/// What the reader stands in: code, with the open brackets, or a text, with its closing marks.
+enum Within { Code(u64), Text(str) }
+
+/// How many brackets and texts are open at the end of each line. Brackets in texts and comments do not count.
+fn depths(text: str) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let within: Vec<Within> = [Within.Code(0)]
+    let open: u64 = 0
+    let at: u64 = 0
+    while at < text.len() {
+        let letter = text.byte(at)
+        if letter == '\n' { ends.push(open + within.len() - 1); at += 1; continue }
+        match within[within.len() - 1].clone() {
+            .Code(base) => {
+                if letter == '/' && at + 1 < text.len() && text.byte(at + 1) == '/' { at = text.find_from("\n", at) ?? text.len(); continue }
+                if letter == '"' { within.push(.Text("\"")); at += 1; continue }
+                if letter == 'r' && (at == 0 || !in_word(text.byte(at - 1))) {
+                    let end = at + 1
+                    while end < text.len() && text.byte(end) == '#' { end += 1 }
+                    if end < text.len() && text.byte(end) == '"' {
+                        at = (text.find_from("\"${text[at + 1..end]}", end + 1) ?? text.len()) + end - at
+                        for _ in ends.len()..lines_before(text, at) { ends.push(open + within.len()) }
+                        continue
+                    }
+                }
+                if letter == 39 {
+                    let end = at + 1
+                    if end < text.len() && text.byte(end) == 92 { end += 1 }
+                    if end + 1 < text.len() && text.byte(end + 1) == 39 { at = end + 2; continue }
+                }
+                if letter == '{' || letter == '(' || letter == '[' { open += 1 }
+                if letter == '}' || letter == ')' || letter == ']' {
+                    if within.len() > 1 && open == base { let _ = within.pop() ?? Within.Code(0) } else if open > 0 { open -= 1 }
+                }
+            }
+            .Text(mark) => {
+                if letter == 92 { if at + 1 < text.len() && text.byte(at + 1) == '\n' { ends.push(open + within.len() - 1) }; at += 2; continue }
+                if text[at..text.len()].starts_with(mark) { let _ = within.pop() ?? Within.Code(0) }
+                else if letter == '$' && at + 1 < text.len() && text.byte(at + 1) == '$' { at += 1 }
+                else if letter == '$' && at + 1 < text.len() && text.byte(at + 1) == '{' { within.push(.Code(open)); at += 1 }
+            }
+        }
+        at += 1
+        while at < text.len() && !text.is_char_boundary(at) { at += 1 }
+    }
+    ends.push(open)
+    ends
+}
+
+fn lines_before(text: str, at: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..std.num.min(at, text.len()) { if text.byte(i) == '\n' { count += 1 } }
+    count
+}
+
+/// The kind and the name of what a line begins. An `impl` has the name of its type, and a test has its words.
+fn part_begun(line: str) -> Option<(str, str)> {
+    let at = behind_marks(line)
+    for word in ["pub ", "extern "] { if line[at..line.len()].starts_with(word) { at += word.len() } }
+    let kind = word_at(line, at)
+    if !(kind == "fn" || kind == "const" || kind == "type" || kind == "test" || kind == "impl" || is_block(kind)) { return .None }
+    let rest = line[at + kind.len()..line.len()].trim()
+    if kind == "test" { return .Some((kind, (between(rest, "\"", "\"") ?? return .None))) }
+    if kind == "impl" { rest = rest[(rest.find(" for ") ?? return .None) + 5..rest.len()].clone() }
+    let end: u64 = 0
+    while end < rest.len() && (in_word(rest.byte(end)) || rest.byte(end) == '.') { end += 1 }
+    if end == 0 { .None } else { .Some((kind, rest[0..end].clone())) }
+}
+
+/// All that a file defines, in its order.
+fn parts_of(file: str, text: str) -> Vec<Part> {
+    let space = (between(text, "namespace ", "\n") ?? "").trim()
+    let lines = text.lines()
+    let open = depths(text)
+    let found: Vec<Part> = []
+    let owner = ""
+    let owner_end: u64 = 0
+    let i: u64 = 0
+    while i < lines.len() {
+        let deep = if i == 0 { 0u64 } else { open[i - 1] }
+        let inside = i < owner_end
+        let line = lines[i].trim()
+        i += 1
+        if deep != (if inside { 1u64 } else { 0 }) { continue }
+        let (kind, name) = part_begun(line) ?? continue
+        let end = i
+        while end < lines.len() && open[end - 1] > deep { end += 1 }
+        let above = i
+        while above > 1 && (lines[above - 2].trim().starts_with("///") || lines[above - 2].trim().starts_with("@")) { above -= 1 }
+        let whole = if inside { "$space.$owner.$name" } else { "$space.$name" }
+        if kind == "impl" { owner = name.clone(); owner_end = end } else if kind == "trait" { owner = name.clone(); owner_end = end }
+        found.push(Part { name: whole, kind: kind.clone(), file: file.clone(), first: line.clone(), above, line: i, end, public: line[behind_marks(line)..line.len()].starts_with("pub "), given: inside })
+        if !inside && kind != "impl" && kind != "trait" { i = end }
+    }
+    found
+}
+
+fn Part.last_name(me: Part) -> str { let names = me.name.split("."); names[names.len() - 1].clone() }
+
+/// Its first line, as short as it can be: for a function what a caller writes and gets.
+fn Part.short(me: Part) -> str {
+    if me.kind == "test" { return "test \"${between(me.first, "\"", "\"") ?? ""}\"" }
+    let line = me.first[behind_marks(me.first)..me.first.len()].clone()
+    if line.starts_with("pub ") { line = line[4..line.len()].clone() }
+    if me.kind == "fn" { line = head_of(line) } else if line.ends_with(" {") { line = line[0..line.len() - 2].clone() }
+    clipped(line, WIDEST)
+}
+
+fn clipped(line: str, most: u64) -> str {
+    if line.len() <= most { return line.clone() }
+    let end = most
+    while !line.is_char_boundary(end) { end -= 1 }
+    "${line[0..end]} ..."
+}
+
+/// The part of a line with the name in it.
+fn around(line: str, name: str, most: u64) -> str {
+    let at = line.find("$name(") ?? 0
+    if line.len() <= most || at < most / 2 { return clipped(line, most) }
+    let start = at - most / 2
+    while !line.is_char_boundary(start) { start += 1 }
+    let rest = line[start..line.len()].clone()
+    "... ${clipped(rest, most)}"
+}
+
+fn Part.place(me: Part) -> str { "${me.file}:${me.line}" }
+
+/// `Scene.place` and `place` both mean `bloodbit.Scene.place`.
+fn Part.is_called(me: Part, name: str) -> bool { me.name == name || me.name.ends_with(".$name") }
+
+/// The steps from one word to another: letters that are new, gone or different.
+fn distance(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for i in 0..b.len() + 1 { row.push(i) }
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let same = corner + (if a.byte(i) == b.byte(j) { 0u64 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = std.num.min(same, std.num.min(corner, row[j]) + 1)
+        }
+    }
+    row[b.len()]
+}
+
+/// The names that somebody perhaps meant, the most likely first.
+fn near(parts: [Part], name: str) -> Vec<str> {
+    let names = lower(name).split(".")
+    let last = names[names.len() - 1].clone()
+    let marks: Vec<(u64, str)> = []
+    for one in parts {
+        if one.kind == "test" || one.kind == "impl" { continue }
+        let own = lower(one.last_name())
+        let mark = distance(own, last) * 4
+        if last.len() > 2 && own.contains(last) { mark = std.num.min(mark, 5) }
+        if mark > 4 + last.len() { continue }
+        if names.len() > 1 && !lower(one.name).contains(names[names.len() - 2]) { mark += 3 }
+        marks.push((mark, "${one.name}  ${one.place()}"))
+    }
+    marks.sort_by({ a, b => if a.0 != b.0 { a.0.cmp(b.0) } else { a.1.cmp(b.1) } })
+    let best: Vec<str> = []
+    for one in marks { if best.len() < 8 && !best.contains(one.1) { best.push(one.1.clone()) } }
+    best
+}
+
+/// The names that a text calls, with what stands before the point: `me.row(` gives `me.row`.
+fn called_in(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        if !in_word(text.byte(at)) { at += 1; continue }
+        let start = at
+        while at < text.len() && (in_word(text.byte(at)) || text.byte(at) == '.' && at + 1 < text.len() && in_word(text.byte(at + 1))) { at += 1 }
+        let name = text[start..at].clone()
+        let next = at
+        if next < text.len() && text.byte(next) == '<' { next = (text.find_from(">", next) ?? break) + 1 }
+        if next < text.len() && text.byte(next) == '(' {
+            if start > 0 && text.byte(start - 1) == '.' { name = ".$name" }
+            if !found.contains(name) { found.push(name) }
+        }
+    }
+    found
+}
+
+/// The types that a signature gives to its names: `me` is a `Scene`.
+fn typed_names(first: str) -> Map<str, str> {
+    let types: Map<str, str> = Map.new()
+    let at: u64 = 0
+    while true {
+        let colon = first.find_from(": ", at) ?? break
+        at = colon + 2
+        let start = colon
+        while start > 0 && in_word(first.byte(start - 1)) { start -= 1 }
+        let end = at
+        while end < first.len() && (in_word(first.byte(end)) || first.byte(end) == '.') { end += 1 }
+        if end > at && start < colon { let _ = types.insert(first[start..colon].clone(), first[at..end].clone()) }
+    }
+    types
+}
+
+/// What a part calls, as far as the text tells it: the functions, and the names that several things have.
+fn calls_of(parts: [Part], part: Part, body: str) -> (Vec<Part>, Vec<str>) {
+    let space = part.name.split(".")[0].clone()
+    let types = typed_names(part.first)
+    let sure: Vec<Part> = []
+    let unsure: Vec<str> = []
+    for call in called_in(body) {
+        let words = call.split(".")
+        let last = words[words.len() - 1].clone()
+        let wanted = call.clone()
+        if words.len() == 2 && words[0] != "" { let kind = types.get(words[0]) ?? ""; if kind != "" { wanted = "$kind.$last" } }
+        let exact: Vec<Part> = []
+        let others: Vec<Part> = []
+        for one in parts {
+            if one.kind != "fn" || one.last_name() != last { continue }
+            if one.name == "$space.$wanted" || one.name == wanted { exact.push(one.clone()) } else if words.len() > 1 { others.push(one.clone()) }
+        }
+        if exact.len() == 0 && others.len() == 1 && !COMMON.contains(" $last ") { exact = others.clone() }
+        if exact.len() > 0 && exact[0].name == part.name { continue }
+        if exact.len() > 0 { if !has(sure, exact[0].name) { sure.push(exact[0].clone()) } }
+        else if others.len() > 1 && !COMMON.contains(" $last ") && !unsure.contains(last) { unsure.push(last) }
+    }
+    (sure, unsure)
+}
+
+fn has(parts: [Part], name: str) -> bool { for one in parts { if one.name == name { return true } }; false }
+
+/// Names that the types of Blood have too, so a call of them tells nothing.
+const COMMON: str = " len push pop get insert remove contains clone sort min max find new show clear abs sqrt to_f32 to_u64 to_u32 floor sin cos add text read write at keys take "
+
+/// Blood does not read these: they hold copies, or belong to nobody.
+fn is_beside(name: str) -> bool { name.starts_with(".") || name == "dist" || name == "node_modules" }
+
+fn code_files(root: str, folder: str, mut to: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for one in std.sys.Fs.list("$root/$folder")? {
+        let path = "$folder/${one.name}"
+        if one.kind == .Dir { if !is_beside(one.name) { code_files(root, path, mut to)? } }
+        else if one.name.ends_with(".blood") && one.name != "package.blood" && one.name != "workspace.blood" { to.push(path) }
+    }
+}
+
+/// The callers of a part as the compiler knows them: their names, and why there are none.
+fn callers_of(root: str, name: str) -> (Vec<str>, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("blood")
+    command.args = ["show", name.clone(), "--callers"]
+    command.cwd = root.clone()
+    let out = std.sys.Process.run_status(command)?
+    let names: Vec<str> = []
+    if !(out.status == .Code { code: 0 }) { let said = "${out.stderr}${out.stdout}".lines(); return (names, "Blood does not tell the callers: ${clipped(if said.len() == 0 { "" } else { said[0] }, WIDEST)}") }
+    for line in "${out.stdout}".lines() { if line.starts_with("  ") { names.push(line.trim()) } }
+    (names, "nobody calls it")
+}
+
+/// The first line of a caller that has the name in it.
+fn line_of_call(caller: Part, lines: [str], name: str) -> u64 {
+    for i in caller.line..caller.end { if words_in(lines[i]).contains(name) { return i + 1 } }
+    caller.line
+}
+
+fn words_in(text: str) -> Set<str> { let all: Set<str> = Set.new(); add_words(text, mut all); all }
+
+fn outline(parts: [Part]) -> str {
+    let shown: Vec<str> = []
+    for one in parts { shown.push("${if one.given { "  " } else { "" }}${one.line}${if one.end > one.line { "-${one.end}" } else { "" }}  ${if one.public { "pub " } else { "" }}${one.short()}") }
+    std.text.join(shown, "\n")
+}
+
+/// The part around a line: the innermost one.
+fn part_at(parts: [Part], file: str, line: u64) -> Option<Part> {
+    let best: Option<Part> = .None
+    for one in parts { if one.file == file && one.above <= line && line <= one.end { best = .Some(one.clone()) } }
+    best
+}
+
+struct Code { root: str, files: Vec<str>, parts: Vec<Part> = [], texts: Map<str, str> = Map.new() }
+
+fn Code.read(work: Workshop) -> Code needs { std.sys.Fs } fails { std.sys.IoError } {
+    let root = work.root.clone()
+    let me = Code { root: root.clone(), files: [] }
+    for member in work.members { code_files(root, member, mut me.files)? }
+    me.files.sort()
+    for file in me.files {
+        let text = std.sys.Fs.read_text("$root/$file") ?? continue
+        for one in parts_of(file, text) { me.parts.push(one.clone()) }
+        let _ = me.texts.insert(file.clone(), text)
+    }
+    me
+}
+
+fn Code.lines(me: Code, file: str) -> Vec<str> { (me.texts.get(file) ?? return []).lines() }
+
+/// The files that somebody can mean with a path or the end of a path.
+fn Code.files_named(me: Code, name: str) -> Vec<str> {
+    let found: Vec<str> = []
+    for file in me.files { if name.ends_with("/$file") || file == name || file.ends_with("/$name") { found.push(file.clone()) } }
+    found
+}
+
+fn Code.show(me: Code, part: Part) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let lines = me.lines(part.file)
+    let shown: Vec<str> = ["# ${part.name}  ${part.file}:${part.line}-${part.end}"]
+    for i in part.above - 1..part.end { shown.push(lines[i].clone()) }
+    if part.given { shown.push("# it belongs to a trait: search for `.${part.last_name()}(` to see who calls it") }
+    else if part.kind == "fn" || is_block(part.kind) || part.kind == "const" {
+        let (callers, none) = callers_of(me.root, part.name)?
+        shown.push(if callers.len() == 0 { "# $none" } else { "# used by ${callers.len()}:" })
+        for i in 0..callers.len() {
+            if i == MOST_CALLERS { shown.push("and ${callers.len() - i} more: blood show ${part.name} --callers"); break }
+            shown.push(me.caller(callers[i], part.last_name()))
+        }
+    }
+    if part.kind == "fn" {
+        let (calls, unsure) = calls_of(me.parts, part, std.text.join(lines[part.line - 1..part.end].to_vec(), "\n"))
+        if calls.len() > 0 { shown.push("# calls:") }
+        for one in calls { shown.push("${one.place()}  ${one.short()}") }
+        if unsure.len() > 0 { shown.push("# also calls, but several things have the name: ${std.text.join(unsure, " ")}") }
+    }
+    std.text.join(shown, "\n")
+}
+
+/// `bloodbit.Scene.decal  packages/bloodbit/decal.blood:66` with the line of the call and its text.
+fn Code.caller(me: Code, said: str, name: str) -> str {
+    let gap = said.find("  ") ?? return said.clone()
+    let place = said[gap..said.len()].trim().clone()
+    let colon = place.find(":") ?? return said.clone()
+    let first = word_at(place, colon + 1)
+    let caller = part_at(me.parts, place[0..colon], std.num.parse_u64(first) ?? return said.clone()) ?? return said.clone()
+    let lines = me.lines(caller.file)
+    let line = line_of_call(caller, lines, name)
+    "${caller.file}:$line  ${caller.name}: ${around(lines[line - 1].trim(), name, 100)}"
+}
+
+fn Code.answer(me: Code, asked: str) -> str needs { std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let colon = asked.find(".blood:") ?? asked.len()
+    let path = if colon < asked.len() { asked[0..colon + 6].clone() } else { asked.clone() }
+    if path.ends_with(".blood") {
+        let files = me.files_named(path)
+        if files.len() == 0 { fail Trouble { message: "no file `$path`" } }
+        if files.len() > 1 { return "${files.len()} files have this name:\n${std.text.join(files, "\n")}" }
+        if colon < asked.len() {
+            let line = std.num.parse_u64(word_at(asked, colon + 7)) ?? fail Trouble { message: "`$asked`: what comes behind the file is the number of a line" }
+            return me.show(part_at(me.parts, files[0], line) ?? fail Trouble { message: "nothing is defined around line $line of ${files[0]}" })?
+        }
+        let own: Vec<Part> = []
+        for one in me.parts { if one.file == files[0] { own.push(one.clone()) } }
+        return "# ${files[0]}\n${outline(own)}"
+    }
+    let found: Vec<Part> = []
+    for one in me.parts { if one.kind != "impl" && one.is_called(asked) { found.push(one.clone()) } }
+    if found.len() == 1 { return me.show(found[0])? }
+    if found.len() == 0 {
+        let best = near(me.parts, asked)
+        fail Trouble { message: "nothing has the name `$asked`${if best.len() == 0 { "" } else { ". Near it:\n${std.text.join(best, "\n")}" }}" }
+    }
+    let places: Vec<str> = ["${found.len()} things have the name $asked:"]
+    for i in 0..found.len() {
+        if i == MOST_PLACES { places.push("and ${found.len() - i} more"); break }
+        places.push("${found[i].place()}  ${found[i].name}")
+    }
+    std.text.join(places, "\n")
+}
+
+fn code(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    if words.len() == 0 { fail Trouble { message: "tools/bit code NAME | FILE | FILE:LINE, for example `tools/bit code Scene.place`" } }
+    let all = Code.read(Workshop.find()?)?
+    let answers: Vec<str> = []
+    for word in words { answers.push(all.answer(word)?) }
+    tell(std.text.join(answers, "\n\n"), true)
+    0
+}

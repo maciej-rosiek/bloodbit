@@ -1,0 +1,73 @@
+/// No answer is longer than a page: the rest waits in a file for `tools/bit more 2`.
+namespace bit
+
+const PAGE: u64 = 4000
+/// How much of its end a failed answer keeps, because the step that failed stands there.
+const TAIL: u64 = 1200
+
+/// The lines of a text; one that is longer than `most` becomes several.
+fn short_lines(text: str, most: u64) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in text.lines() {
+        let at: u64 = 0
+        while line.len() - at > most {
+            let end = at + most
+            while !line.is_char_boundary(end) { end -= 1 }
+            all.push(line[at..end].clone())
+            at = end
+        }
+        all.push(line[at..line.len()].clone())
+    }
+    all
+}
+
+/// The text in pages of whole lines.
+fn pages_of(text: str) -> Vec<str> {
+    let pages: Vec<str> = [""]
+    for line in short_lines(text, PAGE) {
+        let last = pages.len() - 1
+        if pages[last].len() + line.len() > PAGE { pages.push(line.clone()) } else if pages[last] == "" { pages[last] = line.clone() } else { pages[last].push("\n$line") }
+    }
+    pages
+}
+
+fn is_mistake(line: str) -> bool { line.contains("error: ") || line.contains(" rejected ") }
+
+/// The start, the first mistake and the end of a failed answer that is too long.
+fn failed_page(text: str) -> str {
+    let lines = short_lines(text, TAIL)
+    let shown = ""
+    let from_: u64 = 0
+    while from_ < lines.len() && shown.len() + lines[from_].len() < PAGE - TAIL * 2 { shown.push("${lines[from_]}\n"); from_ += 1 }
+    let to = lines.len()
+    let end: u64 = 0
+    while to > from_ && end + lines[to - 1].len() < TAIL { to -= 1; end += lines[to].len() + 1 }
+    let told = false
+    for i in 0..from_ { told = told || is_mistake(lines[i]) }
+    shown.push("...\n")
+    if !told { for i in from_..to { if is_mistake(lines[i]) { shown.push("${lines[i]}\n...\n"); break } } }
+    shown.push(std.text.join(lines[to..lines.len()].to_vec(), "\n"))
+    shown
+}
+
+fn waiting_file() -> str needs { std.sys.Env } { std.sys.Env.var("BLOODBIT_MORE") ?? ".tools/more.txt" }
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) ?? {} }
+
+/// Says an answer, or its first page and where the rest is.
+fn tell(text: str, fine: bool) needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } {
+    let pages = pages_of(text)
+    if pages.len() == 1 { say(text); return }
+    let file = waiting_file()
+    std.sys.Fs.write_atomic(file, std.bytes.of_str(text)) ?? { say(text); return }
+    if fine { say("${pages[0]}\n[page 1 of ${pages.len()}, ${text.len()} characters. Next: tools/bit more 2. All: $file]") }
+    else { say("${failed_page(text)}\n[start and end of ${text.len()} characters. In pages: tools/bit more 1. All: $file]") }
+}
+
+fn more(words: [str]) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env } fails { Trouble } {
+    let pages = pages_of(std.sys.Fs.read_text(waiting_file()) ?? fail Trouble { message: "no long answer waits" })
+    let number = if words.len() == 0 { 2 } else { std.num.parse_u64(words[0]) ?? 0 }
+    if number == 0 || number > pages.len() { fail Trouble { message: "the last long answer has ${pages.len()} pages: tools/bit more 1 to ${pages.len()}" } }
+    say("${pages[number - 1]}\n[page $number of ${pages.len()}${if number < pages.len() { ". Next: tools/bit more ${number + 1}" } else { "" }}]")
+    0
+}
