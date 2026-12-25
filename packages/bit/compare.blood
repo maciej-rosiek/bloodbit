@@ -1,0 +1,122 @@
+/// `tools/bit compare`: do new pictures look like those of `docs/pictures`? Cards differ a little, a fault differs more.
+namespace bit
+
+const KEPT: str = "docs/pictures"
+/// In steps of 0 to 255, the mean of all numbers of a picture.
+const MEAN: f64 = 1.5
+/// A number that differs by more is far apart, and so many of them are too many.
+const FAR: i32 = 32
+const FAR_PART: f64 = 0.01
+const NEAR_COLOUR: i32 = 10
+const SCREEN_PART: f64 = 0.15
+
+struct Verdict { good: bool = false, text: str = "" }
+struct Pair { name: str, kept: Option<Vec<u8>>, new: Option<Vec<u8>>, verdict: Verdict = Verdict {} }
+
+fn read_picture(bytes: [u8]) -> image.Image fails { image.Error } { image.decode(bytes, image.Caps { max_pixels: 268435456 })? }
+
+/// A number with so many digits after its point. A half goes to the even one.
+fn digits(value: f64, count: u32) -> str {
+    let scale: u64 = 1
+    for _ in 0..count { scale *= 10 }
+    let large = value * scale.to_f64()
+    let whole = std.f64.floor(large + 0.5).to_u64()
+    if whole.to_f64() - large == 0.5 && whole % 2 == 1 { whole -= 1 }
+    if count == 0 { return "$whole" }
+    let rest = "${whole % scale}"
+    while rest.len() < count.to_u64() { rest = "0$rest" }
+    "${whole / scale}.$rest"
+}
+
+fn judged(pair: Pair) -> Verdict {
+    let name = pair.name
+    let new_bytes = if pair.new is .Some(bytes) { bytes } else { return Verdict { text: "$name: no picture" } }
+    let kept_bytes = if pair.kept is .Some(bytes) { bytes } else { return Verdict { text: "$name: no picture in $KEPT" } }
+    let kept = read_picture(kept_bytes) ?? return Verdict { text: "$name: cannot read the picture in $KEPT" }
+    let new = read_picture(new_bytes) ?? return Verdict { text: "$name: cannot read the picture" }
+    if kept.w != new.w || kept.h != new.h { return Verdict { text: "$name: ${new.w} x ${new.h} pixels, not ${kept.w} x ${kept.h}" } }
+    let (sum, far, seen) = (0u64, 0u64, 0u64)
+    for i in 0..kept.pixels.len() {
+        if i & 3 == 3 { continue }
+        let apart = (kept.pixels[i].to_i32() - new.pixels[i].to_i32()).abs()
+        sum += apart.to_u64()
+        if apart > FAR { far += 1 }
+        seen += 1
+    }
+    let mean = sum.to_f64() / seen.to_f64()
+    let part = far.to_f64() / seen.to_f64()
+    let good = mean <= MEAN && part <= FAR_PART
+    Verdict { good, text: "$name: ${digits(mean, 3)} of 255 apart in the middle, ${digits(part * 100.0, 3)}% far apart${if good { "" } else { ", TOO MUCH" }}" }
+}
+
+/// How often each colour is there, in one of 16 pixels.
+fn colours(picture: image.Image) -> Map<u32, u64> {
+    let seen: Map<u32, u64> = Map.new()
+    let wide = picture.w.to_u64()
+    for y in 0..picture.h.to_u64() {
+        if y % 4 != 0 { continue }
+        for x in 0..wide {
+            if x % 4 != 0 { continue }
+            let at = (y * wide + x) * 4
+            let colour = picture.pixels[at].to_u32() << 16 | picture.pixels[at + 1].to_u32() << 8 | picture.pixels[at + 2].to_u32()
+            seen.insert(colour, (seen.lookup(colour) ?? 0) + 1)
+        }
+    }
+    seen
+}
+
+fn alike(a: u32, b: u32, room: i32) -> bool {
+    for shift in [16u32, 8, 0] { if ((a >> shift & 255).to_i32() - (b >> shift & 255).to_i32()).abs() > room { return false } }
+    true
+}
+
+/// Looks for the two main colours of a kept picture in one of a whole screen.
+fn on_screen(name: str, kept: image.Image, screen: image.Image) -> Verdict {
+    let seen = colours(screen)
+    let main = colours(kept)
+    let all: u64 = 0
+    for colour in seen.keys_view() { all += seen.lookup(colour) ?? 0 }
+    let lines: Vec<str> = []
+    let good = true
+    for _ in 0..2 {
+        let colour: u32 = 0
+        let most: u64 = 0
+        for one in main.keys_view() { let count = main.lookup(one) ?? 0; if count > most { most = count; colour = one } }
+        if most == 0 { break }
+        let rest: Map<u32, u64> = Map.new()
+        for one in main.keys_view() { if !alike(one, colour, NEAR_COLOUR * 2) { rest.insert(one, main.lookup(one) ?? 0) } }
+        main = move rest
+        let found: u64 = 0
+        for one in seen.keys_view() { if alike(one, colour, NEAR_COLOUR) { found += seen.lookup(one) ?? 0 } }
+        let part = found.to_f64() / all.to_f64()
+        lines.push("$name: ${digits(part * 100.0, 0)}% of the screen has the colour (${colour >> 16}, ${colour >> 8 & 255}, ${colour & 255})")
+        good = good && part >= SCREEN_PART
+    }
+    Verdict { good, text: std.text.join(lines, "\n") }
+}
+
+fn bytes_of(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } { .Some(std.sys.Fs.read(path) ?? return .None) }
+
+/// `compare FOLDER [NAME...]` or `compare screen FILE NAME`.
+fn compare(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
+    if words.len() == 0 || words[0] == "screen" && words.len() != 3 { fail Trouble { message: "tools/bit compare FOLDER [NAME...] | compare screen FILE NAME" } }
+    if words[0] == "screen" {
+        let screen = read_picture(std.sys.Fs.read(words[1])?) ?? fail Trouble { message: "cannot read ${words[1]}" }
+        let kept = read_picture(std.sys.Fs.read("$KEPT/${words[2]}.png")?) ?? fail Trouble { message: "cannot read $KEPT/${words[2]}.png" }
+        let verdict = on_screen(words[2], kept, screen)
+        say(verdict.text)
+        return if verdict.good { 0 } else { 1 }
+    }
+    let names: Vec<str> = words[1..words.len()].to_vec()
+    if names.len() == 0 {
+        for file in std.sys.Fs.list(KEPT)? { if file.name.ends_with(".png") { names.push(file.name[0..file.name.len() - 4].clone()) } }
+        names.sort()
+    }
+    if names.len() == 0 { fail Trouble { message: "no pictures in $KEPT" } }
+    let pairs: Vec<Pair> = []
+    for name in names { pairs.push(Pair { name: name.clone(), kept: bytes_of("$KEPT/$name.png"), new: bytes_of("${words[0]}/$name.png") }) }
+    std.tasks.par_for_chunks_mut(mut pairs, 1) { _, mut some => for pair in mut some { pair.verdict = judged(pair) } }
+    let good = true
+    for pair in pairs { say(pair.verdict.text); good = good && pair.verdict.good }
+    if good { 0 } else { 1 }
+}

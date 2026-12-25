@@ -6,4 +6,4 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- $(ls examples)
 for name; do blood build "examples/$name" --release -o "dist/$name"; done
 PICTURES=dist/pictures sh tools/pictures.sh "$@"
-python3 tools/compare.py dist/pictures "$@"
+tools/bit compare dist/pictures "$@"

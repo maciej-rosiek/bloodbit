@@ -140,8 +140,8 @@ and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
 
-1. **The tools of this repository**: `compare.py`, `api.py`, `sizes.py` and `together.py` as commands in Blood. Then nobody needs Python, and Windows runs the same code.
-   - Small step: `compare.py`, with the same answers for all pictures.
+1. **The tools of this repository**: `api.py`, `sizes.py` and `together.py` as commands in Blood, as `tools/bit compare` is already. Then nobody needs Python, and Windows runs the same code.
+   - Small step: `sizes.py`, with the same table.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one, first those that Blood packages or our own code read already (PNG, WAV, Ogg Vorbis). Then glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.
    - Small step: a PNG file goes in without a C++ compiler, and `tools/broken.sh` finds nothing.

@@ -1,0 +1,45 @@
+namespace bit
+
+/// A picture of 20 x 10 in one colour, with some pixels in another.
+fn painted(colour: [u8; 3], other: [u8; 3] = [0; 3], count: u64 = 0) -> image.Image {
+    let picture = image.Image { w: 20, h: 10, pixels: [] }
+    for i in 0u64..200 { let one = if i < count { other } else { colour }; for part in one { picture.pixels.push(part) }; picture.pixels.push(255) }
+    picture
+}
+
+fn file(picture: image.Image) -> Option<Vec<u8>> { .Some(image.png_encode(picture) ?? return .None) }
+
+test "small differences pass, and many small or a few large ones do not" {
+    let kept = painted([100, 100, 100])
+    let same = judged(Pair { name: "a", kept: file(kept), new: file(kept) })
+    assert same.good && same.text == "a: 0.000 of 255 apart in the middle, 0.000% far apart"
+    assert judged(Pair { name: "a", kept: file(kept), new: file(painted([101, 101, 101])) }).good
+    let all = judged(Pair { name: "a", kept: file(kept), new: file(painted([102, 102, 102])) })
+    assert !all.good && all.text == "a: 2.000 of 255 apart in the middle, 0.000% far apart, TOO MUCH"
+    assert judged(Pair { name: "a", kept: file(kept), new: file(painted([100, 100, 100], [140, 140, 140], 2)) }).good
+    let few = judged(Pair { name: "a", kept: file(kept), new: file(painted([100, 100, 100], [140, 140, 140], 3)) })
+    assert !few.good && few.text == "a: 0.600 of 255 apart in the middle, 1.500% far apart, TOO MUCH"
+}
+
+test "a picture that is missing, broken or of another size is a fault" {
+    let kept = painted([100, 100, 100])
+    assert !judged(Pair { name: "a", kept: file(kept), new: .None }).good && !judged(Pair { name: "a", kept: .None, new: file(kept) }).good
+    let half = file(kept) ?? []
+    half = half[0..half.len() / 2].to_vec()
+    assert !judged(Pair { name: "a", kept: file(kept), new: .Some(half) }).good && !judged(Pair { name: "a", kept: file(kept), new: .Some([]) }).good
+    let small = image.Image { w: 1, h: 1, pixels: [100, 100, 100, 255] }
+    let verdict = judged(Pair { name: "a", kept: file(kept), new: file(small) })
+    assert !verdict.good && verdict.text == "a: 1 x 1 pixels, not 20 x 10"
+}
+
+test "an example is found on a screen by its two main colours" {
+    let kept = painted([200, 220, 240], [80, 80, 90], 80)
+    let found = on_screen("a", kept, painted([205, 215, 245], [75, 85, 95], 60))
+    assert found.good && found.text.starts_with("a: 67% of the screen has the colour (200, 220, 240)\n")
+    assert !on_screen("a", kept, painted([200, 220, 240])).good && !on_screen("a", kept, painted([0, 0, 0])).good
+}
+
+test "numbers have their digits, and a half goes to the even one" {
+    assert digits(0.0, 3) == "0.000" && digits(1.0375, 3) == "1.038" && digits(0.8125, 3) == "0.812" && digits(12.05, 3) == "12.050"
+    assert digits(39.6, 0) == "40" && digits(0.5, 0) == "0" && digits(1.5, 0) == "2"
+}
