@@ -1,0 +1,94 @@
+/// What stays when the game ends: `app.save("best", 12)` now, and `app.saved<i64>("best")` in `start` the next time.
+namespace bloodbit
+
+/// All that the game saved lies in one file: these bytes, a sum of the rest, and the rest.
+struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false }
+
+const SAVE_MARK: str = "bloodbit save 1\n"
+
+/// Keeps a value under a name, on the disk or in the browser. A struct needs `@derive(bind.Pack)`. A run without a window keeps it only until its end.
+pub fn App.save<T: bind.Pack>(mut app: App, name: str, value: T) {
+    let bytes: Vec<u8> = []
+    bind.Pack.pack<T>(value, mut bytes.items)
+    let _ = app.saves.kept.put(name.clone(), move bytes)
+    app.saves.changed = true
+}
+
+/// What `save` kept, also in `start`. `.None` when there is nothing, or when the struct has other fields now.
+pub fn App.saved<T: bind.Pack>(app: App, name: str) -> Option<T> {
+    let bytes = app.saves.kept.lookup_str(name) ?? return .None
+    try {
+        let cursor = bind.reader(bytes)?
+        let value = bind.Pack.unpack<T>(bytes, mut cursor)?
+        bind.finished(bytes, cursor)?
+        .Some(move value)
+    } catch { _ => .None }
+}
+
+/// Throws away what `save` kept under this name.
+pub fn App.unsave(mut app: App, name: str) { if app.saves.kept.remove(name) is .Some(_) { app.saves.changed = true } }
+
+fn sum_of(bytes: [u8]) -> u64 {
+    let sum = std.hash.Xxh64.new(0)
+    sum.update(bytes)
+    sum.finish()
+}
+
+fn Saves.whole(saves: Saves) -> Vec<u8> {
+    let rest: Vec<u8> = []
+    bind.Pack.pack<std.Map<str, Vec<u8>>>(saves.kept, mut rest.items)
+    let bytes = std.bytes.of_str(SAVE_MARK)
+    bytes.push_u64_le(sum_of(rest))
+    bytes.push_bytes(rest)
+    bytes
+}
+
+fn kept_in(bytes: [u8]) -> Option<std.Map<str, Vec<u8>>> {
+    let mark = std.bytes.of_str(SAVE_MARK)
+    let start = mark.len() + 8
+    if bytes.len() < start || !(bytes[0..mark.len()] == mark[0..mark.len()]) { return .None }
+    let rest = bytes[start..bytes.len()]
+    let sum: u64 = 0
+    for i in 0..8u64 { sum = sum | bytes[mark.len() + i].to_u64() << (i * 8) }
+    if sum != sum_of(rest) { return .None }
+    try {
+        let cursor = bind.reader(rest)?
+        let kept = bind.Pack.unpack<std.Map<str, Vec<u8>>>(rest, mut cursor)?
+        bind.finished(rest, cursor)?
+        .Some(move kept)
+    } catch { _ => .None }
+}
+
+/// The file with the saves of a game. Letters that a file cannot have become `_`.
+fn Place.saves(place: Place, title: str) -> str {
+    let name = ""
+    for at in 0..title.len {
+        let one = title.byte(at)
+        if one >= 48 && one <= 57 || one >= 65 && one <= 90 || one >= 97 && one <= 122 || one == 45 { name.push(title[at..at + 1]) } else { name.push("_") }
+    }
+    "${place.home}/$name.save"
+}
+
+/// Reads the saves before the game starts. A broken file stays beside the new one.
+fn Saves.read(path: str) -> Saves needs { std.sys.Fs, std.sys.Stdio } {
+    if !there(path) { return Saves { path: path.clone() } }
+    let bytes = std.sys.Fs.read(path) ?? []
+    if move kept_in(bytes) is .Some(kept) { return Saves { kept: move kept, path: path.clone() } }
+    std.sys.Stdio.eprintln("The saved file `$path` is broken, so the game starts without it. It is now `$path.broken`.")
+    put_file("$path.broken", bytes)
+    Saves { path: path.clone() }
+}
+
+fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        if std.os.target() is .Wasm { std.sys.Fs.write(path, bytes.to_vec())? } else {
+            std.sys.Fs.make_dir_all(folder_of(path))?
+            std.sys.Fs.write_atomic(path, bytes)?
+        }
+    } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("The game cannot save into `$path`: $kind") }
+}
+
+fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
+    if !std.mem.replace(mut saves.changed, false) || saves.path == "" { return }
+    put_file(saves.path, saves.whole())
+}

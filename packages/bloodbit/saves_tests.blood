@@ -1,0 +1,41 @@
+namespace bloodbit
+
+@derive(Eq, bind.Pack) struct Progress { level: u32, names: Vec<str> }
+
+@derive(Eq, bind.Pack) struct OtherProgress { level: u32, names: Vec<str>, hearts: u32 }
+
+fn some_app() -> App needs { engine.Os } { App { menu: a_menu() } }
+
+test "a saved value comes back with the next start" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let path = ".cache/test/saves/One_two.save"
+        assert Place { home: ".cache/test/saves" }.saves("One/two") == path
+        if there(path) { std.sys.Fs.remove(path)? }
+        let app = some_app()
+        app.saves = Saves.read(path)
+        assert app.saved<Progress>("progress").is_none()
+        app.save("progress", Progress { level: 3, names: ["Ada", "Bo"] })
+        app.save("best", 12i64)
+        app.save("gone", 1u32)
+        app.unsave("gone")
+        app.saves.write()
+        let next = some_app()
+        next.saves = Saves.read(path)
+        assert next.saved<Progress>("progress") == .Some(Progress { level: 3, names: ["Ada", "Bo"] })
+        assert next.saved<i64>("best") == .Some(12) && next.saved<u32>("gone").is_none()
+        assert next.saved<OtherProgress>("progress").is_none()
+    }
+}
+
+test "10,000 broken files of saves give nothing, but no crash" {
+    let saves = Saves {}
+    let _ = saves.kept.put("a", [1u8, 2, 3])
+    let _ = saves.kept.put("b", [])
+    let whole = saves.whole()
+    assert kept_in(whole) == .Some(saves.kept.clone())
+    let chance = geo.Chance.new(1)
+    for _ in 0..10000 {
+        let bytes = chance.broken(whole)
+        if bytes != whole { assert kept_in(bytes).is_none() }
+    }
+}

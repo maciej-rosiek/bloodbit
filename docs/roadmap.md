@@ -127,7 +127,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
-13. **Save and load** of a scene as data, and files that a game writes (`app.bytes` reads them).
+13. **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
 17. **Terrain**, and **ways to walk** (pathfinding).
 19. **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 20. **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).

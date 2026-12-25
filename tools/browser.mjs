@@ -1,6 +1,7 @@
 // Opens a game that tools/web.sh made in a hidden Chrome and keeps its picture, without any package of npm:
 //   node tools/browser.mjs dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0] [--software]
 //   node tools/browser.mjs dist/coins-web --stick 1,-1 --frames 60 --screen dist/phone.png   (a phone, with a finger on the stick of `app.touch`)
+//   node tools/browser.mjs dist/coins-web --twice   (loads the page a second time, with what the first one saved)
 //   node tools/browser.mjs https://example.org/cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/site --page cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/cube-web --serve
@@ -20,7 +21,7 @@ const PATIENCE_MS = 120_000;
 
 const { values: wish, positionals: [folder] } = parseArgs({
     allowPositionals: true,
-    options: { page: { type: "string", default: "" }, picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, stick: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
+    options: { page: { type: "string", default: "" }, picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, stick: { type: "string" }, twice: { type: "boolean" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
 });
 
 const SIZE = wish.stick ? PHONE : { width: 1280, height: 720 };
@@ -145,6 +146,11 @@ async function look() {
             await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + across * half, y: y + down * half }] });
         }
         await until("ended", "failed");
+        if (wish.twice) {
+            await send("Page.reload");
+            while ((await state()) === "ended") await nap(20);
+            await until("ended", "failed");
+        }
         if (wish.sound) {
             const { result } = await send("Runtime.evaluate", { expression: "document.documentElement.dataset.sound" });
             console.log(`sound: ${result.value}`);

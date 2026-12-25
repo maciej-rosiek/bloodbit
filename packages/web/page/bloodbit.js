@@ -1,5 +1,6 @@
 import { gpuCalls, openCard } from "./gpu.js";
 import { Memory, struct } from "./memory.js";
+import { keepFile, keptFiles } from "./keep.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
@@ -60,13 +61,19 @@ async function readGame() {
 
 function pageCalls(memory, files) {
     const variables = new URLSearchParams(location.search);
-    const file = (path, length) => files.get(memory.text(path, length).replace(/^\/+/, ""));
+    const name = (path, length) => memory.text(path, length).replace(/^\/+/, "");
+    const file = (path, length) => files.get(name(path, length));
     return {
         page_now: () => performance.now(),
         page_wall: () => Date.now(),
         page_say(text, length) { console.log(memory.text(text, length).trimEnd()); },
         page_length: (path, length) => file(path, length)?.length ?? -1,
         page_read(path, length, to) { memory.bytes(to, file(path, length).length).set(file(path, length)); },
+        page_write(path, length, from, size) {
+            const bytes = memory.bytes(from, size).slice();
+            files.set(name(path, length), bytes);
+            keepFile(name(path, length), bytes);
+        },
         page_variable(name, length, to, room) {
             const value = variables.get(memory.text(name, length));
             return value === null ? -1 : memory.putText(to, room, value);
@@ -79,7 +86,8 @@ const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTim
 
 async function play() {
     say("loading", "Loading");
-    const [card, { module, files }] = await Promise.all([openCard(), readGame()]);
+    const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(), keptFiles()]);
+    kept.forEach(([path, bytes]) => files.set(path, bytes));
     say("starting", "Starting");
     await nextFrame();
     const complain = (text) => fail(new Error(text));
