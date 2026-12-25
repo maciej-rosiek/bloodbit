@@ -1,0 +1,56 @@
+/// Tests for the rules of a game, in `blood test`: no window, no graphics card, and much faster than the clock.
+namespace bloodbit
+
+/// A game under test. Its fields can be read and changed: `assert trial.game.found == 1`. Turns take 1/60 s, and the same seed gives the same chances.
+pub struct Trial<G> { pub game: G, pub app: App, window: Window }
+
+/// The game after its `start`.
+pub fn trial<G: Game>(seed: i32 = 1) -> Trial<G> needs { engine.Os, std.sys.Env } {
+    let wish = G.window()
+    let app = new_app(wish, Place.find(wish.title))
+    app.chance = geo.Chance.new(seed)
+    app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
+    app.menu.ui.resized()
+    let game = begin_game<G>(mut app, wish)
+    Trial { game: move game, app: move app, window: wish }
+}
+
+/// One turn with what the player does in it.
+fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { engine.Os } {
+    me.app.input.next_frame()
+    for event in events { let used = host.give_event(event, mut me.app.menu.ui); me.app.feel(event, used) }
+    me.app.wishes.clear()
+    me.app.shakes.clear()
+    me.app.menu.signals = me.app.menu.ui.take_signals()
+    me.app.seconds = 1.0 / 60.0
+    me.app.time += me.app.seconds
+    me.app.scene.advance(me.app.seconds)
+    G.turn(mut me.game, mut me.app)
+    let shapes = G.shapes(me.game)
+    if shapes > 0 { let made = shape_all(me.game, shapes); G.shaped(mut me.game, mut me.app, move made) }
+    me.app.menu.ui.turn(1.0 / 60.0)
+    me.app.read_files()
+    me.app.sounds.advance(1.0 / 60.0)
+}
+
+/// Plays so many seconds in which the player does nothing new.
+pub fn Trial.wait<G: Game>(mut me: Trial<G>, seconds: f64) needs { engine.Os } { for _ in 0..std.f64.round(seconds * 60.0).to_u64() { me.turn([]) } }
+
+fn key_event(key: Key, pressed: bool) -> window.Event { .Key { key: key.number(), pressed, echo: false, held: window.Held {} } }
+
+/// The player holds a key so long, and then lets it go.
+pub fn Trial.hold<G: Game>(mut me: Trial<G>, key: Key, seconds: f64) needs { engine.Os } {
+    me.turn([key_event(key, true)])
+    me.wait(seconds - 1.0 / 60.0)
+    me.turn([key_event(key, false)])
+}
+
+/// The player presses a key for one turn.
+pub fn Trial.press<G: Game>(mut me: Trial<G>, key: Key) needs { engine.Os } { me.hold(key, 1.0 / 60.0) }
+
+/// The player clicks at a place, in points from the left upper corner.
+pub fn Trial.click<G: Game>(mut me: Trial<G>, x: f32, y: f32) needs { engine.Os } {
+    let free = window.Held {}
+    me.turn([.Motion { x, y, across: 0.0, down: 0.0, held: free }, .Button { button: 1, pressed: true, twice: false, x, y, held: window.Held { buttons: 1 } }])
+    me.turn([.Button { button: 1, pressed: false, twice: false, x, y, held: free }])
+}

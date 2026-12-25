@@ -13,7 +13,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   picture after about 3 seconds, and a step without new code takes 0.1 to 0.3 s. The first call in a checkout compiles the engine (10 to 25 s), the first
   call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys, mouse and gamepad, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
-- A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`.
+- A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`. Rules alone are faster to test in Blood, without a
+  graphics card: `bloodbit.trial<Coins>()` in `examples/coins/coins_tests.blood`, run by `blood test coins`.
 - When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, and why some
   frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it
   `report against old`: that tells only differences larger than chance. For true numbers `tools/bit GAME fast report`. Read the lines with

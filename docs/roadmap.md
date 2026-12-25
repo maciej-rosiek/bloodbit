@@ -55,6 +55,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
+| Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
@@ -76,7 +77,7 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 3. **Pictures that cost few tokens**: done, `look`, `views`, `moments`, `diff`.
 4. **Time under control**: done, `at`, `save`, `load`, `same`, `load crash`. A state is the input that leads to it, so a jump back plays from the start.
 5. **Several values at once**: done, `values PATH 0 0.5 1`. Left: values of a constant in the code.
-6. **Tests of the rules of a game** without a graphics card, faster than real time.
+6. **Tests of the rules of a game** without a graphics card, faster than real time: done, `bloodbit.trial`.
 7. **Errors that help**: the file, the line, the wrong value and the likely repair. Checks for NaN, missing files and wrong sizes at the
    border of the API. A game that nobody watches never hangs: it ends with an error.
 8. **A small text of the API**: one file of at most about 5,000 tokens, made from the code and checked by the CI, and short examples that
@@ -105,7 +106,7 @@ Blood needs more code than C# or JavaScript for the same thing, and more code co
 4. **The code of the game by function**: done, `profile`, on Linux and macOS. Left: what each function allocates.
 5. **Parts switched off to measure them**: done, `without`.
 6. **State on request**: done, `see`, `value`, `follow`, `until`, `load crash`. Left: a log with a filter.
-7. **Views of a frame**: normals, depth, overdraw, light only, wires, one pass alone. Messages of the Vulkan validation with the name of the
+7. **Views of a frame**: `layers` shows depth, normals and light. Left: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the
    node or shader. A RenderDoc capture on request, if RenderDoc is installed.
 8. The measuring costs almost nothing when it is off: done. Numbers from software drawing, a development build or a busy computer are marked.
 
