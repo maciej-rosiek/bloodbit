@@ -7,7 +7,7 @@ windows. What counts is how fast an agent sees the result of a change, as text a
 players of a game stay possible, but they are not a focus.
 
 The order of the work: "Made for agents"; glTF together with
-"Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals.
+"Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals. Time and difficulty are no reason to leave a large goal out.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
 This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
@@ -93,6 +93,18 @@ What works is in the table above. Open:
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
 
+**Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
+contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
+
+1. **Promises**: a game says once what must always hold, and the engine checks it in each turn of each run. Also: put the game into a state, play some turns, look at the result.
+2. **Bots that play**: a thousand sessions on all threads find crashes, places where a player is stuck, and states that nobody saw. With a goal: can the game be won, and how
+   hard is it. They need the named actions of [#25](https://github.com/maciej-rosiek/bloodbit/issues/25).
+3. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
+4. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
+5. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
+6. **Time as a tree**: jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
+7. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
+
 ## Assets from online platforms
 
 `tools/bit search` and `tools/bit add` find an asset, download it, check it, repair it and write the form of the engine; [`docs/assets.md`](assets.md) has the
@@ -141,46 +153,87 @@ What the platforms can do (read in December 2026):
 Metal itself has mesh shaders and ray tracing. To use them, the engine needs the Metal part of NRI in place of Vulkan on macOS. Nobody tried
 that here.
 
-1. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
-2. **The card leaves out what stands behind something** ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)). It leaves out already what is outside of the picture.
-   - Gives: less work in cities and rooms, later for clusters of triangles. The base for 3. The plan is in [drawing.md](drawing.md).
+**The star to reach: a world with any number of triangles and any number of lights, where light behaves as in nature, and where the same game still runs in a browser.**
+
+### Shapes without a limit
+
+1. **The card leaves out what stands behind something** ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)). It leaves out already what is outside of the picture.
+   - Gives: less work in cities and rooms, later for clusters of triangles. The base for 2. The plan is in [drawing.md](drawing.md).
    - Small step: an example with 100,000 boxes behind a wall, with the number of drawn ones.
-3. **Virtual geometry**, like Nanite.
+2. **Virtual geometry**, like Nanite ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)).
    - Gives: models with millions of triangles at the cost of the pixels; each cluster has its own detail.
-   - First: 2, and a tool that cuts a mesh into clusters with levels.
+   - First: 1, and a tool that cuts a mesh into clusters with levels.
    - Platforms: mesh shaders where the card has them, else compute and indirect draws. The web gets the second way with limits for memory.
      A card that can do neither draws the normal levels of detail.
    - Small step: one dense model, clusters coloured by level.
-5. **Global illumination** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)).
+3. **Pictures and shadows without a limit** (virtual textures, virtual shadow maps).
+   - Gives: only the parts of a texture that the picture shows lie on the card, and one very large shadow picture is painted only where somebody sees it.
+   - First: 1, loading while the game runs. Shadows as fine as the triangles of 2 need it.
+   - Small step: the sun shadow of `city` in pages, beside the four steps of today.
+
+### Light as in nature
+
+One ladder. Each step gives a better picture alone, and is the way back for cards that cannot do the next one. Today light goes from the lamp to a thing and into the eye; a
+second way exists only for the sky, one place with `scene.surroundings`, and dark corners.
+
+4. **Light from walls** (global illumination, [#18](https://github.com/maciej-rosiek/bloodbit/issues/18)): a red wall makes the floor beside it red, and a room is bright from one window.
    - Gives: light that comes back from walls, without baking.
-   - First: the frame plan with motion, depth and normals. Later 6.
-   - Platforms: probes or screen space on all; rays where 6 works.
+   - First: the frame plan with motion, depth and normals. Later 5.
+   - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: a room with one coloured wall, with and without.
-6. **Ray tracing** with ray queries: shadows, reflections, light.
+   - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays.
+5. **Ray tracing** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)): the card asks what a ray hits. Exact shadows, soft ones from large lamps, mirrors that show what is outside of the picture.
    - First: a structure of the scene for the card, storage buffers. NRI can do it, and `nri.c` switches it off today.
    - Platforms: Vulkan cards with `VK_KHR_ray_query`. On others shadow maps and screen space stay.
    - Small step: the sun shadow of the `lights` example by rays, beside the shadow map.
-7. **Upscaling behind one interface.**
-   - Have: FSR 1, made of one picture, on all platforms.
-   - First: motion for each pixel, a camera that moves by parts of a pixel.
-   - Next: [FSR 2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) (MIT licence; the licence of the parts of FSR 3 is not checked yet). It is made of compute shaders, so all platforms with
-     compute are possible; the web is not tried.
-   - Then DLSS: only NVIDIA cards, only Windows and Linux. It is a closed library with [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt),
-     which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
-   - Small step: one example with the picture at half the size, upscaled by each way, side by side.
-8. **Large worlds that load in parts.**
-   - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-   - First: "Loading while the game runs" and "Terrain" from the list above, and places that stay exact far from the middle of the world.
-   - Platforms: all; the web has one thread and less memory, so it sees less far.
-   - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
-9. **Play together over a network.** Built late, but nothing before it may make it impossible.
-   - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
-     message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
-   - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.
-   - Platforms: all; a browser cannot open plain UDP, so it needs WebRTC or WebTransport. Nobody tried either here.
-   - Small step: the CI compares the state of `coins` and `tower` after 10,000 turns on Linux, Windows, macOS and the web. Then two players in one example,
-     tested on one computer with late and lost messages.
-   - Until then a game can use the `http` package of Blood, for example for a list of best scores.
+6. **Any number of lights with shadows**, also lamps with a surface (windows, tubes, screens). Today 64 lights and 24 shadow pictures are the limit.
+   - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
+   - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
+   - Small step: 1,000 lamps in `city`, with the time of the card.
+7. **A filter against noise.** Steps 5, 6 and 8 have few rays for each pixel, so the raw picture is full of dots. The filter uses motion, depth and normals, which the renderer has.
+   - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
+8. **Path tracing**: one rule for all light. A ray goes from the eye from thing to thing until it finds a lamp, so shadows, mirrors, glass and light from walls come from the same code.
+   - First as a slow, exact picture: it needs no speed, and it is the measure for steps 4 to 6. An agent compares with it: "this corner is 40 % too dark".
+   - Then while the game runs, on strong cards, with 6 and 7. All others stay on the lower steps.
+   - First: 5. The exact picture can also come from a compute shader with a tree of our own, on all platforms.
+   - Small step: the room of 4, painted exactly, beside the normal picture.
+9. **Air, water and skin**: beams of light in fog, clouds, waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
+   - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
+
+### Sharp and smooth
+
+10. **Upscaling behind one interface.**
+    - Have: FSR 1, made of one picture, on all platforms.
+    - First: motion for each pixel, a camera that moves by parts of a pixel.
+    - Next: [FSR 2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) (MIT licence; the licence of the parts of FSR 3 is not checked yet). It is made of compute shaders, so all platforms with
+      compute are possible; the web is not tried.
+    - Then DLSS: only NVIDIA cards, only Windows and Linux. It is a closed library with [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt),
+      which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
+    - Small step: one example with the picture at half the size, upscaled by each way, side by side.
+
+### Worlds
+
+11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
+12. **Large worlds that load in parts.**
+    - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
+    - First: "Loading while the game runs" and "Terrain" from the list above, and places that stay exact far from the middle of the world.
+    - Platforms: all; the web has one thread and less memory, so it sees less far.
+    - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
+13. **Matter that moves**: water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
+    - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
+    - Small step: a flag in the wind.
+14. **Play together over a network.** Built late, but nothing before it may make it impossible.
+    - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
+      message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
+    - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.
+    - Platforms: all; a browser cannot open plain UDP, so it needs WebRTC or WebTransport. Nobody tried either here.
+    - Small step: the CI compares the state of `coins` and `tower` after 10,000 turns on Linux, Windows, macOS and the web. Then two players in one example,
+      tested on one computer with late and lost messages.
+    - Until then a game can use the `http` package of Blood, for example for a list of best scores.
+
+### Beyond
+
+Factories for assets, worlds with proof, characters that think, and a video model that paints over the picture: ideas 9 to 12 in [ideas.md](ideas.md). Not decided yet.
 
 ## Later
 

@@ -1,6 +1,6 @@
 # Ideas: what no other engine gives an agent
 
-A proposal from December 2026, not a plan. What gets chosen moves into [roadmap.md](roadmap.md). Commands in this page do not exist yet, unless it says so.
+Ideas from December 2026. 1 to 8 are now in [roadmap.md](roadmap.md), which counts for what gets built; 9 to 12 are not decided. Commands in this page do not exist yet, unless it says so.
 
 **The goal: one sentence goes in, and a game comes out with the proof that it can be won, that it feels right, and that it runs everywhere.**
 
@@ -154,13 +154,13 @@ have depth, normals and motion of each pixel. An experiment could send them to s
 | Access | screen readers in Godot, sizes, colours | yes. `see` already knows the words; give them to the player too |
 | Languages | tables, letters of all scripts | yes, in #25. An agent can translate, and `check` finds words that do not fit |
 | Phones | all three | yes, after the web version ran on true phones |
-| Virtual geometry | Nanite | wait until a game needs it |
+| Virtual geometry | Nanite | yes, as a large goal, #17 |
 | MCP | Unreal, Unity | a thin layer over `tools/bit`, only for agents without a shell |
 | Editor, node graphs, digital humans | all | no |
 
 ## Order
 
-1. **Base, already on the roadmap:** named actions (#25, part 7), `check` (#27), content files (#26), one line for a character (#22, part 5). Bots need the named actions.
+1. **Base, already on the roadmap:** named actions (#25, part 7), content files (#26), one line for a character (#22, part 5). Bots need the named actions.
 2. **Judgement:** 2, 1, 4, 5, 3. This is what makes bloodbit different.
 3. **Time:** the comparison between systems from 8, then 6 and 7.
 4. **Reach:** 8, 9, 10, 11 and light from walls. 12 stays an experiment.

@@ -50,4 +50,4 @@ Meshes with a million triangles are not fine or coarse as a whole. The way for t
 - pick clusters in the same sieve, with their error in pixels, and write one list of triangles for each thing;
 - mesh shaders are only a faster way for the last step, and neither WebGPU nor MoltenVK has them, so they come last.
 
-No game here has such a mesh yet, and `tools/bit add` makes assets smaller. So this waits for a game that needs it.
+No game here has such a mesh yet, and `tools/bit add` makes assets smaller. So the first step is an example with one.
