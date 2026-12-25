@@ -4,15 +4,19 @@ One line for each group. **`tools/bit api WORD`** shows the exact form, the fiel
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
 [entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [voxels](voxel.md), [models and files](assets.md).
 
-A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` builds the scene, `turn` comes before each frame. All else hangs on `app`.
+A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
+hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
+
+**Labels.** The last value of most calls is a struct, and you name only the fields that you change: `app.scene.sphere(0.5, at: .{ y: 1.0 }, colour: 0xe8590c)`.
+All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.vec3(1.0, 2.0, 0.0)`, a colour is a number like `0xe8590c`.
 
 ## app
 
-- `app.seconds` (since the last frame), `app.time` (since the start), `app.quit()`.
+- `app.seconds` (since the last frame), `app.time` (since the start), `app.every(2.5)` is true once in 2.5 seconds (`app.every(2.5, 0.6)`: the first time after 0.6), `app.quit()`.
 - Window: `app.size()` in points, `app.aspect()`, `app.full_screen(true)`, `app.resize(1280, 720)`. `app.catch_mouse(true)` hides the mouse and gives only its
   movement, `app.mouse_caught()` says whether it is so.
 - Mouse and scene: `app.pick()` is the node below the mouse with place and normal (`Hit`), `app.ray()` the ray.
-- Files (asked for in `start`, read before the next frame): `app.model("fox")`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
+- Files (asked for in `start`, read before the next frame): `app.model("fox", at: .{ x: 2.0 })`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
   `app.font("pacifico")` gives all words on the window the letters of a TTF file. A name without an ending is a file in `assets` that [`tools/bit add`](assets.md) made.
 
 - Even steps for rules and weight: keep a `Steady {}` in the game, then `for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }`. `me.beat.between()` says how
@@ -24,33 +28,41 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 ## Values
 
 - `vec2`, `vec3`, `ZERO`, `ONE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `AHEAD` (-z). Vectors have `add`, `sub`, `scale`, `dot`, `cross`, `length`, `normalized`, `lerp`.
-- Colours: `hex(0xff8800)`, `rgb`, `rgba`, `hsv`, `WHITE`, `BLACK`.
-- Turns: `euler(x, y, z)`, `turned(axis, angle)`. Numbers: `PI`, `TAU`, `sin`, `cos`, `mix`, `clamp`, `radians`, `degrees`.
-- Shapes: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `quad`, and `mesh()` for triangles of your own.
+- Colours are numbers: `0xff8800`, `rgb(1.0, 0.5, 0.0)`, `hsv(hue, 0.8, 1.0)`, `blend(a, b, 0.5)`, `WHITE`, `BLACK`.
+- Turns are angles in radians round x, y and z: `turn: .{ y: 1.5 }`. For a turn as a quaternion: `euler(x, y, z)`, `turned(axis, angle)`. `around(angle, radius, y)` is a place on a circle. Numbers: `PI`, `TAU`, `sin`, `cos`, `mix`, `clamp`, `radians`, `degrees`.
+- Triangles of a shape, for `scene.geometry`, `scene.add` and `scene.stamp`: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `quad`, and `mesh()` for triangles of your own.
 
 ## app.scene
 
-- Make: `scene.add(mesh, Standard { .. })` for one thing. For many equal things one `Geometry` (`scene.geometry(mesh)`), one `Material`
-  (`scene.material(Standard { .. })`) and `scene.mesh(geometry, material)` for each node. `scene.group()` is an empty node. `scene.remove(node)` takes it with all below it.
+- Shapes: `scene.box(x, y, z)`, `scene.sphere(radius)`, `scene.cylinder(radius, height)`, `scene.cone(radius, height)`, `scene.capsule(radius, height)`,
+  `scene.torus(radius, pipe)`, `scene.plane(width, depth)` lies, `scene.quad(width, height)` stands. Each gives a `Node` and takes the labels of `Thing`: where it is
+  (`at`, `turn`, `size`, `parent`), and its look (`colour`, `alpha`, `roughness`, `metalness`, `emission`, `emission_energy`, `picture`, `unlit`, `shadow` and more).
+  Equal shapes and equal looks are kept once, so a thousand boxes are cheap and need no other call.
+- Triangles of your own: `scene.add(mesh, colour: 0xff8800)`. For many equal ones make one `Geometry` with `scene.geometry(mesh)` and call `scene.mesh(geometry, at: ..)`.
+- `scene.material(colour: .., roughness: ..)` is a `Material` to give to many things (`material: stone`) or to change later. `scene.group()` is an empty node.
+  `scene.remove(node)` takes it with all below it.
 - Many copies: the card draws only those in the picture and in each shadow, by itself; `app.menu.ui.screen.sieve = false` turns it off to compare. An own shader that moves corners far needs care: [drawing.md](drawing.md).
-- Place: `scene.move_to`, `scene.move_by`, `scene.turn_to`, `scene.turn_by(node, axis, angle)`, `scene.size_to`, `scene.look_at`. Ask: `scene.position`, `scene.turn`,
-  `scene.size` (in the parent), `scene.world_position`, `scene.world_turn`, `scene.world` (in the scene).
+- Place: `scene.move_to`, `scene.move_by`, `scene.turn_to(node, .{ y: 1.5 })`, `scene.turn_by(node, .{ y: app.seconds })`, `scene.set_turn(node, quaternion)`, `scene.size_to(node, 2.0)`,
+  `scene.stretch_to(node, .{ x: 1.0, y: 2.0, z: 1.0 })`, `scene.look_at`. Ask: `scene.position`, `scene.turn`, `scene.size` (in the parent), `scene.world_position`,
+  `scene.world_turn`, `scene.world` (in the scene).
 - Tree: `scene.attach(node, parent)`, `scene.parent`, `scene.children`, `scene.holds`, `scene.alive`, `scene.name(node, "door")`.
-- Look: `scene.show(node, false)`, `scene.shown`, `scene.tint`, `scene.cast_shadow(node, false)`, `scene.set_material`, `scene.set_geometry`, `scene.reshape` (new triangles for a
+- Look: `scene.show(node, false)`, `scene.shown`, `scene.paint(node, 0xff0000)` (its colour), `scene.tint(node, 0xffffff, 2.0)` (times the colour, also of all below it), `scene.cast_shadow(node, false)`, `scene.set_material`, `scene.set_geometry`, `scene.reshape` (new triangles for a
   geometry), `scene.change` (new values for a material).
 - Shaders: `scene.shader(text)` is a material from a shader in the language of Godot. `scene.give(material, "speed", [2.0])` and
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers.
-- Light: `scene.light(Light { .. })`, its kind (`Shine`) is `.Directional`, `.Point` or `.Spot`; `scene.set_light` changes it.
-- Camera: `scene.camera(Lens { angle: 60.0 })`, `scene.set_lens`. `scene.eye` is the camera that counts. `scene.seen(place, aspect)` is where a place is in the picture.
+- Light: `scene.sun(at: ..)` shines from there to `to`, `scene.lamp(at: .., reach: 8.0)` shines all round, `scene.spot(at: .., to: .., angle: 0.4)` is a cone. All take the
+  labels of `Light`: `colour`, `energy`, `shadow`, `reach`, `parent`. `scene.set_light` changes it.
+- Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.
+  `app.orbit(target: .{ y: 0.8 }, distance: 5.0)` is a camera that the player turns round a place. `scene.seen(place, aspect)` is where a place is in the picture.
 - Surroundings for metal, glass and soft light: `scene.surroundings = .Some(Surroundings { at: .. })` sees the scene from one place, and its `picture` can be a panorama (`app.texture("sky.hdr")`).
-- Whole picture: `scene.sky`, `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
-- Movement: `scene.tween(node, .Move(place), Motion { seconds: 0.5, ease: .Back })`. A `Change` is `.Move`, `.Turn`, `.Size` or `.Tint`. `Ease` is `.Linear`, `.In`, `.Out`,
+- Whole picture: `scene.sky` (there is a blue one from the start; `.None` takes it away, then `scene.background` and `scene.ambient` count), `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
+- Movement: `scene.tween(node, .Move(place), seconds: 0.5, ease: .Back)`. A `Change` is `.Move`, `.Turn`, `.Size` or `.Paint`. `Ease` is `.Linear`, `.In`, `.Out`,
   `.InOut`, `.Back`, `.Bounce` or `.Elastic`, `Repeat` is `.Once`, `.Again` or `.BackAndForth`. `scene.stop(node)` ends it, `scene.tweening(node)` asks.
-- Models: `scene.play(fox, "Run", Act { once: true, then: "Idle", part: "chest", speed: 1.5, fade: 0.2 })`, `scene.blend(fox, "Walk", "Run", 0.4)`, `scene.rest`,
+- Models: `scene.play(fox, "Run", once: true, then: "Idle", part: "chest", speed: 1.5, fade: 0.2)`, `scene.blend(fox, "Walk", "Run", 0.4)`, `scene.rest`,
   `scene.playing`, `scene.clips` (names and seconds), `scene.find(fox, "Head")` is a limb as a node, `scene.name_of`, `scene.room` (the box round it). For a model that code makes:
   `scene.keep_model` and `scene.model`.
-- Particles: `scene.particles(Particles { .. })`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
-- Marks: `scene.decal(Decal { .. })` throws a picture on solid things, `scene.words(Words { .. })` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
+- Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
+- Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
   `Lines`. `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.
 - Rays: `scene.cast(ray)` finds the first node.
 - Mistakes: `scene.trouble("no road to the town")` writes it once on the error output, also when each frame says it.
@@ -60,18 +72,19 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to 4.
 
 - `input.way()` is where the player wants to go: W, A, S, D, the arrows, the left stick and the cross in one. x is right, y is forward (-z of the scene).
-- `input.bind("jump", Means { keys: [.Space], pad: [.South] })` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on).
+- `input.bind("jump", keys: [.Space], pad: [.South])` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on).
 - Keys (`Key`): `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1.
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it.
 - Phones: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse.
 - The cross and the lower button work the menus while a control has the focus. A key or a button that a menu took does not reach the game.
-- Cameras that know all of this: `Orbit` (round a place) and `Walk` (first person): `me.look.update(mut app)` in `turn`.
+- Cameras that know all of this: one call in `start` and nothing in `turn`. `app.orbit()` turns round a place (labels of `Orbit`: `target`, `distance`, `turn`, `lift`, `drift`), `app.walk()`
+  is first person. `app.hold_camera()` gives the camera back to the game. For a walk that walls stop: `Walk.step` with a `bump.Walker`, see `examples/walk`.
 
 ## Menus
 
-- One line: `app.label("Score", 16.0, 12.0)`, `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
+- One line: `app.label("Score")` (at 16, 12), `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
 - More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner`, in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
   `menu.slider`, `menu.bar`, `menu.field`, `menu.picture`. Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
 

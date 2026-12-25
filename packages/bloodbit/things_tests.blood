@@ -1,0 +1,63 @@
+namespace bloodbit
+
+test "equal shapes and equal looks are shared, and go with the last node that has them" {
+    let scene = Scene { sky: .None }
+    let red = scene.box(1.0, 2.0, 1.0, colour: 0xff0000, at: .{ x: 2.0 })
+    let blue = scene.box(1.0, 2.0, 1.0, colour: 0x0000ff)
+    let gold = scene.box(3.0, 0.5, 1.0, metalness: 1.0)
+    let ball = scene.sphere(1.0)
+    assert scene.geometries.len() == 2 && scene.skins.len() == 2 && scene.position(red) == vec3(2.0, 0.0, 0.0)
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    assert to.things.len() == 3
+    for node in [red, blue, gold] { scene.remove(node) }
+    assert scene.geometry_places.free.len() == 1 && scene.skin_places.free.len() == 1 && scene.alive(ball)
+    let next = scene.box(1.0, 2.0, 1.0)
+    assert scene.geometries.len() == 2 && scene.shared.forms.len() == 2 && scene.alive(next)
+}
+
+test "a thing has the place, the turn, the size, the parent and the material of its labels" {
+    let scene = Scene {}
+    let iron = scene.material(metalness: 1.0)
+    let arm = scene.group(at: .{ x: 1.0 }, turn: .{ y: PI / 2.0 })
+    let hand = scene.box(1.0, 1.0, 1.0, parent: arm, at: .{ z: 1.0 }, size: 2.0, shadow: false, material: iron, alpha: 0.5)
+    assert scene.parent(hand) == arm && scene.world_position(hand).sub(vec3(2.0, 0.0, 0.0)).length() < 0.0001
+    let one = scene.entries[hand.index.to_u64()]
+    assert one.stretch == vec3(2.0, 2.0, 2.0) && !one.shadow && one.colour.a == 0.5
+    scene.remove(arm)
+    assert scene.skin_places.has(iron.index, iron.age)
+}
+
+test "a sun without a place shines from above, and a spot looks to its target" {
+    let scene = Scene {}
+    assert scene.world(scene.sun()).basis.z.y > 0.5
+    let spot = scene.spot(at: .{ y: 3.0 }, to: .{ x: 3.0 })
+    let way = scene.world(spot).basis.z.neg()
+    assert std.f32.abs(way.x - 0.7071) < 0.001 && std.f32.abs(way.y + 0.7071) < 0.001
+}
+
+test "colours are numbers, and energy makes a tint brighter" {
+    assert rgb(1.0, 0.5, 0.0) == 0xff8000 && hsv(0.0, 1.0, 1.0) == 0xff0000 && blend(0x000000, 0xffffff, 0.5) == 0x808080
+    let scene = Scene {}
+    let ball = scene.sphere(1.0, colour: 0x80ff00)
+    assert scene.entries[ball.index.to_u64()].colour.number() == 0x80ff00
+    scene.tint(ball, WHITE, 2.0)
+    assert std.f32.abs(scene.entries[ball.index.to_u64()].tint.to_linear().r - 2.0) < 0.001
+}
+
+test "a beat comes once in each span, first at its own time" {
+    let count: u32 = 0
+    let before: f32 = -1.0
+    for i in 0i32..1001 { let now = i.to_f32() * 0.01; if beats(before - 0.6, now - 0.6, 2.5) { count += 1 }; before = now }
+    assert count == 4 && beats(-1.0, 0.0, 2.5) && !beats(0.0, 2.4, 2.5) && beats(2.4, 2.6, 2.5)
+}
+
+test "the measures of a shape count for lines and rooms, and not for what the shape carries" {
+    let scene = Scene {}
+    let table = scene.box(4.0, 1.0, 2.0)
+    let cup = scene.cylinder(0.5, 1.0, parent: table, at: .{ x: 1.0, y: 1.0 })
+    assert scene.world_position(cup) == vec3(1.0, 1.0, 0.0) && scene.room(cup).size.sub(vec3(1.0, 1.0, 1.0)).length() < 0.01
+    let hit = scene.cast(ray(vec3(-1.9, 5.0, 0.9), DOWN))
+    assert hit is .Some(found) && found.node == table && found.distance == 4.5 && found.normal == UP
+}

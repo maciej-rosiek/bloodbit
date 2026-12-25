@@ -1,0 +1,172 @@
+/// Shapes and other things of the scene, each made in one line.
+namespace bloodbit
+
+/// Where a thing stands and how it looks. The labels go behind the measures: `app.scene.box(1.0, 1.0, 1.0, at: .{ y: 1.0 }, colour: 0xe8590c)`.
+@derive(Copy, std.Show) pub struct Thing {
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    /// Round x, y and z, in radians.
+    pub turn: geo.Vec3 = geo.Vec3.ZERO
+    pub size: f32 = 1.0
+    /// The node that carries it.
+    pub parent: Node = Node.NONE
+    pub shadow: bool = true
+    /// 0xrrggbb, over the colour of the material.
+    pub colour: u32 = WHITE
+    /// Below 1 it shows what is behind.
+    pub alpha: f32 = 1.0
+    /// A material that the game made. It takes the place of all that follows here; `Standard` explains each of them.
+    pub material: Material = Material.NONE
+    pub roughness: f32 = 0.6
+    pub metalness: f32 = 0.0
+    pub emission: u32 = BLACK
+    pub emission_energy: f32 = 1.0
+    pub picture: Texture = Texture.NONE
+    pub normal: Texture = Texture.NONE
+    pub normal_depth: f32 = 1.0
+    pub orm: Texture = Texture.NONE
+    pub glow: Texture = Texture.NONE
+    pub repeat: geo.Vec2 = geo.Vec2.ONE
+    pub clear: bool = false
+    pub cutoff: f32 = 0.0
+    pub both_sides: bool = false
+    pub unlit: bool = false
+    pub sharp: bool = false
+}
+
+/// The colour belongs to the node, so things of any colour share a material and the card draws them together.
+fn Thing.standard(thing: Thing) -> Standard {
+    Standard {
+        roughness: thing.roughness, metalness: thing.metalness, emission: thing.emission, emission_energy: thing.emission_energy
+        picture: thing.picture, normal: thing.normal, normal_depth: thing.normal_depth, orm: thing.orm, glow: thing.glow, repeat: thing.repeat
+        clear: thing.clear || thing.alpha < 1.0, cutoff: thing.cutoff, both_sides: thing.both_sides, unlit: thing.unlit, sharp: thing.sharp
+    }
+}
+
+/// The basic shapes, each once with the measure 1. A box of any size is the same box, stretched, so the card draws all of them together.
+@derive(Copy, Eq, Hash) enum Form { Box, Plane, Quad, Sphere, Cylinder, Cone, Torus(f32), Capsule(f32) }
+
+fn Form.mesh(form: Form) -> stage.Mesh {
+    match form {
+        .Box => box(1.0, 1.0, 1.0), .Plane => plane(1.0, 1.0), .Quad => quad(1.0, 1.0), .Sphere => sphere(1.0), .Cylinder => cylinder(1.0, 1.0), .Cone => cone(1.0, 1.0)
+        .Torus(pipe) => torus(1.0, pipe), .Capsule(height) => capsule(1.0, height)
+    }
+}
+
+/// What equal things share, and how many nodes have it.
+struct Shared {
+    forms: std.Map<Form, (Geometry, u32)> = std.Map.new()
+    form_of: std.Map<Geometry, Form> = std.Map.new()
+    looks: std.Map<Standard, (Material, u32)> = std.Map.new()
+    look_of: std.Map<Material, Standard> = std.Map.new()
+}
+
+fn Scene.shared_form(mut me: Scene, form: Form) -> Geometry {
+    if me.shared.forms.lookup(form) is .Some(found) { me.shared.forms.insert(form, (found.0, found.1 + 1)); return found.0 }
+    let geometry = me.geometry(form.mesh())
+    me.shared.forms.insert(form, (geometry, 1))
+    me.shared.form_of.insert(geometry, form)
+    geometry
+}
+
+fn Scene.shared_look(mut me: Scene, look: Standard) -> Material {
+    if me.shared.looks.lookup(look) is .Some(found) { me.shared.looks.insert(look, (found.0, found.1 + 1)); return found.0 }
+    let material = me.skin_of(look)
+    me.shared.looks.insert(look, (material, 1))
+    me.shared.look_of.insert(material, look)
+    material
+}
+
+/// A node with a geometry and a material of its own is gone. What it shared stays for the others.
+fn Scene.give_back(mut me: Scene, geometry: Geometry, material: Material) {
+    let form = me.shared.form_of.lookup(geometry)
+    if form is .Some(form) && me.shared.forms.lookup(form) is .Some(found) && found.1 > 1 { me.shared.forms.insert(form, (geometry, found.1 - 1)) } else {
+        if form is .Some(form) { me.shared.forms.remove(form); me.shared.form_of.remove(geometry) }
+        me.free_geometry(geometry)
+    }
+    let look = me.shared.look_of.lookup(material)
+    if look is .Some(look) && me.shared.looks.lookup(look) is .Some(found) && found.1 > 1 { me.shared.looks.insert(look, (material, found.1 - 1)) } else {
+        if look is .Some(look) { me.shared.looks.remove(look); me.shared.look_of.remove(material) }
+        me.free_material(material)
+    }
+}
+
+fn Scene.place(mut me: Scene, node: Node, at: geo.Vec3, turn: geo.Vec3, parent: Node) {
+    let row = me.row(node)
+    me.entries[row].at = at
+    if turn != geo.Vec3.ZERO { me.entries[row].turn = geo.Quat.from_euler(turn) }
+    let _ = me.attach(node, parent)
+}
+
+fn Scene.basic(mut me: Scene, form: Form, measure: geo.Vec3, thing: Thing) -> Node {
+    let node = me.shape(me.shared_form(form), true, thing)
+    me.entries[node.index.to_u64()].measure = measure
+    node
+}
+
+fn Scene.shape(mut me: Scene, geometry: Geometry, own: bool, thing: Thing) -> Node {
+    let given = thing.material != Material.NONE
+    let material = if given { thing.material } else { me.shared_look(thing.standard()) }
+    let node = me.make(.Mesh { geometry, material })
+    let row = node.index.to_u64()
+    me.entries[row].own = .Some((if own { geometry } else { Geometry.NONE }, if given { Material.NONE } else { material }))
+    me.entries[row].shadow = thing.shadow
+    me.entries[row].stretch = geo.vec3(thing.size, thing.size, thing.size)
+    me.paint(node, thing.colour, thing.alpha)
+    me.place(node, thing.at, thing.turn, thing.parent)
+    node
+}
+
+/// A node that takes its geometry and its material with it.
+fn Scene.owner(mut me: Scene, geometry: Geometry, material: Material) -> Node {
+    let node = me.make(.Mesh { geometry, material })
+    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    node
+}
+
+/// A thing with a geometry that the game made, for shapes of your own that many nodes share.
+pub fn Scene.mesh(mut me: Scene, geometry: Geometry, thing: Thing = Thing {}) -> Node { me.shape(geometry, false, thing) }
+
+/// A shape of your own for one node. It goes when the node is removed.
+pub fn Scene.add(mut me: Scene, move mesh: stage.Mesh, thing: Thing = Thing {}) -> Node { me.shape(me.geometry(move mesh), true, thing) }
+
+pub fn Scene.box(mut me: Scene, x: f32, y: f32, z: f32, thing: Thing = Thing {}) -> Node { me.basic(.Box, geo.vec3(x, y, z), thing) }
+/// It lies flat and is seen from above.
+pub fn Scene.plane(mut me: Scene, width: f32, depth: f32, thing: Thing = Thing {}) -> Node { me.basic(.Plane, geo.vec3(width, 1.0, depth), thing) }
+/// It stands and is seen from +z.
+pub fn Scene.quad(mut me: Scene, width: f32, height: f32, thing: Thing = Thing {}) -> Node { me.basic(.Quad, geo.vec3(width, height, 1.0), thing) }
+pub fn Scene.sphere(mut me: Scene, radius: f32, thing: Thing = Thing {}) -> Node { me.basic(.Sphere, geo.vec3(radius, radius, radius), thing) }
+pub fn Scene.cylinder(mut me: Scene, radius: f32, height: f32, thing: Thing = Thing {}) -> Node { me.basic(.Cylinder, geo.vec3(radius, height, radius), thing) }
+pub fn Scene.cone(mut me: Scene, radius: f32, height: f32, thing: Thing = Thing {}) -> Node { me.basic(.Cone, geo.vec3(radius, height, radius), thing) }
+/// `pipe` is the radius of the ring's own thickness.
+pub fn Scene.torus(mut me: Scene, radius: f32, pipe: f32, thing: Thing = Thing {}) -> Node { me.basic(.Torus(pipe / radius), geo.vec3(radius, radius, radius), thing) }
+/// The height counts from end to end.
+pub fn Scene.capsule(mut me: Scene, radius: f32, height: f32, thing: Thing = Thing {}) -> Node { me.basic(.Capsule(height / radius), geo.vec3(radius, radius, radius), thing) }
+
+/// Where a node stands that is no shape.
+@derive(Copy, std.Show) pub struct Stand { pub at: geo.Vec3 = geo.Vec3.ZERO, pub turn: geo.Vec3 = geo.Vec3.ZERO, pub parent: Node = Node.NONE }
+
+/// A node that only holds others.
+pub fn Scene.group(mut me: Scene, stand: Stand = Stand {}) -> Node { let node = me.make(.Group); me.place(node, stand.at, stand.turn, stand.parent); node }
+
+fn Scene.light(mut me: Scene, kind: Shine, light: Light, at: geo.Vec3) -> Node {
+    let node = me.make(.Light(Light { kind, ..light }))
+    me.place(node, at, geo.Vec3.ZERO, light.parent)
+    if kind != .Point { me.look_at(node, light.to) }
+    node
+}
+
+/// Light from one side on all things, with shadows. It shines from `at` to `to`; only the way counts.
+pub fn Scene.sun(mut me: Scene, light: Light = Light {}) -> Node { me.light(.Directional, light, if light.at == light.to { light.to.add(geo.vec3(-4.0, 7.0, 4.0)) } else { light.at }) }
+/// Light from one place to all sides.
+pub fn Scene.lamp(mut me: Scene, light: Light = Light {}) -> Node { me.light(.Point, light, light.at) }
+/// A cone of light from `at` to `to`.
+pub fn Scene.spot(mut me: Scene, light: Light = Light {}) -> Node { me.light(.Spot, light, light.at) }
+
+/// The first camera is the one that the game sees through. `App.orbit` and `App.walk` move it.
+pub fn Scene.camera(mut me: Scene, lens: Lens = Lens {}) -> Node {
+    let made = me.make(.Camera(lens))
+    if !me.alive(me.eye) { me.eye = made }
+    me.move_to(made, lens.at)
+    me.look_at(made, lens.to)
+    made
+}

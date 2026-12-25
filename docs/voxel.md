@@ -7,7 +7,7 @@ The package is optional: a game that does not name `voxel` in its `package.blood
 ```blood
 fn start(mut app: bloodbit.App) -> Yard {
     let land = voxel.Grid.new(voxel.spot(288, 96, 288))                                  // counted in voxels, y is up
-    let brick = land.paint(voxel.Paint { colour: bloodbit.hex(0xb5563c) })               // a number from 1 to 255; 0 is air
+    let brick = land.paint(voxel.Paint { colour: geo.hex(0xb5563c) })               // a number from 1 to 255; 0 is air
     let _ = land.fill(voxel.spot(20, 0, 20), voxel.spot(80, 40, 23), brick)              // a box, both corners included
     Yard { world: voxel.World.new(mut app.scene, move land, 0.1) }                       // a voxel is 0.1 m
 }
@@ -43,7 +43,7 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 if app.bytes("town.vox") is .Some(bytes) {                                      // in `start`: there at once
     try { land.put(voxel.Vox.read("town.vox", bytes)?.whole()?.grid, voxel.spot(10, 8, 10)) } catch { trouble => app.scene.trouble("$trouble") }
 }
-let .Some(ring) = voxel.Grid.of_mesh(bloodbit.torus(0.75, 0.22), 0.1, voxel.Paint { colour: bloodbit.hex(0xd8d2c4) }) else { return }
+let .Some(ring) = voxel.Grid.of_mesh(bloodbit.torus(0.75, 0.22), 0.1, voxel.Paint { colour: geo.hex(0xd8d2c4) }) else { return }
 land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 ```
 

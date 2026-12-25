@@ -51,9 +51,9 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - One unit is one metre, `y` is up, and a camera or a light looks along its own `-z`. Angles are in radians, but the angle of
   a `Lens` is in degrees.
 - Triangles go clockwise when you look at their front.
-- Nodes with the same geometry and the same material are drawn together. Make one geometry and one material, then many nodes.
+- Nodes with the same shape and the same look are drawn together, also when their colours, places and sizes differ. `scene.box(...)` in a loop is enough.
   The card then draws only the copies that are in the picture, so 50,000 trees are fine (`examples/forest`, `docs/drawing.md`).
-- Memory: what `scene.add` made goes with its node. What you made with `scene.geometry`, `scene.material` or `scene.texture` stays until
+- Memory: what `scene.box`, `scene.add` and the like made goes with its node. What you made with `scene.geometry`, `scene.material` or `scene.texture` stays until
   `scene.free_geometry`, `scene.free_material` or `scene.free_texture`. An old name of a freed thing does nothing. `scene.reshape` changes a shape in place.
 - One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
   sun has its own. A light that comes too late has no shadow.
@@ -70,10 +70,10 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   It answers with the size in metres, the clips, the names of the limbs, the licence, what it changed, and a picture in `.cache/look`.
   Look at it: a wrong front needs `--front`, a wrong size `--height`. `tools/bit add --help` shows all words, [`docs/assets.md`](docs/assets.md) all formats.
 - `let fox = app.model("fox")` shows it. In `start` the model is whole. For that the engine runs `start` a second time when a game asks for models.
-- `app.scene.play(fox, "Run")` plays a clip and fades the old one out. `bloodbit.Act { once: true, then: "Run" }` plays it one time,
+- `app.scene.play(fox, "Run")` plays a clip and fades the old one out. `app.scene.play(fox, "Hit", once: true, then: "Run")` plays it one time,
   `part: "chest"` moves only that limb and what it carries, and `app.scene.blend(fox, "Walk", "Run", 0.4)` keeps two clips in step.
 - `app.scene.find(fox, "Head")` gives a limb as a node: hide it, or attach a sword to it. A turn that `turn` gives to a limb counts over the clip.
-- `app.font("pacifico")` gives all words on the window the letters of `assets/pacifico.ttf`. A sky (`.hdr`) goes into `bloodbit.Sky { picture }`.
+- `app.font("pacifico")` gives all words on the window the letters of `assets/pacifico.ttf`. A sky (`.hdr`) goes into `bloodbit.Sky { picture: app.texture("sky") }`.
 - `app.material("bricks", 20.0)` is a material with all its pictures, 20 times over the mesh. `app.texture("sign")` is a picture that `add` made.
 - Beside each asset lies a text file with author, licence and address. `add` writes them all into `assets/CREDITS.txt`, which goes into the finished game.
 - The files of other tools are read only by `bloodbit-read` (C++, `tools/reader`), a program of its own. A game has no reader but that of its own form.

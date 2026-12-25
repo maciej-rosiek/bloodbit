@@ -26,7 +26,7 @@ Bodies with weight:
 let crate = space.add(bump.Shape.Box { size }, at, heavy: 20.0, grip: 0.6, bounce: 0.1)     // kilograms; also speed, spin, meets (layers that stop it)
 let table_shape = space.group([bump.Piece { shape: top, at: up }, bump.Piece { shape: leg }])     // many shapes in one body; the mass comes from all
 space.step(app.seconds)                                                                     // moves all that has weight
-if !space.asleep(crate) { app.scene.move_to(node, space.at(crate)); app.scene.turn_to(node, space.turn(crate)) }
+if !space.asleep(crate) { app.scene.move_to(node, space.at(crate)); app.scene.set_turn(node, space.turn(crate)) }
 
 space.push(crate, hard, at)                                                                 // kilograms times metres a second
 space.speed(crate); space.spin(crate); space.set_speed(crate, speed, spin); space.gravity

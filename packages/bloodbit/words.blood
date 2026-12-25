@@ -1,14 +1,17 @@
 /// Words in the world: names over heads, numbers of a hit, signs.
 namespace bloodbit
 
-/// What `Scene.words` writes, and how it looks.
-pub struct Words {
-    pub text: str
+/// How `Scene.words` looks.
+@derive(Copy, std.Show) pub struct Words {
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    /// Round x, y and z, in radians.
+    pub turn: geo.Vec3 = geo.Vec3.ZERO
+    pub parent: Node = Node.NONE
     /// The height of a line in metres.
     pub height: f32 = 0.3
-    pub colour: geo.Colour = geo.Colour.WHITE
+    pub colour: u32 = WHITE
     /// Around the letters, so that they can be read before everything.
-    pub rim: geo.Colour = geo.Colour.BLACK
+    pub rim: u32 = BLACK
     /// How wide the rim is, as a part of the height. 0 takes it away.
     pub rim_width: f32 = 0.06
     /// Looks at the camera. False: it lies on the xy plane of its node like a sign.
@@ -19,24 +22,24 @@ pub struct Words {
     pub lit: bool = false
 }
 
-struct Written { node: Node, words: Words, texture: Texture, stale: bool = true }
+struct Written { node: Node, text: str, words: Words, texture: Texture, stale: bool = true }
 
 const LETTER: i32 = 64
 
-/// Words at a node of their own. They stand in the middle of it.
-pub fn Scene.words(mut me: Scene, move words: Words) -> Node {
+/// Words at a node of their own. They stand in the middle of it: `app.scene.words("Ada", at: .{ y: 2.0 }, height: 0.4)`.
+pub fn Scene.words(mut me: Scene, text: str, words: Words = Words {}) -> Node {
     let texture = me.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 0] })
-    let (geometry, material) = me.sprites(Sprite { picture: .Some(texture), width: 0.001, height: 0.001, cutoff: 0.0, lit: words.lit, facing: words.facing, through: words.through })
-    let node = me.mesh(geometry, material)
-    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    let (geometry, material) = me.sprites(Sprite { picture: texture, width: 0.001, height: 0.001, cutoff: 0.0, lit: words.lit, facing: words.facing, through: words.through })
+    let node = me.owner(geometry, material)
     me.entries[node.index.to_u64()].shadow = false
-    me.written.push(Written { node, words: move words, texture })
+    me.place(node, words.at, words.turn, words.parent)
+    me.written.push(Written { node, text: text.clone(), words, texture })
     node
 }
 
 /// Other words at the same node.
 pub fn Scene.set_words(mut me: Scene, node: Node, text: str) {
-    for one in mut me.written { if one.node == node && one.words.text != text { one.words.text = text.clone(); one.stale = true } }
+    for one in mut me.written { if one.node == node && one.text != text { one.text = text.clone(); one.stale = true } }
 }
 
 /// Paints what is new. The words of nodes that are gone give their pictures back.
@@ -52,7 +55,7 @@ fn App.paint_words(mut app: App) {
         if !app.scene.written[at].stale { continue }
         app.scene.written[at].stale = false
         let words = app.scene.written[at].words
-        let (width, height, pixels) = app.menu.ui.paint_words(words.text, LETTER, words.colour, words.rim, words.rim_width * LETTER.to_f32())
+        let (width, height, pixels) = app.menu.ui.paint_words(app.scene.written[at].text, LETTER, geo.hex(words.colour), geo.hex(words.rim), words.rim_width * LETTER.to_f32())
         let metres = words.height / LETTER.to_f32()
         if app.scene.entries[node.index.to_u64()].own is .Some((geometry, material)) {
             let new = app.scene.texture(Pixels { width, height, bytes: move pixels })

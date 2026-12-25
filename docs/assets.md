@@ -16,7 +16,7 @@ tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that yo
 | a model | `assets/fox.model` | `app.model("fox")` |
 | pictures of one material (a folder or a ZIP) | `assets/bricks.material` | `app.material("bricks")` |
 | one picture | `assets/sign.picture` | `app.texture("sign")` |
-| a sky with true light | `assets/sky.hdr` | `bloodbit.Sky { picture: .Some(app.texture("assets/sky.hdr")) }` |
+| a sky with true light | `assets/sky.hdr` | `bloodbit.Sky { picture: app.texture("assets/sky.hdr") }` |
 | a sound | `assets/bell.ogg` | `app.sound("assets/bell.ogg")` |
 | a font | `assets/pacifico.ttf` | `app.font("pacifico")`, for all words on the window |
 

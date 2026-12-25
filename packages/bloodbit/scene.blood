@@ -9,19 +9,27 @@ namespace bloodbit
 
 /// No node: the parent of the nodes at the top.
 pub const Node.NONE: Node = Node { index: 0, age: 0 }
+pub const Geometry.NONE: Geometry = Geometry { index: 0xFFFF_FFFF, age: 0 }
+pub const Material.NONE: Material = Material { index: 0xFFFF_FFFF, age: 0 }
+pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
 
+/// The kind of a light: `sun`, `lamp` and `spot` set it.
 @derive(Copy, Eq, std.Show) pub enum Shine { Directional, Point, Spot }
 
-/// A light shines along the way that its node looks. A point shines everywhere.
+/// A light of `Scene.sun`, `Scene.lamp` or `Scene.spot`. It shines along the way that its node looks; a lamp shines everywhere.
 @derive(Copy, std.Show) pub struct Light {
-    pub kind: Shine = Shine.Point
-    pub colour: geo.Colour = geo.Colour.WHITE
-    /// White paper is white in a directional light of 1, and one metre from a point or a spot of 1.
-    pub energy: f32 = 1.0
-    pub shadow: bool = false
-    /// How far a point or a spot shines, and how far from the camera a directional light has shadows.
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    /// Where a sun and a spot shine to, in the world.
+    pub to: geo.Vec3 = geo.Vec3.ZERO
+    pub parent: Node = Node.NONE
+    kind: Shine = Shine.Point
+    pub colour: u32 = WHITE
+    /// White paper is white in a sun of 1, and one metre from a lamp or a spot of 1.
+    pub energy: f32 = 1.7
+    pub shadow: bool = true
+    /// How far a lamp or a spot shines, and how far from the camera a sun has shadows.
     pub reach: f32 = 30.0
-    /// Of a directional light: how many shadow pictures share the way, from 1 to 4. Each is for a longer part than the one before, so shadows are sharp near and far at once.
+    /// Of a sun: how many shadow pictures share the way, from 1 to 4. Each is for a longer part than the one before, so shadows are sharp near and far at once.
     pub steps: u32 = 4
     /// Of a spot: from its middle to its rim, in radians, and the part of it that is soft.
     pub angle: f32 = 0.5
@@ -29,8 +37,11 @@ pub const Node.NONE: Node = Node { index: 0, age: 0 }
 }
 
 @derive(Copy, std.Show) pub struct Lens {
+    /// Where the camera stands and looks when it is made.
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub to: geo.Vec3 = geo.Vec3.FORWARD
     /// How much it sees from top to bottom, in degrees.
-    pub angle: f32 = 55.0
+    pub angle: f32 = 45.0
     /// Not 0: sees no depth, and so many metres from top to bottom.
     pub flat: f32 = 0.0
     pub near: f32 = 0.05
@@ -51,11 +62,15 @@ struct Entry {
     at: geo.Vec3 = geo.Vec3.ZERO
     turn: geo.Quat = geo.Quat {}
     stretch: geo.Vec3 = geo.Vec3.ONE
+    /// The measures of a basic shape. They stretch only the shape and not what the node carries.
+    measure: geo.Vec3 = geo.Vec3.ONE
     shown: bool = true
     shadow: bool = true
+    /// Its colour, and what `Scene.tint` lays over it, as numbers of light.
+    colour: geo.Colour = geo.Colour.WHITE
     tint: geo.Colour = geo.Colour.WHITE
     what: What = What.Group
-    /// A geometry and a material that go with this node.
+    /// The geometry and the material that this node gives back when it is removed.
     own: Option<(Geometry, Material)> = Option.None
     /// The model that this node shows, and the bones that move its corners.
     puppet: Option<u32> = Option.None
@@ -107,12 +122,12 @@ pub struct Pixels {
 
 /// The sky: seen behind everything, and its light on all things.
 @derive(Copy, std.Show) pub struct Sky {
-    pub top: geo.Colour = geo.Colour { r: 0.25, g: 0.47, b: 0.8 }
-    pub horizon: geo.Colour = geo.Colour { r: 0.75, g: 0.85, b: 0.93 }
-    pub ground: geo.Colour = geo.Colour { r: 0.36, g: 0.33, b: 0.3 }
-    pub energy: f32 = 1.0
+    pub top: u32 = 0x4078cc
+    pub horizon: u32 = 0xbfd9ed
+    pub ground: u32 = 0x5c544d
+    pub energy: f32 = 0.6
     /// A picture of all ways, twice as wide as high, instead of the colours. `App.texture` reads `.hdr` files with their true light.
-    pub picture: Option<Texture> = Option.None
+    pub picture: Texture = Texture.NONE
     /// Turns the picture round, in radians.
     pub turn: f32 = 0.0
 }
@@ -135,12 +150,13 @@ pub struct Scene {
     texture_places: Places = Places {}
     /// The camera that the game sees through.
     pub eye: Node = Node {}
-    pub background: geo.Colour = geo.Colour { r: 0.12, g: 0.13, b: 0.15 }
-    pub sky: Option<Sky> = Option.None
+    /// Seen behind everything when `sky` is `.None`.
+    pub background: u32 = 0x1f2126
+    pub sky: Option<Sky> = Option.Some(Sky {})
     /// What metal and glass see around them. Without it they see only the sky.
     pub surroundings: Option<Surroundings> = Option.None
     /// Light that comes from everywhere, beside that of the sky.
-    pub ambient: geo.Colour = geo.Colour { r: 0.3, g: 0.32, b: 0.36 }
+    pub ambient: u32 = 0x4d525c
     pub tone: Tone = Tone.Neutral
     pub exposure: f32 = 1.0
     pub view: View = View.Picture
@@ -149,6 +165,7 @@ pub struct Scene {
     pub fog: Option<Fog> = Option.None
     pub bloom: Option<Bloom> = Option.None
     pub occlusion: Option<Occlusion> = Option.None
+    shared: Shared = Shared {}
     tweens: Vec<Tween> = []
     clouds: Vec<Cloud> = []
     written: Vec<Written> = []
@@ -203,18 +220,7 @@ fn Entry.own_name(me: Entry) -> str { if me.variable != "" { me.variable.clone()
 /// Tools write down which variable holds a node.
 pub fn Scene.note_variable(mut me: Scene, node: Node, name: str) { me.entries[me.row(node)].variable = name.clone() }
 
-/// A node that only holds others.
-pub fn Scene.group(mut me: Scene) -> Node { me.make(.Group) }
-
-pub fn Scene.light(mut me: Scene, light: Light) -> Node { me.make(.Light(light)) }
-
-/// The first camera is the one that the game sees through.
-pub fn Scene.camera(mut me: Scene, lens: Lens) -> Node {
-    let made = me.make(.Camera(lens))
-    if !me.alive(me.eye) { me.eye = made }
-    made
-}
-
+/// A shape that many nodes share: `app.scene.mesh(geometry)`. Equal boxes, spheres and other basic shapes share theirs by themselves.
 pub fn Scene.geometry(mut me: Scene, move mesh: stage.Mesh) -> Geometry {
     let (index, age) = me.geometry_places.take()
     put_at(mut me.geometries, index, move mesh)
@@ -255,7 +261,10 @@ fn Scene.skin(mut me: Scene, move skin: Skin) -> Material {
 /// Gives the memory back. Nodes that still have the material are not seen any more.
 pub fn Scene.free_material(mut me: Scene, material: Material) { if me.skin_places.leave(material.index, material.age) { me.skins[material.index.to_u64()] = Skin { text: "" } } }
 
-pub fn Scene.material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(false), numbers: standard.numbers(), pictures: standard.pictures() }) }
+fn Scene.skin_of(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(false), numbers: standard.numbers(), pictures: standard.pictures() }) }
+
+/// A material for many things that the game changes later with `Scene.change`: `app.scene.material(colour: 0xffc94d, metalness: 1.0)`.
+pub fn Scene.material(mut me: Scene, standard: Standard = Standard {}) -> Material { me.skin_of(standard) }
 
 /// The same for corners that bones move.
 fn Scene.bone_material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(true), numbers: standard.numbers(), pictures: standard.pictures(), bones: true }) }
@@ -287,18 +296,6 @@ pub fn Scene.give_texture(mut me: Scene, material: Material, name: str, texture:
     me.skins[at].version += 1
     for i in 0..me.skins[at].pictures.len() { if me.skins[at].pictures[i].0 == name { me.skins[at].pictures[i] = (name.clone(), texture); return } }
     me.skins[at].pictures.push((name.clone(), texture))
-}
-
-/// Many meshes can share a geometry and a material; then the card draws them together.
-pub fn Scene.mesh(mut me: Scene, geometry: Geometry, material: Material) -> Node { me.make(.Mesh { geometry, material }) }
-
-/// A mesh with a geometry and a material of its own. They go when the node is removed.
-pub fn Scene.add(mut me: Scene, move mesh: stage.Mesh, standard: Standard) -> Node {
-    let geometry = me.geometry(move mesh)
-    let material = me.material(standard)
-    let node = me.mesh(geometry, material)
-    me.entries[node.index.to_u64()].own = .Some((geometry, material))
-    node
 }
 
 fn Scene.detach(mut me: Scene, node: Node) {
@@ -339,7 +336,7 @@ fn Scene.forget(mut me: Scene, node: Node) {
     for child in std.mem.take(mut me.entries[at].children) { me.forget(child) }
     me.entries[at].alive = false
     if me.entries[at].what is .Particles(cloud) { me.free_material(me.clouds[cloud.to_u64()].material); me.clouds[cloud.to_u64()].alive = false; me.clouds[cloud.to_u64()].numbers = [] }
-    if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.free_geometry(own.0); me.free_material(own.1) }
+    if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.give_back(own.0, own.1) }
     if std.mem.replace(mut me.entries[at].puppet, Option.None) is .Some(puppet) { me.puppets[puppet.to_u64()] = Puppet { node: Node.NONE, model: me.puppets[puppet.to_u64()].model, limbs: [] }; me.free_puppets.push(puppet) }
     me.free.push(node.index)
 }
@@ -354,10 +351,17 @@ pub fn Scene.size(me: Scene, node: Node) -> geo.Vec3 { me.entries[me.row(node)].
 
 pub fn Scene.move_to(mut me: Scene, node: Node, place: geo.Vec3) { me.entries[me.mine(node, "move_to")].at = place }
 pub fn Scene.move_by(mut me: Scene, node: Node, way: geo.Vec3) { me.move_to(node, me.position(node).add(way)) }
-pub fn Scene.turn_to(mut me: Scene, node: Node, turn: geo.Quat) { me.entries[me.mine(node, "turn_to")].turn = turn }
-/// Turns round an axis of the parent, in radians.
-pub fn Scene.turn_by(mut me: Scene, node: Node, axis: geo.Vec3, angle: f32) { me.turn_to(node, geo.Quat.turned(axis, angle).mul(me.turn(node)).normalized()) }
-pub fn Scene.size_to(mut me: Scene, node: Node, size: geo.Vec3) { me.entries[me.mine(node, "size_to")].stretch = size }
+/// Round x, y and z in radians; y comes first, then x, then z: `turn_to(node, y: 1.5)`.
+pub fn Scene.turn_to(mut me: Scene, node: Node, turn: geo.Vec3) { me.set_turn(node, geo.Quat.from_euler(turn)) }
+/// Turns on round the axes of the parent, in radians: `turn_by(node, y: app.seconds)`. Another axis is `axis.scale(angle)`.
+pub fn Scene.turn_by(mut me: Scene, node: Node, way: geo.Vec3) {
+    let angle = way.length()
+    if angle > 0.0 { me.set_turn(node, geo.Quat.turned(way.scale(1.0 / angle), angle).mul(me.turn(node)).normalized()) }
+}
+pub fn Scene.set_turn(mut me: Scene, node: Node, turn: geo.Quat) { me.entries[me.mine(node, "set_turn")].turn = turn }
+pub fn Scene.size_to(mut me: Scene, node: Node, size: f32) { me.stretch_to(node, geo.vec3(size, size, size)) }
+/// Another size for each way.
+pub fn Scene.stretch_to(mut me: Scene, node: Node, size: geo.Vec3) { me.entries[me.mine(node, "stretch_to")].stretch = size }
 
 /// Turns the node so that its -z looks at a place of the world.
 pub fn Scene.look_at(mut me: Scene, node: Node, target: geo.Vec3) {
@@ -365,7 +369,7 @@ pub fn Scene.look_at(mut me: Scene, node: Node, target: geo.Vec3) {
     if way.length() < 0.000001 { return }
     let turn = geo.Quat.looking(way, geo.Vec3.UP)
     let parent = me.parent(node)
-    me.turn_to(node, if me.alive(parent) { me.world_turn(parent).inverse().mul(turn) } else { turn })
+    me.set_turn(node, if me.alive(parent) { me.world_turn(parent).inverse().mul(turn) } else { turn })
 }
 
 /// Where the node is in the world, with all that carries it.
@@ -391,15 +395,17 @@ pub fn Scene.shown(me: Scene, node: Node) -> bool {
 
 pub fn Scene.cast_shadow(mut me: Scene, node: Node, yes: bool) { me.entries[me.mine(node, "cast_shadow")].shadow = yes }
 
-/// A colour over that of the material, for this node only.
-pub fn Scene.tint(mut me: Scene, node: Node, colour: geo.Colour) { me.entries[me.mine(node, "tint")].tint = colour }
+/// The colour of this node only, over that of its material.
+pub fn Scene.paint(mut me: Scene, node: Node, colour: u32, alpha: f32 = 1.0) { me.entries[me.mine(node, "paint")].colour = geo.hex(colour).with_a(alpha) }
+/// One more colour over it, for a sign that comes and goes; `WHITE` takes it away. An energy above 1 makes the node brighter.
+pub fn Scene.tint(mut me: Scene, node: Node, colour: u32, energy: f32 = 1.0) { me.entries[me.mine(node, "tint")].tint = brighter(colour, energy) }
 
 pub fn Scene.set_material(mut me: Scene, node: Node, material: Material) {
     if me.entries[me.mine(node, "set_material")].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material } }
 }
 
 pub fn Scene.set_geometry(mut me: Scene, node: Node, geometry: Geometry) {
-    if me.entries[me.mine(node, "set_geometry")].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material } }
+    if me.entries[me.mine(node, "set_geometry")].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.entries[node.index.to_u64()].measure = geo.Vec3.ONE }
 }
 
 pub fn Scene.set_light(mut me: Scene, node: Node, light: Light) { if me.entries[me.mine(node, "set_light")].what is .Light(_) { me.entries[node.index.to_u64()].what = .Light(light) } }

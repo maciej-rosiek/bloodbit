@@ -32,8 +32,7 @@ world.step(mut sea, 1.0 / 60.0)            // on all threads; `step_alone` is fo
 
 ```blood
 impl bloodbit.Crowd<Fish.Part> for Sea {
-    fn window() -> bloodbit.Window { bloodbit.Window { title: "Sea" } }
-    fn start(mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) -> Sea { ... app.scene.stamp(bloodbit.cone(0.1, 0.4), bloodbit.Standard {}) ... }
+    fn start(mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) -> Sea { ... app.scene.stamp(bloodbit.cone(0.1, 0.4), colour: 0x4dabf7) ... }
     fn turn(mut me: Sea, mut world: ecs.World<Fish.Part>, mut app: bloodbit.App) {}                    // before each step
     fn draw(part: Fish.Part, me: Sea, mut to: bloodbit.Sheet) { for at in part.at { to.put(me.fish, at: at) } }   // many parts at once
 }

@@ -10,7 +10,7 @@ const ROUND: [(f32, f32); 7] = [(7.0, 7.0), (-6.5, 7.0), (-6.5, 1.5), (-7.0, -4.
 
 @derive(Copy, std.Show) struct Ball { node: bloodbit.Node, body: bump.Body }
 
-@derive(std.Show) pub struct Court {
+struct Court {
     space: bump.Space
     walker: bump.Walker
     figure: bloodbit.Node
@@ -20,44 +20,37 @@ const ROUND: [(f32, f32); 7] = [(7.0, 7.0), (-6.5, 7.0), (-6.5, 1.5), (-7.0, -4.
     alone: bool = true
 }
 
-@derive(Copy) struct Pose { turn: geo.Quat = geo.Quat.IDENTITY, size: geo.Vec3 = geo.Vec3.ONE }
-
-/// Shows a mesh and puts its triangles into the space.
-fn Court.build(mut me: Court, mut scene: bloodbit.Scene, move mesh: stage.Mesh, at: geo.Vec3, colour: u32, pose: Pose = Pose {}) {
-    let node = scene.add(move mesh, bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.85 })
-    scene.move_to(node, at)
-    scene.turn_to(node, pose.turn)
-    scene.size_to(node, pose.size)
-    let _ = scene.body(node, mut me.space, YARD)
-}
-
+/// Shows the yard and puts its triangles into the space.
 fn Court.yard(mut me: Court, mut scene: bloodbit.Scene) {
-    me.build(mut scene, bloodbit.box(24.0, 1.0, 24.0), bloodbit.vec3(0.0, -0.5, 0.0), 0x8fa07a)
-    for side in [-1.0f32, 1.0] {
-        me.build(mut scene, bloodbit.box(24.0, 1.6, 0.5), bloodbit.vec3(0.0, 0.8, side * 12.0), 0xcdbfa8)
-        me.build(mut scene, bloodbit.box(0.5, 1.6, 24.0), bloodbit.vec3(side * 12.0, 0.8, 0.0), 0xcdbfa8)
+    let stone = scene.material(roughness: 0.85)
+    let slope = scene.box(7.0, 0.3, 3.0, at: .{ x: 3.7, y: 1.05, z: -7.5 }, turn: .{ z: -0.36 }, colour: 0xb9a78c, material: stone)
+    let hill = scene.sphere(1.0, at: .{ x: 6.5, y: -0.2, z: 1.0 }, colour: 0x77925f, material: stone)
+    scene.stretch_to(hill, x: 3.6, y: 1.5, z: 3.6)
+    let parts = [
+        scene.box(24.0, 1.0, 24.0, at: .{ y: -0.5 }, colour: 0x8fa07a, material: stone), slope, hill
+        scene.box(9.0, 2.4, 5.0, at: .{ x: -4.0, y: 1.2, z: -7.1 }, colour: 0xa89479, material: stone)
+        scene.torus(1.7, 0.35, at: .{ x: -1.0, y: 1.3, z: 7.0 }, turn: .{ z: bloodbit.PI * 0.5 }, colour: 0xd0663f, material: stone)
+    ].to_vec()
+    for side in [-12.0f32, 12.0] {
+        parts.push(scene.box(24.0, 1.6, 0.5, at: .{ y: 0.8, z: side }, colour: 0xcdbfa8, material: stone))
+        parts.push(scene.box(0.5, 1.6, 24.0, at: .{ x: side, y: 0.8 }, colour: 0xcdbfa8, material: stone))
     }
     for i in 0..8 {
         let high = (i + 1).to_f32() * 0.3
-        me.build(mut scene, bloodbit.box(3.0, high, 0.45), bloodbit.vec3(-7.0, high * 0.5, -1.2 - i.to_f32() * 0.45), 0xb9a78c)
+        parts.push(scene.box(3.0, high, 0.45, at: .{ x: -7.0, y: high * 0.5, z: -1.2 - i.to_f32() * 0.45 }, colour: 0xb9a78c, material: stone))
     }
-    me.build(mut scene, bloodbit.box(9.0, 2.4, 5.0), bloodbit.vec3(-4.0, 1.2, -7.1), 0xa89479)
-    me.build(mut scene, bloodbit.box(7.0, 0.3, 3.0), bloodbit.vec3(3.7, 1.05, -7.5), 0xb9a78c, turn: bloodbit.turned(bloodbit.vec3(0.0, 0.0, 1.0), -0.36))
-    me.build(mut scene, bloodbit.sphere(1.0), bloodbit.vec3(6.5, -0.2, 1.0), 0x77925f, size: bloodbit.vec3(3.6, 1.5, 3.6))
-    me.build(mut scene, bloodbit.torus(1.7, 0.35), bloodbit.vec3(-1.0, 1.3, 7.0), 0xd0663f, turn: bloodbit.turned(bloodbit.vec3(0.0, 0.0, 1.0), bloodbit.PI * 0.5))
-    for i in 0..5 { me.build(mut scene, bloodbit.cylinder(0.35, 2.6), bloodbit.vec3(-1.0 + bloodbit.cos(i.to_f32() * 1.26) * 3.0, 1.3, 0.8 + bloodbit.sin(i.to_f32() * 1.26) * 3.0), 0xe0d6c2) }
+    for i in 0..5 { parts.push(scene.cylinder(0.35, 2.6, at: bloodbit.around(i.to_f32() * 1.26, 3.0, 1.3).add(.{ x: -1.0, z: 0.8 }), colour: 0xe0d6c2, material: stone)) }
+    for part in parts { scene.body(part, mut me.space, YARD) }
 }
 
 fn Court.fill(mut me: Court, mut scene: bloodbit.Scene) {
     let chance = geo.Chance.new(3)
-    let ball = scene.geometry(bloodbit.sphere(0.2))
-    let colours: Vec<bloodbit.Material> = []
-    for colour in [0xe8b84au32, 0x4f8fc0, 0xd9574f, 0xf1ece0] { colours.push(scene.material(bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.35 })) }
+    let colours = [0xe8b84au32, 0x4f8fc0, 0xd9574f, 0xf1ece0]
     for i in 0..COUNT {
         let at = bloodbit.vec3(chance.single() * 22.0 - 11.0, 2.5 + chance.single() * 4.0, chance.single() * 22.0 - 11.0)
         let speed = bloodbit.vec3(chance.single() * 6.0 - 3.0, 0.0, chance.single() * 6.0 - 3.0)
         let body = me.space.add(bump.Shape.Ball { radius: 0.2 }, at, layer: BALLS, heavy: 0.5, bounce: 0.75, speed: speed)
-        me.balls.push(Ball { node: scene.mesh(ball, colours[(i % 4).to_u64()]), body })
+        me.balls.push(Ball { node: scene.sphere(0.2, colour: colours[(i % 4).to_u64()], roughness: 0.35), body })
     }
 }
 
@@ -74,7 +67,7 @@ fn Court.wish(mut me: Court, app: bloodbit.App) -> geo.Vec3 {
 
 /// The camera stays before the first wall between it and the walker.
 fn Court.see(mut me: Court, mut app: bloodbit.App) {
-    me.look.target = me.look.target.lerp(me.walker.at.add(bloodbit.vec3(0.0, 1.5, 0.0)), 1.0 - std.f32.exp(-app.seconds * 10.0))
+    me.look.target = me.look.target.lerp(me.walker.at.add(.{ y: 1.5 }), 1.0 - std.f32.exp(-app.seconds * 10.0))
     me.look.update(mut app)
     let back = me.look.place().sub(me.look.target)
     let hit = me.space.sweep(bump.Shape.Ball { radius: 0.25 }, me.look.target, back, layers: YARD) ?? return
@@ -82,26 +75,21 @@ fn Court.see(mut me: Court, mut app: bloodbit.App) {
 }
 
 impl bloodbit.Game for Court {
-    fn window() -> bloodbit.Window { bloodbit.Window { title: "Court" } }
-
     fn start(mut app: bloodbit.App) -> Court {
-        let figure = app.scene.add(bloodbit.capsule(0.3, 1.8), bloodbit.Standard { colour: bloodbit.hex(0x35506b), roughness: 0.5 })
-        let face = app.scene.add(bloodbit.box(0.4, 0.14, 0.2), bloodbit.Standard { colour: bloodbit.hex(0xffd27a), emission: bloodbit.hex(0xffb84a) })
-        app.scene.move_to(face, bloodbit.vec3(0.0, 0.6, -0.22))
-        let _ = app.scene.attach(face, figure)
-        let me = Court { space: bump.Space {}, walker: bump.Walker { at: bloodbit.vec3(7.5, 0.0, 5.0), layers: YARD }, figure }
+        app.label("W, A, S, D: walk. Space: jump. Shift: fast. Mouse: look. Or a gamepad.")
+        app.touch([(.South, "Jump"), (.RightShoulder, "Run")])
+        app.input.bind("jump", keys: [.Space], pad: [.South])
+        app.input.bind("run", keys: [.Shift], pad: [.LeftStick, .RightShoulder])
+        app.scene.camera(angle: 60.0)
+        app.scene.sun(at: .{ x: 4.0, y: 7.8, z: 4.8 })
+        app.scene.sky = .Some(.{ ground: 0x6d7f63, energy: 1.0 })
+        let figure = app.scene.capsule(0.3, 1.8, colour: 0x35506b, roughness: 0.5)
+        app.scene.box(0.4, 0.14, 0.2, parent: figure, at: .{ y: 0.6, z: -0.22 }, colour: 0xffd27a, emission: 0xffb84a)
+        let me = Court { space: bump.Space {}, walker: bump.Walker { at: .{ x: 7.5, z: 5.0 }, layers: YARD }, figure }
         me.look.target = me.walker.at
         me.walker.but = me.space.add(me.walker.shape(), me.walker.middle(), layer: PERSON)
         me.yard(mut app.scene)
         me.fill(mut app.scene)
-        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.7, shadow: true })
-        app.scene.turn_to(sun, bloodbit.euler(-0.9, 0.7, 0.0))
-        app.scene.sky = .Some(bloodbit.Sky { ground: bloodbit.hex(0x6d7f63) })
-        let _ = app.scene.camera(bloodbit.Lens { angle: 60.0 })
-        app.input.bind("jump", bloodbit.Means { keys: [.Space], pad: [.South] })
-        app.touch([(.South, "Jump"), (.RightShoulder, "Run")])
-        app.input.bind("run", bloodbit.Means { keys: [.Shift], pad: [.LeftStick, .RightShoulder] })
-        let _ = app.label("W, A, S, D: walk. Space: jump. Shift: fast. Mouse: look. Or a gamepad.", 16.0, 12.0)
         me
     }
 
@@ -111,14 +99,12 @@ impl bloodbit.Game for Court {
         if app.input.did("jump") { me.walker.jump(1.2) }
         me.walker.walk(me.space, wish, seconds)
         app.scene.move_to(me.figure, me.walker.middle())
-        if wish.length() > 0.0 { app.scene.turn_to(me.figure, app.scene.turn(me.figure).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(seconds * 12.0, 0.0, 1.0))) }
+        if wish.length() > 0.0 { app.scene.set_turn(me.figure, app.scene.turn(me.figure).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(seconds * 12.0, 0.0, 1.0))) }
         me.space.carry(me.walker.but, me.walker.middle(), geo.Quat.IDENTITY, seconds)
         me.space.step(seconds)
-        for ball in me.balls { app.scene.move_to(ball.node, me.space.at(ball.body)); app.scene.turn_to(ball.node, me.space.turn(ball.body)) }
+        for ball in me.balls { app.scene.move_to(ball.node, me.space.at(ball.body)); app.scene.set_turn(ball.node, me.space.turn(ball.body)) }
         me.see(mut app)
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Court>() }
-}
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Court>() } }

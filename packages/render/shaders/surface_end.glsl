@@ -34,9 +34,10 @@ void main() {
     VERTEX_ID = gl_VertexIndex;
     MODEL_MATRIX = model_at(row);
     MODELVIEW_MATRIX = VIEW_MATRIX * MODEL_MATRIX;
+    vec3 engine_stretch = max(vec3(dot(MODEL_MATRIX[0], MODEL_MATRIX[0]), dot(MODEL_MATRIX[1], MODEL_MATRIX[1]), dot(MODEL_MATRIX[2], MODEL_MATRIX[2])), vec3(1e-12));
 #ifdef WORLD_COORDS
     VERTEX = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
-    NORMAL = mat3(MODEL_MATRIX) * NORMAL;
+    NORMAL = mat3(MODEL_MATRIX) * (NORMAL / engine_stretch);
 #endif
     POSITION = vec4(0.0);
 #ifdef HAS_VERTEX
@@ -59,7 +60,7 @@ void main() {
     NORMAL = mat3(VIEW_MATRIX) * NORMAL;
 #elif !defined(OWN_TRANSFORM)
     VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
-    NORMAL = mat3(MODELVIEW_MATRIX) * NORMAL;
+    NORMAL = mat3(MODELVIEW_MATRIX) * (NORMAL / engine_stretch);
 #endif
     seen_normal = normalize(NORMAL + vec3(0.0, 1e-9, 0.0));
     seen_colour = COLOR;

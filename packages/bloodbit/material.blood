@@ -2,20 +2,22 @@
 namespace bloodbit
 
 /// Pictures are in the layout of glTF: `orm` has the light of the surroundings in red, the roughness in green and the metal in blue.
-pub struct Standard {
-    pub colour: geo.Colour = geo.Colour.WHITE
+@derive(Copy, Eq, Hash, std.Show) pub struct Standard {
+    pub colour: u32 = WHITE
+    /// Below 1 the material shows what is behind.
+    pub alpha: f32 = 1.0
     pub roughness: f32 = 0.6
     pub metalness: f32 = 0.0
-    pub emission: geo.Colour = geo.Colour.BLACK
+    pub emission: u32 = BLACK
     pub emission_energy: f32 = 1.0
-    pub picture: Option<Texture> = Option.None
-    pub normal: Option<Texture> = Option.None
+    pub picture: Texture = Texture.NONE
+    pub normal: Texture = Texture.NONE
     pub normal_depth: f32 = 1.0
-    pub orm: Option<Texture> = Option.None
-    pub glow: Option<Texture> = Option.None
+    pub orm: Texture = Texture.NONE
+    pub glow: Texture = Texture.NONE
     /// How often the pictures go across and down the mesh.
     pub repeat: geo.Vec2 = geo.Vec2 { x: 1.0, y: 1.0 }
-    /// Shows what is behind, as much as the alpha of the colour says.
+    /// Shows what is behind also where the picture says so, with its alpha.
     pub clear: bool = false
     /// Leaves out what has less alpha than this.
     pub cutoff: f32 = 0.0
@@ -26,7 +28,7 @@ pub struct Standard {
     pub sharp: bool = false
 }
 
-fn Standard.pictured(s: Standard) -> bool { s.picture is .Some(_) || s.normal is .Some(_) || s.orm is .Some(_) || s.glow is .Some(_) }
+fn Standard.pictured(s: Standard) -> bool { s.picture != Texture.NONE || s.normal != Texture.NONE || s.orm != Texture.NONE || s.glow != Texture.NONE }
 
 /// The look of the material in the shading language of the renderer. There are few of them, so that a game can bring all of them compiled.
 /// With one picture the look reads all four; those that are not given are white and change nothing.
@@ -43,7 +45,7 @@ pub fn Standard.text(s: Standard, bones: bool = false) -> str {
     if pictured { lines = "$lines    paint *= texture(picture, at);\n" }
     lines = "$lines    ALBEDO = paint.rgb;\n    ROUGHNESS = roughness;\n    METALLIC = metalness;\n    EMISSION = emission.rgb * emission.a;\n"
     if pictured { lines = "$lines    vec3 parts = texture(orm, at).rgb;\n    AO = parts.r;\n    ROUGHNESS *= parts.g;\n    METALLIC *= parts.b;\n    EMISSION *= texture(glow, at).rgb;\n    vec4 bump = texture(bumps, at);\n    vec2 slope = vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0;\n    NORMAL_MAP = vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.0))) * 0.5 + 0.5;\n    NORMAL_MAP_DEPTH = normal_depth;\n" }
-    if s.clear { lines = "$lines    ALPHA = paint.a;\n" }
+    if s.clear || s.alpha < 1.0 { lines = "$lines    ALPHA = paint.a;\n" }
     if s.cutoff > 0.0 { lines = "$lines    if (paint.a < cutoff) discard;\n" }
     "shader_type spatial;\n${modes}uniform vec4 colour : source_color;\nuniform vec4 emission : source_color;\nuniform vec2 repeat;\nuniform float roughness;\nuniform float metalness;\nuniform float normal_depth;\nuniform float cutoff;\n$names${if bones { BONES } else { "" }}void fragment() {\n$lines}\n"
 }
@@ -54,7 +56,7 @@ const BONES: str = "uniform sampler2D bones : filter_nearest;\nvec4 bone_row(flo
 /// The texts of all looks whose shaders differ.
 fn standard_texts() -> Vec<str> {
     let texts: Vec<str> = []
-    for picture in [Option<Texture>.None, Option<Texture>.Some(Texture { index: 0, age: 0 })] {
+    for picture in [Texture.NONE, Texture { index: 0, age: 0 }] {
         for unlit in [false, true] {
             for clear in [false, true] {
                 for cutoff in [0.0f32, 0.5] { for bones in [false, true] { texts.push(Standard { picture, unlit, clear, cutoff }.text(bones)) } }
@@ -74,19 +76,21 @@ fn ready_texts() -> Vec<str> {
 }
 
 fn Standard.numbers(s: Standard) -> Vec<(str, Vec<f32>)> {
+    let colour = geo.hex(s.colour)
+    let emission = geo.hex(s.emission)
     [
-        ("colour", [s.colour.r, s.colour.g, s.colour.b, s.colour.a])
-        ("emission", [s.emission.r, s.emission.g, s.emission.b, s.emission_energy])
+        ("colour", [colour.r, colour.g, colour.b, s.alpha])
+        ("emission", [emission.r, emission.g, emission.b, s.emission_energy])
         ("repeat", [s.repeat.x, s.repeat.y])
         ("roughness", [s.roughness])
         ("metalness", [s.metalness])
-        ("normal_depth", [if s.normal is .Some(_) { s.normal_depth } else { 0.0 }])
+        ("normal_depth", [if s.normal != Texture.NONE { s.normal_depth } else { 0.0 }])
         ("cutoff", [s.cutoff])
     ]
 }
 
 fn Standard.pictures(s: Standard) -> Vec<(str, Texture)> {
     let given: Vec<(str, Texture)> = []
-    for (name, texture) in [("picture", s.picture), ("bumps", s.normal), ("orm", s.orm), ("glow", s.glow)] { if texture is .Some(known) { given.push((name.clone(), known)) } }
+    for (name, texture) in [("picture", s.picture), ("bumps", s.normal), ("orm", s.orm), ("glow", s.glow)] { if texture != Texture.NONE { given.push((name.clone(), texture)) } }
     given
 }

@@ -1,11 +1,11 @@
 /// The window and the main loop.
 namespace bloodbit
 
-/// What a game does. `window` says how it opens, `start` builds the scene, and `turn` comes before each frame.
+/// What a game does. `start` builds the scene, `turn` comes before each frame, and `window` says how it opens.
 pub trait Game {
-    fn window() -> Window
     fn start(mut app: App) -> Self
-    fn turn(mut me: Self, mut app: App)
+    fn turn(mut me: Self, mut app: App) {}
+    fn window() -> Window { Window {} }
     /// How many large meshes the game wants after this turn. The engine calls `shape` for each of them on all threads at once, and then `shaped` with all, in their order.
     fn shapes(me: Self) -> u64 { 0 }
     fn shape(me: Self, number: u64) -> stage.Mesh { stage.Mesh {} }
@@ -24,6 +24,9 @@ pub struct App {
     /// How long this turn is, and how long the game runs, in seconds.
     pub seconds: f32 = 0.0
     pub time: f32 = 0.0
+    /// The time of the turn before.
+    before: f32 = -1.0
+    hand: Hand = Hand.Game
     shown: Shown = Shown {}
     files: Files = Files {}
     saves: Saves = Saves {}
@@ -43,6 +46,11 @@ pub fn App.aspect(app: App) -> f32 { app.menu.ui.screen.size.x / app.menu.ui.scr
 
 /// The words behind the name of the program when it was started.
 pub fn App.words(app: App) -> Vec<str> { app.menu.ui.screen.words.clone() }
+
+/// True in one turn of each so many seconds, for the first time after `first`: `if app.every(2.5, 0.6) { ... }`.
+pub fn App.every(app: App, seconds: f32, first: f32 = 0.0) -> bool { beats(app.before - first, app.time - first, seconds) }
+
+fn beats(before: f32, now: f32, seconds: f32) -> bool { now >= 0.0 && (before < 0.0 || std.f32.floor(now / seconds) > std.f32.floor(before / seconds)) }
 
 /// The line from the camera through the mouse.
 pub fn App.ray(app: App) -> geo.Ray {
@@ -143,9 +151,11 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
     play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.seconds = seconds.to_f32()
+    play.app.before = if play.app.menu.ui.screen.frames == 0 { -1.0 } else { play.app.time }
     play.app.time += play.app.seconds
     play.laps.end("input")
     play.app.scene.advance(play.app.seconds)
+    play.app.move_camera()
     play.laps.end("movements")
     turn(mut play.game, mut play.app)
     play.laps.end("game")
@@ -205,7 +215,8 @@ fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env, std.tas
     std.sys.Stdio.eprintln("${sources.len()} shaders are in $folder")
 }
 
-/// What the engine needs of the machine: the graphics card, the window and threads. `main` provides it beside `std.Unsafe`, because these are C libraries.
+/// What the engine needs of the machine: the graphics card, the window and threads. These are C libraries, so Blood lets only `main` provide it, beside `std.Unsafe`:
+/// `pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Cube>() } }`.
 pub bundle Machine = { gpu.Nri, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.

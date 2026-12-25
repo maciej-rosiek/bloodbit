@@ -6,20 +6,20 @@ const COINS: u64 = 12
 const PUSH: f32 = 22.0
 const DRAG: f32 = 1.6
 
-pub struct Coins { ball: bloodbit.Node, coins: Vec<bloodbit.Node>, x: f32 = 0.0, z: f32 = 0.0, found: u64 = 0, began: f32 = 0.0, words: bloodbit.Control, again: bloodbit.Control }
+struct Coins { ball: bloodbit.Node, coins: Vec<bloodbit.Node>, x: f32 = 0.0, z: f32 = 0.0, found: u64 = 0, began: f32 = 0.0, words: bloodbit.Control, again: bloodbit.Control }
 
 fn Coins.begin(mut me: Coins, mut app: bloodbit.App) {
     me.found = 0
     me.began = app.time
     me.x = 0.0
     me.z = 0.0
-    app.scene.move_to(me.ball, bloodbit.vec3(0.0, 0.5, 0.0))
+    app.scene.move_to(me.ball, y: 0.5)
     for i in 0..me.coins.len() {
         let way = i.to_f32() * bloodbit.TAU / COINS.to_f32()
         let far = if i % 2 == 0 { 6.0 } else { 3.5 }
         app.scene.stop(me.coins[i])
-        app.scene.size_to(me.coins[i], bloodbit.ONE)
-        app.scene.move_to(me.coins[i], bloodbit.vec3(bloodbit.cos(way) * far, 0.6, bloodbit.sin(way) * far))
+        app.scene.size_to(me.coins[i], 1.0)
+        app.scene.move_to(me.coins[i], bloodbit.around(way, far, 0.6))
     }
     app.say(me.words, "0 of $COINS coins")
 }
@@ -37,7 +37,7 @@ fn Coins.roll(mut me: Coins, mut app: bloodbit.App) {
     if std.f32.abs(next.z) == rim { me.z = -me.z }
     app.scene.move_to(me.ball, next)
     let way = next.sub(old)
-    if way.length() > 0.0 { app.scene.turn_by(me.ball, bloodbit.UP.cross(way).normalized(), way.length() * 2.0) }
+    app.scene.turn_by(me.ball, bloodbit.UP.cross(way).scale(2.0))
 }
 
 fn Coins.win(mut me: Coins, mut app: bloodbit.App) {
@@ -48,28 +48,18 @@ fn Coins.win(mut me: Coins, mut app: bloodbit.App) {
 }
 
 impl bloodbit.Game for Coins {
-    fn window() -> bloodbit.Window { bloodbit.Window { title: "Coins", width: 1200, height: 800 } }
+    fn window() -> bloodbit.Window { bloodbit.Window { width: 1200, height: 800 } }
 
     fn start(mut app: bloodbit.App) -> Coins {
         let grass = app.scene.shader("shader_type spatial;\nvarying vec3 world;\nvoid vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment() { float tile = mod(floor(world.x) + floor(world.z), 2.0); ALBEDO = mix(vec3(0.1, 0.27, 0.06), vec3(0.14, 0.35, 0.08), tile); }")
-        let field = app.scene.mesh(app.scene.geometry(bloodbit.box(FIELD * 2.0, 0.5, FIELD * 2.0)), grass)
-        app.scene.move_to(field, bloodbit.vec3(0.0, -0.25, 0.0))
-        let ball = app.scene.add(bloodbit.sphere(0.5), bloodbit.Standard { colour: bloodbit.hex(0xe03131), roughness: 0.3 })
-        let stripe = app.scene.add(bloodbit.torus(0.47, 0.06), bloodbit.Standard { colour: bloodbit.WHITE, roughness: 0.3 })
-        let _ = app.scene.attach(stripe, ball)
-        let disc = app.scene.geometry(bloodbit.cylinder(0.35, 0.08))
-        let gold = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0xffc94d), roughness: 0.3, metalness: 0.4 })
-        let coins: Vec<bloodbit.Node> = []
-        for _ in 0..COINS { coins.push(app.scene.mesh(disc, gold)) }
-        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.8, shadow: true, reach: 60.0 })
-        app.scene.move_to(sun, bloodbit.vec3(4.0, 8.0, 5.0))
-        app.scene.look_at(sun, bloodbit.ZERO)
-        let camera = app.scene.camera(bloodbit.Lens { angle: 45.0 })
-        app.scene.move_to(camera, bloodbit.vec3(0.0, 15.0, 13.0))
-        app.scene.look_at(camera, bloodbit.ZERO)
-        app.scene.sky = .Some(bloodbit.Sky {})
-        let game = Coins { ball, coins, words: app.label("", 20.0, 16.0), again: app.button("Again", 20.0, 48.0) }
+        app.scene.box(FIELD * 2.0, 0.5, FIELD * 2.0, at: .{ y: -0.25 }, material: grass)
+        app.scene.sun(at: .{ x: 4.0, y: 8.0, z: 5.0 }, reach: 60.0)
+        app.scene.camera(at: .{ y: 15.0, z: 13.0 }, to: .{})
+        let ball = app.scene.sphere(0.5, colour: 0xe03131, roughness: 0.3)
+        app.scene.torus(0.47, 0.06, parent: ball, roughness: 0.3)
+        let coins = [app.scene.cylinder(0.35, 0.08, colour: 0xffc94d, roughness: 0.3, metalness: 0.4) for _ in 0..COINS]
         app.touch([])
+        let game = Coins { ball, coins, words: app.label(), again: app.button("Again", 16.0, 44.0) }
         game.begin(mut app)
         game
     }
@@ -80,10 +70,10 @@ impl bloodbit.Game for Coins {
         let at = app.scene.position(me.ball)
         for i in 0..me.coins.len() {
             let coin = me.coins[i]
-            app.scene.turn_to(coin, bloodbit.euler(bloodbit.PI / 2.0, app.time * 2.5, 0.0))
+            app.scene.turn_to(coin, x: bloodbit.PI / 2.0, y: app.time * 2.5)
             if app.scene.size(coin).x < 1.0 || app.scene.position(coin).sub(at).length() > 0.75 { continue }
-            app.scene.size_to(coin, bloodbit.ONE.scale(0.99))
-            app.scene.tween(coin, .Size(bloodbit.ZERO), bloodbit.Motion { seconds: 0.3 })
+            app.scene.size_to(coin, 0.99)
+            app.scene.tween(coin, .Size(bloodbit.ZERO), seconds: 0.3)
             app.rumble(0.0, 0.6, 0.1)
             me.found += 1
             app.say(me.words, "${me.found} of $COINS coins")
@@ -92,6 +82,4 @@ impl bloodbit.Game for Coins {
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Coins>() }
-}
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Coins>() } }

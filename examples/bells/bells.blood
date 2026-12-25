@@ -1,13 +1,12 @@
 /// Balls fall on bells. Each bell sounds from its place, with an echo. Space stops and starts the balls. Drag turns the view, the wheel goes near.
 namespace bells
 
-const BELLS: u64 = 8
 const FALL: f32 = 6.0
 const STEPS: [f32; 8] = [0.0, 2.0, 4.0, 7.0, 9.0, 12.0, 14.0, 16.0]
 
 struct Bell { ball: bloodbit.Node, bar: bloodbit.Node, pitch: f32, height: f32 = 0.0, speed: f32 = 0.0, jump: f32, glow: f32 = 0.0 }
 
-pub struct Bells { bells: Vec<Bell>, ding: bloodbit.Sound, room: bloodbit.Group, still: bool = false, orbit: bloodbit.Orbit }
+struct Bells { bells: Vec<Bell>, ding: bloodbit.Sound, room: bloodbit.Group, still: bool = false }
 
 /// The sound of a small bell: three tones that become quieter.
 fn ring() -> Vec<f32> {
@@ -21,36 +20,22 @@ fn ring() -> Vec<f32> {
 }
 
 impl bloodbit.Game for Bells {
-    fn window() -> bloodbit.Window { bloodbit.Window { title: "Bells" } }
-
     fn start(mut app: bloodbit.App) -> Bells {
-        let ball = app.scene.geometry(bloodbit.sphere(0.25))
-        let white = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0xf1f3f5), roughness: 0.25 })
-        let metal = app.scene.material(bloodbit.Standard { roughness: 0.3, metalness: 0.5 })
-        let bells: Vec<Bell> = []
-        for i in 0..BELLS {
+        app.orbit(distance: 8.5, target: .{ y: 1.0 }, turn: 0.35, lift: 0.45)
+        app.scene.sun()
+        app.scene.plane(24.0, 24.0, colour: 0x343a40, roughness: 0.8)
+        let bells = [{
             let x = i.to_f32() * 1.1 - 3.85
-            let bar = app.scene.mesh(app.scene.geometry(bloodbit.box(0.9, 0.2, 3.0 - i.to_f32() * 0.2)), metal)
-            app.scene.move_to(bar, bloodbit.vec3(x, 0.5, 0.0))
-            app.scene.tint(bar, bloodbit.hsv(i.to_f32() / 8.0, 0.65, 0.95))
-            let one = app.scene.mesh(ball, white)
-            app.scene.move_to(one, bloodbit.vec3(x, 0.85, 0.0))
-            bells.push(Bell { ball: one, bar, pitch: std.f32.pow(2.0, STEPS[i] / 12.0), jump: 4.0 + (i * 5 % 8).to_f32() * 0.35 })
-        }
-        let _ = app.scene.add(bloodbit.plane(24.0, 24.0), bloodbit.Standard { colour: bloodbit.hex(0x343a40), roughness: 0.8 })
-        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.7, shadow: true })
-        app.scene.move_to(sun, bloodbit.vec3(-3.0, 8.0, 4.0))
-        app.scene.look_at(sun, bloodbit.ZERO)
-        let _ = app.scene.camera(bloodbit.Lens { angle: 42.0 })
-        app.scene.sky = .Some(bloodbit.Sky { energy: 0.6 })
-        let ding = app.sounds.make(ring())
+            let ball = app.scene.sphere(0.25, at: .{ x, y: 0.85 }, colour: 0xf1f3f5, roughness: 0.25)
+            let bar = app.scene.box(0.9, 0.2, 3.0 - i.to_f32() * 0.2, at: .{ x, y: 0.5 }, colour: bloodbit.hsv(i.to_f32() / 8.0, 0.65, 0.95), roughness: 0.3, metalness: 0.5)
+            Bell { ball, bar, pitch: std.f32.pow(2.0, STEPS[i] / 12.0), jump: 4.0 + (i * 5 % 8).to_f32() * 0.35 }
+        } for i in 0..STEPS.len]
         let room = app.sounds.group(0.8)
         app.sounds.set_effects(room, [.Reverb { predelay_ms: 40.0, room: 0.7, damping: 0.4, wet: 0.25, dry: 0.9 }])
-        Bells { bells, ding, room, orbit: bloodbit.Orbit { target: bloodbit.vec3(0.0, 1.0, 0.0), distance: 9.0, turn: 0.35, lift: 0.45 } }
+        Bells { bells, ding: app.sounds.make(ring()), room }
     }
 
     fn turn(mut me: Bells, mut app: bloodbit.App) {
-        me.orbit.update(mut app)
         if app.input.pressed(.Space) { me.still = !me.still }
         if me.still { return }
         for bell in mut me.bells {
@@ -61,14 +46,12 @@ impl bloodbit.Game for Bells {
                 bell.height = 0.0
                 bell.speed = bell.jump
                 bell.glow = 1.0
-                let _ = app.play(me.ding, bloodbit.Playback { pitch: bell.pitch, from: bell.bar, group: me.room, volume: 0.6 })
+                app.play(me.ding, pitch: bell.pitch, from: bell.bar, group: me.room, volume: 0.6)
             }
-            app.scene.move_to(bell.ball, app.scene.position(bell.bar).add(bloodbit.vec3(0.0, 0.35 + bell.height, 0.0)))
-            app.scene.size_to(bell.bar, bloodbit.vec3(1.0 + bell.glow * 0.12, 1.0 - bell.glow * 0.4, 1.0))
+            app.scene.move_to(bell.ball, app.scene.position(bell.bar).add(.{ y: 0.35 + bell.height }))
+            app.scene.stretch_to(bell.bar, x: 1.0 + bell.glow * 0.12, y: 1.0 - bell.glow * 0.4, z: 1.0)
         }
     }
 }
 
-pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Bells>() }
-}
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Bells>() } }
