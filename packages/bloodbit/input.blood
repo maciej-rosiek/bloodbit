@@ -1,0 +1,96 @@
+/// What the player holds and what the player did since the last frame.
+namespace bloodbit
+
+@derive(Copy, Eq) pub enum Key { A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, S, T, U, V, W, X, Y, Z, Zero, One, Two, Three, Four, Five, Six, Seven, Eight, Nine, Space, Escape, Tab, Backspace, Enter, Delete, Left, Up, Right, Down, PageUp, PageDown, Shift, Control, Alt, F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12 }
+
+@derive(Copy, Eq) pub enum Button { Left, Right, Middle }
+
+pub fn Key.number(key: Key) -> i64 {
+    match key {
+        .A => 65, .B => 66, .C => 67, .D => 68, .E => 69, .F => 70, .G => 71, .H => 72, .I => 73, .J => 74, .K => 75, .L => 76, .M => 77,
+        .N => 78, .O => 79, .P => 80, .Q => 81, .R => 82, .S => 83, .T => 84, .U => 85, .V => 86, .W => 87, .X => 88, .Y => 89, .Z => 90,
+        .Zero => 48, .One => 49, .Two => 50, .Three => 51, .Four => 52, .Five => 53, .Six => 54, .Seven => 55, .Eight => 56, .Nine => 57,
+        .Space => 32, .Escape => 4194305, .Tab => 4194306, .Backspace => 4194308, .Enter => 4194309, .Delete => 4194312,
+        .Left => 4194319, .Up => 4194320, .Right => 4194321, .Down => 4194322, .PageUp => 4194323, .PageDown => 4194324,
+        .Shift => 4194325, .Control => 4194326, .Alt => 4194328,
+        .F1 => 4194332, .F2 => 4194333, .F3 => 4194334, .F4 => 4194335, .F5 => 4194336, .F6 => 4194337, .F7 => 4194338, .F8 => 4194339, .F9 => 4194340, .F10 => 4194341, .F11 => 4194342, .F12 => 4194343
+    }
+}
+
+fn Button.number(button: Button) -> i64 { match button { .Left => 1, .Right => 2, .Middle => 3 } }
+
+pub struct Input {
+    held: Vec<i64> = []
+    pressed: Vec<i64> = []
+    released: Vec<i64> = []
+    buttons: Vec<i64> = []
+    clicked: Vec<i64> = []
+    let_go: Vec<i64> = []
+    known: bool = false
+    /// Where the mouse is, in points of the window, and how far it went since the last frame.
+    pub mouse: geo.Vec2 = geo.Vec2 {}
+    pub moved: geo.Vec2 = geo.Vec2 {}
+    /// Steps of the wheel since the last frame, more than 0 away from the player.
+    pub wheel: f32 = 0.0
+}
+
+pub fn Input.held(me: Input, key: Key) -> bool { me.held.contains(key.number()) }
+pub fn Input.pressed(me: Input, key: Key) -> bool { me.pressed.contains(key.number()) }
+pub fn Input.released(me: Input, key: Key) -> bool { me.released.contains(key.number()) }
+pub fn Input.button(me: Input, button: Button) -> bool { me.buttons.contains(button.number()) }
+pub fn Input.clicked(me: Input, button: Button) -> bool { me.clicked.contains(button.number()) }
+pub fn Input.let_go(me: Input, button: Button) -> bool { me.let_go.contains(button.number()) }
+
+/// -1, 0 or 1 for two keys that pull against each other.
+pub fn Input.axis(me: Input, less: Key, more: Key) -> f32 { (if me.held(more) { 1.0f32 } else { 0.0 }) - (if me.held(less) { 1.0f32 } else { 0.0 }) }
+
+/// Notes what the player did. `taken`: a button or a field of the menus used it already.
+pub fn Input.feel(mut me: Input, event: engine.InputEvent, taken: bool) {
+    match event.kind {
+        .Key => {
+            let key = event.keycode
+            if !event.pressed {
+                if me.held.contains(key) { me.released.push(key) }
+                me.held.retain({ (one: i64) -> bool => one != key })
+            } else if !taken && !event.echo {
+                if !me.held.contains(key) { me.held.push(key) }
+                me.pressed.push(key)
+            }
+        }
+        .Button => {
+            let button = event.button_index
+            me.mouse = event.position
+            me.known = true
+            if !event.pressed {
+                if me.buttons.contains(button) { me.let_go.push(button) }
+                me.buttons.retain({ (one: i64) -> bool => one != button })
+            } else if taken { return } else if button == 4 { me.wheel += 1.0 } else if button == 5 { me.wheel -= 1.0 } else {
+                if !me.buttons.contains(button) { me.buttons.push(button) }
+                me.clicked.push(button)
+            }
+        }
+        .Motion => {
+            let way = if event.relative == geo.Vec2.ZERO && me.known { event.position.sub(me.mouse) } else { event.relative }
+            me.moved = me.moved.add(way)
+            me.mouse = event.position
+            me.known = true
+        }
+        .None => {}
+    }
+}
+
+/// Lets everything go, when another window gets the keys.
+pub fn Input.drop_all(mut me: Input) {
+    me.held.clear()
+    me.buttons.clear()
+}
+
+/// Forgets what is only true for one frame.
+pub fn Input.next_frame(mut me: Input) {
+    me.pressed.clear()
+    me.released.clear()
+    me.clicked.clear()
+    me.let_go.clear()
+    me.moved = geo.Vec2.ZERO
+    me.wheel = 0.0
+}

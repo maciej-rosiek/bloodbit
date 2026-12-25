@@ -1,0 +1,86 @@
+/// Smooth changes over time.
+namespace bloodbit
+
+/// What a tween changes, and what it is at the end.
+@derive(Copy) pub enum Change { Move(geo.Vec3), Turn(geo.Quat), Size(geo.Vec3), Tint(geo.Colour) }
+
+@derive(Copy, Eq) pub enum Ease { Linear, In, Out, InOut, Back, Bounce, Elastic }
+
+@derive(Copy, Eq) pub enum Repeat { Once, Again, BackAndForth }
+
+@derive(Copy) pub struct Motion { pub seconds: f32 = 1.0, pub ease: Ease = Ease.InOut, pub repeat: Repeat = Repeat.Once, pub delay: f32 = 0.0 }
+
+@derive(Copy) struct Tween { node: Node, end: Change, start: Option<Change> = Option.None, motion: Motion, time: f32 = 0.0, over: bool = false }
+
+/// How far a change is, for the part of its time that passed. `Back` and `Elastic` go past 1 on their way.
+pub fn Ease.at(ease: Ease, t: f32) -> f32 {
+    match ease {
+        .Linear => t,
+        .In => t * t * t,
+        .Out => 1.0 - std.f32.pow(1.0 - t, 3.0),
+        .InOut => t * t * (3.0 - 2.0 * t),
+        .Back => { let u = t - 1.0; 1.0 + 2.70158 * u * u * u + 1.70158 * u * u }
+        .Bounce => bounce(t),
+        .Elastic => if t <= 0.0 { 0.0 } else if t >= 1.0 { 1.0 } else { std.f32.pow(2.0, -10.0 * t) * geo.sin((t * 10.0 - 0.75) * geo.TAU / 3.0) + 1.0 }
+    }
+}
+
+fn bounce(t: f32) -> f32 {
+    let (start, floor): (f32, f32) = if t < 1.0 / 2.75 { (0.0, 0.0) } else if t < 2.0 / 2.75 { (1.5, 0.75) } else if t < 2.5 / 2.75 { (2.25, 0.9375) } else { (2.625, 0.984375) }
+    let u = t - start / 2.75
+    7.5625 * u * u + floor
+}
+
+fn Change.same_kind(a: Change, b: Change) -> bool {
+    match a { .Move(_) => b is .Move(_), .Turn(_) => b is .Turn(_), .Size(_) => b is .Size(_), .Tint(_) => b is .Tint(_) }
+}
+
+/// Changes the node from what it is now. A second tween of the same kind takes the place of the first one.
+pub fn Scene.tween(mut me: Scene, node: Node, end: Change, motion: Motion) {
+    me.tweens.retain({ (one: Tween) -> bool => one.node != node || !one.end.same_kind(end) })
+    me.tweens.push(Tween { node, end, motion })
+}
+
+/// Leaves the node as it is now.
+pub fn Scene.stop(mut me: Scene, node: Node) { me.tweens.retain({ (one: Tween) -> bool => one.node != node }) }
+
+pub fn Scene.tweening(me: Scene, node: Node) -> bool {
+    for one in me.tweens { if one.node == node { return true } }
+    false
+}
+
+fn Scene.now(me: Scene, node: Node, like: Change) -> Change {
+    match like { .Move(_) => .Move(me.position(node)), .Turn(_) => .Turn(me.turn(node)), .Size(_) => .Size(me.size(node)), .Tint(_) => .Tint(me.entries[me.row(node)].tint) }
+}
+
+fn Scene.set_between(mut me: Scene, node: Node, start: Change, end: Change, t: f32) {
+    match end {
+        .Move(b) => { if start is .Move(a) { me.move_to(node, a.lerp(b, t)) } }
+        .Turn(b) => { if start is .Turn(a) { me.turn_to(node, a.slerp(b, t)) } }
+        .Size(b) => { if start is .Size(a) { me.size_to(node, a.lerp(b, t)) } }
+        .Tint(b) => { if start is .Tint(a) { me.tint(node, a.lerp(b, t)) } }
+    }
+}
+
+/// Lets all tweens go on. The main loop does this before each turn of the game.
+pub fn Scene.advance(mut me: Scene, seconds: f32) {
+    for i in 0..me.tweens.len() {
+        let one = me.tweens[i]
+        if !me.alive(one.node) { me.tweens[i].over = true; continue }
+        let time = one.time + seconds
+        me.tweens[i].time = time
+        if time < one.motion.delay { continue }
+        let start = one.start ?? me.now(one.node, one.end)
+        me.tweens[i].start = .Some(start)
+        let rounds = if one.motion.seconds > 0.0 { (time - one.motion.delay) / one.motion.seconds } else { 1.0 }
+        let round = std.f32.floor(rounds)
+        let part = match one.motion.repeat {
+            .Once => std.f32.min(rounds, 1.0),
+            .Again => rounds - round,
+            .BackAndForth => if round.to_u64() % 2 == 0 { rounds - round } else { 1.0 - (rounds - round) }
+        }
+        me.set_between(one.node, start, one.end, one.motion.ease.at(part))
+        if one.motion.repeat == .Once && rounds >= 1.0 { me.tweens[i].over = true }
+    }
+    me.tweens.retain({ (one: Tween) -> bool => !one.over })
+}

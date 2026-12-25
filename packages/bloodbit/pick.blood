@@ -1,0 +1,55 @@
+/// What a line meets in the scene.
+namespace bloodbit
+
+/// The normal looks out of the surface. The distance is in metres.
+@derive(Copy) pub struct Hit { pub node: Node, pub at: geo.Vec3, pub normal: geo.Vec3, pub distance: f32 }
+
+/// The line through a point of the picture, from 0 to 1 across and down.
+pub fn Scene.ray(me: Scene, at: geo.Vec2, aspect: f32) -> geo.Ray {
+    let (from_, way) = me.seen_through().ray(at, aspect)
+    geo.Ray { from_, way }
+}
+
+/// Where a place of the world is in the picture, from 0 to 1 across and down, and how many metres it is before the camera.
+pub fn Scene.seen(me: Scene, place: geo.Vec3, aspect: f32) -> geo.Vec3 { me.seen_through().seen(place, aspect) }
+
+/// The nearest triangle that the line meets, of all meshes that are shown.
+pub fn Scene.cast(me: Scene, ray: geo.Ray) -> Option<Hit> {
+    let line = geo.Ray { from_: ray.from_, way: ray.way.normalized() }
+    let best: Option<Hit> = Option.None
+    for i in 0..me.entries.len() {
+        if !me.entries[i].alive { continue }
+        let geometry = if me.entries[i].what is .Mesh { geometry, .. } { geometry } else { continue }
+        let node = Node { index: i.to_u32(), age: me.entries[i].age }
+        if !me.shown(node) { continue }
+        let place = me.world(node)
+        if place.basis.determinant() == 0.0 { continue }
+        let near = if best is .Some(hit) { hit.distance } else { std.f32.INFINITY }
+        if meets_mesh(me.geometries[geometry.index.to_u64()], line.seen_from(place), near) is .Some(met) {
+            let normal = place.basis.inverse().transposed().apply(met.normal).normalized()
+            best = .Some(Hit { node, at: line.at(met.distance), normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, distance: met.distance })
+        }
+    }
+    best
+}
+
+@derive(Copy) struct Met { distance: f32, normal: geo.Vec3 }
+
+fn meets_mesh(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
+    if mesh.empty() { return .None }
+    let room = ray.meets_box(geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }) ?? return .None
+    if room > before { return .None }
+    let nearest = before
+    let met: Option<Met> = Option.None
+    for i in 0..mesh.full().to_u64() / 3 {
+        let a = mesh.place(mesh.indices[i * 3])
+        let b = mesh.place(mesh.indices[i * 3 + 1])
+        let c = mesh.place(mesh.indices[i * 3 + 2])
+        if ray.meets_triangle(a, b, c) is .Some(found) {
+            if found.x >= nearest { continue }
+            nearest = found.x
+            met = .Some(Met { distance: found.x, normal: c.sub(a).cross(b.sub(a)) })
+        }
+    }
+    met
+}

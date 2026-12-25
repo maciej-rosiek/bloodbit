@@ -8,6 +8,9 @@ const SWEEP_EVERY: u64 = 60
 const RECORDED_TURN: f64 = 1.0 / 60.0
 const RECORDED_SEED: u64 = 1
 
+/// The frame that `NAME_PICTURE` keeps when nobody says which one.
+const PICTURED: u64 = 60
+
 pub struct Program {
     pub title: str
     pub width: u32 = 1600
@@ -15,9 +18,11 @@ pub struct Program {
     /// The first part of the names of the environment variables: `NAME_FRAMES=100` draws so many frames without a window,
     /// `NAME_WINDOW` with one; `NAME_HANDS=file` plays a hand, `NAME_SOUND=file` writes the sound, `NAME_MEASURE` writes the
     /// frames a second, `NAME_CHECKED` lets the graphics library look for mistakes. Without a window `NAME_SPARING` draws only
-    /// the frames that the game keeps.
+    /// the frames that the game keeps. `NAME_PICTURE=file.png` keeps the last frame, without a window and with even turns.
     pub name: str
-    pub shaders: str = "render/shaders"
+    /// The folder with the packages of the engine, and the one where compiled shaders are kept.
+    pub parts: str = "packages"
+    pub cache: str = ".cache/shaders"
 }
 
 pub struct Host {
@@ -31,6 +36,9 @@ pub struct Host {
     pub unseen: bool = false
     /// The number of the last frame.
     pub last: u64 = std.u64.MAX
+    picture: str = ""
+    /// The size of a picture without a window.
+    wish: geo.Vec2 = geo.Vec2 {}
     measure: Option<str> = Option.None
     hand: Hand = Hand {}
     tape: Option<str> = Option.None
@@ -54,13 +62,20 @@ pub struct Host {
 
 pub fn Host.open(program: Program) -> Host needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
     let variable = program.name.clone()
-    let device = gpu.Device.open(std.sys.Env.var("${variable}_CHECKED") is .Some(_), ".cache/shaders")?
+    let device = gpu.Device.open(std.sys.Env.var("${variable}_CHECKED") is .Some(_), program.cache)?
     std.sys.Stdio.eprintln("card: ${device.name}")
     let frames = std.sys.Env.var("${variable}_FRAMES")
-    let host = Host { renderer: render.Renderer.new(move device, render.Texts.read(program.shaders)?, render.Quality {})? }
-    host.hidden = frames is .Some(_) && std.sys.Env.var("${variable}_WINDOW") is .None
+    let host = Host { renderer: render.Renderer.new(move device, render.Texts.read("${program.parts}/render/shaders")?, render.Quality {})? }
+    let picture = std.sys.Env.var("${variable}_PICTURE")
+    host.hidden = (frames is .Some(_) || picture is .Some(_)) && std.sys.Env.var("${variable}_WINDOW") is .None
     host.sparing = host.hidden && std.sys.Env.var("${variable}_SPARING") is .Some(_)
     if frames is .Some(wanted) { host.last = std.num.parse_u64(wanted) ?? 0 }
+    if picture is .Some(path) {
+        if frames is .None { host.last = PICTURED }
+        host.picture = path.clone()
+        host.even = .Some(RECORDED_TURN)
+    }
+    host.wish = geo.vec2(program.width.to_f32(), program.height.to_f32())
     host.measure = std.sys.Env.var("${variable}_MEASURE")
     if std.sys.Env.var("${variable}_HANDS") is .Some(path) { host.hand = Hand.read(path) }
     host.tape = std.sys.Env.var("${variable}_SOUND")
@@ -81,7 +96,8 @@ pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Na
         let handle = if frame.wayland { gpu.WindowHandle.Wayland(frame.display, frame.surface) } else { gpu.WindowHandle.X11(frame.display, frame.surface) }
         host.screens.push(host.renderer.device.screen(handle, e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), e.screen.wait)?)
     }
-    if host.tape is .Some(_) { e.gd_seed(RECORDED_SEED) } else if !host.hidden { e.gd_seed(std.sys.Clock.now()) }
+    if host.hidden { e.screen.size = host.wish; e.resized() }
+    if host.tape is .Some(_) || host.picture != "" { e.gd_seed(RECORDED_SEED) } else if !host.hidden { e.gd_seed(std.sys.Clock.now()) }
     e.sound.mixed = host.tape is .Some(_) || host.frame is .Some(_) && window.open_speaker()
     host.waited = e.screen.wait
 }
@@ -115,6 +131,7 @@ pub fn Host.events(mut host: Host, more: [window.Event], e: engine.Engine) -> Ve
     if host.frame is .Some(frame) { while frame.next() is .Some(event) { events.push(event) } }
     let (moves, shots) = host.hand.play(e.screen.frames)
     host.shots = move shots
+    if host.picture != "" && e.screen.frames + 1 >= host.last { host.shots.push(host.picture.clone()) }
     for one in moves { events.push(one.clone()) }
     for one in more { events.push(one.clone()) }
     events
@@ -196,6 +213,9 @@ pub fn Host.look(mut host: Host, mut e: engine.Engine) needs { gpu.Native, std.U
     if host.finished is .Some(picture) { e.screen.shot = host.renderer.device.read_back(picture)? }
 }
 
+/// Hides the mouse and keeps it in the window. Without a window nothing happens.
+pub fn Host.catch_mouse(host: Host, yes: bool) needs { window.Sdl } { if host.frame is .Some(_) { window.capture(yes) } }
+
 /// Takes away what the game gave up; then the game does its calls.
 pub fn Host.tidy(host: Host, mut e: engine.Engine) {
     e.reap()
@@ -248,7 +268,8 @@ fn wants_picture(event: window.Event) -> bool {
     match event { .Key { pressed, echo, .. } => pressed && !echo, .Button { button, pressed, .. } => button == 1 && !pressed, _ => false }
 }
 
-fn input_of(event: window.Event, scale: f32) -> engine.InputEvent {
+/// What the engine gets of an event of the window.
+pub fn input_of(event: window.Event, scale: f32) -> engine.InputEvent {
     match event {
         .Key { key, pressed, echo, held } => engine.InputEvent { kind: .Key, pressed, echo, keycode: key, button_mask: held.buttons.to_i64(), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
         .Button { button, pressed, twice, x, y, held } => {

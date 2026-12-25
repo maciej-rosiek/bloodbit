@@ -1,0 +1,157 @@
+namespace bloodbit
+
+fn near(a: geo.Vec3, b: geo.Vec3) -> bool { a.sub(b).length() < 0.001 }
+
+test "a node carries what is attached to it" {
+    let scene = Scene {}
+    let body = scene.group()
+    let arm = scene.group()
+    let hand = scene.group()
+    assert scene.attach(arm, body)
+    assert scene.attach(hand, arm)
+    scene.move_to(body, vec3(10.0, 0.0, 0.0))
+    scene.size_to(body, vec3(2.0, 2.0, 2.0))
+    scene.move_to(arm, vec3(0.0, 1.0, 0.0))
+    scene.turn_to(arm, turned(vec3(0.0, 0.0, 1.0), PI / 2.0))
+    scene.move_to(hand, vec3(1.0, 0.0, 0.0))
+    assert near(scene.world_position(hand), vec3(10.0, 4.0, 0.0))
+    assert scene.attach(hand, Node.NONE)
+    assert near(scene.world_position(hand), vec3(1.0, 0.0, 0.0))
+}
+
+test "a node cannot be under itself" {
+    let scene = Scene {}
+    let above = scene.group()
+    let below = scene.group()
+    assert scene.attach(below, above)
+    assert !scene.attach(above, below)
+    assert !scene.attach(above, above)
+    assert scene.parent(above) == Node.NONE
+    assert scene.children(above).len() == 1
+}
+
+test "a removed node takes its children with it, and its number does not come back to life" {
+    let scene = Scene {}
+    let above = scene.group()
+    let below = scene.group()
+    assert scene.attach(below, above)
+    scene.remove(above)
+    assert !scene.alive(above)
+    assert !scene.alive(below)
+    let next = scene.group()
+    assert scene.alive(next)
+    assert !scene.alive(above) && !scene.alive(below)
+    assert scene.children(next).len() == 0
+}
+
+test "a hidden node hides what it carries" {
+    let scene = Scene {}
+    let above = scene.group()
+    let below = scene.group()
+    assert scene.attach(below, above)
+    scene.show(above, false)
+    assert !scene.shown(below)
+}
+
+test "looks at a place, also from inside a turned node" {
+    let scene = Scene {}
+    let head = scene.group()
+    let eye = scene.camera(Lens {})
+    assert scene.attach(eye, head)
+    scene.move_to(head, vec3(3.0, 1.0, 0.0))
+    scene.turn_to(head, euler(0.3, 1.0, 0.0))
+    scene.look_at(eye, vec3(0.0, 0.0, -5.0))
+    let way = scene.world_turn(eye).apply(AHEAD)
+    assert near(way, vec3(-3.0, -1.0, -5.0).normalized())
+    assert scene.eye == eye
+}
+
+test "a line meets the nearest thing that is shown" {
+    let scene = Scene {}
+    let near_box = scene.add(box(1.0, 1.0, 1.0), Standard {})
+    let far_ball = scene.add(sphere(1.0), Standard {})
+    scene.move_to(near_box, vec3(0.0, 0.0, -3.0))
+    scene.move_to(far_ball, vec3(0.0, 0.0, -8.0))
+    scene.size_to(far_ball, vec3(2.0, 2.0, 2.0))
+    let line = ray(ZERO, vec3(0.0, 0.0, -4.0))
+    let first = scene.cast(line)
+    assert first is .Some(_)
+    if first is .Some(hit) {
+        assert hit.node == near_box
+        assert geo.nearly(hit.distance, 2.5)
+        assert near(hit.normal, vec3(0.0, 0.0, 1.0))
+    }
+    scene.show(near_box, false)
+    let second = scene.cast(line)
+    assert second is .Some(_)
+    if second is .Some(hit) {
+        assert hit.node == far_ball
+        assert std.f32.abs(hit.distance - 6.0) < 0.02
+    }
+    assert scene.cast(ray(ZERO, UP)) is .None
+}
+
+test "the middle of the picture looks straight ahead" {
+    let scene = Scene {}
+    let eye = scene.camera(Lens { angle: 60.0 })
+    scene.move_to(eye, vec3(0.0, 2.0, 0.0))
+    let line = scene.ray(vec2(0.5, 0.5), 1.6)
+    assert near(line.from_, vec3(0.0, 2.0, 0.0))
+    assert near(line.way, AHEAD)
+    let place = scene.ray(vec2(0.2, 0.9), 1.6).at(7.0)
+    let seen = scene.seen(place, 1.6)
+    assert std.f32.abs(seen.x - 0.2) < 0.001 && std.f32.abs(seen.y - 0.9) < 0.001
+}
+
+test "one geometry and one material are one thing of the stage" {
+    let scene = Scene {}
+    let shape = scene.geometry(sphere(1.0))
+    let solid = scene.material(Standard {})
+    let glass = scene.material(Standard { clear: true })
+    let first = scene.mesh(shape, solid)
+    for i in 0..9 { let one = scene.mesh(shape, solid); scene.move_to(one, vec3(i.to_f32(), 0.0, 0.0)) }
+    for _ in 0..3 { let _ = scene.mesh(shape, glass) }
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    assert to.things.len() == 4
+    assert to.meshes.len() == 1
+    assert to.things[0].instances.len() == 10 * stage.INSTANCE
+    let version = to.things[0].version
+    scene.set_stage(mut shown, mut to)
+    assert to.things[0].version == version
+    scene.remove(first)
+    scene.set_stage(mut shown, mut to)
+    assert to.things[0].instances.len() == 9 * stage.INSTANCE
+}
+
+test "the first directional light is the sun, and the others are lamps" {
+    let scene = Scene {}
+    let sun = scene.light(Light { kind: .Directional, energy: 2.0, shadow: true })
+    scene.move_to(sun, vec3(0.0, 5.0, 0.0))
+    scene.look_at(sun, ZERO)
+    let _ = scene.light(Light { kind: .Spot, shadow: true })
+    let _ = scene.light(Light {})
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    assert near(to.sun.way, UP)
+    assert to.sun.energy == 2.0
+    assert to.lamps.len() == 2
+    assert to.lamps[0].kind == .Spot && to.lamps[1].kind == .Point
+}
+
+test "a changed material gets a look for its new pictures" {
+    let scene = Scene {}
+    let paint = scene.material(Standard {})
+    let _ = scene.mesh(scene.geometry(box(1.0, 1.0, 1.0)), paint)
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    let before = to.materials[0].look
+    let picture = scene.texture(Pixels { width: 1, height: 1, bytes: [1u8, 2, 3, 255] })
+    scene.change(paint, Standard { picture: .Some(picture) })
+    scene.set_stage(mut shown, mut to)
+    assert to.materials[0].look != before
+    assert to.materials[0].pictures[0] is .Some(_)
+}

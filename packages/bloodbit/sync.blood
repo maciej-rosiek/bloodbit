@@ -1,0 +1,130 @@
+/// Hands the scene to the stage, from which the renderer draws.
+namespace bloodbit
+
+/// All nodes with one geometry and one material are one thing of the stage. Clear ones stand alone, so that the far ones are drawn first.
+@derive(Copy, Eq, Hash) struct Kin { geometry: u32, material: u32, shadow: bool, alone: u32 }
+
+struct Batch { kin: Kin, thing: u32, numbers: Vec<f32> = [], room: geo.Aabb = geo.Aabb {} }
+
+struct Shown {
+    meshes: Vec<u32> = []
+    materials: Vec<(u32, u32)> = []
+    pictures: Vec<u32> = []
+    batches: Vec<Batch> = []
+    known: std.Map<Kin, u64> = std.Map.new()
+    sky: Option<u32> = Option.None
+}
+
+const SKY: str = "shader_type spatial;\nrender_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { ALBEDO = engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, normalize(far), 0.0); }"
+
+fn Scene.lens(me: Scene) -> Lens {
+    if !me.alive(me.eye) { return Lens {} }
+    if me.entries[me.row(me.eye)].what is .Camera(lens) { lens } else { Lens {} }
+}
+
+fn Scene.seen_through(me: Scene) -> stage.Camera {
+    let lens = me.lens()
+    let place = if me.alive(me.eye) { geo.placed(me.world_position(me.eye), me.world_turn(me.eye), geo.Vec3.ONE) } else { geo.Transform {} }
+    let flat = lens.flat > 0.0
+    stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
+}
+
+fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    for i in shown.pictures.len()..me.textures.len() {
+        let pixels = me.textures[i]
+        shown.pictures.push(to.picture(stage.Picture { width: pixels.width, height: pixels.height, layers: [pixels.bytes.clone()], mips: true }))
+    }
+    for i in shown.meshes.len()..me.geometries.len() { shown.meshes.push(to.mesh(me.geometries[i].clone())) }
+    for i in 0..me.skins.len() {
+        let skin = me.skins[i]
+        if i < shown.materials.len() && shown.materials[i].1 == skin.version { continue }
+        let look = to.look(skin.text)
+        if i >= shown.materials.len() { shown.materials.push((to.material(look), 0)) }
+        let made = shown.materials[i].0
+        if to.materials[made.to_u64()].look != look { to.change_look(made, look) }
+        for (name, numbers) in skin.numbers { to.set(made, name, numbers) }
+        for (name, texture) in skin.pictures { to.set_picture(made, name, .Some(shown.pictures[texture.index.to_u64()])) }
+        shown.materials[i] = (made, skin.version)
+    }
+}
+
+struct Found { numbers: Vec<Vec<f32>> = [], lamps: Vec<stage.Lamp> = [], sun: Option<stage.Sun> = Option.None }
+
+fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) {
+    let one = me.entries[i]
+    if !one.shown { return }
+    let place = above.mul(geo.placed(one.at, one.turn, one.stretch))
+    match one.what {
+        .Mesh { geometry, material } => {
+            let skin = shown.materials[material.index.to_u64()].0
+            let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
+            let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear { i.to_u32() + 1 } else { 0 } }
+            let at = shown.known.lookup(kin) ?? {
+                let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()], material: skin, shadow: one.shadow })
+                shown.batches.push(Batch { kin, thing })
+                let made = shown.batches.len() - 1
+                let _ = shown.known.put(kin, made)
+                made
+            }
+            while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
+            stage.push_instance(mut found.numbers[at], place, one.tint.to_linear(), geo.Vec4.ZERO)
+        }
+        .Light(light) => {
+            let way = place.basis.z.neg().normalized()
+            if light.kind == .Directional && found.sun is .None {
+                found.sun = .Some(stage.Sun { way: way.neg(), colour: light.colour, energy: light.energy, shadow: light.shadow, reach: light.reach })
+            } else {
+                found.lamps.push(stage.Lamp { kind: match light.kind { .Directional => .Way, .Point => .Point, .Spot => .Spot }, at: place.origin, way, colour: light.colour, energy: light.energy, reach: light.reach, cone: light.angle, soft: light.soft, shadow: light.shadow })
+            }
+        }
+        _ => {}
+    }
+    for child in one.children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) }
+}
+
+/// Puts the scene on the stage. The engine calls it once for each frame.
+fn Scene.set_stage(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    me.give_materials(mut shown, mut to)
+    let found = Found {}
+    for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, mut shown, mut found, mut to) } }
+    while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
+    let lowest = std.f32.INFINITY
+    let highest = -std.f32.INFINITY
+    for i in 0..shown.batches.len() {
+        let thing = shown.batches[i].thing
+        let numbers = std.mem.take(mut found.numbers[i])
+        to.show(thing, numbers.len() > 0)
+        if numbers.len() == 0 { continue }
+        if numbers != shown.batches[i].numbers {
+            to.set_instances(thing, numbers.clone())
+            shown.batches[i].numbers = move numbers
+            shown.batches[i].room = to.room(thing)
+        }
+        lowest = std.f32.min(lowest, shown.batches[i].room.at.y)
+        highest = std.f32.max(highest, shown.batches[i].room.end().y)
+    }
+    if lowest <= highest {
+        to.lowest = lowest - 0.1
+        to.highest = highest + 0.1
+    }
+    to.camera = me.seen_through()
+    to.sun = found.sun ?? stage.Sun { energy: 0.0, shadow: false }
+    to.lamps = std.mem.take(mut found.lamps)
+    to.background = me.background
+    to.ambient = me.ambient
+    to.ambient_energy = 1.0
+    to.exposure = me.exposure
+    to.tone = match me.tone { .Neutral => .Neutral, .Filmic => .Filmic, .Clip => .Clip }
+    to.sky = .None
+    if me.sky is .Some(sky) {
+        to.sky = .Some(stage.Sky { top: sky.top, middle: sky.horizon, ground: sky.ground, energy: sky.energy })
+        if shown.sky is .None {
+            let look = to.look(SKY)
+            let material = to.material(look)
+            let thing = to.still(stage.quad(1.0, 1.0), material)
+            to.set_room(thing, .Some(geo.Aabb { at: geo.vec3(-1e6, -1e6, -1e6), size: geo.vec3(2e6, 2e6, 2e6) }))
+            shown.sky = .Some(thing)
+        }
+    }
+    if shown.sky is .Some(thing) { to.show(thing, me.sky is .Some(_)) }
+}

@@ -208,6 +208,8 @@ uint64_t window_typed(uint8_t* text, uint64_t room) {
     return length;
 }
 
+void window_capture(uint32_t yes) { SDL_SetWindowRelativeMouseMode(window, yes != 0); }
+
 void window_copy(const uint8_t* text, uint64_t length) {
     char* whole = SDL_malloc(length + 1);
     memcpy(whole, text, length);

@@ -1,0 +1,102 @@
+namespace bloodbit
+
+test "every ease starts at 0 and ends at 1" {
+    for ease in [Ease.Linear, .In, .Out, .InOut, .Back, .Bounce, .Elastic] {
+        assert std.f32.abs(ease.at(0.0)) < 0.001
+        assert std.f32.abs(ease.at(1.0) - 1.0) < 0.001
+    }
+}
+
+test "a tween waits, moves and ends" {
+    let scene = Scene {}
+    let node = scene.group()
+    scene.tween(node, .Move(vec3(4.0, 0.0, 0.0)), Motion { seconds: 2.0, ease: .Linear, delay: 1.0 })
+    scene.advance(0.5)
+    assert scene.position(node) == ZERO
+    scene.advance(1.5)
+    assert geo.nearly(scene.position(node).x, 2.0)
+    assert scene.tweening(node)
+    scene.advance(5.0)
+    assert scene.position(node) == vec3(4.0, 0.0, 0.0)
+    assert !scene.tweening(node)
+}
+
+test "a tween goes back and forth, and a new one of its kind takes its place" {
+    let scene = Scene {}
+    let node = scene.group()
+    scene.tween(node, .Move(vec3(1.0, 0.0, 0.0)), Motion { ease: .Linear, repeat: .BackAndForth })
+    scene.tween(node, .Size(vec3(3.0, 3.0, 3.0)), Motion { ease: .Linear })
+    scene.advance(1.25)
+    assert geo.nearly(scene.position(node).x, 0.75)
+    assert scene.size(node) == vec3(3.0, 3.0, 3.0)
+    scene.tween(node, .Move(vec3(0.75, 1.0, 0.0)), Motion { ease: .Linear })
+    scene.advance(1.0)
+    assert scene.position(node) == vec3(0.75, 1.0, 0.0)
+}
+
+test "the tween of a removed node ends" {
+    let scene = Scene {}
+    let node = scene.group()
+    scene.tween(node, .Move(ONE), Motion {})
+    scene.remove(node)
+    scene.advance(0.1)
+    assert scene.tweens.len() == 0
+}
+
+fn key(key: Key, pressed: bool) -> engine.InputEvent { engine.InputEvent { kind: .Key, pressed, keycode: key.number() } }
+fn button(button: Button, pressed: bool, x: f32, y: f32) -> engine.InputEvent { engine.InputEvent { kind: .Button, pressed, button_index: button.number(), position: vec2(x, y) } }
+fn motion(x: f32, y: f32) -> engine.InputEvent { engine.InputEvent { kind: .Motion, position: vec2(x, y) } }
+
+test "a key is pressed for one frame and held until it is let go" {
+    let input = Input {}
+    input.feel(key(.W, true), false)
+    assert input.held(.W) && input.pressed(.W)
+    input.next_frame()
+    assert input.held(.W) && !input.pressed(.W)
+    assert input.axis(.S, .W) == 1.0
+    input.feel(key(.W, false), false)
+    assert !input.held(.W) && input.released(.W)
+}
+
+test "the game does not feel what a button of the menus took" {
+    let input = Input {}
+    input.feel(button(.Left, true, 5.0, 5.0), true)
+    assert !input.clicked(.Left) && !input.button(.Left)
+    input.feel(button(.Left, false, 5.0, 5.0), true)
+    assert !input.let_go(.Left)
+}
+
+test "the orbit turns with the left button and keeps its distance" {
+    let input = Input {}
+    let orbit = Orbit { distance: 5.0, turn: 0.0, lift: 0.0, glide: 0.0 }
+    assert near(orbit.place(), vec3(0.0, 0.0, 5.0))
+    input.feel(button(.Left, true, 100.0, 100.0), false)
+    input.next_frame()
+    input.feel(motion(60.0, 140.0), false)
+    orbit.feel(input, 720.0, 55.0, 0.016)
+    assert orbit.turn > 0.0 && orbit.lift > 0.0
+    assert geo.nearly(orbit.place().length(), 5.0)
+    assert near(orbit.turn().apply(AHEAD), orbit.place().normalized().neg())
+}
+
+test "the wheel brings the orbit nearer, but not too near" {
+    let input = Input {}
+    let orbit = Orbit { distance: 5.0, nearest: 2.0, glide: 0.0 }
+    for _ in 0..3 { input.feel(engine.InputEvent { kind: .Button, pressed: true, button_index: 4 }, false) }
+    orbit.feel(input, 720.0, 55.0, 0.016)
+    assert orbit.distance < 5.0
+    for _ in 0..50 { orbit.feel(input, 720.0, 55.0, 0.016) }
+    assert orbit.distance == 2.0
+}
+
+test "walks where the eyes look, and stays on the ground" {
+    let input = Input {}
+    let walk = Walk { at: ZERO, turn: PI / 2.0, lift: 0.7, speed: 2.0, weight: 0.0 }
+    input.feel(key(.W, true), false)
+    walk.feel(input, false, 0.5)
+    assert near(walk.at, vec3(-1.0, 0.0, 0.0))
+    input.feel(key(.D, true), false)
+    let before = walk.at
+    walk.feel(input, false, 0.5)
+    assert geo.nearly(walk.at.sub(before).length(), 1.0)
+}
