@@ -1,0 +1,69 @@
+namespace window
+
+/// What SDL wants to know of a gamepad that is only in the memory.
+@repr(C) @derive(Copy)
+struct Pretended {
+    version: u32 = 136
+    kind: u16 = 1
+    padding: u16 = 0
+    vendor: u16 = 0
+    product: u16 = 0
+    axes: u16 = 6
+    buttons: u16 = 15
+    balls: u16 = 0
+    hats: u16 = 0
+    touchpads: u16 = 0
+    sensors: u16 = 0
+    padding_too: [u16; 2] = [0; 2]
+    button_mask: u32 = 0
+    axis_mask: u32 = 0
+    name: u64 = 0
+    pointers: [u64; 11] = [0; 11]
+}
+
+shareable extern service Pads {
+    fn begin(what: u32) -> bool = "SDL_InitSubSystem"
+    fn end(what: u32) = "SDL_QuitSubSystem"
+    fn attach(mut pad: Pretended) -> u32 = "SDL_AttachVirtualJoystick"
+    fn detach(id: u32) -> bool = "SDL_DetachVirtualJoystick"
+    fn hold(id: u32) -> u64 = "SDL_OpenJoystick"
+    fn let_go(pad: u64) = "SDL_CloseJoystick"
+    fn press(pad: u64, button: i32, down: bool) -> bool = "SDL_SetJoystickVirtualButton"
+    fn tilt(pad: u64, axis: i32, value: i16) -> bool = "SDL_SetJoystickVirtualAxis"
+}
+
+const GAMEPADS: u32 = 0x2000
+
+/// Asks some times, as the turns of a game do. Other things can come between, for example from a real pad on the desk.
+fn done(window: Window, wanted: |Event| -> bool) -> bool needs { Sdl } {
+    for _ in 0..200 { if window.next() is .Some(event) { if wanted(event) { return true } } }
+    false
+}
+
+test "a gamepad comes, presses, tilts and goes" {
+    provide { std.Unsafe, Sdl, Pads } {
+        assert Pads.begin(GAMEPADS)
+        let window = Window { system: .X11, display: 0, surface: 0 }
+        let made = Pretended {}
+        let id = Pads.attach(mut made)
+        assert id != 0
+        let seat: u32 = 99
+        assert done(window, { event => if event is .Seat { seat: s, here: true } { seat = s; true } else { false } })
+        let pad = Pads.hold(id)
+        assert Pads.press(pad, 0, true) && Pads.tilt(pad, 0, -32768)
+        let pressed = false
+        let tilted = false
+        assert done(window, { event =>
+            match event {
+                .Pad { seat: s, button: 0, pressed: true } => { if s == seat { pressed = true } }
+                .Stick { seat: s, axis: 0, value } => { if s == seat && value == -1.0 { tilted = true } }
+                _ => {}
+            }
+            pressed && tilted
+        })
+        Pads.let_go(pad)
+        assert Pads.detach(id)
+        assert done(window, { event => if event is .Seat { seat: s, here: false } { s == seat } else { false } })
+        Pads.end(GAMEPADS)
+    }
+}
