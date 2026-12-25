@@ -7,12 +7,11 @@
 | Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on Linux or macOS, with `lld` and Rust |
 | Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `sh tools/web.sh cube`, then `node tools/browser.mjs dist/cube-web --serve` |
 | Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/web.sh` is the whole site |
-| Checked by the CI (by hand) on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome on Ubuntu 24.04 |
+| Checked by the CI (by hand) on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | not now |
 
 `.github/workflows/check.yml` does this on Linux, Windows and macOS when somebody starts it: build, tests, a picture of each example, a comparison
-with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. `web.yml` plays each
-example in Chrome in four parallel parts and compares the pictures. Then it makes [the site](https://bloodbit.maciej-rosiek.workers.dev),
-turns the camera with the mouse, starts the sound with a click, and keeps the site as the artifact `site`.
+with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. `site.yml` builds the
+pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://bloodbit.maciej-rosiek.workers.dev).
 
 ## Real cards and software
 

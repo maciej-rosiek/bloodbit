@@ -1,4 +1,4 @@
-// Puts the pages that tools/web.sh built into the site in dist/site: `node tools/site.mjs cube coins`. Pages of other examples that are there stay. tools/publish.sh puts it online.
+// Puts the pages that tools/web.sh built into the site in dist/site: `node tools/site.mjs cube coins`. Pages of other examples that are there stay. The workflow site.yml puts it online.
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
