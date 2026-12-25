@@ -6,7 +6,7 @@ The conditions for version 1.0 are in [release.md](release.md).
 windows. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
 players of a game stay possible, but they are not a focus.
 
-The order of the work: all platforms; the short API (first part of "Made for agents"); the rest of "Made for agents"; glTF together with
+The order of the work: all platforms (done); the short API (done); the rest of "Made for agents"; glTF together with
 "Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
@@ -99,7 +99,12 @@ Blood needs more code than C# or JavaScript for the same thing, and more code co
 - Short is not cryptic: full words, one way to do each thing, and errors at compile time where Blood can find them.
 - Where the length comes from the language, it goes into the list below with a small example, for the makers of Blood.
 
-**Length that comes from the language:** nothing measured yet.
+**State:** done. 15 examples have 26,267 characters, their twins in three.js 47,420, see [sizes.md](sizes.md). `tools/check.sh` holds the limit.
+
+**Length that comes from the language**, in these 15 examples:
+
+- `bloodbit.` before each type and function: 5 % of all characters. Blood has no way to use the names of another package without it.
+- The function `main`, about 115 characters in each game: only `main` may allow the use of C libraries, so the engine cannot do it.
 
 ### What is slow, and what went wrong, as text
 

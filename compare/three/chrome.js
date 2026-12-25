@@ -14,8 +14,8 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color(0xbfd9ed);
 scene.add(new THREE.HemisphereLight(0x4078cc, 0x5c544d, 0.5));
 
-const camera = new THREE.PerspectiveCamera(45, 1, 0.05, 500);
-camera.position.set(0.8, 2.5, 6.5);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.05, 500);
+camera.position.set(0.7, 2.4, 5.8);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.7, 0);
 controls.enableDamping = true;

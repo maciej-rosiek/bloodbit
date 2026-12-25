@@ -25,7 +25,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 - [ ] Measured against three.js and Godot with the same three scenes, with the numbers in the docs, good or bad.
 
 ## For agents
-- [ ] The public API fits in 5,000 tokens and no example is longer than its three.js version.
+- [x] No example is longer than its three.js version ([sizes.md](sizes.md)). [ ] The public API fits in 5,000 tokens.
 - [ ] Five fixed tasks, done by a new agent: all solved, with the number of turns, tokens and minutes written down for each version.
 
 ## Ready to rely on
