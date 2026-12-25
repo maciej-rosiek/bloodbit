@@ -1,0 +1,183 @@
+/// Gives a model without a skeleton one: the bones, and for each corner how much each of them moves it.
+namespace bring
+
+@derive(Copy, Eq) pub enum Shape { None, Person, Animal }
+
+/// All corners as they stand, without a skeleton and without limbs that move them: the bodies, and the names of the limbs that had them.
+fn stand_still(model: assets.Model) -> (Vec<assets.Body>, Vec<str>) {
+    let places = model.places(model.rests())
+    let made: Vec<assets.Body> = []
+    let names: Vec<str> = []
+    for i in 0..model.limbs.len() {
+        for number in model.limbs[i].bodies {
+            let body = model.bodies[number.to_u64()]
+            let mesh = body.mesh.clone()
+            let mirrored = places[i].basis.determinant() < 0.0 && model.limbs[i].skeleton is .None
+            mesh.low = geo.Vec3.INF
+            mesh.high = geo.Vec3.LOWEST
+            for c in 0..mesh.corners().to_u64() {
+                let at = c * stage.CORNER
+                let to = if model.limbs[i].skeleton is .Some(skeleton) { bent(model.skeletons[skeleton.to_u64()], places, geo.vec4(mesh.numbers[at + 11], mesh.numbers[at + 12], mesh.numbers[at + 13], mesh.numbers[at + 14])) } else { places[i] }
+                let place = to.apply(geo.vec3(mesh.numbers[at], mesh.numbers[at + 1], mesh.numbers[at + 2]))
+                let normal = turned_round(to.basis.inverse()).apply(geo.vec3(mesh.numbers[at + 3], mesh.numbers[at + 4], mesh.numbers[at + 5])).normalized()
+                for (k, value) in [(0u64, place.x), (1, place.y), (2, place.z), (3, normal.x), (4, normal.y), (5, normal.z)] { mesh.numbers[at + k] = value }
+                mesh.low = mesh.low.min(place)
+                mesh.high = mesh.high.max(place)
+            }
+            if mirrored { for t in 0..mesh.indices.len() / 3 { mesh.indices.swap(t * 3 + 1, t * 3 + 2) } }
+            made.push(assets.Body { name: body.name.clone(), mesh: move mesh, surface: body.surface })
+            names.push(model.limbs[i].name.clone())
+        }
+    }
+    (made, names)
+}
+
+fn turned_round(a: geo.Basis) -> geo.Basis { geo.Basis { x: geo.vec3(a.x.x, a.y.x, a.z.x), y: geo.vec3(a.x.y, a.y.y, a.z.y), z: geo.vec3(a.x.z, a.y.z, a.z.z) } }
+
+/// Where four bones together bring a corner.
+fn bent(skeleton: assets.Skeleton, places: [geo.Transform], packed: geo.Vec4) -> geo.Transform {
+    let sum = geo.Transform { basis: geo.Basis { x: geo.Vec3.ZERO, y: geo.Vec3.ZERO, z: geo.Vec3.ZERO }, origin: geo.Vec3.ZERO }
+    let (a, b, c, d) = (packed.x.to_u32(), packed.y.to_u32(), packed.z.to_u32(), packed.w.to_u32())
+    for (bone, share) in [(a % 1024, c % 256), (a / 1024, c / 256), (b % 1024, d % 256), (b / 1024, d / 256)] {
+        if share == 0 || bone.to_u64() >= skeleton.bones.len() { continue }
+        let to = places[skeleton.bones[bone.to_u64()].to_u64()].mul(skeleton.rest[bone.to_u64()])
+        let part = share.to_f32() / 255.0
+        sum.basis = geo.Basis { x: sum.basis.x.add(to.basis.x.scale(part)), y: sum.basis.y.add(to.basis.y.scale(part)), z: sum.basis.z.add(to.basis.z.scale(part)) }
+        sum.origin = sum.origin.add(to.origin.scale(part))
+    }
+    sum
+}
+
+/// The four bones with the largest shares of a corner.
+@derive(Copy) struct Shares { bones: [u32; 4] = [0, 0, 0, 0], sizes: [f32; 4] = [0.0, 0.0, 0.0, 0.0] }
+
+fn Shares.add(mut shares: Shares, bone: u32, size: f32) {
+    let least: u64 = 0
+    for i in 1..4u64 { if shares.sizes[i] < shares.sizes[least] { least = i } }
+    if size > shares.sizes[least] { shares.bones[least] = bone; shares.sizes[least] = size }
+}
+
+/// The cubes that a bone goes through.
+fn Solid.bone(solid: Solid, joint: Joint) -> Vec<u64> {
+    let cubes: Vec<u64> = []
+    for end in joint.ends {
+        let parts = (joint.place.distance_to(end) / solid.cell).to_u32() + 1
+        for k in 0..=parts { let cube = solid.cube(joint.place.lerp(end, k.to_f32() / parts.to_f32())); if solid.full[cube] && !cubes.contains(cube) { cubes.push(cube) } }
+    }
+    if cubes.len() == 0 { if solid.nearest(solid.full, joint.place) is .Some(cube) { cubes.push(cube) } }
+    cubes
+}
+
+fn away_from(a: geo.Vec3, b: geo.Vec3, place: geo.Vec3) -> f32 {
+    let way = b.sub(a)
+    let part = std.f32.max(0.0, std.f32.min(1.0, place.sub(a).dot(way) / std.f32.max(way.length_squared(), 0.0000001)))
+    a.add(way.scale(part)).distance_to(place)
+}
+
+/// The nearer a bone is on a way through the body, the more it moves a corner. So a hand that hangs next to the thigh stays free of the leg.
+fn Solid.shares(solid: Solid, rig: Rig, places: [geo.Vec3]) -> Vec<Shares> {
+    let made: Vec<Shares> = Vec.filled(places.len, Shares {})
+    for b in 0..rig.joints.len() {
+        let ways = solid.ways(solid.bone(rig.joints[b]), solid.full)
+        for i in 0..places.len {
+            let first = places[i].sub(geo.Vec3.ONE.scale(solid.cell * 0.5))
+            let corner = solid.cube(first)
+            let far: f32 = 1.0e9
+            for z in 0..2u64 { for y in 0..2u64 { for x in 0..2u64 {
+                let cube = corner + x + solid.wide * (y + solid.high * z)
+                if ways[cube] != FAR { far = std.f32.min(far, ways[cube].to_f32() / SIDE.to_f32() + solid.middle(cube).distance_to(places[i]) / solid.cell) }
+            } } }
+            if far < 1.0e8 { let near = 1.0 / (far + 0.5); made[i].add(b.to_u32(), near * near * near * near) }
+        }
+    }
+    for i in 0..places.len {
+        let most: f32 = 0.0
+        for size in made[i].sizes { most = std.f32.max(most, size) }
+        for k in 0..4u64 { if made[i].sizes[k] < most * 0.03 { made[i].sizes[k] = 0.0 } }
+        if most > 0.0 { continue }
+        let best: (f32, u64) = (1.0e9, 0)
+        for b in 0..rig.joints.len() { for end in rig.joints[b].ends { let far = away_from(rig.joints[b].place, end, places[i]); if far < best.0 { best = (far, b) } } }
+        made[i].add(best.1.to_u32(), 1.0)
+    }
+    made
+}
+
+/// The same model with a skeleton that was found from its shape.
+fn rigged(model: assets.Model, shape: Shape) -> (assets.Model, Rig) fails { Trouble } {
+    let (bodies, names) = stand_still(model)
+    let corners: Vec<geo.Vec3> = []
+    for body in bodies { for i in 0..body.mesh.full().to_u64() { corners.push(body.mesh.place(body.mesh.indices[i])) } }
+    let solid = Solid.of_triangles(corners)
+    let rig = if shape == .Animal { solid.animal()? } else { solid.person()? }
+    let made = assets.Model { sheets: model.sheets.clone(), surfaces: model.surfaces.clone(), limbs: [assets.Limb { name: "model" }] }
+    for i in 0..bodies.len() {
+        let body = bodies[i].clone()
+        let places: Vec<geo.Vec3> = []
+        for c in 0..body.mesh.corners() { places.push(body.mesh.place(c)) }
+        let shares = solid.shares(rig, places)
+        for c in 0..places.len() {
+            let packed = assets.pack_bones(shares[c].bones, shares[c].sizes)
+            for (k, value) in [(11u64, packed.x), (12, packed.y), (13, packed.z), (14, packed.w)] { body.mesh.numbers[c * stage.CORNER + k] = value }
+        }
+        made.limbs.push(assets.Limb { name: names[i].clone(), parent: .Some(0), bodies: [i.to_u32()], skeleton: .Some(0) })
+        made.bodies.push(move body)
+    }
+    let first = made.limbs.len()
+    let skeleton = assets.Skeleton {}
+    for i in 0..rig.joints.len() {
+        let joint = rig.joints[i]
+        let (over, at): (u32, geo.Vec3) = if joint.over is .Some(over) { ((first + over).to_u32(), joint.place.sub(rig.joints[over].place)) } else { (0, joint.place) }
+        made.limbs.push(assets.Limb { name: joint.name.clone(), parent: .Some(over), at })
+        skeleton.bones.push((first + i).to_u32())
+        skeleton.rest.push(geo.transform(geo.Basis {}, joint.place.neg()))
+    }
+    made.skeletons.push(move skeleton)
+    (made, rig)
+}
+
+/// Where some bones point to in a pose, and how some of them turn round the way up.
+struct Pose { name: str, ways: Vec<(str, geo.Vec3)>, turns: Vec<(str, f32)> = [], sink: f32 = 0.0 }
+
+fn both(mut ways: Vec<(str, geo.Vec3)>, name: str, way: geo.Vec3) {
+    ways.push(("$name.l", geo.vec3(-way.x, way.y, way.z)))
+    ways.push(("$name.r", way))
+}
+
+/// Four poses that show whether the joints are at the right places.
+fn person_poses() -> Vec<Pose> {
+    let up = Pose { name: "arms up", ways: [] }
+    both(mut up.ways, "upper_arm", geo.vec3(0.5, 1.0, 0.0))
+    both(mut up.ways, "lower_arm", geo.vec3(0.05, 1.0, -0.1))
+    both(mut up.ways, "hand", geo.vec3(0.05, 1.0, -0.1))
+    let step = Pose { name: "a step", ways: [("upper_leg.l", geo.vec3(0.0, -0.8, -0.6)), ("lower_leg.l", geo.vec3(0.0, -1.0, 0.25)), ("upper_leg.r", geo.vec3(0.0, -1.0, 0.3)), ("lower_leg.r", geo.vec3(0.0, -0.8, 0.6))] }
+    for (name, way) in [("upper_arm.l", geo.vec3(-0.3, -1.0, 0.45)), ("lower_arm.l", geo.vec3(-0.15, -1.0, 0.0)), ("hand.l", geo.vec3(-0.15, -1.0, 0.0)), ("upper_arm.r", geo.vec3(0.3, -1.0, -0.35)), ("lower_arm.r", geo.vec3(0.1, -0.4, -1.0)), ("hand.r", geo.vec3(0.1, -0.4, -1.0))] { step.ways.push((name.clone(), way)) }
+    let sit = Pose { name: "it sits", ways: [], sink: 0.45 }
+    both(mut sit.ways, "upper_leg", geo.vec3(0.2, -0.1, -1.0))
+    both(mut sit.ways, "lower_leg", geo.vec3(0.05, -1.0, 0.05))
+    both(mut sit.ways, "upper_arm", geo.vec3(0.2, -0.5, -1.0))
+    both(mut sit.ways, "lower_arm", geo.vec3(0.0, 0.1, -1.0))
+    both(mut sit.ways, "hand", geo.vec3(0.0, 0.1, -1.0))
+    let look = Pose { name: "it turns", ways: [("spine", geo.vec3(0.2, 1.0, 0.0)), ("chest", geo.vec3(0.4, 1.0, 0.0)), ("neck", geo.vec3(0.4, 1.0, 0.0))], turns: [("spine", 0.35), ("chest", 0.35), ("head", 0.5)] }
+    both(mut look.ways, "upper_arm", geo.vec3(0.35, -1.0, 0.0))
+    both(mut look.ways, "lower_arm", geo.vec3(0.15, -1.0, -0.2))
+    both(mut look.ways, "hand", geo.vec3(0.15, -1.0, -0.2))
+    [up, step, sit, look]
+}
+
+/// The pose as a clip that stands still.
+fn Rig.clip(rig: Rig, pose: Pose, first: u64) -> assets.Clip {
+    let clip = assets.Clip { name: pose.name.clone(), length: 1.0 }
+    let turns: Vec<geo.Quat> = []
+    for i in 0..rig.joints.len() {
+        let joint = rig.joints[i]
+        let over = if joint.over is .Some(over) { turns[over] } else { geo.Quat.IDENTITY }
+        let turn = over
+        for (name, way) in pose.ways { if name == joint.name && joint.ends.len() > 0 { turn = between(joint.ends[0].sub(joint.place).normalized(), way.normalized()) } }
+        for (name, angle) in pose.turns { if name == joint.name { turn = geo.Quat.turned(geo.Vec3.UP, angle).mul(turn) } }
+        turns.push(turn)
+        let own = over.inverse().mul(turn).normalized()
+        clip.tracks.push(assets.Track { limb: (first + i).to_u32(), path: .Turn, times: [0.0], values: [own.x, own.y, own.z, own.w] })
+    }
+    if pose.sink > 0.0 { let at = rig.joints[0].place; clip.tracks.push(assets.Track { limb: first.to_u32(), path: .Place, times: [0.0], values: [at.x, at.y * (1.0 - pose.sink), at.z] }) }
+    clip
+}

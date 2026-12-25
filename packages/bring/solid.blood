@@ -1,0 +1,185 @@
+/// The inside of a model as small cubes, and ways that stay inside: between two legs the way goes over the hips.
+namespace bring
+
+/// Cubes along the longest side.
+const FINE: f32 = 108.0
+const FAR: u32 = 0xffffffff
+/// The length of a cube's side for the ways, so that whole numbers do.
+const SIDE: u32 = 10
+
+struct Solid {
+    wide: u64
+    high: u64
+    deep: u64
+    cell: f32
+    low: geo.Vec3
+    full: Vec<bool> = []
+    /// How far each full cube is from the outside.
+    depth: Vec<u32> = []
+}
+
+fn Solid.index(solid: Solid, x: u64, y: u64, z: u64) -> u64 { x + solid.wide * (y + solid.high * z) }
+
+fn Solid.cube(solid: Solid, place: geo.Vec3) -> u64 {
+    let at = place.sub(solid.low).over(solid.cell)
+    solid.index(std.num.min(std.f32.max(at.x, 0.0).to_u64(), solid.wide - 1), std.num.min(std.f32.max(at.y, 0.0).to_u64(), solid.high - 1), std.num.min(std.f32.max(at.z, 0.0).to_u64(), solid.deep - 1))
+}
+
+fn Solid.middle(solid: Solid, cube: u64) -> geo.Vec3 {
+    let row = cube / solid.wide
+    geo.vec3((cube % solid.wide).to_f32() + 0.5, (row % solid.high).to_f32() + 0.5, (row / solid.high).to_f32() + 0.5).scale(solid.cell).add(solid.low)
+}
+
+/// The six neighbours over a side, or all 26, as steps with their lengths. The outermost cubes are always empty, so no step leaves the grid.
+fn Solid.steps(solid: Solid, all: bool) -> Vec<(i64, u32)> {
+    let steps: Vec<(i64, u32)> = []
+    let (row, sheet) = (solid.wide.to_i64(), (solid.wide * solid.high).to_i64())
+    for z in -1..=1i64 { for y in -1..=1i64 { for x in -1..=1i64 {
+        let count = x * x + y * y + z * z
+        if count == 0 || !all && count > 1 { continue }
+        steps.push((x + y * row + z * sheet, if count == 1 { SIDE } else if count == 2 { 14 } else { 17 }))
+    } } }
+    steps
+}
+
+/// The corners of all triangles, three by three.
+fn Solid.of_triangles(corners: [geo.Vec3]) -> Solid {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for corner in corners { low = low.min(corner); high = high.max(corner) }
+    let size = high.sub(low)
+    let cell = std.f32.max(std.f32.max(std.f32.max(size.x, size.y), size.z) / FINE, 0.000001)
+    let solid = Solid { wide: (size.x / cell).to_u64() + 5, high: (size.y / cell).to_u64() + 5, deep: (size.z / cell).to_u64() + 5, cell, low: low.sub(geo.Vec3.ONE.scale(cell * 2.0)) }
+    let count = solid.wide * solid.high * solid.deep
+    solid.full = Vec.filled(count, false)
+    for i in 0..corners.len / 3 {
+        let (a, b, c) = (corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2])
+        let longest = std.f32.max(std.f32.max(a.distance_to(b), b.distance_to(c)), c.distance_to(a))
+        let parts = (longest / cell * 1.6).to_u32() + 1
+        for u in 0..=parts { for v in 0..=parts - u {
+            let at = solid.cube(a.add(b.sub(a).scale(u.to_f32() / parts.to_f32())).add(c.sub(a).scale(v.to_f32() / parts.to_f32())))
+            solid.full[at] = true
+        } }
+    }
+    solid.fill()
+    solid.depth = solid.depths()
+    solid
+}
+
+/// What the outside does not reach is inside. Where a hole lets the outside in, a cube with walls on all six sides counts as inside too.
+fn Solid.fill(mut solid: Solid) {
+    let shell = solid.full.clone()
+    let outside: Vec<bool> = Vec.filled(shell.len(), false)
+    let row: Vec<u64> = [0]
+    outside[0] = true
+    let steps = solid.steps(false)
+    while row.len() > 0 {
+        let at = row.pop() ?? 0
+        for (step, _) in steps {
+            let next = at.to_i64() + step
+            if next < 0 || next.to_u64() >= shell.len() { continue }
+            let to = next.to_u64()
+            if !outside[to] && !shell[to] { outside[to] = true; row.push(to) }
+        }
+    }
+    let walls: Vec<u8> = Vec.filled(shell.len(), 0)
+    for (step, _) in steps {
+        let seen: Vec<bool> = shell.clone()
+        for k in 0..shell.len() {
+            let at = if step < 0 { k } else { shell.len() - 1 - k }
+            let back = at.to_i64() + step
+            if solid.within(at) && seen[back.to_u64()] { seen[at] = true; walls[at] += 1 }
+        }
+    }
+    for i in 0..shell.len() { solid.full[i] = shell[i] || !outside[i] || solid.within(i) && walls[i] == 6 }
+}
+
+/// Not one of the outermost cubes.
+fn Solid.within(solid: Solid, cube: u64) -> bool {
+    let (x, row) = (cube % solid.wide, cube / solid.wide)
+    let (y, z) = (row % solid.high, row / solid.high)
+    x > 0 && y > 0 && z > 0 && x + 1 < solid.wide && y + 1 < solid.high && z + 1 < solid.deep
+}
+
+fn Solid.depths(solid: Solid) -> Vec<u32> {
+    let edge: Vec<u64> = []
+    let steps = solid.steps(true)
+    for i in 0..solid.full.len() {
+        if !solid.full[i] || !solid.within(i) { continue }
+        for (step, _) in steps { if !solid.full[(i.to_i64() + step).to_u64()] { edge.push(i); break } }
+    }
+    let depths = solid.ways(edge, solid.full)
+    for i in 0..depths.len() { if depths[i] != FAR { depths[i] += SIDE } }
+    depths
+}
+
+/// The length of the shortest way from the nearest of some cubes to each other one, over the cubes that are open. `FAR` where none goes.
+fn Solid.ways(solid: Solid, from_: [u64], open: [bool]) -> Vec<u32> {
+    let ways: Vec<u32> = Vec.filled(open.len, FAR)
+    let buckets: [Vec<u64>; 18] = [[], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], [], []]
+    for at in from_ { if open[at] { ways[at] = 0; buckets[0].push(at) } }
+    let steps = solid.steps(true)
+    let now: u32 = 0
+    let idle: u32 = 0
+    while idle < 18 {
+        let row = std.mem.take(mut buckets[(now % 18).to_u64()])
+        idle = if row.len() == 0 { idle + 1 } else { 0 }
+        for at in row {
+            if ways[at] != now { continue }
+            for (step, length) in steps {
+                let to = (at.to_i64() + step).to_u64()
+                if !open[to] || ways[to] <= now + length { continue }
+                ways[to] = now + length
+                buckets[((now + length) % 18).to_u64()].push(to)
+            }
+        }
+        now += 1
+    }
+    ways
+}
+
+/// The farthest cube of a list of ways that is open, and how far it is.
+fn farthest(ways: [u32], fits: [bool]) -> Option<(u64, u32)> {
+    let best: Option<(u64, u32)> = .None
+    for i in 0..ways.len { if fits[i] && ways[i] != FAR { if best is .Some(old) { if ways[i] <= old.1 { continue } }; best = .Some((i, ways[i])) } }
+    best
+}
+
+/// The largest part that hangs together.
+fn Solid.largest(solid: Solid) -> Vec<bool> {
+    let best: Vec<bool> = Vec.filled(solid.full.len(), false)
+    let most: u64 = 0
+    let left = solid.full.clone()
+    let steps = solid.steps(true)
+    for i in 0..left.len() {
+        if !left[i] { continue }
+        let part: Vec<u64> = [i]
+        left[i] = false
+        let at: u64 = 0
+        while at < part.len() {
+            for (step, _) in steps { let to = (part[at].to_i64() + step).to_u64(); if left[to] { left[to] = false; part.push(to) } }
+            at += 1
+        }
+        if part.len() > most { most = part.len(); best = Vec.filled(left.len(), false); for cube in part { best[cube] = true } }
+    }
+    best
+}
+
+/// The way from a cube down to where `ways` began. It goes through the middle of a limb: a step nearer to the skin costs.
+fn Solid.path(solid: Solid, ways: [u32], from_: u64) -> Vec<geo.Vec3> {
+    let row: Vec<geo.Vec3> = [solid.middle(from_)]
+    let steps = solid.steps(true)
+    let at = from_
+    while ways[at] != 0 && ways[at] != FAR {
+        let best: Option<(u64, f32)> = .None
+        for (step, length) in steps {
+            let to = (at.to_i64() + step).to_u64()
+            if ways[to] == FAR || ways[to] >= ways[at] { continue }
+            let gain = (ways[at] - ways[to]).to_f32() / length.to_f32() + solid.depth[to].to_f32() / (SIDE.to_f32() * 3.0)
+            if best is .Some(old) { if gain <= old.1 { continue } }
+            best = .Some((to, gain))
+        }
+        at = (best ?? break).0
+        row.push(solid.middle(at))
+    }
+    row
+}

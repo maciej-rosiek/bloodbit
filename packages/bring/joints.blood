@@ -1,0 +1,321 @@
+/// Finds the joints of a figure without a skeleton from its shape alone.
+namespace bring
+
+/// A bone that is made: it begins at `place` and goes to each of its ends.
+struct Joint { name: str, over: Option<u64>, place: geo.Vec3, ends: Vec<geo.Vec3> = [] }
+
+struct Rig { joints: Vec<Joint> = [], notes: Vec<str> = [] }
+
+fn Rig.joint(mut rig: Rig, name: str, over: str, place: geo.Vec3) {
+    let above: Option<u64> = .None
+    for i in 0..rig.joints.len() { if rig.joints[i].name == over { above = .Some(i) } }
+    if above is .Some(at) { if !name.starts_with("shoulder") { rig.joints[at].ends.push(place) } }
+    rig.joints.push(Joint { name: name.clone(), over: above, place })
+}
+
+fn Rig.end(mut rig: Rig, place: geo.Vec3) { let last = rig.joints.len() - 1; rig.joints[last].ends.push(place) }
+
+/// Cubes at one height that hang together: how many, their middle, how thick they are, and how far they go ahead and back.
+struct Island { cubes: Vec<u64> = [], middle: geo.Vec3 = geo.Vec3.ZERO, ahead: f32 = 0.0, back: f32 = 0.0 }
+
+fn Island.radius(island: Island, solid: Solid) -> f32 { std.f32.sqrt(island.cubes.len().to_f32() / geo.PI) * solid.cell }
+
+fn Solid.islands(solid: Solid, open: [bool], y: u64) -> Vec<Island> {
+    let found: Vec<Island> = []
+    let left: Vec<bool> = Vec.filled(solid.wide * solid.deep, false)
+    for z in 0..solid.deep { for x in 0..solid.wide { left[x + z * solid.wide] = open[solid.index(x, y, z)] } }
+    for i in 0..left.len() {
+        if !left[i] { continue }
+        let flat: Vec<u64> = [i]
+        left[i] = false
+        let at: u64 = 0
+        while at < flat.len() {
+            for z in 0..3u64 { for x in 0..3u64 { let to = flat[at] + x + z * solid.wide - 1 - solid.wide; if left[to] { left[to] = false; flat.push(to) } } }
+            at += 1
+        }
+        let island = Island { ahead: 1.0e9, back: -1.0e9 }
+        for one in flat {
+            let cube = solid.index(one % solid.wide, y, one / solid.wide)
+            let place = solid.middle(cube)
+            island.cubes.push(cube)
+            island.middle = island.middle.add(place)
+            island.ahead = std.f32.min(island.ahead, place.z)
+            island.back = std.f32.max(island.back, place.z)
+        }
+        island.middle = island.middle.over(flat.len().to_f32())
+        found.push(move island)
+    }
+    found
+}
+
+/// The island next to a place, but no crumbs.
+fn Solid.island_at(solid: Solid, open: [bool], y: u64, near: geo.Vec3) -> Option<Island> {
+    let best: Option<Island> = .None
+    let far: f32 = 1.0e9
+    for island in solid.islands(open, y) {
+        let away = island.middle.sub(near).with_y(0.0).length() - island.radius(solid)
+        if island.cubes.len() < 4 || away >= far { continue }
+        far = away
+        best = .Some(island.clone())
+    }
+    best
+}
+
+/// A leg as one island for each height, from the ground up. `middle` is where it stands halfway up.
+fn Solid.leg(solid: Solid, mut open: Vec<bool>, bottom: u64, top: u64, near: geo.Vec3) -> Vec<Island> {
+    let half = (bottom + top) / 2
+    let upper: Vec<Island> = []
+    let at = near
+    for y in half..top { let island = solid.island_at(open, y, at) ?? continue; at = island.middle; upper.push(island) }
+    let row: Vec<Island> = []
+    at = near
+    for k in 0..half - bottom { let island = solid.island_at(open, half - 1 - k, at) ?? continue; at = island.middle; row.push(island) }
+    row.reverse()
+    for island in upper { row.push(island.clone()) }
+    for island in row { for cube in island.cubes { open[cube] = false } }
+    row
+}
+
+fn mean(places: [geo.Vec3]) -> geo.Vec3 { let sum = geo.Vec3.ZERO; for place in places { sum = sum.add(place) }; sum.over(std.f32.max(places.len.to_f32(), 1.0)) }
+
+fn smooth(row: [geo.Vec3], round: u64) -> Vec<geo.Vec3> {
+    let made: Vec<geo.Vec3> = []
+    for i in 0..row.len { let wide = std.num.min(round, std.num.min(i, row.len - 1 - i)); made.push(mean(row[i - wide..i + wide + 1])) }
+    made
+}
+
+/// The place after a share of the length of a row.
+fn along(row: [geo.Vec3], share: f32) -> geo.Vec3 {
+    let whole = way_length(row)
+    let left = whole * share
+    for i in 1..row.len { let step = row[i].distance_to(row[i - 1]); if left <= step && step > 0.0 { return row[i - 1].lerp(row[i], left / step) }; left -= step }
+    row[row.len - 1]
+}
+
+fn way_length(row: [geo.Vec3]) -> f32 { let sum: f32 = 0.0; for i in 1..row.len { sum += row[i].distance_to(row[i - 1]) }; sum }
+
+/// Foot, shin and thigh from the islands of a leg. `top` is where it meets the body.
+struct Leg { ahead: f32, back: f32, top: geo.Vec3, knee: geo.Vec3, ankle: geo.Vec3, toes: geo.Vec3, tip: geo.Vec3 }
+
+fn Solid.leg_joints(solid: Solid, row: [Island], top: geo.Vec3) -> Leg {
+    let tall = row.len
+    let shin = row[tall / 2]
+    let at = tall * 2 / 5
+    while at > tall / 16 + 1 && row[at].back - row[at].ahead < (shin.back - shin.ahead) * 1.45 + solid.cell { at -= 1 }
+    let ankle = row[std.num.min(at + 1, tall - 1)].middle
+    let tip = row[0].middle.with_y(solid.low.y + solid.cell * 2.0)
+    for i in 0..std.num.max(at, 1) { if row[i].ahead < tip.z { tip = geo.vec3(row[i].middle.x, row[i].middle.y, row[i].ahead) } }
+    let knee_at = std.num.min((std.f32.max((top.y + ankle.y) * 0.5 - row[0].middle.y, 0.0) / solid.cell).to_u64(), tall - 1)
+    let knee = row[knee_at].middle.sub(geo.vec3(0.0, 0.0, (top.y - ankle.y) * 0.015))
+    let toes = ankle.lerp(tip, 0.6).with_y(std.f32.min(tip.y, ankle.y))
+    let heel = ankle.z
+    for i in 0..std.num.max(at, 1) { heel = std.f32.max(heel, row[i].back) }
+    Leg { ahead: ankle.z - tip.z, back: heel - ankle.z, top, knee, ankle, toes, tip }
+}
+
+fn no_person(why: str) -> Trouble { Trouble { message: "it does not look like a person that stands with its arms away from its body: $why" } }
+
+/// Where the legs part, seen from a height above them. Thighs that touch count as apart: there the body is thin between left and right.
+fn Solid.fork(solid: Solid, body: [bool], x: u64, start: u64) -> Option<u64> {
+    let thick: Vec<u32> = []
+    for y in 0..=start {
+        let most: u32 = 0
+        for z in 0..solid.deep { let cube = solid.index(x, y, z); if body[cube] { most = std.num.max(most, solid.depth[cube]) } }
+        thick.push(most)
+    }
+    let low = start
+    while low > 0 && thick[low] > 0 { low -= 1 }
+    let most: u32 = 0
+    for y in low..=start { most = std.num.max(most, thick[y]) }
+    if most == 0 { return .None }
+    let y = low
+    while thick[y] * 10 < most * 6 { y += 1 }
+    let arch = (thick[y] / SIDE).to_u64()
+    let apart = y <= low + arch
+    .Some(std.num.max(low, y - std.num.min(y, if apart { arch } else { arch * 2 / 3 })))
+}
+
+/// A person that looks to -z, so its left side is at -x.
+fn Solid.person(solid: Solid) -> Rig fails { Trouble } {
+    let body = solid.largest()
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    let upper: Vec<geo.Vec3> = []
+    for i in 0..body.len() { if body[i] { let at = solid.middle(i); low = low.min(at); high = high.max(at) } }
+    let tall = high.y - low.y
+    let core = solid.core(body)
+    for i in 0..body.len() { if body[i] { let at = solid.middle(i); if at.y > low.y + tall * 0.45 && at.y < low.y + tall * 0.7 && std.f32.abs(at.x - core) < tall * 0.1 { upper.push(at) } } }
+    if upper.len() == 0 { fail no_person("it is empty in the middle") }
+    let centre = geo.vec3(core, 0.0, mean(upper).z)
+    if high.x - low.x < tall * 0.3 { fail no_person("it is much higher than wide") }
+    if tall < (high.x - low.x) * 0.45 { fail no_person("it is much wider than high; does it lie?") }
+
+    let (cx, bottom, top) = (solid.across(centre), solid.row_of(low), solid.row_of(high))
+    let fork = solid.fork(body, cx, solid.row_of(geo.vec3(0.0, low.y + tall * 0.6, 0.0))) ?? fail no_person("there is no body above its legs")
+    let up = solid.height_of(fork) - low.y
+    if up < tall * 0.08 { fail no_person("its legs are not apart") }
+    if up > tall * 0.62 { fail no_person("its legs reach too high") }
+
+    let open = body.clone()
+    let legs: Vec<Leg> = []
+    let thick: f32 = 0.0
+    for side in [-1.0f32, 1.0] {
+        let near = geo.vec3(centre.x + side * tall * 0.07, 0.0, centre.z)
+        let half = body.clone()
+        for i in 0..half.len() { if half[i] && (solid.middle(i).x - centre.x) * side < 0.0 { half[i] = false } }
+        let row = solid.leg(mut half, bottom, fork, near)
+        if row.len() * 10 < (fork - bottom) * 8 || row.len() < 4 { fail no_person("it has no ${if side < 0.0 { "left" } else { "right" }} leg") }
+        for island in row { for cube in island.cubes { open[cube] = false } }
+        let high = row[row.len() - 1].middle.lerp(row[row.len() * 4 / 5].middle, 0.5)
+        thick = std.f32.max(thick, row[row.len() * 4 / 5].radius(solid))
+        legs.push(solid.leg_joints(row, high.with_y(solid.height_of(fork) + std.f32.min(tall * 0.07, row[row.len() * 4 / 5].radius(solid) * 1.4))))
+    }
+    if legs[0].back + legs[1].back > (legs[0].ahead + legs[1].ahead) * 1.4 { fail Trouble { message: "its feet point back, so it looks to the wrong side: try --front -z, +x or -x" } }
+    let rig = Rig {}
+    let hip = (legs[0].top.y + legs[1].top.y) * 0.5
+    let begin = solid.nearest(open, geo.vec3(centre.x, hip + (high.y - hip) * 0.08, centre.z)) ?? fail no_person("there is no body above its legs")
+    let ways = solid.ways([begin], open)
+    let arms: Vec<Vec<geo.Vec3>> = []
+    for side in [-1.0f32, 1.0] { arms.push(solid.arm(open, ways, centre, tall, solid.height_of(fork), side)?) }
+    let (left, right) = (way_length(arms[0]), way_length(arms[1]))
+    if left > right * 1.7 || right > left * 1.7 { rig.notes.push("one arm is much longer than the other one: look at the pictures") }
+
+    let (first, second) = (arms[0][arms[0].len() - 1], arms[1][arms[1].len() - 1])
+    let shoulder = (first.y + second.y) * 0.5
+    let reach = std.f32.min(centre.x - first.x, second.x - centre.x)
+    let narrow = solid.neck(open, shoulder, high.y, centre)
+    let neck = std.f32.max(shoulder + tall * 0.01, narrow - tall * 0.02)
+    let head = std.f32.max(neck + tall * 0.02, narrow + tall * 0.01)
+    let hips = hip + tall * 0.02
+    rig.joint("hips", "", solid.trunk(open, hips, centre, reach))
+    rig.joint("spine", "hips", solid.trunk(open, hips + (neck - hips) * 0.22, centre, reach))
+    rig.joint("chest", "spine", solid.trunk(open, hips + (neck - hips) * 0.55, centre, reach))
+    rig.joint("neck", "chest", solid.trunk(open, neck, centre, reach))
+    rig.joint("head", "neck", solid.trunk(open, head, centre, reach))
+    rig.end(geo.vec3(solid.trunk(open, head, centre, reach).x, high.y - solid.cell, solid.trunk(open, head, centre, reach).z))
+    for i in 0..2u64 {
+        let s = if i == 0 { ".l" } else { ".r" }
+        let leg = legs[i]
+        rig.joint("upper_leg$s", "hips", leg.top)
+        rig.joint("lower_leg$s", "upper_leg$s", leg.knee)
+        rig.joint("foot$s", "lower_leg$s", leg.ankle)
+        rig.joint("toes$s", "foot$s", leg.toes)
+        rig.end(leg.tip)
+        let arm = arms[i]
+        let end = arm[arm.len() - 1]
+        let base = solid.trunk(open, shoulder, centre, reach)
+        rig.joint("shoulder$s", "chest", base.lerp(end, 0.25).with_y(shoulder))
+        rig.joint("upper_arm$s", "shoulder$s", end)
+        let wrist = solid.wrist(arm)
+        let elbow = along(arm, wrist + (1.0 - wrist) * 0.46).add(geo.vec3(0.0, 0.0, way_length(arm) * 0.01))
+        rig.joint("lower_arm$s", "upper_arm$s", elbow)
+        rig.joint("hand$s", "lower_arm$s", along(arm, wrist))
+        rig.end(arm[0])
+    }
+    rig
+}
+
+/// Where the thick parts are from left to right, so that a shield or a sword does not move the middle.
+fn Solid.core(solid: Solid, body: [bool]) -> f32 {
+    let most: u32 = 0
+    for i in 0..body.len { if body[i] { most = std.num.max(most, solid.depth[i]) } }
+    let places: Vec<geo.Vec3> = []
+    for i in 0..body.len { if body[i] && solid.depth[i] * 10 >= most * 7 { places.push(solid.middle(i)) } }
+    mean(places).x
+}
+
+fn Solid.across(solid: Solid, place: geo.Vec3) -> u64 { std.num.max(2, solid.cube(place) % solid.wide) }
+fn Solid.row_of(solid: Solid, place: geo.Vec3) -> u64 { solid.cube(place) / solid.wide % solid.high }
+fn Solid.along_z(solid: Solid, place: geo.Vec3) -> u64 { solid.cube(place) / solid.wide / solid.high }
+fn Solid.height_of(solid: Solid, y: u64) -> f32 { solid.low.y + (y.to_f32() + 0.5) * solid.cell }
+
+/// The full cube next to a place, not farther than a quarter of the model.
+fn Solid.nearest(solid: Solid, open: [bool], place: geo.Vec3) -> Option<u64> {
+    let cube = solid.cube(place)
+    if open[cube] { return .Some(cube) }
+    let best: Option<u64> = .None
+    let far = solid.cell * FINE * 0.25
+    for i in 0..open.len { if open[i] { let away = solid.middle(i).distance_to(place); if away < far { far = away; best = .Some(i) } } }
+    best
+}
+
+/// The middle of the body without its arms at a height.
+fn Solid.trunk(solid: Solid, open: [bool], y: f32, centre: geo.Vec3, reach: f32) -> geo.Vec3 {
+    let places: Vec<geo.Vec3> = []
+    let row = solid.row_of(geo.vec3(0.0, y, 0.0))
+    for z in 0..solid.deep { for x in 0..solid.wide { let cube = solid.index(x, row, z); if open[cube] { let at = solid.middle(cube); if std.f32.abs(at.x - centre.x) < reach { places.push(at) } } } }
+    geo.vec3(centre.x, y, if places.len() == 0 { centre.z } else { mean(places).z })
+}
+
+/// The height between the shoulders and the top at which the figure is narrowest.
+fn Solid.neck(solid: Solid, open: [bool], shoulder: f32, top: f32, centre: geo.Vec3) -> f32 {
+    let wide: Vec<(f32, f32)> = []
+    let least: f32 = 1.0e9
+    let (from_, to) = (solid.row_of(geo.vec3(0.0, shoulder, 0.0)), solid.row_of(geo.vec3(0.0, shoulder + (top - shoulder) * 0.6, 0.0)))
+    for y in from_..=to { if solid.island_at(open, y, centre) is .Some(island) { let count = island.cubes.len().to_f32(); least = std.f32.min(least, count); wide.push((count, solid.height_of(y))) } }
+    for (count, y) in wide { if count <= least * 1.25 { return y } }
+    shoulder + (top - shoulder) * 0.2
+}
+
+/// An arm from the tip of its hand to the shoulder, through its middle.
+fn Solid.arm(solid: Solid, open: [bool], ways: [u32], centre: geo.Vec3, tall: f32, fork: f32, side: f32) -> Vec<geo.Vec3> fails { Trouble } {
+    let name = if side < 0.0 { "left" } else { "right" }
+    let tip: Option<u64> = .None
+    let most: f32 = -1.0e9
+    for i in 0..open.len {
+        if ways[i] == FAR { continue }
+        let at = solid.middle(i)
+        let out = (at.x - centre.x) * side
+        let score = ways[i].to_f32() / SIDE.to_f32() * solid.cell + out - (at.y - fork) * 0.8
+        if out > tall * 0.08 && score > most { most = score; tip = .Some(i) }
+    }
+    let path = smooth(solid.path(ways, tip ?? fail no_person("it has no $name arm")), 3)
+    let hand = solid.cube(path[0])
+    let from_hand = solid.ways([solid.nearest(open, solid.middle(hand)) ?? hand], open)
+    let whole = from_hand[solid.nearest(open, path[path.len() - 1]) ?? hand]
+    let peak: f32 = -1.0e9
+    for place in path { peak = std.f32.max(peak, place.y) }
+    let best: Option<geo.Vec3> = .None
+    most = -1.0e9
+    let free = (tall * 0.07 / solid.cell).to_u64()
+    for i in 0..path.len() * 9 / 10 {
+        let (x, z) = (solid.across(path[i]), solid.along_z(path[i]))
+        for y in free + 1..solid.high - 1 {
+            let cube = solid.index(x, y, z)
+            if open[cube] || !open[solid.index(x, y + 1, z)] || from_hand[solid.index(x, y + 1, z)] >= whole { continue }
+            let at = solid.middle(cube)
+            if at.y > peak || at.y < fork { continue }
+            let run: u64 = 0
+            while run < free && !open[solid.index(x, y - run, z)] { run += 1 }
+            if run < free { continue }
+            let inner = x
+            while inner > 1 && inner + 1 < solid.wide && !open[solid.index(inner, y, z)] && (solid.middle(solid.index(inner, y, z)).x - centre.x) * side > 0.0 { inner = if side < 0.0 { inner + 1 } else { inner - 1 } }
+            if !open[solid.index(inner, y, z)] { continue }
+            let score = at.y - (at.x - centre.x) * side
+            if score > most { most = score; best = .Some(at) }
+        }
+    }
+    let pit = best ?? fail no_person("its $name arm touches the body, or it has none")
+    let radius = solid.depth[solid.cube(path[path.len() / 4])].to_f32() / SIDE.to_f32() * solid.cell
+    let near: (f32, u64) = (1.0e9, 0)
+    for i in 1..path.len() { let away = path[i].distance_to(pit.add(geo.vec3(0.0, radius, 0.0))); if away < near.0 { near = (away, i) } }
+    if near.1 < 6 { fail no_person("its $name arm is too short") }
+    path.truncate(near.1 + 1)
+    let end = path[near.1]
+    let slope = std.f32.abs(end.sub(path[near.1 / 2]).normalized().y)
+    let column = solid.cube(pit)
+    let roof = column + solid.wide
+    while open[roof + solid.wide] && solid.middle(roof).y < pit.y + tall * 0.2 { roof += solid.wide }
+    path[near.1] = geo.vec3(end.x, pit.y + (solid.middle(roof).y - pit.y) * (0.5 + 0.25 * slope), end.z)
+    path
+}
+
+/// The share of an arm that is the hand: where it is thinnest between the fingers and the elbow.
+fn Solid.wrist(solid: Solid, arm: [geo.Vec3]) -> f32 {
+    let best = (FAR, 0.25f32)
+    for k in 0..=12u32 {
+        let share = 0.16 + 0.015 * k.to_f32()
+        let depth = solid.depth[solid.cube(along(arm, share))]
+        if depth < best.0 || depth == best.0 && std.f32.abs(share - 0.25) < std.f32.abs(best.1 - 0.25) { best = (depth, share) }
+    }
+    best.1
+}

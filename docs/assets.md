@@ -87,6 +87,25 @@ animations of Mixamo "without skin". `--clips walk,run` takes some, and `--name 
 - A figure that looks to the other side gets the clips turned round.
 - It works for persons, not for animals. Look at the picture: arms that go through a wide body need a person.
 
+## A skeleton for a mesh without one
+
+`tools/bit add statue.glb --rig human` finds the places of 21 joints from the shape, gives each corner its bones, and paints four poses: arms up, a step, it sits, it turns.
+Look at them. `--rig animal` does it for an animal with four legs: 17 joints, and 3 more when it has a tail. A second command gives a person its clips:
+
+```sh
+tools/bit add golem.obj --rig human
+tools/bit add knight.glb --onto golem --clips Idle,Walking,Running
+```
+
+- **How it must stand**: a person upright, with its legs apart and its arms away from its body, out to the sides or halfway down. An animal on its four legs. Both look to the front (`--front`).
+- When the shape does not fit, nothing is written, and the message says why: "its legs are not apart", "its left arm touches the body", "it has no front left leg", "its feet point back".
+- **What moves a corner** is the nearest bone on a way through the body. So the hand next to the thigh stays free of the leg, and separate stones that touch hold together.
+- Tried with a bare figure, a man in a coat and a hat, a soldier in armour, a robot, a fox. Hips, knees and elbows came to 0-9 % of the height from where the maker had put them; legs that touch
+  each other up to the knee are the hardest. A long coat, a cape or a tool in the hand moves with the bone next to it. Fingers and a mouth get no bones.
+- A model that has a skeleton gets the new one in its place, and loses its clips.
+
+`examples/golem` was made in this way.
+
 ## Files are not trusted
 
 `bloodbit-read` is a program of its own, so a broken file cannot harm the command or a game. It has limits for the size of a file (1 GB), corners (20 million),

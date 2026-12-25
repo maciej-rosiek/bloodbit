@@ -1,0 +1,118 @@
+/// Finds the joints of an animal with four legs from its shape alone.
+namespace bring
+
+fn no_animal(why: str) -> Trouble { Trouble { message: "it does not look like an animal that stands on four legs and looks to the front: $why" } }
+
+/// The deepest cubes hold the middle of the body.
+fn Solid.heart(solid: Solid, body: [bool]) -> geo.Vec3 {
+    let most: u32 = 0
+    for i in 0..body.len { if body[i] { most = std.num.max(most, solid.depth[i]) } }
+    let places: Vec<geo.Vec3> = []
+    for i in 0..body.len { if body[i] && solid.depth[i] * 10 >= most * 8 { places.push(solid.middle(i)) } }
+    mean(places)
+}
+
+/// The middle of the trunk at some place along the animal; a neck that goes up from there does not count.
+fn Solid.barrel(solid: Solid, open: [bool], heart: geo.Vec3, z: f32) -> geo.Vec3 {
+    let sheet = solid.along_z(geo.vec3(0.0, 0.0, z))
+    let places: Vec<geo.Vec3> = []
+    for y in 0..solid.high { for x in 0..solid.wide { let cube = solid.index(x, y, sheet); if open[cube] { places.push(solid.middle(cube)) } } }
+    geo.vec3(heart.x, if places.len() == 0 { heart.y } else { std.f32.min(mean(places).y, heart.y) }, z)
+}
+
+/// The way from the inside to the farthest cube on one side: to the nose with -1, to the end of the tail with 1.
+fn Solid.reach_out(solid: Solid, open: [bool], from_: geo.Vec3, side: f32) -> Vec<geo.Vec3> {
+    let start = solid.nearest(open, from_) ?? return []
+    let ways = solid.ways([start], open)
+    let best: (f32, Option<u64>) = (0.0, .None)
+    for i in 0..open.len {
+        if ways[i] == FAR { continue }
+        let out = (solid.middle(i).z - from_.z) * side
+        let score = ways[i].to_f32() / SIDE.to_f32() * solid.cell + out * 1.5
+        if out > 0.0 && score > best.0 { best = (score, .Some(i)) }
+    }
+    let path = smooth(solid.path(ways, best.1 ?? return []), 3)
+    path.reverse()
+    path
+}
+
+/// An animal that looks to -z.
+fn Solid.animal(solid: Solid) -> Rig fails { Trouble } {
+    let body = solid.largest()
+    let heart = solid.heart(body)
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for i in 0..body.len() { if body[i] { let at = solid.middle(i); low = low.min(at); high = high.max(at) } }
+    if high.x - low.x > (high.z - low.z) * 1.1 { fail no_animal("it is wider than long; try --front") }
+    let y = solid.row_of(heart)
+    while y > 0 && body[solid.index(solid.across(heart), y - 1, solid.along_z(heart))] { y -= 1 }
+    let belly = solid.height_of(y)
+    let bottom = solid.row_of(low)
+    if belly - low.y < (high.y - low.y) * 0.1 || y < bottom + 6 { fail no_animal("there is no room under its belly") }
+
+    let open = body.clone()
+    let legs: Vec<Leg> = []
+    for (side, end) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let part = body.clone()
+        for i in 0..part.len() { if part[i] { let at = solid.middle(i); if (at.x - heart.x) * side < 0.0 || (at.z - heart.z) * end < 0.0 { part[i] = false } } }
+        let near: Option<geo.Vec3> = .None
+        let most: u64 = 3
+        for island in solid.islands(part, (bottom + y) / 2) { if island.cubes.len() > most && std.f32.abs(island.middle.x - heart.x) > solid.cell * 2.0 { most = island.cubes.len(); near = .Some(island.middle) } }
+        let name = "${if end < 0.0 { "front" } else { "hind" }} ${if side < 0.0 { "left" } else { "right" }} leg"
+        let row = solid.leg(mut part, bottom, y, near ?? fail no_animal("it has no $name"))
+        if row.len() < 5 || row[0].middle.y > low.y + (belly - low.y) * 0.4 { fail no_animal("its $name does not reach the ground") }
+        for island in row { for cube in island.cubes { open[cube] = false } }
+        let upper = row[row.len() * 9 / 10].middle
+        legs.push(solid.leg_joints(row, upper.with_y(belly + std.f32.max(heart.y - belly, 0.0) * 0.7)))
+    }
+    let (front, hind) = ((legs[0].top.z + legs[1].top.z) * 0.5, (legs[2].top.z + legs[3].top.z) * 0.5)
+    if hind - front < (high.z - low.z) * 0.15 { fail no_animal("its front legs and its hind legs are too near to each other") }
+
+    let rig = Rig {}
+    let long = hind - front
+    let (hips, chest) = (solid.barrel(open, heart, hind), solid.barrel(open, heart, front + long * 0.12))
+    let neck = solid.reach_out(open, solid.barrel(open, heart, front), -1.0)
+    if neck.len() < 6 { fail no_animal("it has no head in front of its legs") }
+    let nose = neck[neck.len() - 1]
+    let begin = std.f32.min(0.35, solid.depth[solid.cube(chest)].to_f32() / SIDE.to_f32() * solid.cell / way_length(neck))
+    let best: (u32, f32) = (FAR, 0.6)
+    for k in 0..=12u32 { let share = begin + (0.8 - begin) * (0.3 + 0.05 * k.to_f32()); let depth = solid.depth[solid.cube(along(neck, share))]; if depth < best.0 { best = (depth, share) } }
+    rig.joint("hips", "", hips)
+    rig.joint("spine", "hips", solid.barrel(open, heart, hind - long * 0.4))
+    rig.joint("chest", "spine", chest)
+    rig.joint("neck", "chest", along(neck, begin))
+    rig.joint("head", "neck", along(neck, best.1))
+    rig.end(nose)
+    for i in 0..4u64 {
+        let s = if i % 2 == 0 { ".l" } else { ".r" }
+        let (name, over) = if i < 2 { ("front", "chest") } else { ("hind", "hips") }
+        rig.joint("${name}_upper_leg$s", over, legs[i].top)
+        rig.joint("${name}_lower_leg$s", "${name}_upper_leg$s", legs[i].knee)
+        rig.joint("${name}_foot$s", "${name}_lower_leg$s", legs[i].ankle)
+        rig.end(legs[i].tip)
+    }
+    let tail = solid.reach_out(open, hips, 1.0)
+    let inside = solid.depth[solid.cube(hips)].to_f32() / SIDE.to_f32() * solid.cell
+    if tail.len() > 6 && way_length(tail) > inside * 1.4 + long * 0.15 {
+        let first = std.f32.min(inside * 1.1 / way_length(tail), 0.8)
+        for k in 0..3u32 { rig.joint("tail${k + 1}", if k == 0 { "hips" } else { "tail$k" }, along(tail, first + (1.0 - first) * k.to_f32() / 3.0)) }
+        rig.end(tail[tail.len() - 1])
+    }
+    let (ahead, back): (u64, u64) = (0, 0)
+    for i in 0..open.len() { if open[i] { let z = solid.middle(i).z; if z < front { ahead += 1 } else if z > hind { back += 1 } } }
+    if back > ahead * 2 { rig.notes.push("there is more of it behind its legs than before them: when its head is there, add --front") }
+    rig
+}
+
+fn animal_poses() -> Vec<Pose> {
+    let step = Pose { name: "a step", ways: [] }
+    for (name, way) in [("front_upper_leg.l", geo.vec3(0.0, -1.0, -0.5)), ("front_lower_leg.l", geo.vec3(0.0, -1.0, -0.1)), ("front_upper_leg.r", geo.vec3(0.0, -1.0, 0.45)), ("front_lower_leg.r", geo.vec3(0.0, -1.0, 0.8)), ("hind_upper_leg.r", geo.vec3(0.0, -1.0, -0.5)), ("hind_lower_leg.r", geo.vec3(0.0, -1.0, 0.1)), ("hind_upper_leg.l", geo.vec3(0.0, -1.0, 0.4)), ("hind_lower_leg.l", geo.vec3(0.0, -1.0, 0.8))] { step.ways.push((name.clone(), way)) }
+    let sit = Pose { name: "it sits", ways: [("hips", geo.vec3(0.0, 0.7, -1.0)), ("spine", geo.vec3(0.0, 0.6, -1.0)), ("neck", geo.vec3(0.0, 0.8, -1.0)), ("head", geo.vec3(0.0, 0.0, -1.0))], sink: 0.35 }
+    both(mut sit.ways, "hind_upper_leg", geo.vec3(0.2, -0.3, -1.0))
+    both(mut sit.ways, "hind_lower_leg", geo.vec3(0.0, -0.6, 0.8))
+    both(mut sit.ways, "hind_foot", geo.vec3(0.0, -0.3, -1.0))
+    for part in ["front_upper_leg", "front_lower_leg"] { both(mut sit.ways, part, geo.vec3(0.0, -1.0, -0.05)) }
+    both(mut sit.ways, "front_foot", geo.vec3(0.0, -0.7, -1.0))
+    let eat = Pose { name: "head down", ways: [("neck", geo.vec3(0.0, -1.0, -0.9)), ("head", geo.vec3(0.0, -1.0, -0.6)), ("tail1", geo.vec3(0.0, 0.8, 1.0)), ("tail2", geo.vec3(0.0, 1.2, 1.0)), ("tail3", geo.vec3(0.0, 1.0, 0.4))] }
+    let look = Pose { name: "it turns", ways: [("spine", geo.vec3(0.3, 0.0, -1.0)), ("neck", geo.vec3(1.0, 0.5, -1.0)), ("head", geo.vec3(1.0, 0.0, -0.3)), ("tail1", geo.vec3(0.5, 0.0, 1.0)), ("tail2", geo.vec3(1.0, 0.0, 1.0)), ("tail3", geo.vec3(1.0, 0.0, 0.3))] }
+    [step, sit, eat, look]
+}

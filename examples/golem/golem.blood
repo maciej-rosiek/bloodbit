@@ -1,0 +1,85 @@
+/// A stone figure that came without bones: `tools/bit add golem.obj --rig human` found its joints, and `--onto golem` gave it the clips of a knight.
+/// W, A, S, D walk, Shift runs, the mouse turns the view. Nobody touches the keys: it goes round the ruin by itself.
+namespace golem
+
+const SLEEP: f32 = 0.6
+const PILLARS: u32 = 7
+const RING: f32 = 6.5
+
+struct Golem {
+    space: bump.Space = bump.Space {}
+    walker: bump.Walker = bump.Walker { at: .{ x: 4.2 }, height: 2.5, radius: 0.9 }
+    stone: bloodbit.Node
+    dust: bloodbit.Node
+    steps: u32 = 0
+    heavy: f32 = 0.0
+    alone: bool = true
+    look: bloodbit.Orbit = bloodbit.Orbit { distance: 7.5, turn: -1.2, lift: 0.16, target: .{ x: 4.2, y: 1.4 } }
+}
+
+/// Pillars in a ring, some of them broken, and blocks that fell down.
+fn Golem.ruin(mut me: Golem, mut app: bloodbit.App) {
+    let chance = geo.Chance.new(5)
+    let rock = app.scene.material(roughness: 0.95)
+    let parts: Vec<bloodbit.Node> = [app.scene.box(60.0, 1.0, 60.0, at: .{ y: -0.5 }, colour: 0x5d6b49, material: rock)]
+    parts.push(app.scene.cylinder(1.6, 0.35, at: .{ y: 0.17 }, colour: 0x8d8778, material: rock))
+    parts.push(app.scene.cylinder(1.2, 0.35, at: .{ y: 0.5 }, colour: 0x9a9484, material: rock))
+    for i in 0..PILLARS {
+        let angle = i.to_f32() / PILLARS.to_f32() * bloodbit.TAU
+        let high = if i % 3 == 1 { 1.4 } else { 4.2 }
+        let (x, z) = (bloodbit.cos(angle) * RING, bloodbit.sin(angle) * RING)
+        parts.push(app.scene.box(1.3, 0.4, 1.3, at: .{ x, y: 0.2, z }, turn: .{ y: -angle }, colour: 0x857f70, material: rock))
+        parts.push(app.scene.cylinder(0.45, high, at: .{ x, y: 0.4 + high * 0.5, z }, colour: 0xa39c8a, material: rock))
+        if high > 2.0 { parts.push(app.scene.box(1.2, 0.35, 1.2, at: .{ x, y: 0.55 + high, z }, turn: .{ y: -angle }, colour: 0x857f70, material: rock)) }
+        parts.push(app.scene.box(0.7, 0.5, 0.9, at: .{ x: x * 1.35 + (chance.single() - 0.5) * 2.0, y: 0.2, z: z * 1.35 }, turn: .{ x: 0.2, y: chance.single() * 3.0 }, colour: 0x7c7668, material: rock))
+    }
+    for part in parts { app.scene.body(part, mut me.space) }
+}
+
+fn Golem.wish(mut me: Golem, app: bloodbit.App) -> geo.Vec3 {
+    if app.time < SLEEP { return bloodbit.ZERO }
+    let way = app.input.way()
+    let hands = bloodbit.vec3(way.x, 0.0, -way.y)
+    if hands.length() > 0.0 { me.alone = false }
+    if !me.alone { return bloodbit.turned(bloodbit.UP, me.look.turn).apply(hands).scale(if app.input.does("run") { 4.5 } else { 1.9 }) }
+    let out = me.walker.at.with_y(0.0)
+    let round = out.cross(bloodbit.UP).normalized().add(out.normalized().scale(4.2 - out.length()))
+    round.normalized().scale(if app.time % 14.0 > 8.0 { 4.2 } else { 1.9 })
+}
+
+impl bloodbit.Game for Golem {
+    fn start(mut app: bloodbit.App) -> Golem {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder])
+        app.scene.camera(angle: 45.0)
+        app.scene.sun(at: .{ x: -5.0, y: 5.0, z: 3.0 }, colour: 0xffd2a0, energy: 2.6)
+        app.scene.sky = .Some(.{ top: 0x5b78a8, horizon: 0xf0c9a0, ground: 0x4c5340, energy: 0.9 })
+        app.scene.fog = .Some(.{ colour: 0xd9b797, density: 0.012 })
+        let stone = app.model("examples/golem/golem.model")
+        let dust = app.scene.particles(.{ rate: 0.0, life: 0.9, speed: 1.1, angle: 1.4, drag: 2.0, area: .{ x: 0.3, z: 0.3 }, size: 0.12, size_end: 0.55, colour: 0xc9b795, colour_end: 0xc9b795, alpha: 0.4 })
+        let me = Golem { stone, dust }
+        me.ruin(mut app)
+        me
+    }
+
+    fn turn(mut me: Golem, mut app: bloodbit.App) {
+        let wish = me.wish(app)
+        me.walker.walk(me.space, wish, bloodbit.clamp(app.seconds, 0.0, 0.05))
+        app.scene.move_to(me.stone, me.walker.at)
+        if wish.length() > 0.0 { app.scene.set_turn(me.stone, app.scene.turn(me.stone).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(app.seconds * 5.0, 0.0, 1.0))) }
+        if app.time > SLEEP { app.scene.stride(me.stone, me.walker.speed, ground: true) }
+        if app.scene.stepped(me.stone) && me.walker.speed.length() > 0.5 {
+            me.steps += 1
+            me.heavy = 0.05
+            app.scene.move_to(me.dust, me.walker.at)
+            app.scene.burst(me.dust, 12)
+        }
+        me.heavy = me.heavy * (1.0 - bloodbit.clamp(app.seconds * 7.0, 0.0, 1.0))
+        me.look.target = me.look.target.lerp(me.walker.at.add(.{ y: 1.4 }), bloodbit.clamp(app.seconds * 5.0, 0.0, 1.0))
+        if me.alone { me.look.turn = std.f32.atan2(-me.walker.at.x, -me.walker.at.z) + 0.35 }
+        me.look.update(mut app)
+        app.scene.move_to(app.scene.eye, me.look.place().add(.{ y: bloodbit.sin(app.time * 60.0) * me.heavy }))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Golem>() } }
