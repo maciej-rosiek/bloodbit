@@ -33,7 +33,7 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 - `world.space` has the bodies of the parts and of the ground. Put your own crates into it: `fall` moves them too. For a player call
   `world.tread(app.scene, walker.at, 2.0)`, then `walk.step(mut app, world.space, mut walker)`: it climbs, falls into holes and stops at walls.
 - `heavy` (kilograms of a cubic metre), `space.gravity`, `brittle` (the speed in m/s from which a part cracks), `dust` (parts with fewer voxels vanish), `most_parts` and `most_meshes` are yours to set.
-- `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`. `examples/valley` uses it.
+- `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`.
 - `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
   A grid is plain data. The same calls give the same hash on all systems.
 
