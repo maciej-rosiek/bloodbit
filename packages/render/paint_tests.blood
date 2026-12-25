@@ -1,0 +1,84 @@
+/// These tests draw with the graphics card of the computer, without a window. They are one test, because a program has one card open.
+namespace render
+
+const PLAIN: str = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3(0.0, 1.0, 0.0); }\n"
+
+fn a_renderer() -> Renderer needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let device = gpu.Device.open(false, "", ".cache/shaders")?
+    Renderer.new(move device, Texts.read("packages/render/shaders")?, Quality { samples: 1, smooth: false, shadow_size: 256, lamp_size: 256, soft_shadow: false })?
+}
+
+/// A camera three metres before the middle, and a background in blue. It keeps the looks of the old stage, because the renderer does.
+fn a_stage(mut old: stage.Stage) -> stage.Stage {
+    let scene = old.renewed()
+    scene.background = geo.Colour { r: 0.0, g: 0.0, b: 1.0 }
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(0.0, 0.0, 3.0), geo.Quat.IDENTITY, geo.Vec3.ONE), perspective: true, size: 60.0, near: 0.1, far: 100.0 }
+    scene
+}
+
+/// The colours of the middle and of a corner.
+fn Renderer.look_at_two(mut me: Renderer, mut scene: stage.Stage, side: u32 = 64) -> ([u8; 3], [u8; 3]) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    me.device.start()?
+    let picture = me.render(scene, side, side)?
+    me.device.send()?
+    scene.unload()
+    let pixels = me.device.read_back(picture)?
+    let middle = ((side / 2 * side + side / 2) * 4).to_u64()
+    ([pixels[middle], pixels[middle + 1], pixels[middle + 2]], [pixels[0], pixels[1], pixels[2]])
+}
+
+fn shows_and_forgets(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look(PLAIN)
+    let material = scene.material(look)
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    let (middle, corner) = renderer.look_at_two(mut scene)?
+    assert middle == [0u8, 255, 0] && corner == [0u8, 0, 255]
+    scene.show(box, false)
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 0, 255]
+    scene.show(box, true)
+    assert renderer.look_at_two(mut scene, 33)?.0 == [0u8, 255, 0]
+    scene.remove(box)
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 0, 255]
+}
+
+fn tells_of_a_wrong_shader(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nvoid fragment() {\n    ALBEDO = colour_that_is_not_there;\n}\n")
+    let material = scene.material(look)
+    let _ = scene.still(stage.box(geo.Vec3.ONE), material)
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 0, 255]
+    let complaints = renderer.new_complaints()
+    assert complaints.len() == 1 && complaints[0].contains("colour_that_is_not_there") && complaints[0].contains("4")
+    let _ = renderer.look_at_two(mut scene)?
+    assert renderer.new_complaints().is_empty()
+}
+
+fn leaves_no_memory(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look(PLAIN)
+    let material = scene.material(look)
+    let filled: u64 = 0
+    for round in 0..40u64 {
+        let boxes: Vec<u32> = []
+        for _ in 0..10 { boxes.push(scene.still(stage.ball(0.5, 1.0, 24, 12), material)) }
+        let _ = renderer.look_at_two(mut scene, 64)?
+        for box in boxes { scene.remove(box) }
+        let _ = renderer.look_at_two(mut scene, 64)?
+        if round == 4 { filled = renderer.device.filled }
+    }
+    assert renderer.device.filled <= filled
+}
+
+test "a renderer shows what is there, forgets what is gone, tells of a wrong shader and leaves no memory behind" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Heap } {
+        let renderer = a_renderer()?
+        let scene = stage.Stage {}
+        renderer.forget()
+        scene = a_stage(mut scene)
+        shows_and_forgets(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        tells_of_a_wrong_shader(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        leaves_no_memory(mut renderer, mut scene)?
+    }
+}
