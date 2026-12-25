@@ -11,6 +11,8 @@ const SECONDS: f64 = 1.0 / 60.0
 const IDLE: u64 = 900000000000
 /// A turn or a picture that takes longer is a mistake.
 const HANGS: u64 = 20000000000
+/// A picture that gathers the last ones is painted so often when there are none.
+const GATHERS: u64 = 40
 
 pub bundle Machine = { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl, sampler.Sampler }
 
@@ -29,6 +31,8 @@ struct Run<G> {
     tell: fn(G) -> str
     /// The picture on the card is not the one of this turn.
     stale: bool = true
+    /// The picture on the card is the one just before this turn.
+    follows: bool = false
     /// The last report, for `expect report.frame < 8`.
     measurement: Option<Measured> = Option.None
     /// What the last `check` found, for `expect check.flicker = 0`.
@@ -161,6 +165,7 @@ fn Run.one_turn<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watc
     if size is .Some(size) { me.resize(size) }
     me.play.turn(events, seconds, lines)?
     me.play.machine.tidy(mut me.play.app.menu.ui)
+    me.follows = !me.stale
     me.stale = true
 }
 
@@ -187,6 +192,8 @@ fn Run.see<G: bloodbit.Game>(mut me: Run<G>, watch: Watch) -> Sheet needs { Mach
     me.give_values()
     if me.stale {
         watch.until.store(std.sys.Clock.now() + 3 * HANGS, .Relaxed)
+        let more = if me.play.app.menu.ui.screen.growth == .Gathered && !std.mem.take(mut me.follows) { GATHERS } else { 0 }
+        for _ in 0..more { let _ = me.play.paint(0.0)? }
         let _ = me.play.paint(0.0)?
         me.play.machine.look(mut me.play.app.menu.ui)?
         me.stale = false

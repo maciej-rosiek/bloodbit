@@ -1,0 +1,75 @@
+/// A big wheel with thin spokes behind a fence. The keys 1 to 5 change how many pixels are drawn and how the picture gets as large as the window. Drag turns the view, the wheel goes near, space stops the big wheel.
+namespace wheel
+
+struct Way { name: str, words: str, sharpness: f32, growth: stage.Growth }
+
+fn ways() -> [Way; 5] {
+    [
+        Way { name: "all", words: "All pixels", sharpness: 1.0, growth: .Sharpened }
+        Way { name: "stretched", words: "A quarter, stretched", sharpness: 0.5, growth: .Stretched }
+        Way { name: "sharpened", words: "A quarter, sharpened", sharpness: 0.5, growth: .Sharpened }
+        Way { name: "gathered", words: "A quarter, gathered", sharpness: 0.5, growth: .Gathered }
+        Way { name: "smooth", words: "All, gathered", sharpness: 1.0, growth: .Gathered }
+    ]
+}
+
+const SPOKES: i32 = 24
+const HIGH: f32 = 9.0
+
+struct Wheel { turning: bloodbit.Node, cabins: Vec<bloodbit.Node>, angle: f32 = 0.0, stands: bool = false }
+
+impl bloodbit.Game for Wheel {
+    fn start(mut app: bloodbit.App) -> Wheel {
+        let keys: [bloodbit.Key; 5] = [.One, .Two, .Three, .Four, .Five]
+        let all = ways()
+        for i in 0..5u64 { app.action(all[i].name, all[i].words, keys: [keys[i]]) }
+        app.action("stop", "Stop the wheel", keys: [.Space])
+        app.menu.ui.screen.sharpness = 0.5
+        app.menu.ui.screen.growth = .Gathered
+        app.orbit(distance: 24.0, target: .{ y: 8.2 }, turn: 0.5, lift: 0.03)
+        app.scene.sky = .Some(.{ energy: 1.0 })
+        app.scene.sun(at: .{ x: 9.0, y: 12.0, z: 10.0 }, colour: 0xffe2bd, energy: 2.6)
+        app.scene.plane(3000.0, 3000.0, colour: 0x7f9a68, roughness: 0.95)
+        for side in [-1.0f32, 1.0] { for lean in [-0.42f32, 0.42] {
+            app.scene.cylinder(0.16, 10.0, at: .{ x: lean * 4.75, y: 4.5, z: side * 1.5 }, turn: .{ z: lean }, colour: 0xf1f3f5, roughness: 0.4)
+        } }
+        app.scene.cylinder(0.3, 3.4, at: .{ y: HIGH }, turn: .{ x: bloodbit.PI / 2.0 }, colour: 0x495057, roughness: 0.3)
+        let turning = app.scene.group(at: .{ y: HIGH })
+        for i in 0..SPOKES {
+            let way = i.to_f32() / SPOKES.to_f32() * bloodbit.TAU
+            let step = bloodbit.TAU / SPOKES.to_f32()
+            for z in [-1.0f32, 1.0] {
+                app.scene.cylinder(0.025, 7.0, parent: turning, at: .{ x: -bloodbit.sin(way) * 3.5, y: bloodbit.cos(way) * 3.5, z }, turn: .{ z: way }, colour: 0xf8f9fa, roughness: 0.4)
+                for far in [4.2f32, 7.0] { app.scene.cylinder(if far > 5.0 { 0.07 } else { 0.03 }, far * 2.0 * bloodbit.sin(step / 2.0) + 0.02, parent: turning, at: .{ x: -bloodbit.sin(way + step / 2.0) * far * bloodbit.cos(step / 2.0), y: bloodbit.cos(way + step / 2.0) * far * bloodbit.cos(step / 2.0), z }, turn: .{ z: way + step / 2.0 + bloodbit.PI / 2.0 }, colour: if far > 5.0 { 0xe8590c } else { 0xf8f9fa }, roughness: 0.4) }
+            }
+        }
+        let cabins: Vec<bloodbit.Node> = []
+        for i in 0..SPOKES / 2 {
+            let cabin = app.scene.group()
+            app.scene.cylinder(0.03, 0.5, parent: cabin, at: .{ y: -0.25 }, colour: 0x343a40)
+            app.scene.cone(0.62, 0.35, parent: cabin, at: .{ y: -0.55 }, colour: 0xf8f9fa, roughness: 0.5)
+            app.scene.cylinder(0.5, 0.45, parent: cabin, at: .{ y: -1.35 }, colour: bloodbit.hsv(i.to_f32() * 2.0 / SPOKES.to_f32(), 0.65, 0.9), roughness: 0.4)
+            for k in 0..4 { app.scene.cylinder(0.02, 0.5, parent: cabin, at: .{ x: bloodbit.cos(k.to_f32() * 1.57 + 0.78) * 0.45, y: -0.9, z: bloodbit.sin(k.to_f32() * 1.57 + 0.78) * 0.45 }, colour: 0x343a40) }
+            cabins.push(cabin)
+        }
+        for i in 0..121 { app.scene.box(0.025, 1.1, 0.025, at: .{ x: i.to_f32() * 0.16 - 9.6, y: 0.55, z: 6.0 }, colour: 0x343a40, roughness: 0.6) }
+        for y in [0.15f32, 1.05] { app.scene.box(19.4, 0.05, 0.05, at: .{ y, z: 6.0 }, colour: 0x343a40, roughness: 0.6) }
+        Wheel { turning, cabins: move cabins }
+    }
+
+    fn turn(mut me: Wheel, mut app: bloodbit.App) {
+        for way in ways() { if app.input.did(way.name) {
+            app.menu.ui.screen.sharpness = way.sharpness
+            app.menu.ui.screen.growth = way.growth
+        } }
+        if app.input.did("stop") { me.stands = !me.stands }
+        if !me.stands { me.angle += app.seconds * 0.12 }
+        app.scene.turn_to(me.turning, z: me.angle)
+        for i in 0..me.cabins.len() {
+            let way = me.angle + i.to_f32() / me.cabins.len().to_f32() * bloodbit.TAU
+            app.scene.move_to(me.cabins[i], x: -bloodbit.sin(way) * 7.0, y: HIGH + bloodbit.cos(way) * 7.0)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Wheel>() } }

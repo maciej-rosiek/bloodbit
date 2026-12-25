@@ -11,6 +11,8 @@ namespace render
     /// The bright parts of the light, each time half as large, and the rims that they make, each time twice as large.
     Glow(u32), Rim(u32)
     Toned, Edges, Weights, Soft, Large, Shown
+    /// The light without the clear things, and the large light from many pictures with what it knows of each pixel, now and in the last picture.
+    Bare, Gathered, Facts, OldGathered, OldFacts
 }
 
 /// What a pass over the whole picture is given, in the order of its bindings.
@@ -36,6 +38,8 @@ pub struct Part {
     /// The file with the shader of a pass over the whole picture, and a word that it finds defined.
     shader: str = ""
     define: str = ""
+    /// It paints and reads pictures that have the size of the window already.
+    large: bool = false
     /// Paints over what is there.
     over: gpu.Blend = gpu.Blend.None
 }
@@ -49,6 +53,7 @@ pub struct Part {
     pub samples: u32 = 1
     pub smooth: bool = false
     pub grows: bool = false
+    pub growth: stage.Growth = stage.Growth.Sharpened
     pub motion_blur: bool = false
     pub bloom: bool = false
     pub occlusion: bool = false
@@ -81,7 +86,15 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.looks_read { for one in [Image.FlatDepth, .FlatNormal, .FlatLight] { seen.push(image(one)) } }
     let light: Image = if wish.samples > 1 { .Light } else { .Colour }
     seen.push(image(.Depth))
+    let gathers = wish.growth == .Gathered
+    if gathers { parts.push(Part { name: "bare light", shader: "stretch", define: "SAME", reads: [image(.Colour)], paints: [.Bare] }) }
     parts.push(Part { name: "blended", work: .Blended, reads: move seen, paints: if wish.samples > 1 { [.Colour, .Light] } else { [.Colour] } })
+    if gathers {
+        parts.push(Part { name: "keep", shader: "keep", reads: [image(.Gathered), image(.Facts)], paints: [.OldGathered, .OldFacts] })
+        parts.push(Part { name: "gather", shader: "gather", reads: [image(light), image(.Bare), image(.Depth), image(.FlatMotion), image(.OldGathered), image(.OldFacts), .Smooth, .Numbers], paints: [.Gathered, .Facts] })
+        light = .Gathered
+    }
+    let small = parts.len()
     if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
     if wish.bloom {
         for i in 0..BLOOMS {
@@ -97,15 +110,19 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.bloom { toned.push(image(.Rim(0))) }
     let now = then(mut parts, "tone", "finish", move toned, .Toned)
     if wish.bloom { parts[parts.len() - 1].define = "BLOOM" }
-    if wish.smooth {
+    if wish.smooth && !gathers {
         let edges = then(mut parts, "edges", "smaa_edges", [image(now), .Smooth], .Edges)
         let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)
         now = then(mut parts, "soft edges", "smaa_blend", [image(now), image(weights), .Smooth], .Soft)
     }
-    if wish.grows {
+    if gathers { now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown) } else if wish.grows && wish.growth == .Stretched {
+        now = then(mut parts, "upscale", "stretch", [image(now), .Smooth, .Numbers], .Shown)
+        parts[parts.len() - 1].large = true
+    } else if wish.grows {
         now = then(mut parts, "upscale", "upscale", [image(now), .Smooth, .Numbers], .Large)
         now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown)
     }
+    if gathers { for i in small..parts.len() { parts[i].large = true } }
     if wish.view != .Picture {
         let shown: Image = match wish.view { .Depth => .FlatDepth, .Normal => .FlatNormal, .Motion => .FlatMotion, _ => .FlatLight }
         let _ = then(mut parts, "view", "view", [image(shown), .Numbers], .Shown)

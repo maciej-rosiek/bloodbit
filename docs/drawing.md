@@ -70,3 +70,25 @@ For each picture the card takes the clusters that are fine enough there, less th
 - A mesh that changes is cut again.
 
 Mesh shaders would only be a faster way for the last step, and neither WebGPU nor MoltenVK has them.
+
+## Fewer pixels
+
+`app.menu.ui.screen.sharpness = 0.5` draws the world with half the pixels each way, a quarter of all. The menus keep all pixels. `app.menu.ui.screen.growth` tells how the picture gets as large as the window:
+
+| `growth` | How | The card, `wheel` at 2560 x 1440 | Apart from a picture with 16 times the pixels: still, moving |
+| --- | --- | --- | --- |
+| (all pixels, 4 samples) | | 0.64 ms | 1.9, 1.9 to 2.0 |
+| `.Stretched` | soft steps between the pixels | | 6.0, 5.9 to 6.0 |
+| `.Sharpened`, from the start | finds the edges in the one picture (AMD FSR 1) | 0.53 ms | 5.9, 5.8 to 5.9 |
+| `.Gathered` | puts the last pictures together | 1.02 ms, of it 0.6 ms for the way itself | 3.2, 4.9 to 5.8 |
+
+The last column is the mean difference of a colour, of 255, in a small picture with many thin bars (`paint_tests.blood`). It holds for half the pixels each way. `.Gathered` costs the same for each scene, so it pays when the scene itself costs more than a millisecond.
+
+`.Gathered` (`packages/render/shaders/gather.glsl`) has the idea of AMD FSR 2, but it is our own shader: one pass, and it runs in a browser. The camera moves by a part of a pixel for each picture. What the last pictures showed comes along with the motion of each pixel, and what does not fit any more is dropped. It softens edges too, so it uses neither `samples` nor `smooth`, and it helps with all pixels as well (`sharpness = 1.0`).
+
+- Thin lines that move, or that are much thinner than a pixel of the small picture, can get gaps or flicker a little.
+- A moving picture is softer than a still one, and then often only a little better than `.Sharpened`. Things that a look moves in `vertex()` by the clock have no motion of their own, and glass and smoke have none at all: they gather fewer pictures.
+- In a browser the pictures on things are less sharp than on Vulkan, because WebGPU cannot shift their levels.
+- `tools/bit` paints 40 pictures of the same moment before a look, so the look shows a still picture.
+
+Not there: FSR 2 itself (it writes to pictures in ways that WebGPU does not allow), DLSS and XeSS.

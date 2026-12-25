@@ -25,7 +25,7 @@ vec3 filmic(vec3 light) { return light * (2.51 * light + 0.03) / (light * (2.43 
 void main() {
     vec3 seen = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
 #ifdef BLOOM
-    seen += textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / screen_size.xy, 0.0).rgb * screen_bloom.x;
+    seen += textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / picture_size, 0.0).rgb * screen_bloom.x;
 #endif
     vec3 bright = max(seen * screen_tone.x, 0.0);
     if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);

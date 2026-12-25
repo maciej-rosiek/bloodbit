@@ -14,7 +14,15 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     vec4 screen_bloom;
     // The metres, the strength, 1 for a camera without depth.
     vec4 screen_occlusion;
+    // How many pixels the camera moved the picture, and 1 when the last large picture is there.
+    vec4 screen_shift;
 };
+
+#ifdef LARGE
+#define picture_size screen_size.zw
+#else
+#define picture_size screen_size.xy
+#endif
 
 // Where a pixel is, as the camera sees it. `at` runs from 0 to 1 over the picture.
 vec3 screen_place(vec2 at, float depth) {

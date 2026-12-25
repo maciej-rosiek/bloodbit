@@ -5,16 +5,16 @@ layout(set = 0, binding = 1) uniform texture2D motions;
 layout(set = 0, binding = 2) uniform sampler smooth_sampler;
 layout(location = 0) out vec4 painted;
 
-vec2 pixels_at(vec2 at) { return textureLod(sampler2D(motions, smooth_sampler), at, 0.0).rg * screen_size.xy * screen_tone.z; }
+vec2 pixels_at(vec2 at) { return textureLod(sampler2D(motions, smooth_sampler), at, 0.0).rg * picture_size * screen_tone.z; }
 
 void main() {
-    vec2 at = gl_FragCoord.xy / screen_size.xy;
+    vec2 at = gl_FragCoord.xy / picture_size;
     vec2 own = pixels_at(at);
     // The fastest thing near by smears over this pixel too.
     vec2 fastest = own;
     for (int i = 0; i < 16; i++) {
         float angle = float(i) * 2.399963;
-        vec2 near = pixels_at(at + vec2(cos(angle), sin(angle)) * sqrt(float(i) + 0.5) * 8.0 / screen_size.xy);
+        vec2 near = pixels_at(at + vec2(cos(angle), sin(angle)) * sqrt(float(i) + 0.5) * 8.0 / picture_size);
         if (dot(near, near) > dot(fastest, fastest)) fastest = near;
     }
     float length_of_way = length(fastest);
@@ -26,7 +26,7 @@ void main() {
     float weights = 1.0;
     for (int i = 0; i < 16; i++) {
         float part = (float(i) + 0.5 + noise) / 16.0 - 0.5;
-        vec2 there = at + fastest * part / screen_size.xy;
+        vec2 there = at + fastest * part / picture_size;
         float away = abs(part) * length_of_way;
         float reaches = max(length(pixels_at(there)), length(own)) * 0.5 + 0.5;
         float weight = clamp(reaches - away + 1.0, 0.0, 1.0);

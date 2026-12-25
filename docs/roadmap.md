@@ -64,6 +64,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
 | What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
+| Fewer pixels, made as large as the window: from one picture (FSR 1) or from many | FSR 2 | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
 | Meshes with millions of triangles: each part is as fine as its place in the picture needs | (none) | by itself, `rocks`, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
@@ -104,7 +105,7 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
 | Lists, scroll boxes, themes, 2D drawing | `engine` | a short API; labels over 3D places |
-| Softer edges (SMAA), upscaling (FSR 1) | `app.menu.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
+| Softer edges (SMAA) | `app.menu.ui.screen.smooth` | an example |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
 | Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
 
@@ -291,14 +292,9 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 
 ### Sharp and smooth
 
-10. **Upscaling behind one interface.**
-    - Have: FSR 1, made of one picture, on all platforms.
-    - First: motion for each pixel, a camera that moves by parts of a pixel.
-    - Next: [FSR 2](https://github.com/GPUOpen-Effects/FidelityFX-FSR2) (MIT licence; the licence of the parts of FSR 3 is not checked yet). It is made of compute shaders, so all platforms with
-      compute are possible; the web is not tried.
-    - Then DLSS: only NVIDIA cards, only Windows and Linux. It is a closed library with [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt),
-      which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
-    - Small step: one example with the picture at half the size, upscaled by each way, side by side.
+10. **DLSS.** The rest of the upscaling is there, see [drawing.md](drawing.md). DLSS works only on NVIDIA cards with Windows or Linux. It is a closed library with
+    [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
+    The graphics library NRI can already speak with it (`NRIUpscaler.h`), and the renderer has what it needs: motion for each pixel and a camera that moves by parts of a pixel.
 
 ### Worlds
 
