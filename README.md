@@ -43,22 +43,9 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | [![Breach](docs/pictures/breach.png)](https://bloodbit.maciej-rosiek.workers.dev/breach/)<br>**[breach](https://bloodbit.maciej-rosiek.workers.dev/breach/)**: a house to shoot at; what loses its hold falls ([code](examples/breach/breach.blood)) | [![City](docs/pictures/city.png)](https://bloodbit.maciej-rosiek.workers.dev/city/)<br>**[city](https://bloodbit.maciej-rosiek.workers.dev/city/)**: sun shadows that are sharp near and far at once ([code](examples/city/city.blood)) | [![Chrome](docs/pictures/chrome.png)](https://bloodbit.maciej-rosiek.workers.dev/chrome/)<br>**[chrome](https://bloodbit.maciej-rosiek.workers.dev/chrome/)**: metal, smooth and rough, that shows the room around it ([code](examples/chrome/chrome.blood)) |
 | [![Tower](docs/pictures/tower.png)](https://bloodbit.maciej-rosiek.workers.dev/tower/)<br>**[tower](https://bloodbit.maciej-rosiek.workers.dev/tower/)**: weight, a chain and a motor ([code](examples/tower/tower.blood)) | [![Signs](docs/pictures/signs.png)](https://bloodbit.maciej-rosiek.workers.dev/signs/)<br>**[signs](https://bloodbit.maciej-rosiek.workers.dev/signs/)**: pictures on the ground and walls (decals), words in the world, and lines that show a plan ([code](examples/signs/signs.blood)) | |
 
-Move a thing, in one line:
-
-```blood
-app.scene.tween(ball, .Move(bloodbit.vec3(3.0, 0.3, 0.0)), bloodbit.Motion { seconds: 2.0, ease: .Bounce, repeat: .BackAndForth })
-```
-
-Play a sound that comes from a thing:
-
-```blood
-let hit = app.sound("assets/hit.ogg")
-let _ = app.play(hit, bloodbit.Playback { from: ball, volume: 0.7 })
-```
-
 ## More
 
-- [AGENTS.md](AGENTS.md): commands, facts and rules for agents and other contributors.
+- [docs/api.md](docs/api.md): what a game can call. [AGENTS.md](AGENTS.md): commands, facts and rules for agents and other contributors.
 - [docs/roadmap.md](docs/roadmap.md): what exists and what comes next. [docs/release.md](docs/release.md): what version 1.0 needs.
 
 ## Licence
