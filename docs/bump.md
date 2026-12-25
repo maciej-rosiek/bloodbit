@@ -24,7 +24,7 @@ Bodies with weight:
 
 ```blood
 let crate = space.add(bump.Shape.Box { size }, at, heavy: 20.0, grip: 0.6, bounce: 0.1)     // kilograms; also speed, spin, meets (layers that stop it)
-let table = space.group([bump.Piece { shape: top, at: up }, bump.Piece { shape: leg }])     // many shapes in one body; the mass comes from all
+let table_shape = space.group([bump.Piece { shape: top, at: up }, bump.Piece { shape: leg }])     // many shapes in one body; the mass comes from all
 space.step(app.seconds)                                                                     // moves all that has weight
 if !space.asleep(crate) { app.scene.move_to(node, space.at(crate)); app.scene.turn_to(node, space.turn(crate)) }
 
@@ -36,6 +36,7 @@ for knock in space.knocks { knock.one; knock.other; knock.at; knock.hard; knock.
 let door = space.hinge(panel, wall, at, axis, low: 0.0, high: 1.5, speed: 2.0, force: 50.0) // also pin, weld, rope; `Body.NONE` is the world
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
+space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```
 
