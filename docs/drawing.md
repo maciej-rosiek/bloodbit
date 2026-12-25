@@ -43,7 +43,7 @@ Measured in `forest`, 47,600 trees, only the camera (the shadows do not change):
 | --- | --- | --- |
 | Between the trees, at the height of a person | 6.4 ms | 1.2 ms |
 | Over the trees, where one sees most of them | 8.3 ms | 7.3 ms |
-| 100,000 balls behind a wall (`paint_tests.blood`) | 16 million triangles | 12, those of the wall |
+| 100,000 balls behind a wall | 16 million triangles | 12, those of the wall |
 
 The look costs 0.1 to 0.3 ms, so it turns itself on when about a million triangles are in the picture: it guesses that from 64 copies of each thing.
 It counts for the copies that the card picks (above). Things that are drawn whole hide others, but are never hidden themselves.
