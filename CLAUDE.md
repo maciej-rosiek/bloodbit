@@ -7,7 +7,7 @@ A small 3D game engine in Blood. Read `README.md` first, then `docs/roadmap.md` 
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
-- `BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
+- `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.

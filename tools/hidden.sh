@@ -1,5 +1,6 @@
 #!/bin/sh
 # Runs a command with a Wayland display that nobody sees: `sh tools/hidden.sh dist/cube`. Needs `weston`, or its path in WESTON.
+. "$(dirname "$0")/env.sh"
 weston="${WESTON:-weston}"
 command -v "$weston" >/dev/null || { echo "Install weston first, or give its path in WESTON." >&2; exit 1; }
 folder="$(mktemp -d)"

@@ -68,8 +68,9 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 
 This copies [`template`](template) and puts bloodbit into the folder `bloodbit` as a Git submodule. A game needs
 the package `bloodbit` in its `package.blood`, and `geo` and `stage` when its own functions name a `geo.Vec3` or a
-`stage.Mesh`. A finished game needs its program, the folder `bloodbit/packages` (shaders
-and font) and `glslang` beside it. `BLOODBIT_HOME` names the folder of bloodbit when it is somewhere else.
+`stage.Mesh`. A finished game needs its program and
+the folder `bloodbit/packages` (shaders and font). It also needs `glslang` on the PATH, or the folder `.cache/bloodbit` with the shaders that an
+earlier run of the same version compiled. `BLOODBIT_HOME` names the folder of bloodbit when it is somewhere else.
 
 ## What it has
 
@@ -106,7 +107,7 @@ What is missing, and what comes next: [docs/roadmap.md](docs/roadmap.md).
 
 ## Pictures without a window
 
-Each program can run hidden, for tests and for pictures:
+Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
 
 | Variable | What it does |
 | --- | --- |
