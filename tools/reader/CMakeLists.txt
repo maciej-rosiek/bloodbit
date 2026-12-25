@@ -39,6 +39,7 @@ if(MSVC) # it knows no blocks that have a value
     file(READ "${SAFE}" SAFE_TEXT)
     string(REPLACE "#define _Take(lv) ({ __typeof__(lv) __safec_t = (lv); (lv) = 0; __safec_t; })" "static __inline void *taken_from(void **from) { void *it = *from; *from = 0; return it; }\n#define _Take(lv) taken_from((void **)&(lv))" SAFE_TEXT "${SAFE_TEXT}")
     file(WRITE "${SAFE}" "${SAFE_TEXT}")
+    set_source_files_properties("${LIBS}/tinyexr/src/exr_thread.c" PROPERTIES COMPILE_DEFINITIONS _Atomic=volatile)
 endif()
 if(CHECKED)
     set_source_files_properties("${LIBS}/vorbis/lib/psy.c" PROPERTIES COMPILE_OPTIONS -fno-sanitize=bounds) # it reads one number of the next row, and takes 0 times of it
