@@ -1,0 +1,46 @@
+/// One step of a world.
+namespace ecs
+
+@derive(Copy) pub struct Step {
+    pub seconds: f32 = 0.0
+    /// Which one of the `stages`, from 0.
+    pub stage: u64 = 0
+    /// How many steps came before this one.
+    pub number: u64 = 0
+}
+
+/// The rules of a world. `Self` holds what all entities share.
+pub trait Rules<P> {
+    /// How many times `each` and then `whole` run in one step.
+    fn stages(me: Self) -> u64 { 1 }
+    /// The systems for the entities of one part. It runs for many parts at once, so it writes only its part. The rest it reads.
+    fn each(mut part: P, me: Self, step: Step)
+    /// Runs alone after all parts, and may change everything.
+    fn whole(mut me: Self, mut world: World<P>, step: Step) {}
+}
+
+/// One step on all threads. The result does not depend on how many there are.
+pub fn World.step<P: Part + std.Portable, C: Rules<P> + std.Shareable>(mut world: World<P>, mut rules: C, seconds: f32) needs { std.tasks.Tasks } {
+    for stage in 0..Rules.stages<C>(rules) {
+        let step = Step { seconds, stage, number: world.book.steps }
+        spread(mut world.parts, rules, step)
+        world.settle()
+        Rules.whole<C>(mut rules, mut world, step)
+    }
+    world.book.steps += 1
+}
+
+fn spread<P: Part + std.Portable, C: Rules<P> + std.Shareable>(mut parts: [P], rules: C, step: Step) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut parts, 1) { _, mut some => for part in mut some { if Part.len<P>(part) > 0 { Rules.each<C>(mut part, rules, step) } } }
+}
+
+/// The same step on this thread alone, for places that have no threads.
+pub fn World.step_alone<P: Part, C: Rules<P>>(mut world: World<P>, mut rules: C, seconds: f32) {
+    for stage in 0..Rules.stages<C>(rules) {
+        let step = Step { seconds, stage, number: world.book.steps }
+        for part in mut world.parts { if Part.len<P>(part) > 0 { Rules.each<C>(mut part, rules, step) } }
+        world.settle()
+        Rules.whole<C>(mut rules, mut world, step)
+    }
+    world.book.steps += 1
+}

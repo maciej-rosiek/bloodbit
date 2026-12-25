@@ -1,0 +1,146 @@
+namespace ecs.tests
+
+@derive(Copy, bind.Pack) struct Spot { x: f32 = 0.0, y: f32 = 0.0 }
+
+@derive(ecs.Row) struct Fish { at: Spot = Spot {}, way: Spot = Spot {}, hunger: Option<f32> = Option.None, path: Option<Vec<u32>> = Option.None }
+
+/// Each entity has its own number in `at.x`, so a wrong column or a wrong place shows.
+fn numbered(n: u64) -> Fish {
+    let x = n.to_f32()
+    Fish { at: Spot { x }, way: Spot { x: 1.0 }, hunger: if n % 2 == 0 { .Some(x + 0.5) } else { .None }, path: if n % 3 == 0 { .Some([n.to_u32(), 7]) } else { .None } }
+}
+
+fn is_numbered(fish: Fish, n: u64) -> bool {
+    let x = n.to_f32()
+    let fed = match fish.hunger { .Some(value) => value == x + 0.5, .None => false }
+    let led = match fish.path { .Some(steps) => steps.len() == 2 && steps[0] == n.to_u32(), .None => false }
+    fish.at.x == x && fed == (n % 2 == 0) && led == (n % 3 == 0)
+}
+
+fn pick(mut seed: u64, below: u64) -> u64 { seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407); (seed >> 33) % below }
+
+test "a long random history agrees with a plain list" {
+    let sea = ecs.World<Fish.Part> {}
+    let known: Vec<(ecs.Entity, u64)> = []
+    let gone: Vec<ecs.Entity> = []
+    let seed = 7u64
+    for n in 0..20000u64 {
+        let what = pick(mut seed, 10)
+        if what < 5 || known.is_empty() { known.push((Fish.add(mut sea, numbered(n)), n)); continue }
+        let at = pick(mut seed, known.len())
+        let entity = known[at].0
+        if what < 8 { assert sea.remove(entity); gone.push(entity); let _ = known.swap_remove(at)?; continue }
+        assert Fish.set(mut sea, entity, numbered(n))
+        known[at].1 = n
+    }
+    assert sea.count() == known.len()
+    for (entity, n) in known { let .Some(fish) = Fish.get(sea, entity) else { assert false; return }; assert is_numbered(fish, n) }
+    for entity in gone { assert !sea.alive(entity) }
+    let seen = 0u64
+    for part in sea.parts {
+        seen += part.ids.len()
+        assert part.ids.len() == part.at.len() && (part.hunger.is_empty() || part.hunger.len() == part.ids.len()) && (part.path.is_empty() || part.path.len() == part.ids.len())
+    }
+    assert seen == known.len()
+}
+
+test "an entity that is gone has no name, no row and no change" {
+    let sea = ecs.World<Fish.Part> {}
+    let old = Fish.add(mut sea, numbered(2))
+    assert sea.remove(old) && !sea.remove(old)
+    let new = Fish.add(mut sea, numbered(3))
+    assert new.index == old.index && new != old
+    assert Fish.get(sea, old) is .None && !Fish.set(mut sea, old, numbered(4)) && !sea.alive(ecs.Entity.NONE)
+    assert sea.alive(new)
+}
+
+struct Sea { wind: f32 = 0.25, eaten: u64 = 0, loudest: u64 = 0 }
+
+fn swim(mut at: Vec<Spot>, way: Vec<Spot>, wind: f32, seconds: f32) {
+    for i in 0..at.len() { at[i].x += way[i].x * seconds + wind * seconds; at[i].y += at[i].x * 0.001 }
+}
+
+/// Old ones leave, some have a child, and some get hungry: a new component.
+fn live(mut fish: Fish.Part, step: ecs.Step) {
+    for i in 0..fish.ids.len() {
+        let dice = (fish.ids[i].index.to_u64() * 7919 + step.number * 104729) % 97
+        if dice == 0 { fish.asks.remove(fish.ids[i]) }
+        if dice == 1 { fish.asks.add(numbered(step.number)) }
+        if dice == 2 { fish.asks.set(fish.ids[i], Fish { at: fish.at[i], hunger: .Some(step.seconds) }) }
+    }
+}
+
+impl ecs.Rules<Fish.Part> for Sea {
+    fn stages(me: Sea) -> u64 { 2 }
+    fn each(mut part: Fish.Part, me: Sea, step: ecs.Step) {
+        if step.stage == 0 { swim(mut part.at, part.way, me.wind, step.seconds) } else { live(mut part, step) }
+    }
+    fn whole(mut me: Sea, mut world: ecs.World<Fish.Part>, step: ecs.Step) { me.eaten += world.count(); me.wind += step.seconds * 0.01 }
+}
+
+fn full(count: u64) -> ecs.World<Fish.Part> {
+    let world = ecs.World<Fish.Part> {}
+    for n in 0..count { let _ = Fish.add(mut world, numbered(n)) }
+    world
+}
+
+test "threads give the same bytes as one thread" {
+    let alone = full(9000)
+    let first = Sea {}
+    for _ in 0..60 { alone.step_alone(mut first, 0.016) }
+    let many = full(9000)
+    let second = Sea {}
+    provide { std.tasks.PoolTasks } { for _ in 0..60 { many.step(mut second, 0.016) } }
+    assert alone.steps() == 60 && alone.count() != 9000
+    assert first.eaten == second.eaten && alone.hash() == many.hash()
+    let (a, b) = (alone.save(), many.save())
+    assert a == b
+}
+
+test "a saved world goes on as if nothing happened" {
+    let world = full(3000)
+    let sea = Sea {}
+    for _ in 0..10 { world.step_alone(mut sea, 0.016) }
+    let bytes = world.save()
+    let again: ecs.World<Fish.Part> = ecs.World.load<Fish.Part>(bytes)?
+    let other = Sea { wind: sea.wind, eaten: sea.eaten }
+    assert again.hash() == world.hash()
+    for _ in 0..10 { world.step_alone(mut sea, 0.016); again.step_alone(mut other, 0.016) }
+    assert again.hash() == world.hash()
+}
+
+test "broken bytes are an error or a sound world" {
+    let world = ecs.World<Fish.Part> {}
+    for n in 0..40u64 { let _ = Fish.add(mut world, numbered(n)) }
+    let bytes = world.save()
+    let seed = 3u64
+    let refused = 0u64
+    for round in 0..10000u64 {
+        let bad = bytes.clone()
+        if round % 2 == 0 { bad.truncate(pick(mut seed, bad.len())) } else { let at = pick(mut seed, bad.len()); bad[at] = pick(mut seed, 256).to_u8() }
+        try {
+            let read = ecs.World.load<Fish.Part>(bad)?
+            read.step_alone(mut Sea {}, 0.016)
+            for part in read.parts { for id in part.ids { let _ = read.alive(id) } }
+        } catch { std.Malformed { .. } => { refused += 1 } }
+    }
+    assert refused > 5000
+}
+
+struct Calm {}
+impl ecs.Rules<Fish.Part> for Calm { fn each(mut part: Fish.Part, me: Calm, step: ecs.Step) { swim(mut part.at, part.way, 0.0, step.seconds) } }
+
+@budget(max_heap_allocs: 0) fn quiet_steps(mut world: ecs.World<Fish.Part>, mut calm: Calm) { for _ in 0..20 { world.step_alone(mut calm, 0.016) } }
+
+test "a step without births and deaths takes no memory" {
+    let world = full(5000)
+    let calm = Calm {}
+    quiet_steps(mut world, mut calm)
+    assert world.steps() == 20
+    provide { std.tasks.PoolTasks } {
+        world.step(mut calm, 0.016)
+        let before = std.perf.heap_allocs()
+        for _ in 0..20 { world.step(mut calm, 0.016) }
+        assert std.perf.heap_allocs() == before
+    }
+}

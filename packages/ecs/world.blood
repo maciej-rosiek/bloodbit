@@ -1,0 +1,216 @@
+/// All entities, cut into parts. The entities of one part have the same components.
+namespace ecs
+
+/// How many entities one part has at most.
+pub const ROOM: u64 = 512
+
+/// The columns of up to `ROOM` entities. `@derive(ecs.Row)` writes it.
+pub trait Part {
+    fn fresh(kind: u64, room: u64) -> Self
+    fn len(me: Self) -> u64
+    fn id(me: Self, at: u64) -> Entity
+    /// Moves one entity to the end of another part. The last one takes its place.
+    fn shift(mut me: Self, at: u64, mut to: Self)
+    fn settle(mut world: World<Self>)
+    fn write(me: Self, mut out: Vec<u8>)
+    fn read(bytes: [u8], mut cursor: bind.Reader) -> Self fails { std.Malformed }
+    /// How many columns are not as long as the entities of this kind need.
+    fn faults(me: Self, kind: u64) -> u64
+}
+
+@derive(Copy, bind.Pack) struct Place { age: u32 = 1, part: u32 = NOWHERE, at: u32 = 0 }
+const NOWHERE: u32 = 4294967295
+
+/// The parts of one kind. All before `last` are full, all after it are empty.
+@derive(bind.Pack) struct Group { kind: u64, parts: Vec<u32> = [], last: u64 = 0 }
+
+@derive(bind.Pack) struct Book { groups: Vec<Group> = [], group_of: Vec<u32> = [], places: Vec<Place> = [Place {}], free: Vec<u32> = [], living: u64 = 0, steps: u64 = 0 }
+
+pub struct World<P> { pub parts: Vec<P> = [], book: Book = Book {} }
+
+/// Where an entity is now: `world.parts[found.part].at[found.at]`. True until entities come or go.
+@derive(Copy) pub struct Found { pub part: u64, pub at: u64 }
+
+/// How many entities live.
+pub fn World.count<P>(world: World<P>) -> u64 { world.book.living }
+
+/// How many steps this world made.
+pub fn World.steps<P>(world: World<P>) -> u64 { world.book.steps }
+
+pub fn World.find<P>(world: World<P>, entity: Entity) -> Option<Found> {
+    let index = entity.index.to_u64()
+    if index >= world.book.places.len() { return .None }
+    let place = world.book.places[index]
+    if place.age != entity.age || place.part == NOWHERE { return .None }
+    .Some(Found { part: place.part.to_u64(), at: place.at.to_u64() })
+}
+
+pub fn World.alive<P>(world: World<P>, entity: Entity) -> bool { world.find(entity) is .Some(_) }
+
+fn Book.group(mut book: Book, kind: u64) -> u64 {
+    for i in 0..book.groups.len() { if book.groups[i].kind == kind { return i } }
+    book.groups.push(Group { kind })
+    book.groups.len() - 1
+}
+
+/// A part of this kind with room for one more.
+fn World.open<P: Part>(mut world: World<P>, kind: u64) -> u64 {
+    let group = world.book.group(kind)
+    let last = world.book.groups[group].last
+    if last < world.book.groups[group].parts.len() {
+        let part = world.book.groups[group].parts[last].to_u64()
+        if Part.len<P>(world.parts[part]) < ROOM { return part }
+        last += 1
+        world.book.groups[group].last = last
+    }
+    if last == world.book.groups[group].parts.len() {
+        world.book.groups[group].parts.push(world.parts.len().to_u32())
+        world.book.group_of.push(group.to_u32())
+        world.parts.push(Part.fresh<P>(kind, ROOM))
+    }
+    world.book.groups[group].parts[last].to_u64()
+}
+
+fn World.note<P: Part>(mut world: World<P>, part: u64, at: u64) {
+    if at >= Part.len<P>(world.parts[part]) { return }
+    let index = Part.id<P>(world.parts[part], at).index.to_u64()
+    world.book.places[index].part = part.to_u32()
+    world.book.places[index].at = at.to_u32()
+}
+
+/// Closes the hole of an entity that went with the last one of the same kind.
+fn World.close<P: Part + std.Storable>(mut world: World<P>, hole: Found) {
+    world.note(hole.part, hole.at)
+    let group = world.book.group_of[hole.part].to_u64()
+    let last = world.book.groups[group].last
+    let from_ = world.book.groups[group].parts[last].to_u64()
+    if from_ != hole.part {
+        let giver = std.mem.replace(mut world.parts[from_], Part.fresh<P>(0, 0))
+        let end = Part.len<P>(giver) - 1
+        Part.shift<P>(mut giver, end, mut world.parts[hole.part])
+        world.parts[from_] = move giver
+        world.note(hole.part, Part.len<P>(world.parts[hole.part]) - 1)
+    }
+    if last > 0 && Part.len<P>(world.parts[from_]) == 0 { world.book.groups[group].last = last - 1 }
+}
+
+/// Forgets an entity with all its components. False when it is already gone.
+pub fn World.remove<P: Part + std.Storable>(mut world: World<P>, entity: Entity) -> bool {
+    let .Some(found) = world.find(entity) else { return false }
+    let bin = Part.fresh<P>(0, 0)
+    Part.shift<P>(mut world.parts[found.part], found.at, mut bin)
+    world.close(found)
+    let index = entity.index.to_u64()
+    world.book.places[index].part = NOWHERE
+    world.book.places[index].age += 1
+    world.book.free.push(entity.index)
+    world.book.living -= 1
+    true
+}
+
+/// Does what the parts asked for. A step calls it by itself.
+pub fn World.settle<P: Part>(mut world: World<P>) { Part.settle<P>(mut world) }
+
+/// The whole state as bytes: the same bytes for the same history, on each computer and with any number of threads.
+pub fn World.save<P: Part>(world: World<P>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    world.book.write(mut out)
+    for part in world.parts { write_part(part, mut out) }
+    out
+}
+
+fn sized(mut out: Vec<u8>, start: u64) { let size = out.len() - start - 8; out.put_u64_le(start, size) }
+
+fn Book.write(book: Book, mut out: Vec<u8>) {
+    let start = out.len()
+    out.push_u64_le(0)
+    bind.Pack.pack<Book>(book, mut out.items)
+    sized(mut out, start)
+}
+
+fn write_part<P: Part>(part: P, mut out: Vec<u8>) {
+    let start = out.len()
+    out.push_u64_le(0)
+    Part.write<P>(part, mut out)
+    sized(mut out, start)
+}
+
+/// One number for the whole state, to compare two runs.
+pub fn World.hash<P: Part>(world: World<P>) -> u64 {
+    let sum = std.hash.Xxh64.new(0)
+    let piece: Vec<u8> = []
+    world.book.write(mut piece)
+    sum.update(piece)
+    for part in world.parts {
+        piece.clear()
+        write_part(part, mut piece)
+        sum.update(piece)
+    }
+    sum.finish()
+}
+
+/// The state that `save` wrote. Bytes that no `save` wrote are an error.
+pub fn World.load<P: Part>(bytes: [u8]) -> World<P> fails { std.Malformed } {
+    let at = 0u64
+    let piece = next_piece(bytes, mut at)?
+    let cursor = start_reading(piece)?
+    let world = World<P> { parts: [], book: bind.Pack.unpack<Book>(piece, mut cursor)? }
+    bind.finished(piece, cursor)?
+    while at < bytes.len() {
+        let columns = next_piece(bytes, mut at)?
+        let inside = start_reading(columns)?
+        world.parts.push(Part.read<P>(columns, mut inside)?)
+        bind.finished(columns, inside)?
+    }
+    if !world.sound() { fail std.Malformed { at } }
+    world
+}
+
+fn start_reading(piece: [u8]) -> bind.Reader fails { std.Malformed } {
+    try { bind.reader_with_limit(piece, piece.len())? } catch { bind.TooLarge { .. } => fail std.Malformed { at: 0 } }
+}
+
+fn next_piece(bytes: [u8], mut at: u64) -> [u8] fails { std.Malformed } {
+    let reader = std.bytes.Reader.new(bytes[at..bytes.len()])
+    let .Some(size) = reader.u64_le() else { fail std.Malformed { at } }
+    if size > reader.remaining() { fail std.Malformed { at } }
+    let start = at + 8
+    at = start + size
+    bytes[start..at]
+}
+
+/// Each entity is where the book says, and each kind has its full parts first.
+fn World.sound<P: Part>(world: World<P>) -> bool {
+    let book = world.book
+    if book.group_of.len() != world.parts.len() || book.places.is_empty() || book.places[0].part != NOWHERE { return false }
+    let known = 0u64
+    for g in 0..book.groups.len() {
+        let group = book.groups[g]
+        known += group.parts.len()
+        if group.last > 0 && group.last >= group.parts.len() { return false }
+        for i in 0..group.parts.len() {
+            let part = group.parts[i].to_u64()
+            if part >= world.parts.len() || book.group_of[part].to_u64() != g { return false }
+            let len = Part.len<P>(world.parts[part])
+            if i < group.last && len != ROOM || i == group.last && len > ROOM || i > group.last && len != 0 { return false }
+            if i > 0 && group.parts[i - 1] >= group.parts[i] || Part.faults<P>(world.parts[part], group.kind) != 0 { return false }
+        }
+    }
+    if known != world.parts.len() { return false }
+    let living = 0u64
+    for p in 0..world.parts.len() {
+        for at in 0..Part.len<P>(world.parts[p]) {
+            let entity = Part.id<P>(world.parts[p], at)
+            let .Some(found) = world.find(entity) else { return false }
+            if found.part != p || found.at != at { return false }
+            living += 1
+        }
+    }
+    let away = Vec.filled(book.places.len(), false)
+    for index in book.free {
+        let i = index.to_u64()
+        if i == 0 || i >= away.len() || away[i] || book.places[i].part != NOWHERE { return false }
+        away[i] = true
+    }
+    living == book.living && living + book.free.len() + 1 == book.places.len()
+}

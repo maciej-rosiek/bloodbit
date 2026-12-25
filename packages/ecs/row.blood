@@ -1,0 +1,238 @@
+/// `@derive(ecs.Row)`: from a struct with all components it writes the columns and the functions that need to know both.
+namespace ecs
+
+/// All components of an entity, as one struct. Each component derives `bind.Pack`, so that the world can be saved. A field `Option<T>` is a component that some entities do not have.
+/// The derive on `Fish` writes the struct `Fish.Part` with a `Vec` for each field, `ids` and `asks`. The `Vec` of a component that the
+/// entities of the part do not have is empty. It writes `Fish.add`, `Fish.get` and `Fish.set` too.
+@deriver(
+    ecs.derive_row,
+    outputs: [
+        "struct {T}.Part",
+        "fn {T}.Part.kind", "fn {T}.Part.pour", "fn {T}.Part.draw", "fn {T}.Part.write", "fn {T}.Part.trade",
+        "fn {T}.add", "fn {T}.get", "fn {T}.set",
+        "impl ecs.Part for {T}.Part",
+    ],
+    uses: [
+        std.Vec, std.Option, ecs.Entity, ecs.Asks, ecs.World, ecs.Part,
+        ecs.column, ecs.column_some, ecs.flag, ecs.join, ecs.put, ecs.put_some, ecs.look, ecs.look_some, ecs.write, ecs.write_some,
+        ecs.pass, ecs.swap_asks, ecs.no_asks, ecs.size, ecs.enter, ecs.fetch, ecs.change, ecs.settle_asks,
+        ecs.keep, ecs.bring, ecs.uneven, ecs.uneven_some, ecs.plus,
+    ],
+)
+pub trait Row {}
+
+pub fn column<T>(kind: u64, room: u64) -> Vec<T> { Vec.with_capacity<T>(room) }
+pub fn column_some<T>(kind: u64, room: u64, place: u64) -> Vec<T> { if kind >> place & 1 == 1 { Vec.with_capacity<T>(room) } else { [] } }
+pub fn flag<T>(value: Option<T>, place: u64) -> u64 { if value is .Some(_) { 1 << place } else { 0 } }
+pub fn join(a: u64, b: u64) -> u64 { a | b }
+pub fn put<T>(mut to: Vec<T>, move value: T) { to.push(move value) }
+pub fn put_some<T>(mut to: Vec<T>, move value: Option<T>) { if move value is .Some(some) { to.push(move some) } }
+pub fn look<T: std.Clone>(from_: Vec<T>, at: u64) -> T { from_[at].clone() }
+pub fn look_some<T: std.Clone>(from_: Vec<T>, at: u64) -> Option<T> { if from_.is_empty() { .None } else { .Some(from_[at].clone()) } }
+pub fn write<T: std.Storable>(mut to: Vec<T>, at: u64, move value: T) { let _ = std.mem.replace(mut to[at], move value) }
+pub fn write_some<T: std.Storable>(mut to: Vec<T>, at: u64, move value: Option<T>) { if move value is .Some(some) { let _ = std.mem.replace(mut to[at], move some) } }
+pub fn pass<T>(mut from_: Vec<T>, at: u64, mut to: Vec<T>) { if !from_.is_empty() { try { to.push(from_.swap_remove(at)?) } catch { std.NotFound {} => {} } } }
+pub fn swap_asks<R: std.Storable>(mut a: Asks<R>, mut b: Asks<R>) { std.mem.swap(mut a.list, mut b.list) }
+pub fn no_asks<R>() -> Asks<R> { Asks { list: [] } }
+pub fn size(ids: Vec<Entity>) -> u64 { ids.len() }
+
+pub fn keep<T: bind.Pack>(from_: Vec<T>, mut to: Vec<u8>) { bind.Pack.pack<Vec<T>>(from_, mut to.items) }
+pub fn bring<T: bind.Pack>(bytes: [u8], mut cursor: bind.Reader) -> Vec<T> fails { std.Malformed } { bind.Pack.unpack<Vec<T>>(bytes, mut cursor)? }
+pub fn uneven<T>(column: Vec<T>, ids: Vec<Entity>) -> u64 { if column.len() == ids.len() { 0 } else { 1 } }
+pub fn uneven_some<T>(column: Vec<T>, ids: Vec<Entity>, kind: u64, place: u64) -> u64 { if column.len() == (if kind >> place & 1 == 1 { ids.len() } else { 0 }) { 0 } else { 1 } }
+pub fn plus(a: u64, b: u64) -> u64 { a + b }
+
+pub fn enter<P: Part + std.Storable, R>(mut world: World<P>, move row: R, kind: |R| -> u64, pour: |mut P, Entity, move R| -> ()) -> Entity {
+    let index = if world.book.free.is_empty() { world.book.places.push(Place {}); world.book.places.len().to_u32() - 1 } else { let last = world.book.free.len() - 1; let old = world.book.free[last]; world.book.free.truncate(last); old }
+    let entity = Entity { index, age: world.book.places[index.to_u64()].age }
+    world.book.living += 1
+    let part = world.open(kind(row))
+    pour(mut world.parts[part], entity, move row)
+    world.note(part, Part.len<P>(world.parts[part]) - 1)
+    entity
+}
+
+pub fn fetch<P, R>(world: World<P>, entity: Entity, draw: |P, u64| -> R) -> Option<R> {
+    let .Some(found) = world.find(entity) else { return .None }
+    .Some(draw(world.parts[found.part], found.at))
+}
+
+pub fn change<P: Part + std.Storable, R>(mut world: World<P>, entity: Entity, move row: R, kind: |R| -> u64, pour: |mut P, Entity, move R| -> (), write: |mut P, u64, move R| -> ()) -> bool {
+    let .Some(found) = world.find(entity) else { return false }
+    let wanted = kind(row)
+    if world.book.groups[world.book.group_of[found.part].to_u64()].kind == wanted { write(mut world.parts[found.part], found.at, move row); return true }
+    let bin = Part.fresh<P>(0, 0)
+    Part.shift<P>(mut world.parts[found.part], found.at, mut bin)
+    world.close(found)
+    let part = world.open(wanted)
+    pour(mut world.parts[part], entity, move row)
+    world.note(part, Part.len<P>(world.parts[part]) - 1)
+    true
+}
+
+pub fn settle_asks<P: Part + std.Storable, R>(mut world: World<P>, trade: |mut P, mut Asks<R>| -> (), add: |mut World<P>, move R| -> Entity, set: |mut World<P>, Entity, move R| -> bool) {
+    for i in 0..world.parts.len() {
+        let asks = no_asks<R>()
+        trade(mut world.parts[i], mut asks)
+        if !asks.list.is_empty() {
+            asks.list.reverse()
+            while asks.list.try_pop() is .Some(ask) {
+                match move ask {
+                    .Add { row } => { let _ = add(mut world, move row) }
+                    .Set { entity, row } => { let _ = set(mut world, entity, move row) }
+                    .Remove { entity } => { let _ = world.remove(entity) }
+                }
+            }
+        }
+        trade(mut world.parts[i], mut asks)
+    }
+}
+
+struct Uses { b: std.meta.Builder, s: std.meta.Schema, row: std.meta.Ty, part: std.meta.Ty, number: std.meta.Ty, fields: Vec<std.meta.Field>, inner: Vec<Option<std.meta.Ty>> }
+
+@budget(max_steps: 4000000)
+pub fn derive_row(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+fn Uses.call(mut u: Uses, name: str, move types: Vec<std.meta.Ty>, move args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let callee = std.meta.declared_use(u.s, name)?
+    std.meta.push_expr(mut u.b, .Call { callee, type_args: types, has_member: false, member: "", args })
+}
+
+fn Uses.named(mut u: Uses, name: str, move args: Vec<std.meta.Ty>) -> std.meta.Ty fails { std.meta.Refused } {
+    let def = std.meta.declared_use(u.s, name)?
+    std.meta.push_ty(mut u.b, .Named { def, args })
+}
+
+fn Uses.param(mut u: Uses, index: u32) -> std.meta.Expr { std.meta.param(mut u.b, index) }
+
+/// The field `at` of the parameter `index`.
+fn Uses.column(mut u: Uses, index: u32, at: u64) -> std.meta.Expr { let name = u.fields[at].name.clone(); u.member(index, name) }
+fn Uses.member(mut u: Uses, index: u32, name: str) -> std.meta.Expr { let base = u.param(index); std.meta.push_expr(mut u.b, .Field { field: name.clone(), base }) }
+fn Uses.number_of(mut u: Uses, value: u64) -> std.meta.Expr { std.meta.push_expr(mut u.b, .LitU64 { value }) }
+fn Uses.function(mut u: Uses, item: u64) -> std.meta.CallArg { std.meta.read_arg(std.meta.push_expr(mut u.b, .Def { target: std.meta.emitted_def(item) })) }
+fn Uses.component(u: Uses, at: u64) -> std.meta.Ty { u.inner[at] ?? u.fields[at].ty }
+fn Uses.pick(u: Uses, at: u64, name: str) -> str { if u.inner[at] is .Some(_) { "${name}_some" } else { name.clone() } }
+
+fn Uses.bring(mut u: Uses, ty: std.meta.Ty) -> std.meta.Expr fails { std.meta.Refused } {
+    let value = u.call("ecs.bring", [ty], [std.meta.read_arg(u.param(0)), std.meta.inout_arg(u.param(1))])?
+    std.meta.push_expr(mut u.b, .Propagate { value })
+}
+
+/// `move` of the whole struct in the parameter `index`, field by field, into a call for each column.
+fn Uses.unpacked(mut u: Uses, index: u32, move calls: Vec<std.meta.Expr>) -> std.meta.Expr {
+    let taken: Vec<std.meta.PatField> = []
+    for i in 0..u.fields.len() {
+        let pat = std.meta.push_pat(mut u.b, .Bind { name: std.meta.numbered("value_", i) })
+        taken.push(std.meta.PatField { name: u.fields[i].name.clone(), pat })
+    }
+    let pat = std.meta.push_pat(mut u.b, .Struct { ty: u.s.target, fields: taken })
+    let body = std.meta.block_stmts(mut u.b, calls)
+    let value = u.param(index)
+    let moved = std.meta.push_expr(mut u.b, .Move { value })
+    let arm = std.meta.arm(mut u.b, pat, body)
+    std.meta.match_expr(mut u.b, moved, [arm])
+}
+
+fn Uses.value(mut u: Uses, i: u64) -> std.meta.CallArg { move_arg(std.meta.local(mut u.b, std.meta.numbered("value_", i))) }
+
+fn move_arg(value: std.meta.Expr) -> std.meta.CallArg { std.meta.CallArg { convention: .Move, value } }
+fn takes(name: str, ty: std.meta.Ty, convention: std.meta.Convention) -> std.meta.ParamSig { std.meta.ParamSig { name: name.clone(), ty, convention, attrs: [], refined: .None } }
+fn writes(move name: str, move params: Vec<std.meta.ParamSig>, return_type: std.meta.Ty, body: std.meta.Expr) -> std.meta.Item { .Fn { name, params, return_type, needs: [], overflow: .Default, body } }
+fn does(name: str, body: std.meta.Expr) -> std.meta.ImplFn { std.meta.ImplFn { name: name.clone(), overflow: .Default, body } }
+
+fn plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let info = std.meta.def_info(s, s.target)
+    let fields: Vec<std.meta.Field> = match info.shape { .Struct { linear: false, fields } => fields.clone(), _ => fail std.meta.Refused { field: "", reason: "ecs.Row is for a struct" } }
+    if fields.is_empty() || fields.len() > 64 { fail std.meta.Refused { field: "", reason: "ecs.Row needs from 1 to 64 fields" } }
+    let option = std.meta.declared_use(s, "std.Option")?
+    let inner: Vec<Option<std.meta.Ty>> = []
+    for f in fields {
+        if f.name == "ids" || f.name == "asks" { fail std.meta.Refused { field: f.name.clone(), reason: "ecs.Row writes a field with this name by itself: take another one" } }
+        inner.push(match s.types[f.ty.id] { .Named { def, args } if def.id == option.id => .Some(args[0]), _ => .None })
+    }
+    let b = std.meta.builder(s)
+    let row = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let part = std.meta.push_ty(mut b, .Emitted { item: 0 })
+    let number = std.meta.u64_ty(mut b)
+    let nothing = std.meta.push_ty(mut b, .Unit)
+    let yes_no = std.meta.push_ty(mut b, .Bool)
+    let count = fields.len()
+    let u = Uses { b, s: s.clone(), row, part, number, fields, inner }
+    let entity = u.named("ecs.Entity", [])?
+    let asks = u.named("ecs.Asks", [row])?
+    let world = u.named("ecs.World", [part])?
+    let ids = u.named("std.Vec", [entity])?
+    let maybe = u.named("std.Option", [row])?
+
+    let columns: Vec<std.meta.StructField> = [std.meta.StructField { name: "ids", ty: ids }, std.meta.StructField { name: "asks", ty: asks }]
+    for i in 0..count { columns.push(std.meta.StructField { name: u.fields[i].name.clone(), ty: u.named("std.Vec", [u.component(i)])? }) }
+
+    let kind = u.number_of(0)
+    for i in 0..count { if u.inner[i] is .Some(ty) {
+        let flag = u.call("ecs.flag", [ty], [std.meta.read_arg(u.column(0, i)), std.meta.read_arg(u.number_of(i))])?
+        kind = u.call("ecs.join", [], [std.meta.read_arg(kind), std.meta.read_arg(flag)])?
+    } }
+
+    let pours: Vec<std.meta.Expr> = [u.call("ecs.put", [entity], [std.meta.inout_arg(u.member(0, "ids")), move_arg(u.param(1))])?]
+    let changes: Vec<std.meta.Expr> = []
+    let passes: Vec<std.meta.Expr> = [u.call("ecs.pass", [entity], [std.meta.inout_arg(u.member(0, "ids")), std.meta.read_arg(u.param(1)), std.meta.inout_arg(u.member(2, "ids"))])?]
+    let drawn: Vec<std.meta.FieldInit> = []
+    let fresh: Vec<std.meta.FieldInit> = [
+        std.meta.FieldInit { name: "ids", value: u.call("ecs.column", [entity], [std.meta.read_arg(u.param(0)), std.meta.read_arg(u.param(1))])? },
+        std.meta.FieldInit { name: "asks", value: u.call("ecs.no_asks", [row], [])? },
+    ]
+    let kept: Vec<std.meta.Expr> = [u.call("ecs.keep", [entity], [std.meta.read_arg(u.member(0, "ids")), std.meta.inout_arg(u.param(1))])?]
+    let brought: Vec<std.meta.FieldInit> = [
+        std.meta.FieldInit { name: "ids", value: u.bring(entity)? },
+        std.meta.FieldInit { name: "asks", value: u.call("ecs.no_asks", [row], [])? },
+    ]
+    let faults = u.number_of(0)
+    for i in 0..count {
+        let ty = u.component(i)
+        kept.push(u.call("ecs.keep", [ty], [std.meta.read_arg(u.column(0, i)), std.meta.inout_arg(u.param(1))])?)
+        brought.push(std.meta.FieldInit { name: u.fields[i].name.clone(), value: u.bring(ty)? })
+        let checks: Vec<std.meta.CallArg> = [std.meta.read_arg(u.column(0, i)), std.meta.read_arg(u.member(0, "ids"))]
+        if u.inner[i] is .Some(_) { checks.push(std.meta.read_arg(u.param(1))); checks.push(std.meta.read_arg(u.number_of(i))) }
+        let uneven = u.call(u.pick(i, "ecs.uneven"), [ty], checks)?
+        faults = u.call("ecs.plus", [], [std.meta.read_arg(faults), std.meta.read_arg(uneven)])?
+        let name = u.fields[i].name.clone()
+        pours.push(u.call(u.pick(i, "ecs.put"), [ty], [std.meta.inout_arg(u.column(0, i)), u.value(i)])?)
+        changes.push(u.call(u.pick(i, "ecs.write"), [ty], [std.meta.inout_arg(u.column(0, i)), std.meta.read_arg(u.param(1)), u.value(i)])?)
+        passes.push(u.call("ecs.pass", [ty], [std.meta.inout_arg(u.column(0, i)), std.meta.read_arg(u.param(1)), std.meta.inout_arg(u.column(2, i))])?)
+        drawn.push(std.meta.FieldInit { name: name.clone(), value: u.call(u.pick(i, "ecs.look"), [ty], [std.meta.read_arg(u.column(0, i)), std.meta.read_arg(u.param(1))])? })
+        let sizes: Vec<std.meta.CallArg> = [std.meta.read_arg(u.param(0)), std.meta.read_arg(u.param(1))]
+        if u.inner[i] is .Some(_) { sizes.push(std.meta.read_arg(u.number_of(i))) }
+        fresh.push(std.meta.FieldInit { name, value: u.call(u.pick(i, "ecs.column"), [ty], sizes)? })
+    }
+    let pour = u.unpacked(2, pours)
+    let change = u.unpacked(2, changes)
+    let draw = std.meta.push_expr(mut u.b, .StructInit { ty: s.target, type_args: [], fields: drawn })
+    let trade = u.call("ecs.swap_asks", [row], [std.meta.inout_arg(u.member(0, "asks")), std.meta.inout_arg(u.param(1))])?
+    let add = u.call("ecs.enter", [part, row], [std.meta.inout_arg(u.param(0)), move_arg(u.param(1)), u.function(1), u.function(2)])?
+    let get = u.call("ecs.fetch", [part, row], [std.meta.read_arg(u.param(0)), std.meta.read_arg(u.param(1)), u.function(3)])?
+    let set = u.call("ecs.change", [part, row], [std.meta.inout_arg(u.param(0)), std.meta.read_arg(u.param(1)), move_arg(u.param(2)), u.function(1), u.function(2), u.function(4)])?
+    let settle = u.call("ecs.settle_asks", [part, row], [std.meta.inout_arg(u.param(0)), u.function(5), u.function(6), u.function(8)])?
+    let make = std.meta.push_expr(mut u.b, .StructInit { ty: std.meta.emitted_def(0), type_args: [], fields: fresh })
+    let length = u.call("ecs.size", [], [std.meta.read_arg(u.member(0, "ids"))])?
+    let id = u.call("ecs.look", [entity], [std.meta.read_arg(u.member(0, "ids")), std.meta.read_arg(u.param(1))])?
+    let shift = std.meta.block_stmts(mut u.b, passes)
+    let keep = std.meta.block_stmts(mut u.b, kept)
+    let read = std.meta.push_expr(mut u.b, .StructInit { ty: std.meta.emitted_def(0), type_args: [], fields: brought })
+    let trait_def = std.meta.declared_use(s, "ecs.Part")?
+    let name = info.name
+    let items: Vec<std.meta.Item> = [
+        .Struct { name: "$name.Part", fields: columns },
+        writes("$name.Part.kind", [takes("row", row, .Read)], number, kind),
+        writes("$name.Part.pour", [takes("me", part, .Inout), takes("entity", entity, .Read), takes("row", row, .Move)], nothing, pour),
+        writes("$name.Part.draw", [takes("me", part, .Read), takes("at", number, .Read)], row, draw),
+        writes("$name.Part.write", [takes("me", part, .Inout), takes("at", number, .Read), takes("row", row, .Move)], nothing, change),
+        writes("$name.Part.trade", [takes("me", part, .Inout), takes("asks", asks, .Inout)], nothing, trade),
+        writes("$name.add", [takes("world", world, .Inout), takes("row", row, .Move)], entity, add),
+        writes("$name.get", [takes("world", world, .Read), takes("entity", entity, .Read)], maybe, get),
+        writes("$name.set", [takes("world", world, .Inout), takes("entity", entity, .Read), takes("row", row, .Move)], yes_no, set),
+        .Impl { trait_def, self_type: part, fns: [does("fresh", make), does("len", length), does("id", id), does("shift", shift), does("settle", settle), does("write", keep), does("read", read), does("faults", faults)] },
+    ]
+    .Items { types: u.b.types, pats: u.b.pats, exprs: u.b.exprs, items }
+}
