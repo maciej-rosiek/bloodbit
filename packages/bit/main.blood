@@ -1,0 +1,59 @@
+/// `tools/bit GAME STEP...`: the one command to build, run, look at and test a game.
+namespace bit
+
+pub struct Trouble { pub message: str }
+
+const HELP: str = r#"tools/bit GAME [STEP...]   builds the changed code, takes it into the open hidden game, plays the steps, answers
+tools/bit                  this text, and the games there are
+tools/bit GAME stop        closes the game (it also closes itself after 15 minutes)
+tools/bit GAME fresh       closes it and forgets what was played
+
+The game stands still between two calls. After a change of the code it starts again and plays the same input up to the same turn, so
+the picture is what a new start would show. A file with steps, one in each line, can stand for a step.
+
+time      wait 2 | turns 5 | at 1.5 (the moment, also back: the old input plays again until you give a new one) | again (from the start)
+          until PATH < 3 [max 10]
+hands     hold Up+Right 1.5 | press Space | down W | up W | mouse X Y | click X Y [right] | click BUTTON | drag X Y X2 Y2 | wheel 3 | type words
+pictures  look [full] [X Y WIDTH HEIGHT | NODE] [as NAME] | diff [NAME] (against the picture before or NAME) | views [NODE] (four sides)
+          moments 0 0.5 1 | values PATH 0 0.5 1 (one sheet each) | camera front|back|left|right|top|corner [NODE] | camera X Y Z TX TY TZ | camera game
+text      see [NODE] (what is on the screen, what hides it) | why NODE (all of one node, and why it is not seen) | game (its fields)
+          value PATH... | follow PATH... for 2 (a table over the time) | set PATH 1 | expect PATH = 3 (or the command fails)
+
+A PATH is a field of the game (`speed`), of a node (`ball.at.y`, `sun.energy`, `ball.material.roughness`) or `scene.exposure`. Nodes have the
+names of the fields and variables that hold them. Several steps in one call: `tools/bit coins hold Right 1 look ball see`."#
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks } {
+        try { run(std.os.args())? } catch {
+            Trouble { message } => { std.sys.Stdio.eprintln(message); 1 }
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("$path: ${std.sys.IoError { path, kind }}"); 1 }
+        }
+    }
+}
+
+fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out(std.bytes.of_str("$text\n")) ?? {} }
+
+fn run(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let work = Workshop.find()?
+    if words.len() == 0 {
+        say(HELP)
+        say("\ngames: ${std.text.join(work.names(), " ")}")
+        return 0
+    }
+    let first = work.game_named(words[0])
+    let named = first is .Some(_)
+    let game = match move first {
+        .Some(game) => game,
+        .None => if work.games.len() == 1 { work.games[0].clone() } else { fail Trouble { message: "no game `${words[0]}`; there are: ${std.text.join(work.names(), " ")}" } },
+    }
+    let steps: Vec<str> = []
+    for word in words[if named { 1u64 } else { 0 }..words.len()] {
+        if std.sys.Fs.exists(word)? { for line in (std.sys.Fs.read_text(word) ?? "").lines() { steps.push(line.clone()) } } else { steps.push(word.clone()) }
+    }
+    let live = Live.new(work, game)
+    if steps.len() == 1 && steps[0] == "stop" { live.stop(); return 0 }
+    if steps.len() == 1 && steps[0] == "fresh" { live.stop(); live.forget_all(); return 0 }
+    let (fine, text) = live.play(steps)?
+    say(text)
+    if fine { 0 } else { 1 }
+}

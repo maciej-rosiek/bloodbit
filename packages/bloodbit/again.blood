@@ -1,0 +1,45 @@
+/// A game that starts again on the same graphics card, for those who run it step by step (see the package `agent`).
+namespace bloodbit
+
+/// What stays when a game starts again: the card with its window, and the looks whose shaders are ready.
+pub struct Ground { machine: host.Host, stage: stage.Stage }
+
+pub fn ground<G: Game>() -> Ground needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let wish = G.window()
+    let place = Place.find(wish.title)
+    let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
+    Ground { machine: move machine, stage: stage.Stage {} }
+}
+
+/// The game before its first turn. The same seed gives the same chances.
+pub fn Ground.play<G: Game>(move me: Ground, seed: u64) -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    let Ground { machine, stage } = move me
+    let wish = G.window()
+    let app = new_app(wish, Place.find(wish.title))
+    app.menu.ui.stage = move stage
+    machine.meet(mut app.menu.ui)?
+    app.menu.ui.gd_seed(seed)
+    let game = G.start(mut app)
+    machine.start_clock()
+    Play { app: move app, machine: move machine, game: move game }
+}
+
+/// Starts the same game again.
+pub fn Play.again<G: Game>(mut play: Play<G>, seed: u64, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    play.machine.forget(lines)
+    let app = new_app(G.window(), play.app.place)
+    app.menu.ui.stage = play.app.menu.ui.stage.renewed()
+    play.app = move app
+    play.machine.meet(mut play.app.menu.ui)?
+    play.app.menu.ui.gd_seed(seed)
+    play.game = G.start(mut play.app)
+}
+
+/// Ends the game and keeps the ground for another one.
+pub fn Play.leave<G>(move play: Play<G>, lines: host.Lines) -> Ground needs { gpu.Native, std.Unsafe } {
+    let Play { app, machine, .. } = move play
+    machine.forget(lines)
+    Ground { machine: move machine, stage: app.menu.ui.stage.renewed() }
+}
+
+pub fn Ground.close(move me: Ground) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } { me.machine.close() }

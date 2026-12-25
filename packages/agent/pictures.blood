@@ -1,0 +1,130 @@
+/// The steps that give pictures.
+namespace agent
+
+/// A picture in its full size, and what the agent knows it as.
+struct Shot { sheet: Sheet = Sheet {}, name: str = "" }
+
+fn Run.show<G>(mut me: Run<G>, sheet: Sheet, name: str, what: str) needs { engine.Os } {
+    let path = me.keep(sheet, name)
+    me.say("picture $path ${sheet.width}x${sheet.height}, $what")
+}
+
+/// `look [full] [X Y WIDTH HEIGHT | NODE] [as NAME]`
+fn Run.look<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let sheet = me.see(watch)?
+    let full = words.takes("full")
+    let area = sheet.whole()
+    let what = ""
+    if words.counts() {
+        let (x, y) = words.point()?
+        area = sheet.inside(Area { x: x.to_u64(), y: y.to_u64(), width: words.number("the width and the height of the part")?.to_u64(), height: words.number("the width and the height of the part")?.to_u64() })
+        if area.width == 0 || area.height == 0 { fail Trouble { message: "this part lies outside the picture of ${sheet.width}x${sheet.height}" } }
+    } else if words.names() && words.here() != "as" {
+        let name = words.word("a node")?
+        area = me.around(name, sheet)?
+        what = " of $name"
+    }
+    let name = if words.takes("as") { words.word("a name")? } else { "" }
+    let part = sheet.part(area)
+    let place = if area == sheet.whole() { "" } else { ", part$what at ${area.x} ${area.y} ${area.width} ${area.height}" }
+    let view = if me.view == "" { "" } else { ", camera ${me.view}" }
+    me.show(if full { part.clone() } else { part.fit(SMALL) }, name, "${me.when()}, turn ${me.turn()}, of ${sheet.width}x${sheet.height}$place$view")
+    if name != "" { let _ = me.keep(sheet, "$name.whole") }
+    me.before = std.mem.replace(mut me.last, Shot { sheet: move sheet, name: if name == "" { "picture ${me.pictures}" } else { name } })
+}
+
+/// The part of the picture round a node, with some room round it.
+fn Run.around<G: bloodbit.Game>(me: Run<G>, name: str, sheet: Sheet) -> Area fails { Trouble } {
+    let node = me.node(name)?
+    let camera = me.play.app.scene.seen_through()
+    let area = bounds(me.play.app.scene, .Some(node)) ?? fail Trouble { message: "nothing is shown of `$name`" }
+    let low = geo.vec2(1e9, 1e9)
+    let high = geo.vec2(-1e9, -1e9)
+    for i in 0u32..8 {
+        let corner = area.at.add(area.size.mul(geo.vec3((i % 2).to_f32(), (i / 2 % 2).to_f32(), (i / 4).to_f32())))
+        let seen = camera.seen(corner, me.play.app.aspect())
+        if seen.z <= 0.0 { continue }
+        low = low.min(geo.vec2(seen.x, seen.y))
+        high = high.max(geo.vec2(seen.x, seen.y))
+    }
+    let room = std.f32.max(std.f32.max((high.x - low.x) * sheet.width.to_f32(), (high.y - low.y) * sheet.height.to_f32()) * 0.25, 24.0)
+    let x = std.f32.max(low.x * sheet.width.to_f32() - room, 0.0)
+    let y = std.f32.max(low.y * sheet.height.to_f32() - room, 0.0)
+    let part = sheet.inside(Area { x: x.to_u64(), y: y.to_u64(), width: std.f32.max(high.x * sheet.width.to_f32() + room - x, 0.0).to_u64(), height: std.f32.max(high.y * sheet.height.to_f32() + room - y, 0.0).to_u64() })
+    if low.x > high.x || part.width == 0 || part.height == 0 { fail Trouble { message: "`$name` is not in the picture: `why $name` tells the reason" } }
+    part
+}
+
+/// A node or the whole scene from four sides, on one sheet.
+fn Run.views<G: bloodbit.Game>(mut me: Run<G>, name: str, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let old = me.play.app.scene.guest
+    let view = me.view.clone()
+    let shots: Vec<Sheet> = []
+    for side in ["front", "right", "top", "corner"] {
+        me.look_from(side, name)?
+        shots.push(me.see(watch)?.fit(SMALL / 2))
+    }
+    me.play.app.scene.guest = old
+    me.view = view
+    me.stale = true
+    me.show(arranged(shots, 2), "", "front, right, top and corner${if name == "" { "" } else { " of $name" }}, ${me.when()}")
+}
+
+/// `values PATH V V V`: the same turn with several values, on one sheet.
+fn Run.values<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let path = words.word("the path of a value")?
+    let names = me.names()
+    let old: Vec<f32> = []
+    for one in me.value(path)?.split(" ") { old.push((number_in(one) ?? fail Trouble { message: "`$path` is no number" }).to_f32()) }
+    let shots: Vec<Sheet> = []
+    let shown: Vec<str> = []
+    let node: Option<str> = .None
+    if target(me.play.app.scene, names, path) is .Some(.Node { node: one, .. }) { if me.play.app.scene.entries[one.index.to_u64()].what is .Mesh { .. } { node = .Some(names.name(one.index)) } }
+    while words.more() && numbers_of(words.here()) is .Some(numbers) {
+        write_value(mut me.play.app.scene, names, path, numbers)?
+        me.stale = true
+        let sheet = me.see(watch)?
+        shots.push(sheet.part(if node is .Some(name) { me.around(name, sheet) ?? sheet.whole() } else { sheet.whole() }).fit(SMALL / 2))
+        shown.push(words.word("a value")?)
+    }
+    write_value(mut me.play.app.scene, names, path, old)?
+    me.stale = true
+    if shots.len() == 0 { fail Trouble { message: "`values $path` needs values, such as 0.1 0.5 1" } }
+    me.show(arranged(shots, if shots.len() > 4 { 3 } else { 2 }), "", "$path ${std.text.join(shown, ", ")}, from left to right and down")
+}
+
+/// `diff [NAME]`: this turn against the last picture, or against the one that `look as NAME` kept.
+fn Run.differ<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let now = me.see(watch)?
+    let old = if words.names() {
+        let name = words.word("the name of a picture")?
+        let image = me.play.app.menu.ui.image_load_from_file("${me.folder}/$name.whole.png")
+        if image == 0 { fail Trouble { message: "no picture `$name`: `look as $name` keeps one" } }
+        me.play.app.menu.ui.image_convert(image, engine.RGBA8)
+        let sheet = Sheet { width: me.play.app.menu.ui.image_get_width(image).to_u64(), height: me.play.app.menu.ui.image_get_height(image).to_u64(), bytes: me.play.app.menu.ui.image_get_data(image) }
+        me.play.app.menu.ui.godot_object_dispose(image)
+        Shot { sheet: move sheet, name }
+    } else if me.last.sheet.bytes == now.bytes && me.before.name != "" { me.before.clone() } else { me.last.clone() }
+    if old.sheet.width != now.width || old.sheet.height != now.height { fail Trouble { message: "no picture of the same size to compare with: `look` first" } }
+    let found = now.difference(old.sheet)
+    if found.changed == 0 { me.say("no difference to ${old.name} (mean step ${rounded(found.mean, 3)}, largest ${found.largest} of 255)"); return }
+    let a = found.area
+    me.say("${rounded(found.changed.to_f64() * 100.0 / found.pixels.to_f64(), 2)} % of the pixels differ from ${old.name}, mean step ${rounded(found.mean, 2)}, largest ${found.largest} of 255, all in ${a.x} ${a.y} ${a.width} ${a.height}")
+    let both = arranged([old.sheet.part(a).fit(SMALL / 2), now.part(a).fit(SMALL / 2)], if a.width > a.height * 2 { 1 } else { 2 })
+    me.show(both, "", "before and now")
+}
+
+/// What the next version of the code needs to go on where this one stops.
+fn Run.leave_notes<G>(me: Run<G>) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic("${me.folder}/notes", std.bytes.of_str("${me.pictures}\n${me.last.sheet.width} ${me.last.sheet.height}\n${me.last.name}\n")) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/pixels", me.last.sheet.bytes) ?? {}
+}
+
+fn Run.take_notes<G>(mut me: Run<G>) needs { std.sys.Fs } {
+    let lines = (std.sys.Fs.read_text("${me.folder}/notes") ?? return).lines()
+    if lines.len() < 3 { return }
+    me.pictures = std.num.parse_u64(lines[0]) ?? 0
+    let size = lines[1].split(" ")
+    let bytes = std.sys.Fs.read("${me.folder}/pixels") ?? return
+    me.last = Shot { sheet: Sheet { width: std.num.parse_u64(size[0]) ?? 0, height: std.num.parse_u64(size[1]) ?? 0, bytes: move bytes }, name: lines[2].clone() }
+}

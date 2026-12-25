@@ -1,0 +1,174 @@
+/// Values by their paths: the fields of the game (`speed`), of its nodes (`ball.at.y`, `sun.energy`, `ball.material.roughness`) and of the scene (`scene.exposure`).
+namespace agent
+
+fn joined(numbers: [f32]) -> str {
+    let parts: Vec<str> = []
+    for one in numbers { parts.push(rounded(one.to_f64(), 4)) }
+    std.text.join(parts, " ")
+}
+
+fn of_colour(colour: geo.Colour) -> Vec<f32> { [colour.r, colour.g, colour.b, colour.a] }
+fn of_place(place: geo.Vec3) -> Vec<f32> { [place.x, place.y, place.z] }
+
+/// The numbers behind the last part of a path: `y` of three numbers is the second.
+fn part_of(part: str) -> Option<u64> { match part { "x" | "r" | "0" => .Some(0), "y" | "g" | "1" => .Some(1), "z" | "b" | "2" => .Some(2), "w" | "a" | "3" => .Some(3), _ => .None } }
+
+fn needs_count(numbers: [f32], count: u64, what: str) fails { Trouble } { if numbers.len() < count { fail Trouble { message: "`$what` needs $count numbers" } } }
+
+fn place_of(numbers: [f32], what: str) -> geo.Vec3 fails { Trouble } { needs_count(numbers, 3, what)?; geo.vec3(numbers[0], numbers[1], numbers[2]) }
+fn colour_of(numbers: [f32], what: str) -> geo.Colour fails { Trouble } { needs_count(numbers, 3, what)?; geo.rgba(numbers[0], numbers[1], numbers[2], if numbers.len() > 3 { numbers[3] } else { 1.0 }) }
+
+const NODE_FIELDS: str = "at turn size shown world, of a light energy colour reach angle soft shadow, of a camera angle flat near far, of a mesh tint material.NAME"
+const SCENE_FIELDS: str = "exposure ambient background sky.energy sky.top sky.horizon sky.ground"
+
+/// The numbers of a field of the scene.
+fn scene_numbers(scene: bloodbit.Scene, field: str) -> Option<Vec<f32>> {
+    let sky = scene.sky ?? bloodbit.Sky { energy: 0.0 }
+    .Some(match field {
+        "exposure" => [scene.exposure],
+        "ambient" => of_colour(scene.ambient),
+        "background" => of_colour(scene.background),
+        "sky.energy" => [sky.energy],
+        "sky.top" => of_colour(sky.top),
+        "sky.horizon" => of_colour(sky.horizon),
+        "sky.ground" => of_colour(sky.ground),
+        _ => return .None,
+    })
+}
+
+fn give_scene(mut scene: bloodbit.Scene, field: str, numbers: [f32]) -> bool fails { Trouble } {
+    needs_count(numbers, 1, field)?
+    let sky = scene.sky ?? bloodbit.Sky { energy: 0.0 }
+    match field {
+        "exposure" => scene.exposure = numbers[0],
+        "ambient" => scene.ambient = colour_of(numbers, field)?,
+        "background" => scene.background = colour_of(numbers, field)?,
+        "sky.energy" => { sky.energy = numbers[0]; scene.sky = .Some(sky) }
+        "sky.top" => { sky.top = colour_of(numbers, field)?; scene.sky = .Some(sky) }
+        "sky.horizon" => { sky.horizon = colour_of(numbers, field)?; scene.sky = .Some(sky) }
+        "sky.ground" => { sky.ground = colour_of(numbers, field)?; scene.sky = .Some(sky) }
+        _ => return false,
+    }
+    true
+}
+
+/// The numbers of a field of a node.
+fn node_numbers(scene: bloodbit.Scene, node: bloodbit.Node, field: str) -> Option<Vec<f32>> {
+    let one = scene.entries[node.index.to_u64()]
+    match field {
+        "at" => return .Some(of_place(one.at)),
+        "world" => return .Some(of_place(scene.world_position(node))),
+        "turn" => return .Some(of_place(degrees_of(one.turn))),
+        "size" => return .Some(of_place(one.stretch)),
+        "shown" => return .Some([if scene.shown(node) { 1.0 } else { 0.0 }]),
+        "tint" => return .Some(of_colour(one.tint)),
+        _ => {}
+    }
+    match one.what {
+        .Light(light) => match field {
+            "energy" => .Some([light.energy]), "colour" => .Some(of_colour(light.colour)), "reach" => .Some([light.reach]), "angle" => .Some([light.angle]), "soft" => .Some([light.soft]),
+            "shadow" => .Some([if light.shadow { 1.0 } else { 0.0 }]), _ => .None,
+        },
+        .Camera(lens) => match field { "angle" => .Some([lens.angle]), "flat" => .Some([lens.flat]), "near" => .Some([lens.near]), "far" => .Some([lens.far]), _ => .None },
+        .Mesh { material, .. } => {
+            if !field.starts_with("material.") { return .None }
+            for number in scene.skins[material.index.to_u64()].numbers { if number.0 == field[9..field.len()] { return .Some(number.1.clone()) } }
+            .None
+        }
+        .Group => .None,
+    }
+}
+
+fn give_node(mut scene: bloodbit.Scene, node: bloodbit.Node, field: str, numbers: [f32]) -> bool fails { Trouble } {
+    needs_count(numbers, 1, field)?
+    let what = scene.entries[node.index.to_u64()].what
+    match field {
+        "at" => { scene.move_to(node, place_of(numbers, field)?); return true }
+        "turn" => { let turn = place_of(numbers, field)?; scene.turn_to(node, bloodbit.euler(geo.radians(turn.x), geo.radians(turn.y), geo.radians(turn.z))); return true }
+        "size" => { scene.size_to(node, if numbers.len() == 1 { geo.vec3(numbers[0], numbers[0], numbers[0]) } else { place_of(numbers, field)? }); return true }
+        "shown" => { scene.show(node, numbers[0] != 0.0); return true }
+        "tint" => { scene.tint(node, colour_of(numbers, field)?); return true }
+        _ => {}
+    }
+    match what {
+        .Light(old) => {
+            let light = old
+            match field { "energy" => light.energy = numbers[0], "colour" => light.colour = colour_of(numbers, field)?, "reach" => light.reach = numbers[0], "angle" => light.angle = numbers[0], "soft" => light.soft = numbers[0], "shadow" => light.shadow = numbers[0] != 0.0, _ => return false }
+            scene.set_light(node, light)
+        }
+        .Camera(old) => {
+            let lens = old
+            match field { "angle" => lens.angle = numbers[0], "flat" => lens.flat = numbers[0], "near" => lens.near = numbers[0], "far" => lens.far = numbers[0], _ => return false }
+            scene.set_lens(node, lens)
+        }
+        .Mesh { material, .. } => {
+            let old = node_numbers(scene, node, field) ?? return false
+            if !field.starts_with("material.") { return false }
+            needs_count(numbers, old.len(), field)?
+            scene.give(material, field[9..field.len()].clone(), numbers)
+        }
+        .Group => return false,
+    }
+    true
+}
+
+/// Where a path leads to: to the scene or to one of its nodes.
+enum Target { Scene { field: str }, Node { node: bloodbit.Node, field: str } }
+
+fn target(scene: bloodbit.Scene, names: Names, path: str) -> Option<Target> {
+    if path.starts_with("scene.") { return .Some(.Scene { field: path[6..path.len()].clone() }) }
+    let end = path.len()
+    while end > 0 {
+        if names.node(scene, path[0..end]) is .Some(node) { return .Some(.Node { node, field: if end < path.len() { path[end + 1..path.len()].clone() } else { "" } }) }
+        end -= 1
+        while end > 0 && path.byte(end) != 46 { end -= 1 }
+    }
+    .None
+}
+
+fn read_target(scene: bloodbit.Scene, where_: Target) -> Option<Vec<f32>> { match where_ { .Scene { field } => scene_numbers(scene, field), .Node { node, field } => node_numbers(scene, node, field) } }
+
+fn give_target(mut scene: bloodbit.Scene, where_: Target, numbers: [f32]) -> bool fails { Trouble } { match where_ { .Scene { field } => give_scene(mut scene, field, numbers)?, .Node { node, field } => give_node(mut scene, node, field, numbers)? } }
+
+/// The value of a path, as text.
+pub fn read_value(scene: bloodbit.Scene, names: Names, facts: Facts, path: str) -> str fails { Trouble } {
+    for one in facts.all { if one.path == path { return one.value.clone() } }
+    if target(scene, names, path) is .Some(found) {
+        if read_target(scene, found) is .Some(numbers) { return joined(numbers) }
+    }
+    let dot = path.len()
+    for i in 0..path.len() { if path.byte(i) == 46 { dot = i } }
+    if dot < path.len() {
+        if part_of(path[dot + 1..path.len()]) is .Some(at) {
+            let whole = read_value(scene, names, facts, path[0..dot])?.split(" ")
+            if at < whole.len() { return whole[at].clone() }
+        }
+    }
+    let close: Vec<str> = []
+    for one in facts.all { if close.len() < 12 && belongs(one.path, path) { close.push(one.path.clone()) } }
+    fail Trouble { message: if close.len() > 0 { "`$path` has parts: ${std.text.join(close, " ")}" } else { "no value `$path`. Of the game: see `game`. Of a node (${names.like(path)}): $NODE_FIELDS. `scene.` with $SCENE_FIELDS" } }
+}
+
+/// Gives a field of the scene or of a node its numbers. One part, such as `ball.at.y`, leaves the others as they are.
+pub fn write_value(mut scene: bloodbit.Scene, names: Names, path: str, numbers: [f32]) fails { Trouble } {
+    if target(scene, names, path) is .Some(found) {
+        if read_target(scene, found) is .Some(_) { if give_target(mut scene, found, numbers)? { return } }
+    }
+    let dot = path.len()
+    for i in 0..path.len() { if path.byte(i) == 46 { dot = i } }
+    if dot < path.len() && numbers.len() == 1 {
+        if part_of(path[dot + 1..path.len()]) is .Some(at) && target(scene, names, path[0..dot]) is .Some(found) && read_target(scene, found) is .Some(whole) {
+            if at < whole.len() { whole[at] = numbers[0]; if give_target(mut scene, found, whole)? { return } }
+        }
+    }
+    fail Trouble { message: "cannot set `$path`. Of a node (${names.like(path)}): $NODE_FIELDS. `scene.` with $SCENE_FIELDS. The fields of the game itself can only be read" }
+}
+
+/// `ball.at.y < 0.3`: whether the value of a path fulfils it now.
+pub fn holds(value: str, sign: str, wanted: str) -> bool fails { Trouble } {
+    if sign == "=" { return value == wanted }
+    if sign == "!=" { return value != wanted }
+    let a = try { std.num.parse_f64(value)? } catch { _ => fail Trouble { message: "`$value` is not a number, so only = and != work" } }
+    let b = try { std.num.parse_f64(wanted)? } catch { _ => fail Trouble { message: "`$wanted` is not a number" } }
+    match sign { "<" => a < b, ">" => a > b, "<=" => a <= b, ">=" => a >= b, _ => fail Trouble { message: "a condition is PATH < NUMBER, with one of < > <= >= = !=" } }
+}

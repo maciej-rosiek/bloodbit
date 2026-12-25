@@ -1,0 +1,224 @@
+/// The scene as text: what is on the screen, and why something is not.
+namespace agent
+
+/// More rows than these cost more to read than they tell.
+const ROWS: u64 = 40
+
+fn row_text(at: geo.Vec3, digits: u32) -> str { "${rounded(at.x.to_f64(), digits)} ${rounded(at.y.to_f64(), digits)} ${rounded(at.z.to_f64(), digits)}" }
+
+fn percent(part: u64, whole: u64) -> str { "${rounded(part.to_f64() * 100.0 / std.num.max(whole, 1).to_f64(), 0)} %" }
+
+fn padded(text: str, width: u64) -> str {
+    let filled = text.clone()
+    while filled.len() < width { filled.push(" ") }
+    filled
+}
+
+/// Columns as wide as their longest word, with two spaces between them.
+fn table(rows: [Vec<str>]) -> str {
+    let widths: Vec<u64> = []
+    for row in rows { for i in 0..row.len() { if i >= widths.len() { widths.push(0) }; widths[i] = std.num.max(widths[i], row[i].len()) } }
+    let lines: Vec<str> = []
+    for row in rows {
+        let line = ""
+        for i in 0..row.len() { line.push(if i + 1 < row.len() { padded(row[i], widths[i] + 2) } else { row[i].clone() }) }
+        lines.push(line)
+    }
+    std.text.join(lines, "\n")
+}
+
+
+/// Its box in pixels of the picture.
+fn box_of(seen: Seen, size: geo.Vec2) -> Area {
+    let low = seen.low.max(geo.Vec2.ZERO).mul(size)
+    let high = seen.high.min(geo.vec2(1.0, 1.0)).mul(size)
+    let x = std.f32.round(low.x).to_u64()
+    let y = std.f32.round(low.y).to_u64()
+    Area { x, y, width: std.num.max(std.f32.round(high.x).to_u64(), x) - x, height: std.num.max(std.f32.round(high.y).to_u64(), y) - y }
+}
+
+fn hiders(seen: Seen, names: Names) -> str {
+    let parts: Vec<str> = []
+    for one in seen.hidden_by { if parts.len() < 3 { parts.push("${names.name(one.0)} (${percent(one.1, seen.covered)})") } }
+    std.text.join(parts, ", ")
+}
+
+/// Why nothing of the node is in the picture; "" when something is.
+fn reason(scene: bloodbit.Scene, sight: Sight, names: Names, node: bloodbit.Node) -> str {
+    let index = node.index.to_u64()
+    let one = scene.entries[index]
+    let at = node
+    while scene.alive(at) {
+        if !scene.entries[at.index.to_u64()].shown { return if at == node { "`show` hides it" } else { "`show` hides ${names.name(at.index)}, which carries it" } }
+        at = scene.parent(at)
+    }
+    match one.what {
+        .Group => return "a group has no shape of its own",
+        .Light(_) => return "a light has no shape",
+        .Camera(_) => return "a camera has no shape",
+        .Mesh { geometry, .. } => { if scene.geometries[geometry.index.to_u64()].empty() { return "its geometry has no triangles" } }
+    }
+    let size = scene.world(node).basis
+    if size.x.length() < 1e-6 && size.y.length() < 1e-6 && size.z.length() < 1e-6 { return "its size is 0" }
+    if !scene.alive(scene.eye) { return "the scene has no camera" }
+    let found = sight.node(node.index) ?? return "it is not in the scene"
+    let seen = sight.all[found]
+    if seen.seen > 0 { return "" }
+    let camera = scene.seen_through()
+    if seen.far < 0.0 { return "behind the camera, ${rounded(-seen.far.to_f64(), 1)} m" }
+    if seen.near > camera.far { return "${rounded(seen.near.to_f64(), 1)} m away, but the lens sees only ${rounded(camera.far.to_f64(), 1)} m far" }
+    if seen.far < camera.near { return "nearer than the lens sees (${rounded(camera.near.to_f64(), 2)} m)" }
+    let sides: Vec<str> = []
+    if seen.high.x < 0.0 { sides.push("left of") } else if seen.low.x > 1.0 { sides.push("right of") }
+    if seen.high.y < 0.0 { sides.push("above") } else if seen.low.y > 1.0 { sides.push("below") }
+    if sides.len() > 0 { return "${std.text.join(sides, " and ")} the picture" }
+    if seen.from_behind { return "seen from behind: its triangles look away, and the material has not `both_sides`" }
+    if seen.covered == 0 { return "it covers no pixel" }
+    "behind ${hiders(seen, names)}"
+}
+
+fn kind_text(scene: bloodbit.Scene, index: u64) -> str {
+    match scene.entries[index].what {
+        .Group => "group of ${scene.entries[index].children.len()}",
+        .Mesh { geometry, material } => {
+            let mesh = scene.geometries[geometry.index.to_u64()]
+            "mesh ${row_text(mesh.high.sub(mesh.low), 2).replace(" ", "x")}, ${mesh.full() / 3} triangles, material ${material.index}"
+        }
+        .Light(light) => "${light.kind}".replace("Shine.", "").replace("bloodbit.", ""),
+        .Camera(lens) => if lens.flat > 0.0 { "camera, flat ${rounded(lens.flat.to_f64(), 2)} m" } else { "camera, ${rounded(lens.angle.to_f64(), 1)} degrees" },
+    }
+}
+
+/// All nodes with a shape in the picture, the largest first, and the others with the reason. `wanted` keeps only some names.
+pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec2, wanted: str) -> str {
+    let lines: Vec<str> = []
+    let order: Vec<u64> = []
+    for i in 0..sight.all.len() { if sight.all[i].seen > 0 && (wanted == "" || belongs(names.name(sight.all[i].node), wanted)) && reason(scene, sight, names, bloodbit.Node { index: sight.all[i].node, age: scene.entries[sight.all[i].node.to_u64()].age }) == "" { order.push(i) } }
+    order.sort_by_key { i => (std.u64.MAX - sight.all[i].seen, i) }
+    let rows: Vec<Vec<str>> = []
+    if order.len() > 0 { rows.push(["name", "place", "x,y in the picture", "seen"]) }
+    for i in order {
+        if rows.len() > ROWS { break }
+        let seen = sight.all[i]
+        let area = box_of(seen, size)
+        let node = bloodbit.Node { index: seen.node, age: scene.entries[seen.node.to_u64()].age }
+        let before = if seen.hidden_by.len() > 0 && seen.seen * 100 < seen.covered * 98 { ", behind ${hiders(seen, names)}" } else { "" }
+        rows.push([names.name(seen.node), row_text(scene.world_position(node), 2), "${area.x},${area.y} ${area.width}x${area.height}", "${percent(seen.seen, seen.covered)}$before"])
+    }
+    if rows.len() > 0 { lines.push(table(rows)) }
+    if order.len() > ROWS { lines.push("and ${order.len() - ROWS} smaller ones: `see NAME` shows some") }
+    let reasons: Vec<(str, Vec<str>)> = []
+    for i in 0..scene.entries.len() {
+        if !scene.entries[i].alive || !(scene.entries[i].what is .Mesh { .. }) { continue }
+        let name = names.name(i.to_u32())
+        if wanted != "" && !belongs(name, wanted) { continue }
+        let why = reason(scene, sight, names, bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age })
+        if why == "" { continue }
+        let known = false
+        for k in 0..reasons.len() { if reasons[k].0 == why { reasons[k].1.push(name.clone()); known = true } }
+        if !known { reasons.push((why, [name])) }
+    }
+    for k in 0..reasons.len() {
+        if k == ROWS / 2 { lines.push("and ${reasons.len() - k} more reasons"); break }
+        let some = std.num.min(reasons[k].1.len(), 8)
+        let more = if some < reasons[k].1.len() { " and ${reasons[k].1.len() - some} more" } else { "" }
+        lines.push("not seen: ${std.text.join(reasons[k].1[0..some].to_vec(), " ")}$more: ${reasons[k].0}")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// All that is known of one node.
+pub fn describe_node(scene: bloodbit.Scene, sight: Sight, names: Names, node: bloodbit.Node, size: geo.Vec2, shot: Sheet) -> str {
+    let index = node.index.to_u64()
+    let one = scene.entries[index]
+    let lines: Vec<str> = ["${names.name(node.index)}: ${kind_text(scene, index)}"]
+    let turn = degrees_of(one.turn)
+    let place = "at ${row_text(one.at, 3)}, turn ${row_text(turn, 1)} degrees, size ${row_text(one.stretch, 3)}"
+    lines.push(if scene.alive(one.parent) { "$place, on ${names.name(one.parent.index)}, so in the world at ${row_text(scene.world_position(node), 3)}" } else { place })
+    match one.what {
+        .Mesh { material, .. } => {
+            let parts: Vec<str> = []
+            for number in scene.skins[material.index.to_u64()].numbers {
+                let values: Vec<str> = []
+                for value in number.1 { values.push(rounded(value.to_f64(), 3)) }
+                parts.push("${number.0} ${std.text.join(values, " ")}")
+            }
+            if one.tint != geo.Colour.WHITE { parts.push("tint ${rounded(one.tint.r.to_f64(), 3)} ${rounded(one.tint.g.to_f64(), 3)} ${rounded(one.tint.b.to_f64(), 3)} ${rounded(one.tint.a.to_f64(), 3)}") }
+            if !one.shadow { parts.push("no shadow") }
+            lines.push("material: ${std.text.join(parts, ", ")}")
+        }
+        .Light(light) => lines.push("energy ${rounded(light.energy.to_f64(), 3)}, reach ${rounded(light.reach.to_f64(), 2)}, shadow ${light.shadow}, looks ${row_text(scene.world(node).basis.z.neg().normalized(), 2)}"),
+        .Camera(_) => lines.push("looks ${row_text(scene.world(node).basis.z.neg().normalized(), 2)}${if scene.eye == node { ", the game sees through it" } else { "" }}"),
+        .Group => {}
+    }
+    if one.children.len() > 0 {
+        let carried: Vec<str> = []
+        for child in one.children { if carried.len() < 12 { carried.push(names.name(child.index)) } }
+        lines.push("carries ${std.text.join(carried, " ")}${if one.children.len() > 12 { " and ${one.children.len() - 12} more" } else { "" }}")
+    }
+    let why = reason(scene, sight, names, node)
+    if why != "" { if one.what is .Mesh { .. } { lines.push("not seen: $why") }; return std.text.join(lines, "\n") }
+    let seen = sight.all[sight.node(node.index) ?? 0]
+    let area = box_of(seen, size)
+    let scale = size.x / sight.width.to_f32()
+    let hidden = if seen.hidden_by.len() > 0 { ", behind ${hiders(seen, names)}" } else { "" }
+    lines.push("seen: ${percent(seen.seen, seen.covered)} of about ${(seen.covered.to_f32() * scale * scale).to_u64()} pixels, at ${area.x},${area.y} ${area.width}x${area.height}, ${rounded(seen.near.to_f64(), 1)} m away$hidden")
+    let light = mean_colour(seen, sight, shot)
+    lines.push("its pixels are ${light[0]} ${light[1]} ${light[2]} in the mean${if light[0] + light[1] + light[2] < 36 { ": almost black, so no light reaches it or its colour is black" } else { "" }}")
+    std.text.join(lines, "\n")
+}
+
+fn mean_colour(seen: Seen, sight: Sight, shot: Sheet) -> [u64; 3] {
+    let total: [u64; 3] = [0, 0, 0]
+    if shot.width == 0 || seen.samples.len() == 0 { return total }
+    for pixel in seen.samples {
+        let x = (pixel.to_u64() % sight.width * 2 + 1) * shot.width / (sight.width * 2)
+        let y = (pixel.to_u64() / sight.width * 2 + 1) * shot.height / (sight.height * 2)
+        for k in 0u64..3 { total[k] += shot.bytes[(y * shot.width + x) * 4 + k].to_u64() }
+    }
+    [total[0] / seen.samples.len(), total[1] / seen.samples.len(), total[2] / seen.samples.len()]
+}
+
+/// Round x, y and z, as `bloodbit.euler` takes them, but in degrees.
+fn degrees_of(turn: geo.Quat) -> geo.Vec3 {
+    let b = turn.basis()
+    let lift = std.f32.asin(geo.clamp(-b.z.y, -1.0, 1.0))
+    if std.f32.abs(b.z.y) > 0.9999 { return geo.vec3(geo.degrees(lift), geo.degrees(std.f32.atan2(-b.x.z, b.x.x)), 0.0) }
+    geo.vec3(geo.degrees(lift), geo.degrees(std.f32.atan2(b.z.x, b.z.z)), geo.degrees(std.f32.atan2(b.x.y, b.y.y)))
+}
+
+/// The camera and the lights, a line each.
+fn describe_eye(scene: bloodbit.Scene, names: Names) -> str {
+    let camera = scene.seen_through()
+    let lines: Vec<str> = []
+    let who = if scene.guest is .Some(_) { "a camera of its own" } else if scene.alive(scene.eye) { names.name(scene.eye.index) } else { "no camera, so" }
+    lines.push("$who looks from ${row_text(camera.place.origin, 2)} to ${row_text(camera.place.basis.z.neg().normalized(), 2)}, ${if camera.perspective { "${rounded(camera.size.to_f64(), 1)} degrees" } else { "flat ${rounded(camera.size.to_f64(), 2)} m" }}, from ${rounded(camera.near.to_f64(), 2)} to ${rounded(camera.far.to_f64(), 1)} m")
+    let lights: Vec<str> = []
+    for i in 0..scene.entries.len() {
+        if !scene.entries[i].alive { continue }
+        if scene.entries[i].what is .Light(light) {
+            let shown = scene.shown(bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age })
+            lights.push("${names.name(i.to_u32())} (${kind_text(scene, i)} ${rounded(light.energy.to_f64(), 2)}${if light.shadow { ", shadow" } else { "" }}${if shown { "" } else { ", hidden" }})")
+        }
+    }
+    if scene.sky is .Some(sky) { lights.push("sky ${rounded(sky.energy.to_f64(), 2)}") }
+    let count = lights.len()
+    if count > 8 { lights.truncate(8); lights.push("and ${count - 8} more") }
+    lines.push(if count == 0 { "no light" } else { "light: ${std.text.join(lights, ", ")}" })
+    std.text.join(lines, "\n")
+}
+
+/// The words and buttons on the window, in pixels of the picture.
+fn describe_controls(ui: engine.Engine) -> str {
+    let parts: Vec<str> = []
+    for control in ui.shown_controls(engine.ROOT) {
+        let words = ui.said(control)
+        if words == "" && !ui.is_button(control) { continue }
+        let at = ui.place(control).scale(ui.screen.scale)
+        let size = ui.control_size(control).scale(ui.screen.scale)
+        parts.push("${if ui.is_button(control) { "button" } else { "label" }} `$words` ${at.x.to_u64()},${at.y.to_u64()} ${size.x.to_u64()}x${size.y.to_u64()}")
+    }
+    let count = parts.len()
+    if count > 20 { parts.truncate(20); parts.push("and ${count - 20} more") }
+    std.text.join(parts, ", ")
+}

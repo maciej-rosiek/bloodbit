@@ -1,0 +1,173 @@
+/// Keeps a game open for an agent. The command `tools/bit` writes steps into the file `ask` of a folder, and the game answers in `answer`.
+namespace agent
+
+pub struct Trouble { pub message: str }
+
+/// The environment variable with the folder of the game that is open.
+pub const FOLDER: str = "BLOODBIT_LIVE"
+
+const SECONDS: f64 = 1.0 / 60.0
+const SEED: u64 = 1
+/// A game that nobody asked for so long closes itself, because it holds memory of the graphics card.
+const IDLE: u64 = 900000000000
+/// A turn or a picture that takes longer is a mistake.
+const HANGS: u64 = 20000000000
+
+pub bundle Machine = { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl }
+
+struct Run<G> {
+    play: bloodbit.Play<G>
+    tape: Tape
+    folder: str
+    said: str = ""
+    /// The last picture, the one before it, and how many there were.
+    last: Shot = Shot {}
+    before: Shot = Shot {}
+    pictures: u64 = 0
+    /// From where the pictures look when it is not the camera of the game.
+    view: str = ""
+    /// The fields of the game as text.
+    tell: fn(G) -> str
+    /// The picture on the card is not the one of this turn.
+    stale: bool = true
+}
+
+/// Until when the present turn must be over, on the clock; 0 when the game waits for steps.
+struct Watch { until: std.sync.Atomic<u64>, turn: std.sync.Atomic<u64>, over: std.sync.WaitFlag }
+
+fn Watch.guard(me: Watch) needs { std.sys.Clock, std.sys.Stdio, std.sys.Process } {
+    while !me.over.wait_timeout(200000000) {
+        let until = me.until.load(.Relaxed)
+        if until == 0 || std.sys.Clock.now() < until { continue }
+        std.sys.Stdio.eprintln("the game hangs: turn ${me.turn.load(.Relaxed)} takes more than ${HANGS / 1000000000} s")
+        std.sys.Process.exit(3)
+    }
+}
+
+/// The door for the package `hot`: plays with this library until a newer one waits. `state` keeps the ground of the game.
+pub fn play_on<G: bloodbit.Game>(mut state: u64, tell: fn(G) -> str) -> i32 needs { Machine } {
+    let folder = std.sys.Env.var(FOLDER) ?? { std.sys.Stdio.eprintln("Start the game with tools/bit."); return 1 }
+    let lines = host.Lines.new()
+    let watch = Watch { until: std.sync.Atomic.new(0u64), turn: std.sync.Atomic.new(0u64), over: std.sync.WaitFlag.new() }
+    let answer: i32 = 1
+    scope {
+        let guard = fork { watch.guard() }
+        let helpers = fork { lines.shape() }
+        answer = try { serve<G>(mut state, folder, lines, watch, tell)? } catch {
+            gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 }
+            window.Error { message } => { std.sys.Stdio.eprintln(message); 1 }
+        }
+        lines.hang_up()
+        watch.over.notify_all()
+        std.tasks.Task.join_ok(move helpers)
+        std.tasks.Task.join_ok(move guard)
+    }
+    host.Lines.release(move lines)
+    let Watch { over, .. } = move watch
+    std.sync.WaitFlag.close(move over)
+    answer
+}
+
+fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch: Watch, tell: fn(G) -> str) -> i32 needs { Machine } fails { gpu.Error, window.Error } {
+    let ground = if state == 0 { bloodbit.ground<G>()? } else {
+        match std.hot.try_box_claim<bloodbit.Ground>(state) { .Claimed { value } => value, _ => return host.OTHER_SHAPE }
+    }
+    let tape = Tape.read(std.sys.Fs.read_text("$folder/tape") ?? "")
+    let goal = tape.length
+    let run = Run { play: ground.play<G>(SEED)?, tape: move tape, folder: folder.clone(), tell }
+    run.take_notes()
+    run.turns(goal, lines, watch)?
+    let asked = std.sys.Clock.now()
+    let answer = 0
+    while true {
+        let text = std.sys.Fs.read_text("$folder/ask") ?? ""
+        if text == "" {
+            let waited = std.sys.Clock.now() - asked
+            if waited > IDLE { break }
+            std.sys.Clock.sleep(std.time.millis(if waited < 3000000000 { 2 } else { 25 }))
+            continue
+        }
+        let _ = std.sys.Fs.remove("$folder/ask") ?? {}
+        if text.starts_with("renew") { run.leave_notes(); answer = host.RENEW; break }
+        if text.starts_with("quit") { break }
+        run.said = ""
+        try { run.steps(text, lines, watch)? } catch {
+            Trouble { message } => run.say("error: $message")
+            gpu.Error { message } => fail gpu.Error { message }
+        }
+        watch.until.store(0, .Relaxed)
+        run.answer()
+        asked = std.sys.Clock.now()
+        if run.play.app.menu.ui.closing is .Some(_) { break }
+    }
+    let Run { play, .. } = move run
+    let kept = play.leave(lines)
+    if answer != host.RENEW { kept.close(); return answer }
+    if state == 0 { state = std.hot.box_new(move kept) } else { std.hot.box_put(state, move kept) }
+    answer
+}
+
+fn Run.say<G>(mut me: Run<G>, line: str) { me.said = if me.said == "" { line.clone() } else { "${me.said}\n$line" } }
+
+fn Run.answer<G>(me: Run<G>) needs { std.sys.Fs } {
+    std.sys.Fs.write_atomic("${me.folder}/tape", std.bytes.of_str(me.tape.text())) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/answer", std.bytes.of_str("${me.said}\n")) ?? {}
+}
+
+/// Gives the values that `set` wrote on the tape for this turn.
+fn Run.give_values<G: bloodbit.Game>(mut me: Run<G>) {
+    let due = me.tape.due(me.turn())
+    if due.len() == 0 { return }
+    let names = me.names()
+    for one in due { try { write_value(mut me.play.app.scene, names, one.0, one.1)? } catch { Trouble { message } => me.say(message) } }
+    me.stale = true
+}
+
+fn Run.turn<G>(me: Run<G>) -> u64 { me.play.app.menu.ui.screen.frames }
+
+/// Plays so many turns, without pictures.
+fn Run.turns<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    me.play.machine.finished = .None
+    for _ in 0..count {
+        watch.turn.store(me.turn(), .Relaxed)
+        watch.until.store(std.sys.Clock.now() + HANGS, .Relaxed)
+        me.give_values()
+        let events = me.tape.play(me.turn())
+        me.play.turn(events, SECONDS, lines)?
+        me.play.machine.tidy(mut me.play.app.menu.ui)
+        me.play.app.menu.run()
+        me.stale = true
+        if me.play.app.menu.ui.closing is .Some(_) { return }
+    }
+}
+
+/// Starts the game again and plays the tape up to a turn.
+fn Run.go_to<G: bloodbit.Game>(mut me: Run<G>, turn: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    if turn < me.turn() {
+        me.play.again(SEED, lines)?
+        me.tape.rewind()
+    }
+    me.turns(turn - me.turn(), lines, watch)?
+}
+
+/// Paints this turn if nobody did yet, and gives its pixels.
+fn Run.see<G: bloodbit.Game>(mut me: Run<G>, watch: Watch) -> Sheet needs { Machine } fails { gpu.Error } {
+    me.give_values()
+    if me.stale {
+        watch.until.store(std.sys.Clock.now() + 3 * HANGS, .Relaxed)
+        let _ = me.play.paint(0.0)?
+        me.play.machine.look(mut me.play.app.menu.ui)?
+        me.stale = false
+    }
+    let size = me.play.app.menu.ui.screen.size
+    Sheet { width: size.x.to_u64(), height: size.y.to_u64(), bytes: me.play.app.menu.ui.screen.shot.clone() }
+}
+
+fn Run.keep<G>(mut me: Run<G>, sheet: Sheet, name: str) -> str needs { engine.Os } {
+    if name == "" { me.pictures += 1 }
+    let path = "${me.folder}/${if name == "" { "${me.pictures}" } else { name.clone() }}.png"
+    let picture = me.play.app.menu.ui.image_create_from_data(sheet.width.to_i32(), sheet.height.to_i32(), false, engine.RGBA8, sheet.bytes)
+    let _ = me.play.app.menu.ui.image_save_png(picture, path)
+    me.play.app.menu.ui.godot_object_dispose(picture)
+    path
+}

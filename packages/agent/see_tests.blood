@@ -1,0 +1,68 @@
+namespace agent
+
+struct Room { scene: bloodbit.Scene, ball: bloodbit.Node, wall: bloodbit.Node }
+
+fn room() -> Room {
+    let scene = bloodbit.Scene {}
+    let ball = scene.add(bloodbit.sphere(0.5), bloodbit.Standard {})
+    let wall = scene.add(bloodbit.box(4.0, 4.0, 0.2), bloodbit.Standard {})
+    scene.move_to(wall, geo.vec3(10.0, 0.0, 2.0))
+    let eye = scene.camera(bloodbit.Lens { angle: 60.0 })
+    scene.move_to(eye, geo.vec3(0.0, 0.0, 5.0))
+    Room { scene: move scene, ball, wall }
+}
+
+fn names_of(room: Room) -> Names { Names.of(room.scene, Facts { nodes: [("ball", room.ball.index, room.ball.age), ("wall", room.wall.index, room.wall.age)] }) }
+
+fn why(room: Room, node: bloodbit.Node) -> str { reason(room.scene, Sight.of(room.scene, 1.5), names_of(room), node) }
+
+test "a ball in the middle is seen where the lens puts it" {
+    let room = room()
+    let sight = Sight.of(room.scene, 1.5)
+    let ball = sight.all[sight.node(room.ball.index) ?? 9]
+    assert ball.seen == ball.covered && ball.hidden_by.len() == 0
+    let radius = 0.5 / std.f32.sqrt(5.0 * 5.0 - 0.5 * 0.5) / (2.0 * std.f32.tan(bloodbit.PI / 6.0))
+    assert std.f32.abs(ball.high.y - ball.low.y - 2.0 * radius) < 0.01
+    let expected = bloodbit.PI * radius * radius * sight.height.to_f32() * sight.height.to_f32()
+    assert std.f32.abs(ball.covered.to_f32() / expected - 1.0) < 0.05
+    assert why(room, room.ball) == ""
+}
+
+test "each reason why a node is not seen" {
+    let room = room()
+    assert why(room, room.wall) == "right of the picture"
+    room.scene.move_to(room.wall, geo.vec3(0.0, 0.0, 2.0))
+    assert why(room, room.ball) == "behind wall (100 %)"
+    room.scene.move_to(room.wall, geo.vec3(2.0, 0.0, 2.0))
+    let sight = Sight.of(room.scene, 1.5)
+    let ball = sight.all[sight.node(room.ball.index) ?? 9]
+    assert ball.seen > ball.covered / 3 && ball.seen < ball.covered * 2 / 3
+    room.scene.move_to(room.wall, geo.vec3(0.0, 0.0, 9.0))
+    assert why(room, room.wall) == "behind the camera, 3.9 m"
+    room.scene.move_to(room.wall, geo.vec3(0.0, 0.0, -900.0))
+    assert why(room, room.wall) == "904.9 m away, but the lens sees only 500 m far"
+    room.scene.size_to(room.ball, geo.Vec3.ZERO)
+    assert why(room, room.ball) == "its size is 0"
+    let arm = room.scene.group()
+    let _ = room.scene.attach(room.ball, arm)
+    room.scene.show(arm, false)
+    assert why(room, room.ball) == "`show` hides group3, which carries it"
+}
+
+test "a floor under the camera is cut at the near side, and a floor from below is seen from behind" {
+    let room = room()
+    let floor = room.scene.add(bloodbit.plane(40.0, 40.0), bloodbit.Standard {})
+    room.scene.move_to(floor, geo.vec3(0.0, -1.0, 0.0))
+    let sight = Sight.of(room.scene, 1.5)
+    let seen = sight.all[sight.node(floor.index) ?? 9]
+    assert seen.seen > sight.width * sight.height * 2 / 5 && seen.seen < sight.width * sight.height * 3 / 5
+    room.scene.move_to(floor, geo.vec3(0.0, 1.0, 0.0))
+    assert why(room, floor) == "seen from behind: its triangles look away, and the material has not `both_sides`"
+}
+
+test "degrees go there and back" {
+    let turn = bloodbit.euler(0.4, -1.1, 0.7)
+    let back = degrees_of(turn)
+    assert geo.nearly(back.x, geo.degrees(0.4)) || std.f32.abs(back.x - geo.degrees(0.4)) < 0.01
+    assert std.f32.abs(back.y - geo.degrees(-1.1)) < 0.01 && std.f32.abs(back.z - geo.degrees(0.7)) < 0.01
+}

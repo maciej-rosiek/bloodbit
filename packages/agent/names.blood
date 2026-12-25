@@ -1,0 +1,65 @@
+/// What the nodes are called: as the game calls them in its fields, or by their kind and number.
+namespace agent
+
+pub struct Names { named: std.Map<u32, str> = std.Map.new() }
+
+pub fn Names.of(scene: bloodbit.Scene, facts: Facts) -> Names {
+    let names = Names {}
+    let counts: std.Map<str, u32> = std.Map.new()
+    let given: std.Map<str, u32> = std.Map.new()
+    for one in scene.entries { if one.alive && one.name != "" { counts.insert(one.name.clone(), (counts.lookup(one.name) ?? 0) + 1) } }
+    for one in facts.nodes { if scene.alive(bloodbit.Node { index: one.1, age: one.2 }) && !names.named.contains(one.1) { names.named.insert(one.1, one.0.clone()) } }
+    for i in 0..scene.entries.len() {
+        let one = scene.entries[i]
+        if !one.alive || names.named.contains(i.to_u32()) { continue }
+        if one.name != "" {
+            let number = given.lookup(one.name) ?? 0
+            given.insert(one.name.clone(), number + 1)
+            names.named.insert(i.to_u32(), if (counts.lookup(one.name) ?? 1) == 1 { one.name.clone() } else { "${one.name}[$number]" })
+            continue
+        }
+        names.named.insert(i.to_u32(), match one.what { .Group => "group$i", .Mesh { .. } => "mesh$i", .Light(_) => "light$i", .Camera(_) => "camera$i" })
+    }
+    names
+}
+
+pub fn Names.name(me: Names, index: u32) -> str { me.named.lookup(index) ?? "node$index" }
+
+/// The node with this name.
+pub fn Names.node(me: Names, scene: bloodbit.Scene, name: str) -> Option<bloodbit.Node> {
+    for index in me.named.keys_view() { if me.name(index) == name { return .Some(bloodbit.Node { index, age: scene.entries[index.to_u64()].age }) } }
+    .None
+}
+
+/// Whether a name is the wanted one, one of its list or one below it: `coins` means also `coins[3]`.
+fn belongs(name: str, wanted: str) -> bool { name == wanted || name.starts_with("$wanted[") || name.starts_with("$wanted.") }
+
+/// `coins[0] coins[1] ball` in fewer words: `coins[2] ball`.
+fn grouped(names: [str]) -> Vec<str> {
+    let lists: Vec<(str, str, u64)> = []
+    for name in names {
+        let open = name.find("[") ?? name.len()
+        let close = if open < name.len() { (name.find("]") ?? open) + 1 } else { open }
+        let known = false
+        for i in 0..lists.len() { if lists[i].0 == name[0..open] && lists[i].1 == name[close..name.len()] { lists[i].2 += 1; known = true } }
+        if !known { lists.push((name[0..open].clone(), name[close..name.len()].clone(), if close > open { 1 } else { 0 })) }
+    }
+    let found: Vec<str> = []
+    for one in lists { found.push(if one.2 > 0 { "${one.0}[${one.2}]${one.1}" } else { one.0.clone() }) }
+    found
+}
+
+/// Names that look like the wanted one, for the message that it is not there.
+fn Names.like(me: Names, wanted: str) -> str {
+    let close: Vec<str> = []
+    let all: Vec<str> = []
+    for index in me.named.keys_view() {
+        let name = me.name(index)
+        if small(name).contains(small(wanted)) { close.push(name.clone()) }
+        all.push(name)
+    }
+    let shown = grouped(if close.len() == 0 { all } else { close })
+    let count = shown.len()
+    if count > 16 { shown.truncate(16); shown.push("and ${count - 16} more") }
+    std.text.join(shown, " ")
+}

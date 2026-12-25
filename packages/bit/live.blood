@@ -1,0 +1,203 @@
+/// One game that stays open.
+namespace bit
+
+/// The game has so long for its answer.
+const PATIENCE: u64 = 120000000000
+
+/// Another number makes all copies new, after a change of what `with_words` writes.
+const FORM: str = "3"
+
+pub struct Live { work: Workshop, game: Game, folder: str, tree: str, cold: bool }
+
+pub fn Live.new(work: Workshop, game: Game) -> Live needs { std.sys.Env } {
+    let folder = "${work.root}/dist/live/${game.name}"
+    Live { work: work.clone(), game: game.clone(), folder: folder.clone(), tree: "$folder/tree", cold: std.os.target() is .Windows || std.sys.Env.var("BLOODBIT_COLD") is .Some(_) }
+}
+
+fn Live.read(me: Live, name: str) -> str needs { std.sys.Fs } { std.sys.Fs.read_text("${me.folder}/$name") ?? "" }
+fn Live.write(me: Live, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.write_atomic("${me.folder}/$name", std.bytes.of_str(text))? }
+fn Live.drop(me: Live, name: str) needs { std.sys.Fs } { if std.sys.Fs.exists("${me.folder}/$name") ?? false { std.sys.Fs.remove("${me.folder}/$name") ?? {} } }
+
+/// The number of the open process, or 0.
+fn Live.process(me: Live) -> u64 needs { std.sys.Fs, std.sys.Process } {
+    let pid = std.num.parse_u64(me.read("pid").trim()) ?? return 0
+    if alive(pid) { pid } else { 0 }
+}
+
+fn alive(pid: u64) -> bool needs { std.sys.Process } { try { std.sys.Process.kill(pid, 0)?; true } catch { _ => false } }
+
+pub fn Live.stop(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let pid = me.process()
+    if pid == 0 { return }
+    me.write("ask", "quit") ?? {}
+    for _ in 0..100u32 { if !alive(pid) { break }; std.sys.Clock.sleep(std.time.millis(20)) }
+    if alive(pid) { std.sys.Process.kill(pid, 9) ?? {} }
+    me.drop("pid")
+}
+
+pub fn Live.forget_all(me: Live) needs { std.sys.Fs } { me.drop("tape") }
+
+/// What `live/main.blood` of the copy says: a door to the game for the package `hot`, and a program that needs no library.
+fn Live.door(me: Live, tells: bool) -> str {
+    let teller = if !tells { "{ _ => \"\" }" } else if me.game.crowd { "{ game => \"$${game.rules}\" }" } else { "{ game => \"$$game\" }" }
+    let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine } { agent.play_on<${me.game.kind}>(mut state) $teller }"
+    "namespace live\n\n@export(\"play_on\")\npub fn play_on(mut state: u64) -> i32 { $play }\n\npub fn main() -> u8 { let state: u64 = 0; ($play).to_u8() }\n"
+}
+
+fn Live.prepare(me: Live, tells: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("${me.tree}/live")?
+    let members: Vec<str> = ["\"live\""]
+    for one in me.work.members { if !me.work.is_other_game(one, me.game) { members.push("\"$one\"") } }
+    let old = std.sys.Fs.read_text("${me.work.root}/workspace.blood") ?? ""
+    let toolchain = if between(old, "toolchain: \"", "\"") is .Some(version) { "\n    toolchain: \"$version\"" } else { "" }
+    me.put("tree/workspace.blood", "Workspace {\n    members: [${std.text.join(members, ", ")}]$toolchain\n}\n")?
+    me.put("tree/live/package.blood", "Package {\n    name: \"live\"\n    entry: \"live.main\"\n    deps: [Dep { name: \"${me.game.name}\", allow_ffi: true }, Dep { name: \"bloodbit\", allow_ffi: true }, Dep { name: \"agent\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"play_on\"] }\n}\n")?
+    me.put("tree/live/main.blood", me.door(tells))?
+}
+
+fn Live.put(me: Live, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { if me.read(name) != text { me.write(name, text)? } }
+
+fn Live.blood(me: Live, move words: Vec<str>) -> (bool, str) needs { std.sys.Process } fails { std.sys.IoError } {
+    let command = std.sys.command("blood")
+    command.args = move words
+    command.cwd = me.tree.clone()
+    let out = std.sys.Process.run_status(command)?
+    (out.status == .Code { code: 0 }, "${out.stdout}${out.stderr}")
+}
+
+fn library() -> str { "game.so" }
+
+/// Builds what the change needs. Gives the words of the compiler when it refuses.
+fn Live.build(me: Live, changes: Changes) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    if !me.cold && (changes.base || !std.sys.Fs.exists("${me.folder}/play")?) {
+        let (fine, said) = me.blood(["build", "hot.main", "--dev", "--export-rt", "-o", "${me.folder}/play"])?
+        if !fine { return .Some(shortened(said)) }
+    }
+    for tells in [true, false] {
+        me.prepare(tells)?
+        let (fine, said) = me.blood(if me.cold { ["build", "live.main", "--dev", "-o", "${me.folder}/play"] } else { ["build", "live.play_on", "--dev", "--emit", "dylib", "-o", "${me.folder}/${library()}"] })?
+        if fine { return .None }
+        if !said.contains("Show") || !tells { return .Some(shortened(said)) }
+        let again = Changes {}
+        std.sys.Fs.remove_tree("${me.tree}/${me.game.folder}")?
+        copy_folder(me.work.root, me.tree, me.game.folder, false, mut again)?
+    }
+    .None
+}
+
+/// The first mistakes only: what comes after them is often their echo.
+fn shortened(said: str) -> str {
+    let kept: Vec<str> = []
+    let mistakes: u32 = 0
+    for line in said.lines() {
+        if line.trim() == "" || line.trim() == "|" { continue }
+        if line.contains("rejected ") { mistakes += 1 }
+        if mistakes > 4 { kept.push("... and more"); break }
+        kept.push(line.clone())
+    }
+    std.text.join(kept, "\n")
+}
+
+/// Starts the program hidden, on its own, with its words in the file `log`.
+fn Live.start(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { std.sys.IoError, Trouble } {
+    me.drop("answer")
+    me.drop("pid")
+    for one in std.sys.Fs.list(me.folder)? { if one.name.starts_with("${library()}.") { me.drop(one.name) } }
+    let windows = std.os.target() is .Windows
+    let command = std.sys.command(if windows { "${me.folder}/play" } else { "sh" })
+    if !windows { command.args = ["-c", "\"$$0\" & echo $$! > \"$$1\"", "${me.folder}/play", "${me.folder}/pid"] }
+    command.cwd = me.tree.clone()
+    let variables: Vec<str> = ["BLOODBIT_LIVE=${me.folder}", "BLOODBIT_FRAMES=18446744073709551615", "HOT_LIBRARY=${me.folder}/${library()}"]
+    for one in std.sys.Env.vars() { if !one.0.starts_with("BLOODBIT_") && one.0 != "HOT_LIBRARY" { variables.push("${one.0}=${one.1}") } }
+    command.env = .Some(move variables)
+    let log = "${me.folder}/log"
+    std.sys.Fs.write(log, [])?
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone(), append: true }, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: false, detached: true })?
+    if !windows { let _ = std.sys.IoChild.wait(move child)?; return }
+    match std.sys.IoChild.detach(move child) {
+        .Ok(pid) => me.write("pid", "$pid")?,
+        .Err(kept) => { let std.sys.IoDetachError { child, .. } = move kept; std.sys.IoChild.abort(move child); fail Trouble { message: "the game does not start on its own" } }
+    }
+}
+
+/// What the game wrote on its way, without what it always writes.
+fn Live.words_of_game(me: Live, from_: u64) -> str needs { std.sys.Fs } {
+    let kept: Vec<str> = []
+    let log = me.read("log")
+    for line in log[std.num.min(from_, log.len())..log.len()].lines() { if line != "" && !line.starts_with("card: ") && !(line.starts_with("  #") && !line.contains("(")) && !kept.contains(line) { kept.push(line.clone()) } }
+    if kept.len() > 12 { kept.truncate(12); kept.push("... more in ${me.folder}/log") }
+    std.text.join(kept, "\n")
+}
+
+fn seconds_since(start: u64) -> str needs { std.sys.Clock } {
+    let tenths = (std.sys.Clock.now() - start) / 100000000
+    "${tenths / 10}.${tenths % 10} s"
+}
+
+/// One call after another: a second one waits.
+pub fn Live.play(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
+    std.sys.Fs.make_dir_all(me.folder)?
+    std.sys.Fs.with_lock("${me.folder}/lock", .Exclusive, { => me.play_alone(steps)? })?
+}
+
+/// Takes the changed code over, plays the steps and gives the answer; false when something went wrong.
+fn Live.play_alone(me: Live, steps: [str]) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock, std.sys.Stdio } fails { std.sys.IoError, Trouble } {
+    let began = std.sys.Clock.now()
+    std.sys.Fs.make_dir_all(me.tree)?
+    let form = if me.cold { "$FORM cold" } else { FORM }
+    if me.read("form") != form {
+        std.sys.Fs.remove_tree(me.tree)?
+        std.sys.Fs.make_dir_all(me.tree)?
+        me.drop("built")
+        me.write("form", form)?
+    }
+    let changes = Changes {}
+    copy_folder(me.work.root, me.tree, "", true, mut changes)?
+    let built = std.sys.Fs.exists("${me.folder}/built")?
+    if changes.any() || !built {
+        me.drop("built")
+        if changes.code || changes.base || !built {
+            if me.build(changes)? is .Some(said) { return (false, "$said\nThe code does not compile, after ${seconds_since(began)}. An open game keeps the old code.") }
+        }
+        me.write("built", "")?
+        std.sys.Stdio.eprintln("new code after ${seconds_since(began)}")
+    }
+    let pid = me.process()
+    let log_from: u64 = 0
+    if pid != 0 && (changes.base || me.cold && changes.any()) { me.stop(); pid = 0 }
+    if pid != 0 {
+        log_from = me.read("log").len()
+        me.drop("answer")
+        if changes.any() { me.write("ask", "renew")?; me.wait_taken(pid) }
+        me.write("ask", "${std.text.join(steps.to_vec(), "\n")}\n")?
+    } else {
+        me.write("ask", "${std.text.join(steps.to_vec(), "\n")}\n")?
+        me.start()?
+    }
+    me.answer(log_from)?
+}
+
+/// Waits until the game has read what stands in `ask`.
+fn Live.wait_taken(me: Live, pid: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { while (std.sys.Fs.exists("${me.folder}/ask") ?? false) && alive(pid) { std.sys.Clock.sleep(std.time.millis(1)) } }
+
+fn Live.answer(me: Live, log_from: u64) -> (bool, str) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, Trouble } {
+    let asked = std.sys.Clock.now()
+    let again = false
+    while true {
+        let text = me.read("answer")
+        if text != "" {
+            me.drop("answer")
+            let words = me.words_of_game(log_from)
+            let whole = if words == "" { text.trim() } else { "$words\n${text.trim()}" }
+            return (!whole.contains("error: "), whole.replace("${me.work.root}/", ""))
+        }
+        if me.process() == 0 {
+            if !again && me.read("log").contains("another shape") { again = true; me.start()?; continue }
+            me.drop("pid")
+            return (false, "${me.words_of_game(log_from)}\nThe game ended without an answer.")
+        }
+        if std.sys.Clock.now() - asked > PATIENCE { me.stop(); return (false, "${me.words_of_game(log_from)}\nNo answer in ${PATIENCE / 1000000000} s: the game is closed.") }
+        std.sys.Clock.sleep(std.time.millis(3))
+    }
+    (false, "")
+}

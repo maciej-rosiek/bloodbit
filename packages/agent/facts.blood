@@ -1,0 +1,122 @@
+/// The fields of a game by their paths, read from what the game says of itself: `coins[3]`, `player.speed`.
+namespace agent
+
+@derive(Eq, std.Show) pub struct Fact { pub path: str, pub value: str }
+
+pub struct Facts {
+    /// Numbers, words and choices.
+    pub all: Vec<Fact> = []
+    /// Where the game keeps the nodes of its scene: the index and the age of each.
+    pub nodes: Vec<(str, u32, u32)> = []
+}
+
+struct Reader { text: Vec<u8>, at: u64 = 0 }
+
+fn Reader.here(me: Reader) -> u8 { if me.at < me.text.len() { me.text[me.at] } else { 0 } }
+fn Reader.follows(me: Reader, letter: u8) -> bool { me.here() == letter }
+fn Reader.skip(mut me: Reader) { while me.here() == 32 || me.here() == 44 { me.at += 1 } }
+
+/// Up to one of the signs that end a word: `, ] } )` or ` {`.
+fn Reader.word(mut me: Reader) -> str {
+    let from_ = me.at
+    while me.at < me.text.len() {
+        let letter = me.here()
+        if letter == 44 || letter == 93 || letter == 125 || letter == 41 || letter == 32 && me.at + 1 < me.text.len() && (me.text[me.at + 1] == 123 || me.text[me.at + 1] == 125) { break }
+        me.at += 1
+    }
+    me.text[from_..me.at].to_vec().into_str() ?? ""
+}
+
+/// The name before `: `, if one comes now.
+fn Reader.name(mut me: Reader) -> str {
+    let end = me.at
+    while end + 1 < me.text.len() {
+        let letter = me.text[end]
+        if letter == 58 && me.text[end + 1] == 32 {
+            let name = me.text[me.at..end].to_vec().into_str() ?? ""
+            me.at = end + 2
+            return name
+        }
+        if letter == 32 || letter == 44 || letter == 91 || letter == 93 || letter == 123 || letter == 125 || letter == 40 || letter == 41 { return "" }
+        end += 1
+    }
+    ""
+}
+
+/// What stands between the two signs of a list or a tuple.
+fn Reader.items(mut me: Reader, path: str, end: u8, dotted: bool, mut to: Facts) {
+    me.at += 1
+    let count: u64 = 0
+    while true {
+        me.skip()
+        if me.at >= me.text.len() { return }
+        if me.follows(end) { me.at += 1; return }
+        let key = if dotted { "" } else { me.name() }
+        me.value(if dotted { "$path.$count" } else if key == "" { "$path[$count]" } else { "$path[$key]" }, mut to)
+        count += 1
+    }
+}
+
+/// Values that read better as a row of numbers.
+fn in_a_row(kind: str) -> bool { kind == "Vec3" || kind == "Vec2" || kind == "Vec4" || kind == "Quat" || kind == "Colour" || kind == "Vec2i" || kind == "Vec3i" }
+
+fn last_name(kind: str) -> str {
+    let parts = kind.split(".")
+    parts[parts.len() - 1].clone()
+}
+
+fn Reader.value(mut me: Reader, path: str, mut to: Facts) {
+    if me.follows(91) { me.items(path, 93, false, mut to); return }
+    if me.follows(40) { me.items(path, 41, true, mut to); return }
+    let word = me.word()
+    if !(me.here() == 32 && me.at + 1 < me.text.len() && me.text[me.at + 1] == 123) { to.all.push(Fact { path: path.clone(), value: if word == "Option.None" { "none" } else { tidy(word) } }); return }
+    me.at += 2
+    let kind = last_name(word)
+    let inner = Facts {}
+    let above = if word == "Option.Some" { path.clone() } else if path == "" { "" } else { "$path." }
+    while true {
+        me.skip()
+        if me.at >= me.text.len() { break }
+        if me.follows(125) { me.at += 1; break }
+        let field = me.name()
+        me.value(if word == "Option.Some" { above.clone() } else { "$above$field" }, mut inner)
+    }
+    if kind == "Node" && inner.all.len() == 2 {
+        let index = std.num.parse_u64(inner.all[0].value) ?? 0
+        let age = std.num.parse_u64(inner.all[1].value) ?? 0
+        if age > 0 { to.nodes.push((path.clone(), index.to_u32(), age.to_u32())) }
+    } else if in_a_row(kind) {
+        let numbers: Vec<str> = []
+        for one in inner.all { numbers.push(one.value.clone()) }
+        to.all.push(Fact { path: path.clone(), value: std.text.join(numbers, " ") })
+    } else {
+        if word.contains(".") && word != "Option.Some" { to.all.push(Fact { path: path.clone(), value: kind }) }
+        to.all.append_move(move inner.all)
+        to.nodes.append_move(move inner.nodes)
+    }
+}
+
+/// A number with at most three digits after the point, or a choice without its kind.
+fn tidy(word: str) -> str {
+    if !word.contains(".") { return word.clone() }
+    let number = std.num.parse_f64(word) ?? return if word.contains(" ") { word.clone() } else { last_name(word) }
+    rounded(number, 3)
+}
+
+pub fn Facts.read(text: str) -> Facts {
+    let found = Facts {}
+    let reader = Reader { text: std.bytes.of_str(text) }
+    if text != "" { reader.value("", mut found) }
+    found
+}
+
+/// Many facts in few words: `x 3.4, z -7, coins[12]`.
+pub fn Facts.text(me: Facts) -> str {
+    let parts: Vec<str> = []
+    for one in me.all { parts.push("${one.path} ${one.value}") }
+    let names: Vec<str> = []
+    for one in me.nodes { names.push(one.0.clone()) }
+    let nodes = grouped(names)
+    if nodes.len() > 0 { parts.push("nodes: ${std.text.join(nodes, " ")}") }
+    std.text.join(parts, ", ")
+}

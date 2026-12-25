@@ -7,6 +7,12 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 
 ## Commands
 
+- **`tools/bit GAME [STEP...]`** is the one to use while you work, for an example (`tools/bit coins look`) and for your own game
+  (`bloodbit/tools/bit game look`). It builds what changed, takes the new code into a hidden game that stays open, plays the same input up to the
+  same turn, does the steps and answers with short text and small pictures: `tools/bit coins hold Right 1 look ball see`. A changed line is a
+  picture after about 3 seconds. `tools/bit` alone lists the steps: time, keys and mouse, pictures (parts, sides, moments, several values on
+  one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
+- A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
@@ -74,6 +80,8 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
+library, the input so far (`tape`), the last pictures and the `log`.
 
 ## Rules
 

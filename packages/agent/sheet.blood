@@ -1,0 +1,131 @@
+/// Pictures that cost little to look at: parts, smaller ones, several on one sheet, and what changed between two.
+namespace agent
+
+/// Red, green, blue and alpha of each pixel, from the top left.
+pub struct Sheet { pub width: u64 = 0, pub height: u64 = 0, pub bytes: Vec<u8> = [] }
+
+@derive(Copy, Eq, std.Show) pub struct Area { pub x: u64, pub y: u64, pub width: u64, pub height: u64 }
+
+pub fn Sheet.whole(me: Sheet) -> Area { Area { x: 0, y: 0, width: me.width, height: me.height } }
+
+/// The part of the area that lies on the sheet.
+fn Sheet.inside(me: Sheet, area: Area) -> Area {
+    let x = std.num.min(area.x, me.width)
+    let y = std.num.min(area.y, me.height)
+    Area { x, y, width: std.num.min(area.width, me.width - x), height: std.num.min(area.height, me.height - y) }
+}
+
+pub fn Sheet.part(me: Sheet, area: Area) -> Sheet {
+    let kept = me.inside(area)
+    let row = kept.width * 4
+    let bytes: Vec<u8> = Vec.zeroed_u8(row * kept.height)
+    for y in 0..kept.height { bytes.copy_from_slice(y * row, me.bytes, ((kept.y + y) * me.width + kept.x) * 4, row) }
+    Sheet { width: kept.width, height: kept.height, bytes: move bytes }
+}
+
+/// Makes the longer side as many pixels as wanted, if it has more. Each pixel is the mean of those it stands for.
+pub fn Sheet.fit(me: Sheet, longest: u64) -> Sheet {
+    let long = std.num.max(me.width, me.height)
+    if long <= longest || long == 0 { return me.clone() }
+    let width = std.num.max(me.width * longest / long, 1)
+    let height = std.num.max(me.height * longest / long, 1)
+    let bytes: Vec<u8> = Vec.with_capacity(width * height * 4)
+    let source: [u8] = me.bytes
+    for y in 0..height {
+        let top = y * me.height / height
+        let bottom = std.num.max((y + 1) * me.height / height, top + 1)
+        for x in 0..width {
+            let left = x * me.width / width
+            let right = std.num.max((x + 1) * me.width / width, left + 1)
+            let red: u64 = 0
+            let green: u64 = 0
+            let blue: u64 = 0
+            for v in top..bottom {
+                let at = (v * me.width + left) * 4
+                for _ in left..right {
+                    red += source[at].to_u64()
+                    green += source[at + 1].to_u64()
+                    blue += source[at + 2].to_u64()
+                    at += 4
+                }
+            }
+            let count = (bottom - top) * (right - left)
+            bytes.push((red / count).to_u8())
+            bytes.push((green / count).to_u8())
+            bytes.push((blue / count).to_u8())
+            bytes.push(255)
+        }
+    }
+    Sheet { width, height, bytes: move bytes }
+}
+
+const GAP: u64 = 4
+
+/// Several pictures on one sheet, from left to right and then down.
+pub fn arranged(all: [Sheet], columns: u64) -> Sheet requires columns > 0 {
+    let wide: u64 = 0
+    let high: u64 = 0
+    for one in all { wide = std.num.max(wide, one.width); high = std.num.max(high, one.height) }
+    let across = std.num.min(columns, all.len())
+    let down = (all.len() + columns - 1) / columns
+    if across == 0 { return Sheet {} }
+    let width = across * (wide + GAP) - GAP
+    let height = down * (high + GAP) - GAP
+    let bytes = Vec.filled(width * height * 4, 255u8)
+    for i in 0..all.len() {
+        let left = i % columns * (wide + GAP)
+        let top = i / columns * (high + GAP)
+        let row = all[i].width * 4
+        for y in 0..all[i].height {
+            bytes.copy_from_slice(((top + y) * width + left) * 4, all[i].bytes, y * row, row)
+        }
+    }
+    Sheet { width, height, bytes: move bytes }
+}
+
+/// A pixel counts as changed when one of its colours moved by more than this.
+const CHANGED: u64 = 8
+
+@derive(Copy) pub struct Difference {
+    pub changed: u64 = 0
+    pub pixels: u64 = 0
+    /// The mean and the largest step of a colour, from 0 to 255.
+    pub mean: f64 = 0.0
+    pub largest: u64 = 0
+    pub area: Area = Area { x: 0, y: 0, width: 0, height: 0 }
+}
+
+/// What differs between two pictures of the same size.
+pub fn Sheet.difference(me: Sheet, other: Sheet) -> Difference requires me.width == other.width && me.height == other.height {
+    let found = Difference { pixels: me.width * me.height }
+    let total: u64 = 0
+    let left = me.width
+    let right: u64 = 0
+    let top = me.height
+    let bottom: u64 = 0
+    let a: [u8] = me.bytes
+    let b: [u8] = other.bytes
+    for y in 0..me.height {
+        if a[y * me.width * 4..(y + 1) * me.width * 4] == b[y * me.width * 4..(y + 1) * me.width * 4] { continue }
+        for x in 0..me.width {
+            let at = (y * me.width + x) * 4
+            let most: u64 = 0
+            for k in 0u64..3 {
+                let step = if a[at + k] > b[at + k] { a[at + k] - b[at + k] } else { b[at + k] - a[at + k] }
+                total += step.to_u64()
+                most = std.num.max(most, step.to_u64())
+            }
+            found.largest = std.num.max(found.largest, most)
+            if most > CHANGED {
+                found.changed += 1
+                left = std.num.min(left, x)
+                right = std.num.max(right, x + 1)
+                top = std.num.min(top, y)
+                bottom = y + 1
+            }
+        }
+    }
+    if found.changed > 0 { found.area = Area { x: left, y: top, width: right - left, height: bottom - top } }
+    if found.pixels > 0 { found.mean = total.to_f64() / (found.pixels * 3).to_f64() }
+    found
+}

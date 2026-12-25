@@ -1,0 +1,200 @@
+/// The steps that an agent asks for.
+namespace agent
+
+/// Pictures are made as small as this, so that they cost little to look at.
+const SMALL: u64 = 800
+
+fn Run.when<G>(me: Run<G>) -> str { "${rounded(me.turn().to_f64() * SECONDS, 3)} s" }
+
+fn Run.steps<G: bloodbit.Game>(mut me: Run<G>, text: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let words = Words.read(text)
+    while words.more() {
+        me.step(words.begin()?, mut words, lines, watch)?
+        if me.play.app.menu.ui.closing is .Some(_) { me.say("the game ended itself in turn ${me.turn()}, ${me.when()}"); return }
+    }
+    if me.said == "" { me.say(me.state()) }
+}
+
+fn Run.state<G: bloodbit.Game>(me: Run<G>) -> str {
+    let size = me.play.app.menu.ui.screen.size
+    let nodes: u64 = 0
+    for one in me.play.app.scene.entries { if one.alive { nodes += 1 } }
+    let view = if me.view == "" { "" } else { ", camera ${me.view}" }
+    "${me.when()}, turn ${me.turn()}, ${size.x.to_u64()}x${size.y.to_u64()}, $nodes nodes$view"
+}
+
+/// The player does something else now than what the tape has from here on.
+fn Run.act<G>(mut me: Run<G>, text: str, later: u64) {
+    if me.tape.length > me.turn() { me.tape.cut(me.turn()) }
+    me.tape.put(me.turn() + later, text)
+}
+
+fn Run.step<G: bloodbit.Game>(mut me: Run<G>, step: str, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    match step {
+        "wait" => me.turns(turns_of(if words.counts() { words.number("seconds")? } else { 1.0 }), lines, watch)?,
+        "turns" => me.turns(words.number("a count of turns of 1/60 s")?.to_u64(), lines, watch)?,
+        "at" => me.go_to(turns_of(words.number("seconds since the start")?), lines, watch)?,
+        "again" => {
+            me.play.again(SEED, lines)?
+            me.tape = Tape {}
+            me.stale = true
+        }
+        "hold" => {
+            let keys = key_numbers(words.word("keys, such as Up+Right")?)?
+            let count = std.num.max(turns_of(if words.counts() { words.number("seconds")? } else { 1.0 }), 1)
+            for key in keys { me.act("press $key", 0); me.act("release $key", count) }
+            me.turns(count + 1, lines, watch)?
+        }
+        "press" => { for key in key_numbers(words.word("a key")?)? { me.act("key $key", 0) }; me.turns(1, lines, watch)? }
+        "down" => for key in key_numbers(words.word("a key")?)? { me.act("press $key", 0) },
+        "up" => for key in key_numbers(words.word("a key")?)? { me.act("release $key", 0) },
+        "mouse" => { let (x, y) = words.point()?; me.act("move $x $y", 0); me.turns(1, lines, watch)? }
+        "click" => {
+            let (x, y) = if words.counts() { words.point()? } else { me.button(words.word("x and y in the picture, or the words of a button")?)? }
+            me.act("click $x $y ${if words.takes("right") { 2u32 } else { 1 }}", 0)
+            me.turns(2, lines, watch)?
+        }
+        "drag" => {
+            let (x, y) = words.point()?
+            let (to_x, to_y) = words.point()?
+            let button = if words.takes("right") { 2u32 } else { 1 }
+            me.act("move $x $y", 0)
+            me.act("down $x $y $button", 1)
+            for i in 1..=8 { let part = i.to_f64() / 8.0; me.act("drag ${x + (to_x - x) * part} ${y + (to_y - y) * part} $button", 1 + i) }
+            me.act("up $to_x $to_y $button", 10)
+            me.turns(11, lines, watch)?
+        }
+        "wheel" => { let at = me.play.app.input.mouse; me.act("wheel ${at.x} ${at.y} ${words.number("steps, more than 0 goes nearer")?}", 0); me.turns(1, lines, watch)? }
+        "type" => { for word in words.rest() { me.act("text $word", 0) }; me.turns(1, lines, watch)? }
+        "camera" => me.camera(mut words)?,
+        "look" => me.look(mut words, watch)?,
+        "views" => me.views(if words.names() { words.word("a node")? } else { "" }, watch)?,
+        "moments" => {
+            let shots: Vec<Sheet> = []
+            let times: Vec<str> = []
+            while words.counts() {
+                me.go_to(turns_of(words.number("seconds")?), lines, watch)?
+                shots.push(me.see(watch)?.fit(SMALL / 2))
+                times.push(me.when())
+            }
+            if shots.len() == 0 { fail Trouble { message: "`moments` needs seconds, such as `moments 0 0.5 1`" } }
+            me.show(arranged(shots, if shots.len() > 4 { 3 } else { 2 }), "", "${std.text.join(times, ", ")}, from left to right and down")
+        }
+        "values" => me.values(mut words, watch)?,
+        "diff" => me.differ(mut words, watch)?,
+        "why" => me.tell_scene(words.word("a node")?, watch)?,
+        "see" => me.tell_scene(if words.names() { words.word("a node")? } else { "" }, watch)?,
+        "game" => {
+            let facts = me.facts()
+            me.say(if facts.all.len() + facts.nodes.len() == 0 { "the game says nothing of its fields: one of their types cannot have `std.Show`" } else { facts.text() })
+        }
+        "value" => {
+            let paths = words.paths()?
+            for path in paths { me.say("$path ${me.value(path)?}") }
+        }
+        "set" => {
+            let path = words.word("the path of a value")?
+            let numbers = numbers_of(words.word("a number, numbers as 1,0,2, or a colour as 0xff8800")?) ?? fail Trouble { message: "`set $path` needs a number, numbers as 1,0,2, or a colour as 0xff8800" }
+            write_value(mut me.play.app.scene, me.names(), path, numbers)?
+            let parts: Vec<str> = []
+            for one in numbers { parts.push("$one") }
+            me.act("set $path ${std.text.join(parts, " ")}", 0)
+            me.stale = true
+        }
+        "follow" => me.follow(mut words, lines, watch)?,
+        "until" => me.until(mut words, lines, watch)?,
+        "expect" => {
+            let (path, sign, wanted) = words.condition()?
+            let value = me.value(path)?
+            if !holds(value, sign, wanted)? { fail Trouble { message: "$path is $value, not $sign $wanted, at ${me.when()}" } }
+            me.say("$path is $value, $sign $wanted")
+        }
+        _ => fail Trouble { message: "`$step` does not work yet" }
+    }
+}
+
+fn Words.paths(mut me: Words) -> Vec<str> fails { Trouble } {
+    let found: Vec<str> = [me.word("the path of a value")?]
+    while me.names() && !me.counts() && me.here() != "for" { found.push(me.word("a path")?) }
+    found
+}
+
+fn Words.condition(mut me: Words) -> (str, str, str) fails { Trouble } { (me.word("PATH < NUMBER")?, me.word("one of < > <= >= = !=")?, me.word("a value to compare with")?) }
+
+fn Run.facts<G>(me: Run<G>) -> Facts { let tell = me.tell; Facts.read(tell(me.play.game)) }
+fn Run.names<G>(me: Run<G>) -> Names { Names.of(me.play.app.scene, me.facts()) }
+fn Run.value<G>(me: Run<G>, path: str) -> str fails { Trouble } { let facts = me.facts(); read_value(me.play.app.scene, Names.of(me.play.app.scene, facts), facts, path)? }
+
+fn Run.node<G>(me: Run<G>, name: str) -> bloodbit.Node fails { Trouble } {
+    let names = me.names()
+    names.node(me.play.app.scene, name) ?? fail Trouble { message: "no node `$name`; there are: ${names.like(name)}" }
+}
+
+/// Values over the time, about twelve rows of them.
+fn Run.follow<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let paths = words.paths()?
+    let count = turns_of(if words.takes("for") || words.counts() { words.number("seconds")? } else { 1.0 })
+    let steps = std.num.min(std.num.max(count, 1), 12)
+    let head: Vec<str> = ["s"]
+    for path in paths { head.push(path.clone()) }
+    let rows: Vec<Vec<str>> = [head]
+    let start = me.turn()
+    for i in 0..=steps {
+        me.turns(start + count * i / steps - me.turn(), lines, watch)?
+        let row: Vec<str> = [rounded(me.turn().to_f64() * SECONDS, 3)]
+        for path in paths { row.push(me.value(path)?) }
+        rows.push(row)
+    }
+    me.say(table(rows))
+}
+
+/// Plays until a condition holds: `until ball.at.y < 0.3 max 5`.
+fn Run.until<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let (path, sign, wanted) = words.condition()?
+    let longest = if words.takes("max") { words.number("seconds")? } else { 10.0 }
+    let start = me.turn()
+    while !holds(me.value(path)?, sign, wanted)? {
+        if me.turn() - start >= turns_of(longest) { fail Trouble { message: "$path is ${me.value(path)?} after ${rounded(longest, 2)} s, and was never $sign $wanted" } }
+        me.turns(1, lines, watch)?
+        if me.play.app.menu.ui.closing is .Some(_) { return }
+    }
+    me.say("$path is ${me.value(path)?} at ${me.when()}")
+}
+
+/// The middle of a button with these words, in pixels.
+fn Run.button<G>(me: Run<G>, wanted: str) -> (f64, f64) fails { Trouble } {
+    let there: Vec<str> = []
+    for control in me.play.app.menu.ui.shown_controls(engine.ROOT) {
+        if !me.play.app.menu.ui.is_button(control) { continue }
+        let words = me.play.app.menu.ui.said(control)
+        if small(words) == small(wanted) || small(words).split(" ").contains(small(wanted)) {
+            let at = me.play.app.menu.ui.middle(control).scale(me.play.app.menu.ui.screen.scale)
+            return (at.x.to_f64(), at.y.to_f64())
+        }
+        there.push("`$words`")
+    }
+    fail Trouble { message: "no button `$wanted`; there are: ${std.text.join(there, " ")}" }
+}
+
+/// What is on the screen as text, or all that is known of one node.
+fn Run.tell_scene<G: bloodbit.Game>(mut me: Run<G>, name: str, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let names = me.names()
+    let shot = if name == "" { Sheet {} } else { me.see(watch)? }
+    let sight = Sight.of(me.play.app.scene, me.play.app.aspect())
+    let size = me.play.app.menu.ui.screen.size
+    if name == "" {
+        me.say(me.state())
+        me.say(describe_eye(me.play.app.scene, names))
+        me.say(describe(me.play.app.scene, sight, names, size, ""))
+        let controls = describe_controls(me.play.app.menu.ui)
+        if controls != "" { me.say(controls) }
+        return
+    }
+    if names.node(me.play.app.scene, name) is .Some(node) {
+        me.say(describe_node(me.play.app.scene, sight, names, node, size, shot))
+        if me.play.app.scene.entries[node.index.to_u64()].children.len() == 0 { return }
+    }
+    let below = describe(me.play.app.scene, sight, names, size, name)
+    if below == "" { let _ = me.node(name)?; return }
+    me.say(below)
+}

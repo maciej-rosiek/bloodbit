@@ -1,0 +1,81 @@
+/// The folder with the games and the engine.
+namespace bit
+
+/// A package with a game: its name, its folder, and the type that `main` plays. A crowd plays as a `bloodbit.Herd`.
+pub struct Game { pub name: str, pub folder: str, pub kind: str, pub crowd: bool }
+
+pub struct Workshop { pub root: str, pub members: Vec<str> = [], pub games: Vec<Game> = [] }
+
+const PLAYS: str = "bloodbit.play<"
+const PLAYS_CROWD: str = "bloodbit.play_crowd<"
+
+fn full_names(space: str, kinds: str) -> str {
+    let found: Vec<str> = []
+    for one in kinds.split(",") { found.push("$space.${one.trim()}") }
+    std.text.join(found, ", ")
+}
+
+/// The part of a text between two others, after a place.
+fn between(text: str, from_: str, to: str) -> Option<str> {
+    let start = (text.find(from_) ?? return .None) + from_.len()
+    let end = text.find_from(to, start) ?? return .None
+    .Some(text[start..end].clone())
+}
+
+fn is_folder(path: str) -> bool needs { std.sys.Fs } { (std.sys.Fs.stat(path) ?? return false).kind == .Dir }
+
+pub fn Workshop.find() -> Workshop needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    for root in [".", "..", "../..", "../../.."] {
+        if !std.sys.Fs.exists("$root/workspace.blood")? { continue }
+        let work = Workshop { root: std.sys.Fs.resolve(root)? }
+        work.read()?
+        return work
+    }
+    fail Trouble { message: "no workspace.blood here: run this in the folder of bloodbit or of your game" }
+}
+
+/// The folders of the packages that `workspace.blood` names, and which of them are games.
+fn Workshop.read(mut me: Workshop) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_text("${me.root}/workspace.blood") ?? ""
+    let quoted = (between(text, "members:", "]") ?? "").split("\"")
+    for i in 0..quoted.len() {
+        if i % 2 == 0 { continue }
+        if !quoted[i].ends_with("/*") { me.members.push(quoted[i].clone()); continue }
+        let above = quoted[i][0..quoted[i].len() - 2].clone()
+        let found = std.sys.Fs.list("${me.root}/$above")?
+        for one in found { if one.kind == .Dir { me.members.push("$above/${one.name}") } }
+    }
+    me.members.sort()
+    for member in me.members {
+        let files = std.sys.Fs.list("${me.root}/$member") ?? []
+        for file in files {
+            if !file.name.ends_with(".blood") { continue }
+            let code = std.sys.Fs.read_text("${me.root}/$member/${file.name}") ?? ""
+            let name = (between(code, "namespace ", "\n") ?? continue).trim()
+            if name == "bloodbit" || name == "agent" || name == "bit" { continue }
+            let crowd = between(code, PLAYS_CROWD, ">") ?? ""
+            let kind = if crowd != "" { "bloodbit.Herd<${full_names(name, crowd)}>" } else { "$name.${between(code, PLAYS, ">") ?? continue}" }
+            me.games.push(Game { name: name.clone(), folder: member.clone(), kind, crowd: crowd != "" })
+        }
+    }
+}
+
+pub fn Workshop.names(me: Workshop) -> Vec<str> {
+    let names: Vec<str> = []
+    for one in me.games { names.push(one.name.clone()) }
+    names
+}
+
+pub fn Workshop.game_named(me: Workshop, name: str) -> Option<Game> {
+    for one in me.games { if one.name == name { return .Some(one.clone()) } }
+    .None
+}
+
+/// The copy leaves these out, so that the compiler has less to read.
+pub fn Workshop.is_other_game(me: Workshop, folder: str, game: Game) -> bool {
+    for one in me.games { if one.folder == folder { return folder != game.folder } }
+    folder.ends_with("packages/bit") || folder.ends_with("packages/web")
+}
+
+/// Whether a file belongs to the engine and not to a game.
+fn of_engine(path: str) -> bool { path.starts_with("packages/") || path.starts_with("bloodbit/") }

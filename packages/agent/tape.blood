@@ -1,0 +1,73 @@
+/// Everything that the player did, by the number of the turn, in the words of `host/script.blood`. The same tape gives the same game.
+namespace agent
+
+pub struct Tape {
+    hand: host.Hand = host.Hand {}
+    /// The turns that the game has played, also those that wait to be played again.
+    pub length: u64 = 0
+    /// Up to where in the steps the values were given.
+    given: u64 = 0
+}
+
+pub fn Tape.read(text: str) -> Tape {
+    let tape = Tape {}
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() < 2 { continue }
+        let at = std.num.parse_u64(words[0]) ?? continue
+        if words[1] == "end" { tape.length = at } else { tape.hand.steps.push((at, move words)) }
+    }
+    tape
+}
+
+pub fn Tape.text(me: Tape) -> str {
+    let lines: Vec<str> = []
+    for one in me.hand.steps { lines.push("${one.0} ${std.text.join(one.1[1..one.1.len()].to_vec(), " ")}") }
+    lines.push("${me.length} end")
+    std.text.join(lines, "\n")
+}
+
+pub fn Tape.rewind(mut me: Tape) { me.hand.next = 0; me.given = 0 }
+
+/// Forgets what comes after a turn: the player does something else now.
+pub fn Tape.cut(mut me: Tape, turn: u64) {
+    me.hand.steps.retain({ (one: (u64, Vec<str>)) -> bool => one.0 < turn })
+    me.hand.next = std.num.min(me.hand.next, me.hand.steps.len())
+    me.given = std.num.min(me.given, me.hand.steps.len())
+    me.length = turn
+}
+
+/// Writes down something for the turn that comes next or for a later one.
+pub fn Tape.put(mut me: Tape, turn: u64, text: str) {
+    let words: Vec<str> = ["$turn"]
+    for word in words_of(text) { words.push(word.clone()) }
+    let at = me.hand.steps.len()
+    while at > me.hand.next && me.hand.steps[at - 1].0 > turn { at -= 1 }
+    me.hand.steps.insert(at, (turn, move words)) ?? {}
+}
+
+fn Tape.play(mut me: Tape, turn: u64) -> Vec<window.Event> {
+    let (events, _) = me.hand.play(turn)
+    me.length = std.num.max(me.length, turn + 1)
+    events
+}
+
+/// The values that `set` changes in this turn. Each comes once.
+fn Tape.due(mut me: Tape, turn: u64) -> Vec<(str, Vec<f32>)> {
+    let found: Vec<(str, Vec<f32>)> = []
+    while me.given < me.hand.steps.len() && me.hand.steps[me.given].0 <= turn {
+        let words = me.hand.steps[me.given].1
+        me.given += 1
+        if words.len() < 4 || words[1] != "set" { continue }
+        let numbers: Vec<f32> = []
+        for word in words[3..words.len()] { numbers.push((std.num.parse_f64(word) ?? 0.0).to_f32()) }
+        found.push((words[2].clone(), move numbers))
+    }
+    found
+}
+
+fn words_of(line: str) -> Vec<str> {
+    let words: Vec<str> = []
+    for word in line.split(" ") { if word != "" { words.push(word.clone()) } }
+    words
+}

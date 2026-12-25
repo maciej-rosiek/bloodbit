@@ -1,0 +1,74 @@
+/// Other places to look from. The camera of the game does not move.
+namespace agent
+
+const ANGLE: f32 = 40.0
+const SIDES: [str; 6] = ["front", "back", "left", "right", "top", "corner"]
+
+fn way_to(side: str) -> Option<geo.Vec3> {
+    .Some(match side {
+        "front" => geo.vec3(0.0, 0.0, 1.0), "back" => geo.vec3(0.0, 0.0, -1.0),
+        "left" => geo.vec3(-1.0, 0.0, 0.0), "right" => geo.vec3(1.0, 0.0, 0.0),
+        "top" => geo.vec3(0.0, 1.0, 0.0), "corner" => geo.vec3(0.55, 0.5, 0.67),
+        _ => return .None,
+    })
+}
+
+/// The box round what is shown of a node and all that it carries, or of the whole scene.
+fn bounds(scene: bloodbit.Scene, above: Option<bloodbit.Node>) -> Option<geo.Aabb> {
+    let whole: Option<geo.Aabb> = .None
+    for i in 0..scene.entries.len() {
+        let node = bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age }
+        if !scene.entries[i].alive || !scene.shown(node) { continue }
+        if above is .Some(wanted) { if wanted != node && !scene.holds(wanted, node) { continue } }
+        if scene.entries[i].what is .Mesh { geometry, .. } {
+            let mesh = scene.geometries[geometry.index.to_u64()]
+            if mesh.empty() { continue }
+            let one = geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }.moved(scene.world(node))
+            whole = .Some(if whole is .Some(old) { old.merge(one) } else { one })
+        }
+    }
+    whole
+}
+
+/// A camera from a side, so far away that the whole box is in the picture.
+fn seen_from(area: geo.Aabb, side: str, aspect: f32) -> Option<stage.Camera> {
+    let way = (way_to(side) ?? return .None).normalized()
+    let radius = std.f32.max(area.size.length() / 2.0, 0.01)
+    let half = geo.radians(ANGLE) / 2.0
+    let narrow = if aspect < 1.0 { std.f32.atan(std.f32.tan(half) * aspect) } else { half }
+    let far = radius / std.f32.sin(narrow)
+    .Some(looking(area.middle().add(way.scale(far)), area.middle(), far + radius * 4.0))
+}
+
+fn looking(from_: geo.Vec3, to: geo.Vec3, far: f32) -> stage.Camera {
+    let way = to.sub(from_)
+    let up = if std.f32.abs(way.normalized().y) > 0.999 { geo.vec3(0.0, 0.0, -1.0) } else { geo.Vec3.UP }
+    stage.Camera { place: geo.placed(from_, geo.Quat.looking(way, up), geo.Vec3.ONE), perspective: true, size: ANGLE, near: std.f32.max(way.length() / 200.0, 0.01), far }
+}
+
+/// `camera game`, `camera SIDE [NODE]`, or `camera X Y Z TX TY TZ`.
+fn Run.camera<G: bloodbit.Game>(mut me: Run<G>, mut words: Words) fails { Trouble } {
+    me.stale = true
+    if words.counts() {
+        let numbers: Vec<f32> = []
+        for _ in 0u32..6 { numbers.push(words.number("the place of the camera and a place to look at, x y z each")?.to_f32()) }
+        let from_ = geo.vec3(numbers[0], numbers[1], numbers[2])
+        let to = geo.vec3(numbers[3], numbers[4], numbers[5])
+        me.play.app.scene.guest = .Some(looking(from_, to, std.f32.max(to.sub(from_).length() * 10.0, 1000.0)))
+        me.view = "from ${row_text(from_, 2)}"
+        return
+    }
+    let side = words.word("a side (${std.text.join(SIDES.to_vec(), " ")}), `game`, or six numbers")?
+    if side == "game" { me.play.app.scene.guest = .None; me.view = ""; return }
+    let name = if words.names() { words.word("a node")? } else { "" }
+    me.look_from(side, name)?
+}
+
+fn Run.look_from<G: bloodbit.Game>(mut me: Run<G>, side: str, name: str) fails { Trouble } {
+    if way_to(side) is .None { fail Trouble { message: "no side `$side`; there are: ${std.text.join(SIDES.to_vec(), " ")}, and `game`" } }
+    let above: Option<bloodbit.Node> = if name == "" { .None } else { .Some(me.node(name)?) }
+    let area = bounds(me.play.app.scene, above) ?? fail Trouble { message: if name == "" { "the scene shows nothing" } else { "nothing is shown of `$name`" } }
+    me.play.app.scene.guest = seen_from(area, side, me.play.app.aspect())
+    me.view = if name == "" { side.clone() } else { "$side of $name" }
+    me.stale = true
+}

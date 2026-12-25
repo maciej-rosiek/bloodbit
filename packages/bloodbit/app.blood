@@ -93,15 +93,30 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui)
+    let events = play.machine.events([], play.app.menu.ui)
+    play.turn_with(events, time.seconds, lines, turn)?
+    if !play.paint(time.seconds)? { return play.app.menu.ui.closing is .None }
+    for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
+    play.machine.tidy(mut play.app.menu.ui)
+    play.app.menu.run()
+    play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
+}
+
+/// What happens in one turn, without its picture.
+pub fn Play.turn<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    play.turn_with(events, seconds, lines) { mut game, mut app => G.turn(mut game, mut app) }?
+}
+
+fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.app.input.next_frame()
     play.app.menu.signals.clear()
-    for event in play.machine.events([], play.app.menu.ui) { play.machine.begin_event(event, mut play.app.menu.ui)?; play.app.feel(event) }
+    for event in events { play.machine.begin_event(event, mut play.app.menu.ui)?; play.app.feel(event) }
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
-    play.app.seconds = time.seconds.to_f32()
+    play.app.seconds = seconds.to_f32()
     play.app.time += play.app.seconds
     play.app.scene.advance(play.app.seconds)
     turn(mut play.game, mut play.app)
-    play.app.menu.ui.begin_turn(time.seconds)
+    play.app.menu.ui.begin_turn(seconds)
     play.app.menu.run()
     play.machine.exchange(lines, mut play.app.menu.ui)
     play.app.read_pictures()
@@ -109,14 +124,14 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     play.app.read_sounds()
     let notes = play.app.sounds.notes(play.app.scene, play.app.menu.ui.screen.frames)
     let orders = play.app.sounds.orders(play.app.scene)
-    if play.machine.sing(lines, time.seconds, move orders, notes) is .Some(ended) { play.app.sounds.end(ended) } else { play.app.sounds.advance(time.seconds) }
+    if play.machine.sing(lines, seconds, move orders, notes) is .Some(ended) { play.app.sounds.end(ended) } else { play.app.sounds.advance(seconds) }
+}
+
+/// Draws what the last turn left. False when the window changed its size and there is no picture.
+pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.app.scene.set_stage(mut play.app.shown, mut play.app.menu.ui.stage)
-    let paper = play.machine.set_stage(time.seconds, mut play.app.menu.ui)?
-    if !play.machine.draw(paper, mut play.app.menu.ui)? { return play.app.menu.ui.closing is .None }
-    for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
-    play.machine.tidy(mut play.app.menu.ui)
-    play.app.menu.run()
-    play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
+    let paper = play.machine.set_stage(seconds, mut play.app.menu.ui)?
+    play.machine.draw(paper, mut play.app.menu.ui)?
 }
 
 fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {

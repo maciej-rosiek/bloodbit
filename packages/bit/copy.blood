@@ -1,0 +1,122 @@
+/// The game runs from its own copy of the sources, so that half-done edits, builds and tests do not disturb it.
+namespace bit
+
+/// What changed since the last copy.
+@derive(Copy, Eq) pub struct Changes {
+    /// Blood code; the parts that stay when new code comes (the window and the card); other files.
+    pub code: bool = false
+    pub base: bool = false
+    pub files: bool = false
+}
+
+pub fn Changes.any(me: Changes) -> bool { me.code || me.base || me.files }
+
+/// These packages and the shaders are read when the game opens, so a change needs a new start.
+fn of_base(path: str) -> bool {
+    for part in ["packages/gpu/", "packages/window/", "packages/host/", "packages/hot/", "packages/render/shaders/"] { if path.contains(part) { return true } }
+    false
+}
+
+fn left_out(name: str) -> bool { name.starts_with(".") || name == "dist" || name == "docs" || name == "node_modules" }
+
+fn Changes.note(mut me: Changes, path: str) {
+    if of_base(path) { me.base = true } else if path.ends_with(".blood") { me.code = true } else { me.files = true }
+}
+
+/// Makes the copy equal to the sources.
+fn copy_folder(from_: str, to: str, path: str, tell: bool, mut changes: Changes) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$to/$path")?
+    let wanted: Vec<str> = []
+    let entries = std.sys.Fs.list("$from_/$path")?
+    for one in entries {
+        if left_out(one.name) { continue }
+        wanted.push(one.name.clone())
+        let inner = if path == "" { one.name.clone() } else { "$path/${one.name}" }
+        if one.kind == .Dir { copy_folder(from_, to, inner, tell, mut changes)?; continue }
+        if one.kind != .File || inner == "workspace.blood" { continue }
+        let now = std.sys.Fs.stat("$from_/$inner")?
+        if std.sys.Fs.exists("$to/$inner")? && std.sys.Fs.stat("$to/$inner")?.modified.ns >= now.modified.ns { continue }
+        changes.note(inner)
+        if inner.ends_with(".blood") {
+            let text = std.sys.Fs.read_text("$from_/$inner") ?? ""
+            std.sys.Fs.write("$to/$inner", std.bytes.of_str(if tell && !of_engine(inner) { with_words(text) } else { text }))?
+        } else { let _ = std.sys.Fs.copy_file("$from_/$inner", "$to/$inner")? }
+    }
+    let old = std.sys.Fs.list("$to/$path")?
+    for one in old {
+        if one.name.starts_with(".") || wanted.contains(one.name) || path == "" && (one.name == "live" || one.name == "workspace.blood") { continue }
+        changes.note(if path == "" { one.name.clone() } else { "$path/${one.name}" })
+        std.sys.Fs.remove_tree("$to/$path/${one.name}")?
+    }
+}
+
+/// `let sun = app.scene.light(...)`: the node gets the name of its variable.
+struct Maker { scene: str, name: str, depth: i64 = 0 }
+
+fn Maker.begins(line: str) -> Option<Maker> {
+    let bare = line.trim()
+    if !bare.starts_with("let ") { return .None }
+    let equal = bare.find(" = ") ?? return .None
+    let name = bare[4..equal].trim().clone()
+    if name == "_" || !is_word(name) { return .None }
+    let rest = bare[equal + 3..bare.len()]
+    for maker in ["mesh", "light", "camera", "add", "group"] {
+        let at = rest.find("scene.$maker(") ?? continue
+        let scene = rest[0..at + 5].clone()
+        if is_word(scene.replace(".", "_")) { return .Some(Maker { scene, name }) }
+    }
+    .None
+}
+
+fn is_word(text: str) -> bool {
+    for letter in std.bytes.of_str(text) { if !(letter >= 97 && letter <= 122 || letter >= 65 && letter <= 90 || letter >= 48 && letter <= 57 || letter == 95) { return false } }
+    text != ""
+}
+
+/// How many round brackets stay open at the end of the line. Those in texts do not count.
+fn open_brackets(line: str) -> i64 {
+    let depth: i64 = 0
+    let quoted = false
+    let skips = false
+    for letter in std.bytes.of_str(line) {
+        if skips { skips = false; continue }
+        if letter == 92 { skips = true } else if letter == 34 { quoted = !quoted } else if !quoted && letter == 40 { depth += 1 } else if !quoted && letter == 41 { depth -= 1 }
+    }
+    depth
+}
+
+/// Lets each struct and enum of a game say its fields, so that the agent reads them and finds the names of the nodes. The lines keep their numbers.
+fn with_words(text: str) -> str {
+    let lines: Vec<str> = []
+    let maker: Option<Maker> = .None
+    for line in text.split("\n") {
+        if maker is .None { maker = Maker.begins(line) }
+        if maker is .Some(one) {
+            let depth = one.depth + open_brackets(line)
+            let next: Option<Maker> = if depth > 0 { .Some(Maker { scene: one.scene.clone(), name: one.name.clone(), depth }) } else { .None }
+            lines.push(if depth == 0 && line.trim().ends_with(")") { "$line; ${one.scene}.name(${one.name}, \"${one.name}\")" } else { line.clone() })
+            maker = next
+            continue
+        }
+        let bare = line.trim()
+        let head = if bare.starts_with("@derive(") { bare[(bare.find(")") ?? 0) + 1..bare.len()].trim() } else { bare.clone() }
+        if head.starts_with("pub ") { head = head[4..head.len()].trim() }
+        let names_kind = head.starts_with("struct ") || head.starts_with("enum ")
+        if bare.starts_with("@derive(") && (names_kind || head == "") {
+            let known = bare[0..(bare.find(")") ?? 0)].clone()
+            lines.push(if known.contains("Show") { line.clone() } else { line.replace(known, "$known, std.Show") })
+        } else if names_kind && !lines_end_with_derive(lines) { lines.push("@derive(std.Show) $line") } else { lines.push(line.clone()) }
+    }
+    std.text.join(lines, "\n")
+}
+
+fn lines_end_with_derive(lines: [str]) -> bool { lines.len() > 0 && lines[lines.len() - 1].trim().starts_with("@derive(") && lines[lines.len() - 1].trim().ends_with(")") }
+
+test "a game says its fields, and no line moves" {
+    assert with_words("/// A\npub struct A { b: u8 }\n@derive(Copy) enum C { D }\n@derive(Copy)\nstruct E {}") == "/// A\n@derive(std.Show) pub struct A { b: u8 }\n@derive(Copy, std.Show) enum C { D }\n@derive(Copy, std.Show)\nstruct E {}"
+}
+
+test "nodes get the names of their variables" {
+    assert with_words("    let sun = app.scene.light(bloodbit.Light {\n        energy: 2.0,\n    })\n    let a = scene.add(x(\"(\"), y)\n    let b = app.scene.position(sun)\n    let _ = scene.group()\n    let c = make(app.scene.mesh(d, e))")
+        == "    let sun = app.scene.light(bloodbit.Light {\n        energy: 2.0,\n    }); app.scene.name(sun, \"sun\")\n    let a = scene.add(x(\"(\"), y); scene.name(a, \"a\")\n    let b = app.scene.position(sun)\n    let _ = scene.group()\n    let c = make(app.scene.mesh(d, e))"
+}

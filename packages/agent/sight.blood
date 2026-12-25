@@ -1,0 +1,196 @@
+/// What the camera sees of each node, found without a graphics card: all triangles are painted into a small picture that keeps the nearest node of each pixel.
+namespace agent
+
+/// The width of that picture.
+const ACROSS: u64 = 480
+/// Two surfaces nearer to each other than this part of their depth do not hide each other.
+const TOUCHING: f32 = 0.0005
+
+/// What is known of one mesh node. The numbers of pixels and the box are those of the small picture.
+pub struct Seen {
+    pub node: u32
+    /// The pixels that its shape covers, and those of them where nothing is before it.
+    pub covered: u64 = 0
+    pub seen: u64 = 0
+    /// It has triangles in the view, but all look away.
+    pub from_behind: bool = false
+    /// Its box in the picture, from 0 to 1, also where it is outside the view.
+    pub low: geo.Vec2 = geo.Vec2 { x: 1e9, y: 1e9 }
+    pub high: geo.Vec2 = geo.Vec2 { x: -1e9, y: -1e9 }
+    /// How many metres its nearest and its farthest corner are before the camera.
+    pub near: f32 = 1e9
+    pub far: f32 = -1e9
+    /// Who is before it, and in how many pixels.
+    pub hidden_by: Vec<(u32, u64)> = []
+    /// Some pixels where it is seen.
+    pub samples: Vec<u32> = []
+}
+
+pub struct Sight { pub width: u64, pub height: u64, pub all: Vec<Seen> = [], depth: Vec<f32>, nearest: Vec<u32>, own: Vec<f32> }
+
+@derive(Copy) struct Point { x: f32, y: f32, z: f32 }
+
+/// One mesh node on its way into the picture.
+struct Shape { node: u32, triangles: Vec<Point>, turned: Vec<bool>, clear: bool, both: bool }
+
+pub fn Sight.of(scene: bloodbit.Scene, aspect: f32) -> Sight {
+    let height = std.num.max((ACROSS.to_f32() / aspect).to_u64(), 1)
+    let sight = Sight { width: ACROSS, height, depth: Vec.filled(ACROSS * height, -1.0f32), nearest: Vec.filled(ACROSS * height, 0u32), own: Vec.filled(ACROSS * height, -1.0f32) }
+    let camera = scene.seen_through()
+    let view = camera.place.inverse()
+    let whole = camera.projection(aspect).mul(view.matrix())
+    let shapes: Vec<Shape> = []
+    for i in 0..scene.entries.len() {
+        let one = scene.entries[i]
+        if !one.alive || !scene.shown(bloodbit.Node { index: i.to_u32(), age: one.age }) { continue }
+        if one.what is .Mesh { geometry, material } {
+            let seen = Seen { node: i.to_u32() }
+            let text = scene.skins[material.index.to_u64()].text
+            let place = scene.world(bloodbit.Node { index: i.to_u32(), age: one.age })
+            let shape = Shape { node: i.to_u32(), triangles: [], turned: [], clear: text.contains("ALPHA"), both: text.contains("cull_disabled") }
+            sight.project(scene.geometries[geometry.index.to_u64()], view.mul(place), whole.mul(place.matrix()), place.basis.determinant() < 0.0, mut shape, mut seen)
+            shapes.push(move shape)
+            sight.all.push(move seen)
+        }
+    }
+    for shape in shapes { if !shape.clear { sight.paint(shape) } }
+    for i in 0..shapes.len() { sight.count(shapes[i], i) }
+    sight
+}
+
+/// The corners of the mesh in the small picture. What is behind the near side of the view is cut away.
+fn Sight.project(me: Sight, mesh: stage.Mesh, local: geo.Transform, whole: geo.Matrix, mirrored: bool, mut shape: Shape, mut seen: Seen) {
+    let corners: Vec<geo.Vec4> = []
+    for i in 0..mesh.corners() {
+        let place = mesh.place(i)
+        let far = -local.apply(place).z
+        seen.near = std.f32.min(seen.near, far)
+        seen.far = std.f32.max(seen.far, far)
+        corners.push(whole.apply(geo.vec4(place.x, place.y, place.z, 1.0)))
+    }
+    let (first, count) = if mesh.levels.len() > 0 { (mesh.levels[mesh.levels.len() - 1].1.to_u64(), mesh.levels[mesh.levels.len() - 1].2.to_u64()) } else { (0u64, mesh.indices.len()) }
+    let all_turned = count > 0
+    for t in 0..count / 3 {
+        let kept: Vec<geo.Vec4> = []
+        for k in 0u64..3 {
+            let a = corners[mesh.indices[first + t * 3 + k].to_u64()]
+            let b = corners[mesh.indices[first + t * 3 + (k + 1) % 3].to_u64()]
+            let inside = a.w - a.z
+            let next = b.w - b.z
+            if inside >= 0.0 && a.w > 0.0 { kept.push(a) }
+            if (inside >= 0.0) != (next >= 0.0) {
+                let part = inside / (inside - next)
+                kept.push(geo.vec4(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, a.z + (b.z - a.z) * part, a.w + (b.w - a.w) * part))
+            }
+        }
+        if kept.len() < 3 { continue }
+        let points: Vec<Point> = []
+        for one in kept {
+            let w = std.f32.max(one.w, 1e-6)
+            let at = geo.vec2((one.x / w + 1.0) / 2.0, (1.0 - one.y / w) / 2.0)
+            seen.low = seen.low.min(at)
+            seen.high = seen.high.max(at)
+            points.push(Point { x: at.x * me.width.to_f32(), y: at.y * me.height.to_f32(), z: one.z / w })
+        }
+        for k in 2..points.len() {
+            let away = (area(points[0], points[k - 1], points[k]) < 0.0) != mirrored
+            if !away { all_turned = false }
+            for point in [points[0], points[k - 1], points[k]] { shape.triangles.push(point) }
+            shape.turned.push(away)
+        }
+    }
+    seen.from_behind = all_turned && shape.triangles.len() > 0 && !shape.both
+}
+
+/// More than 0 when the corners go clockwise on the screen.
+fn area(a: Point, b: Point, c: Point) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+/// The pixels of a triangle and how near it is there.
+@derive(Copy) struct Span { left: u64, right: u64, top: u64, bottom: u64, whole: f32 }
+
+fn Sight.span(me: Sight, a: Point, b: Point, c: Point) -> Option<Span> {
+    let whole = area(a, b, c)
+    if whole == 0.0 { return .None }
+    let left = std.f32.min(a.x, std.f32.min(b.x, c.x))
+    let right = std.f32.max(a.x, std.f32.max(b.x, c.x))
+    let top = std.f32.min(a.y, std.f32.min(b.y, c.y))
+    let bottom = std.f32.max(a.y, std.f32.max(b.y, c.y))
+    if right <= 0.0 || bottom <= 0.0 || left >= me.width.to_f32() || top >= me.height.to_f32() { return .None }
+    .Some(Span {
+        left: std.f32.max(left, 0.0).to_u64()
+        right: std.num.min(std.f32.max(right, 0.0).to_u64() + 1, me.width)
+        top: std.f32.max(top, 0.0).to_u64()
+        bottom: std.num.min(std.f32.max(bottom, 0.0).to_u64() + 1, me.height)
+        whole
+    })
+}
+
+/// The depth of a triangle at the middle of a pixel, or below 0 when it is not there.
+@inline fn depth_at(a: Point, b: Point, c: Point, whole: f32, x: u64, y: u64) -> f32 {
+    let p = Point { x: x.to_f32() + 0.5, y: y.to_f32() + 0.5, z: 0.0 }
+    let u = area(b, c, p) / whole
+    let v = area(c, a, p) / whole
+    let w = 1.0 - u - v
+    if u < 0.0 || v < 0.0 || w < 0.0 { -1.0 } else { a.z * u + b.z * v + c.z * w }
+}
+
+fn Sight.paint(mut me: Sight, shape: Shape) {
+    for t in 0..shape.turned.len() {
+        if shape.turned[t] && !shape.both { continue }
+        let (a, b, c) = (shape.triangles[t * 3], shape.triangles[t * 3 + 1], shape.triangles[t * 3 + 2])
+        let span = me.span(a, b, c) ?? continue
+        for y in span.top..span.bottom {
+            for x in span.left..span.right {
+                let depth = depth_at(a, b, c, span.whole, x, y)
+                let at = y * me.width + x
+                if depth >= 0.0 && depth > me.depth[at] {
+                    me.depth[at] = depth
+                    me.nearest[at] = shape.node
+                }
+            }
+        }
+    }
+}
+
+/// Counts where a shape is and where it is seen.
+fn Sight.count(mut me: Sight, shape: Shape, i: u64) {
+    let pixels: Vec<u32> = []
+    for t in 0..shape.turned.len() {
+        if shape.turned[t] && !shape.both { continue }
+        let (a, b, c) = (shape.triangles[t * 3], shape.triangles[t * 3 + 1], shape.triangles[t * 3 + 2])
+        let span = me.span(a, b, c) ?? continue
+        for y in span.top..span.bottom {
+            for x in span.left..span.right {
+                let depth = depth_at(a, b, c, span.whole, x, y)
+                if depth < 0.0 { continue }
+                let at = y * me.width + x
+                if me.own[at] < 0.0 { pixels.push(at.to_u32()) }
+                me.own[at] = std.f32.max(me.own[at], depth)
+            }
+        }
+    }
+    let middle = me.all[i].low.add(me.all[i].high).scale(0.5)
+    if pixels.len() == 0 && !me.all[i].from_behind && shape.triangles.len() > 0 && middle.x >= 0.0 && middle.x < 1.0 && middle.y >= 0.0 && middle.y < 1.0 {
+        let at = (middle.y * me.height.to_f32()).to_u64() * me.width + (middle.x * me.width.to_f32()).to_u64()
+        me.own[at] = shape.triangles[0].z
+        pixels.push(at.to_u32())
+    }
+    me.all[i].covered = pixels.len()
+    let every = std.num.max(pixels.len() / 64, 1)
+    for pixel in pixels {
+        let at = pixel.to_u64()
+        if me.own[at] >= me.depth[at] * (1.0 - TOUCHING) {
+            if me.all[i].seen % every == 0 { me.all[i].samples.push(pixel) }
+            me.all[i].seen += 1
+        } else { me.all[i].hide(me.nearest[at]) }
+        me.own[at] = -1.0
+    }
+    me.all[i].hidden_by.sort_by({ (a: (u32, u64), b: (u32, u64)) -> std.Ordering => b.1.cmp(a.1) })
+}
+
+fn Seen.hide(mut me: Seen, by: u32) {
+    for i in 0..me.hidden_by.len() { if me.hidden_by[i].0 == by { me.hidden_by[i].1 += 1; return } }
+    me.hidden_by.push((by, 1))
+}
+
+pub fn Sight.node(me: Sight, index: u32) -> Option<u64> { for i in 0..me.all.len() { if me.all[i].node == index { return .Some(i) } }; .None }

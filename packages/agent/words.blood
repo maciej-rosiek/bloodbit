@@ -1,0 +1,98 @@
+/// The words of the steps, one after another. A step takes the words that it knows, and the next word begins the next step.
+namespace agent
+
+const STEPS: [str; 27] = ["wait", "turns", "at", "again", "hold", "press", "down", "up", "mouse", "click", "drag", "wheel", "type", "look", "views", "moments", "values", "camera", "diff", "see", "why", "game", "value", "set", "follow", "until", "expect"]
+
+fn is_step(word: str) -> bool { for one in STEPS { if one == word { return true } }; false }
+
+fn number_in(word: str) -> Option<f64> { try { .Some(std.num.parse_f64(word)?) } catch { _ => .None } }
+
+struct Words { all: Vec<str>, lines: Vec<u64>, next: u64 = 0, step: str = "", line: u64 = 0 }
+
+fn Words.read(text: str) -> Words {
+    let words = Words { all: [], lines: [] }
+    let line: u64 = 0
+    for one in text.lines() {
+        line += 1
+        if one.trim().starts_with("#") { continue }
+        for word in words_of(one) {
+            let end = word.len()
+            while end > 0 && word.byte(end - 1) == 44 { end -= 1 }
+            if end > 0 { words.all.push(word[0..end].clone()); words.lines.push(line) }
+        }
+    }
+    words
+}
+
+fn Words.more(me: Words) -> bool { me.next < me.all.len() }
+
+/// The word that begins the next step.
+fn Words.begin(mut me: Words) -> str fails { Trouble } {
+    let word = me.all[me.next].clone()
+    me.line = me.lines[me.next]
+    me.next += 1
+    if !is_step(word) { fail Trouble { message: if me.step == "" { "no step `$word`; `tools/bit` lists them" } else { "`${me.step}` does not know `$word`, and no step has this name; `tools/bit` lists them" } } }
+    me.step = word.clone()
+    word
+}
+
+fn Words.here(me: Words) -> str { if me.more() { me.all[me.next].clone() } else { "" } }
+fn Words.takes(mut me: Words, word: str) -> bool { let yes = me.here() == word; if yes { me.next += 1 }; yes }
+fn Words.counts(me: Words) -> bool { me.more() && number_in(me.here()) is .Some(_) }
+/// Whether a word follows that belongs to this step: no step begins with it.
+fn Words.names(me: Words) -> bool { me.more() && !is_step(me.here()) }
+
+fn Words.word(mut me: Words, what: str) -> str fails { Trouble } {
+    if !me.more() { fail Trouble { message: "`${me.step}` needs $what" } }
+    me.next += 1
+    me.all[me.next - 1].clone()
+}
+
+fn Words.number(mut me: Words, what: str) -> f64 fails { Trouble } {
+    let word = me.word(what)?
+    number_in(word) ?? fail Trouble { message: "`${me.step}` needs $what, not `$word`" }
+}
+
+fn Words.point(mut me: Words) -> (f64, f64) fails { Trouble } { (me.number("x and y in the picture")?, me.number("x and y in the picture")?) }
+
+/// The words of the same line, or of the next one: whatever the player types.
+fn Words.rest(mut me: Words) -> Vec<str> {
+    let found: Vec<str> = []
+    if !me.more() { return found }
+    let line = me.lines[me.next]
+    while me.more() && me.lines[me.next] == line { found.push(me.here()); me.next += 1 }
+    found
+}
+
+fn hex_colour(word: str) -> Option<geo.Colour> {
+    let digits = if word.starts_with("0x") { word[2..word.len()].clone() } else if word.starts_with("#") { word[1..word.len()].clone() } else { return .None }
+    if digits.len() != 6 { return .None }
+    let number: u32 = 0
+    for i in 0u64..6 {
+        let letter = small(digits).byte(i)
+        number = number * 16 + if letter >= 48 && letter <= 57 { (letter - 48).to_u32() } else if letter >= 97 && letter <= 102 { (letter - 87).to_u32() } else { return .None }
+    }
+    .Some(geo.hex(number))
+}
+
+/// The numbers of one value: `3`, `1,0,2`, or a colour `0xff8800`.
+fn numbers_of(word: str) -> Option<Vec<f32>> {
+    if hex_colour(word) is .Some(colour) { return .Some([colour.r, colour.g, colour.b]) }
+    let found: Vec<f32> = []
+    for part in word.split(",") { found.push((number_in(part) ?? return .None).to_f32()) }
+    .Some(found)
+}
+
+fn turns_of(seconds: f64) -> u64 { std.f64.round(std.f64.max(seconds, 0.0) / SECONDS).to_u64() }
+
+fn rounded(value: f64, digits: u32) -> str {
+    let scale = std.f64.pow(10.0, digits.to_f64())
+    let whole = std.f64.round(std.f64.abs(value) * scale).to_u64()
+    let one = scale.to_u64()
+    let sign = if value < 0.0 && whole > 0 { "-" } else { "" }
+    if whole % one == 0 { return "$sign${whole / one}" }
+    let rest = "${whole % one}"
+    while rest.len() < digits.to_u64() { rest = "0$rest" }
+    while rest.ends_with("0") { rest = rest[0..rest.len() - 1].clone() }
+    "$sign${whole / one}.$rest"
+}
