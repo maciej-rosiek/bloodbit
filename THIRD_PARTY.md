@@ -22,7 +22,8 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | fetched by `tools/setup.sh` on macOS, a file in each finished game for macOS with its licence | not in this repository |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
-`tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version. They are not in this
+`tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version, and the release
+[`reader`](https://github.com/maciej-rosiek/bloodbit/releases/tag/reader) has the finished program with the texts of their licences. They are not in this
 repository, and never in a game.
 
 | Work | Licence | For |

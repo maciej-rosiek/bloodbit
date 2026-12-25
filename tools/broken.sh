@@ -7,12 +7,12 @@ export PATH="$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 build=.tools/reader/build
 if [ -n "$CHECKED" ]; then
     build=.tools/reader/checked
-    [ -d .tools/reader/libs ] || sh tools/reader.sh >&2
+    [ -d .tools/reader/libs ] || sh tools/reader.sh build >&2
     cmake -G Ninja -S tools/reader -B "$build" -DLIBS="$PWD/.tools/reader/libs" -DCHECKED=ON -DCMAKE_BUILD_TYPE=Release > /dev/null
     cmake --build "$build" ${JOBS:+-j "$JOBS"} > .tools/reader/checked.log || { tail -40 .tools/reader/checked.log >&2; exit 1; }
     export ASAN_OPTIONS=allocator_may_return_null=1:max_allocation_size_mb=2000:detect_leaks=0
 else
-    sh tools/reader.sh >&2
+    sh tools/reader.sh build >&2
 fi
 case "$1" in "" | *[!0-9]*) count=10000 ;; *) count="$1"; shift ;; esac
 [ $# -gt 0 ] || set -- tools/reader/samples/*

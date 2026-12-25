@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
+option(ALONE "One file that needs no library of the system, for the release" OFF)
+if(ALONE)
+    set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64")
+    set(CMAKE_OSX_DEPLOYMENT_TARGET 11.0)
+endif()
 project(bloodbit_read C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,6 +17,13 @@ if(MSVC)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
     add_compile_options(/bigobj /utf-8)
     add_compile_definitions(__SAFEC_EDITOR=1) # no words of Clang in the headers of tinyexr
+endif()
+
+if(ALONE)
+    set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)
+    if(UNIX AND NOT APPLE)
+        add_link_options(-static -s)
+    endif()
 endif()
 
 option(CHECKED "With the sanitizers for addresses and bounds" OFF)
@@ -40,6 +52,7 @@ if(MSVC) # it knows no blocks that have a value
     string(REPLACE "#define _Take(lv) ({ __typeof__(lv) __safec_t = (lv); (lv) = 0; __safec_t; })" "static __inline void *taken_from(void **from) { void *it = *from; *from = 0; return it; }\n#define _Take(lv) taken_from((void **)&(lv))" SAFE_TEXT "${SAFE_TEXT}")
     file(WRITE "${SAFE}" "${SAFE_TEXT}")
     set_source_files_properties("${LIBS}/tinyexr/src/exr_thread.c" PROPERTIES COMPILE_DEFINITIONS _Atomic=volatile)
+    set_source_files_properties("${LIBS}/tinyexr/src/exr_jph_simd.c" PROPERTIES COMPILE_DEFINITIONS "__builtin_clz=__lzcnt;__builtin_ctz=_tzcnt_u32")
 endif()
 if(CHECKED)
     set_source_files_properties("${LIBS}/vorbis/lib/psy.c" PROPERTIES COMPILE_OPTIONS -fno-sanitize=bounds) # it reads one number of the next row, and takes 0 times of it

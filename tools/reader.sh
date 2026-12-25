@@ -1,10 +1,40 @@
 #!/bin/sh
-# Builds `bloodbit-read`, the program that reads files of other tools (models, pictures, sounds, fonts, archives), into .tools/reader. `tools/assets.sh` calls it when it is needed.
-# Needs git, a C and C++ compiler, cmake and ninja. JOBS says how many files it compiles at once.
+# Gets `bloodbit-read`, the program that reads files of other tools (models, pictures, sounds, fonts, archives), into .tools/reader. `tools/assets.sh` calls it each time; when the program is there and fits, it ends at once.
+# The release `reader` has it ready for Linux, Windows and macOS, and tools/reader/ready.txt has the checksums. When there is none for this source and this computer, it is built.
+#   sh tools/reader.sh build   always builds. Needs git, a C and C++ compiler, cmake and ninja. JOBS says how many files it compiles at once.
+#   sh tools/reader.sh key     tells the name of this source, which the files of the release carry
+#   sh tools/reader.sh system  tells the name of this computer in ready.txt
 set -e
+export LC_ALL=C
 here=$(cd "$(dirname "$0")/.." && pwd)
 libs="${LIBS:-$here/.tools/reader/libs}"
 build="$here/.tools/reader/build"
+program="$build/bloodbit-read"
+case "$(uname -sm)" in
+    "Linux x86_64") system=linux-x86_64 ;;
+    Darwin*) system=macos ;;
+    MINGW*x86_64 | MSYS*x86_64) system=windows-x86_64.exe program="$program.exe" ;;
+    *) system=other ;;
+esac
+sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+key=$(cd "$here" && cat tools/reader.sh tools/reader/CMakeLists.txt tools/reader/*.cpp tools/reader/*.hpp | tr -d '\r' | sum | cut -c1-16)
+case "$1" in key) echo "$key"; exit 0 ;; system) echo "$system"; exit 0 ;; esac
+if [ "$1" != build ]; then
+    [ ! -x "$program" ] || [ "$(cat "$build/key" 2>/dev/null)" != "$key" ] || exit 0
+    expected=$(tr -d '\r' < "$here/tools/reader/ready.txt" | sed -n "s/^$key $system //p")
+    if [ -n "$expected" ]; then
+        mkdir -p "$build"
+        if sh "$here/tools/fetch.sh" "https://github.com/maciej-rosiek/bloodbit/releases/download/reader/bloodbit-read-$key-$system" "$expected" "$build/coming"; then
+            chmod +x "$build/coming"
+            mv -f "$build/coming" "$program"
+            echo "$key" > "$build/key"
+            echo "bloodbit-read is in $build"
+            exit 0
+        fi
+        echo "The ready bloodbit-read did not come, so it is built here." >&2
+    fi
+fi
+echo "Builds bloodbit-read (C++): about two minutes." >&2
 export PATH="$PATH:$HOME/.blood/cmake/bin:$HOME/.blood/ninja/bin"
 mkdir -p "$libs"
 
@@ -37,6 +67,7 @@ take vorbis xiph/vorbis 0657aee69dec8508a0011f47f3b69d7538e9d262 /include /lib /
 
 generator="-G Ninja"
 case "$(uname)" in MINGW* | MSYS*) generator="" JOBS="${JOBS:-$(nproc)}" ;; esac
-cmake $generator -S "$here/tools/reader" -B "$build" -DLIBS="$libs" -DCMAKE_BUILD_TYPE=Release > "$here/.tools/reader/log" || { cat "$here/.tools/reader/log" >&2; exit 1; }
+cmake $generator -S "$here/tools/reader" -B "$build" -DLIBS="$libs" -DCMAKE_BUILD_TYPE=Release -DALONE="${ALONE:-OFF}" > "$here/.tools/reader/log" || { cat "$here/.tools/reader/log" >&2; exit 1; }
 cmake --build "$build" --config Release ${JOBS:+-j "$JOBS"} >> "$here/.tools/reader/log" || { grep -iE "(error|fatal|unresolved)[ :]" "$here/.tools/reader/log" | sort -u | head -20 >&2; tail -20 "$here/.tools/reader/log" >&2; exit 1; }
+echo "$key" > "$build/key"
 echo "bloodbit-read is in $build"

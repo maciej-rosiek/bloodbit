@@ -1,5 +1,6 @@
 # The commands of bloodbit on Windows, in PowerShell:
 #   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and builds NRI (graphics) and SDL (window, input, loudspeaker)
+#   tools\bloodbit.ps1 setup blood      gets only Blood and glslang, which is enough for `bit add` and the like: no C++ compiler
 #   tools\bloodbit.ps1 build cube       builds an example to dist
 #   tools\bloodbit.ps1 run cube         builds it and opens it
 #   tools\bloodbit.ps1 pack cube        makes a finished game in dist\cube-windows that starts on a computer without tools
@@ -81,7 +82,8 @@ function Build-Sdl {
 function Install-All {
     New-Item -ItemType Directory -Force -Path $tools | Out-Null
     Set-Tools
-    $missing = "git", "cmake", "clang", "lld-link" | Where-Object { -not (Test-Command $_) }
+    $needed = if ($Name -eq "blood") { "git", "clang", "lld-link" } else { "git", "cmake", "clang", "lld-link" }
+    $missing = $needed | Where-Object { -not (Test-Command $_) }
     if ($missing) { throw "Install first: $($missing -join ', '). The top of this script names the packages." }
     if (-not (Test-Command "blood")) {
         Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a" "$tools\install-blood.ps1"
@@ -94,6 +96,7 @@ function Install-All {
         Set-Tools
     }
     blood pkg fetch; Stop-OnFailure "fetching the packages of Blood"
+    if ($Name -eq "blood") { return }
     Build-Nri
     Build-Sdl
     Write-Host "Ready. Try: tools\bloodbit.ps1 run cube"
@@ -116,12 +119,10 @@ function Build-Newer([string]$package, [string[]]$from, [string]$to) {
 
 function Start-Assets([string[]]$words) {
     $reader = "$tools\reader\build\bloodbit-read.exe"
-    if (-not (Test-Path -LiteralPath $reader)) {
-        $git = Split-Path -Parent (Get-Command git).Source
-        while ($git -and -not (Test-Path -LiteralPath "$git\bin\sh.exe")) { $git = Split-Path -Parent $git }
-        if (-not $git) { throw "The sh.exe of Git for Windows is missing. Install first: winget install Git.Git" }
-        & "$git\bin\sh.exe" "$root\tools\reader.sh" | Write-Host; Stop-OnFailure "building the reader"
-    }
+    $git = Split-Path -Parent (Get-Command git).Source
+    while ($git -and -not (Test-Path -LiteralPath "$git\bin\sh.exe")) { $git = Split-Path -Parent $git }
+    if (-not $git) { throw "The sh.exe of Git for Windows is missing. Install first: winget install Git.Git" }
+    & "$git\bin\sh.exe" "$root\tools\reader.sh" | Write-Host; Stop-OnFailure "getting the reader"
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
     if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
     $env:BLOODBIT_HOME = $root

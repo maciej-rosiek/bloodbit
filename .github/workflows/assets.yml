@@ -66,3 +66,52 @@ jobs:
           path: |
             dist/game
             .cache/samples/told.txt
+
+  # A computer without a C++ compiler and without cmake: the program for the files must come from the release.
+  no_compiler:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: linux, runner: ubuntu-24.04 }
+          - { system: macos, runner: macos-15 }
+          - { system: windows, runner: windows-2025 }
+    runs-on: ${{ matrix.runner }}
+    concurrency: no-compiler-${{ matrix.system }}-${{ github.ref }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      BLOOD_CPU: ${{ matrix.system == 'windows' && 'x86-64' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Is there a file for this source
+        id: ready
+        run: |
+          if grep -q "^$(sh tools/reader.sh key) $(sh tools/reader.sh system) " tools/reader/ready.txt; then echo "yes=1" >> "$GITHUB_OUTPUT"
+          else echo "::warning::tools/reader/ready.txt has no line for this source yet: take those of the workflow reader"; fi
+      - name: Take the compilers away
+        if: steps.ready.outputs.yes
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              for tool in $(ls /usr/bin /usr/local/bin | grep -E '^(.*-)?(c\+\+|g\+\+|clang\+\+|cmake|ninja|cc1plus)(-[0-9.]+)?$'); do sudo rm -f "/usr/bin/$tool" "/usr/local/bin/$tool"; done ;;
+            macOS)
+              for tool in cmake ninja; do while place=$(command -v $tool); do sudo rm -f "$place"; hash -r; done; done ;;
+            Windows)
+              mv "/c/Program Files/CMake" "/c/Program Files/CMake-away" ;;
+          esac
+          ! command -v cmake
+      - name: Set up Blood alone
+        if: steps.ready.outputs.yes && matrix.system != 'windows'
+        run: sh tools/setup.sh blood
+      - name: Set up Blood alone (Windows)
+        if: steps.ready.outputs.yes && matrix.system == 'windows'
+        shell: pwsh
+        run: tools\bloodbit.ps1 setup blood
+      - name: Bring in one file of each kind
+        if: steps.ready.outputs.yes
+        run: |
+          sh tools/samples.sh
+          [ ! -e .tools/reader/libs ]

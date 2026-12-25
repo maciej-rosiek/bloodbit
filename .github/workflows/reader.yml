@@ -1,0 +1,68 @@
+name: reader
+
+# Builds `bloodbit-read` on each system and puts it into the release `reader`. A file that is there stays, because tools/reader/ready.txt names its checksum.
+# Afterwards the lines that the last step tells belong into tools/reader/ready.txt; then `tools/bit add` gets the program and builds nothing.
+on:
+  push:
+    branches: [main]
+    paths: ['tools/reader/*.cpp', 'tools/reader/*.hpp', 'tools/reader/CMakeLists.txt', 'tools/reader.sh', '.github/workflows/reader.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends cmake ninja-build
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - name: Build it as one file
+        run: |
+          ALONE=ON sh tools/reader.sh build
+          program=.tools/reader/build/bloodbit-read
+          [ "$RUNNER_OS" != Windows ] || program="$program.exe"
+          mkdir -p dist/ready
+          cp "$program" "dist/ready/bloodbit-read-$(sh tools/reader.sh key)-$(sh tools/reader.sh system)"
+      - name: The licences of its libraries
+        if: runner.os == 'Linux'
+        run: |
+          (cd .tools/reader/libs && find . -name 'LICENSE*' -o -name COPYING -o -name PATENTS | sort | while read -r file; do printf '\n==== %s\n\n' "${file#./}"; cat "$file"; done) > "dist/ready/licences-$(sh tools/reader.sh key).txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ready-${{ runner.os }}
+          path: dist/ready
+
+  release:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: gh run download ${{ github.run_id }} --dir new
+      - name: Put the new files into the release
+        run: |
+          gh release view reader >/dev/null 2>&1 || gh release create reader --target "$GITHUB_SHA" --latest=false --title "bloodbit-read" \
+            --notes "The program that reads files of other tools for \`tools/bit add\`, which gets it by itself. The name of a file has the key of its source (\`sh tools/reader.sh key\`); the checksums are in \`tools/reader/ready.txt\`."
+          gh release view reader --json assets -q '.assets[].name' > there.txt
+          for file in new/*/*; do grep -qxF "$(basename "$file")" there.txt || gh release upload reader "$file"; done
+      - name: The lines for tools/reader/ready.txt
+        run: |
+          key=$(sh tools/reader.sh key)
+          gh release download reader --pattern "bloodbit-read-$key-*" --dir ready
+          cd ready
+          for file in *; do echo "$key ${file#bloodbit-read-$key-} $(sha256sum "$file" | cut -d' ' -f1)"; done | tee -a "$GITHUB_STEP_SUMMARY"
