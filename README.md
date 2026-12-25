@@ -27,44 +27,6 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | Linux (Wayland, X11) | works, checked by the CI |
 | Windows, macOS, web | [in progress](https://github.com/maciej-rosiek/bloodbit/issues/1) |
 
-## A whole program
-
-A cube turns, a sun throws shadows, and the mouse moves the camera: [`examples/cube`](examples/cube/cube.blood).
-
-```blood
-/// A cube turns over a floor. The mouse moves the camera.
-namespace cube
-
-pub struct Cube { cube: bloodbit.Node, orbit: bloodbit.Orbit }
-
-impl bloodbit.Game for Cube {
-    fn window() -> bloodbit.Window { bloodbit.Window { title: "Cube" } }
-
-    fn start(mut app: bloodbit.App) -> Cube {
-        let cube = app.scene.add(bloodbit.box(1.0, 1.0, 1.0), bloodbit.Standard { colour: bloodbit.hex(0xe8590c), roughness: 0.35 })
-        app.scene.move_to(cube, bloodbit.vec3(0.0, 1.0, 0.0))
-        let _ = app.scene.add(bloodbit.plane(12.0, 12.0), bloodbit.Standard { colour: bloodbit.hex(0xced4da) })
-        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.8, shadow: true })
-        app.scene.move_to(sun, bloodbit.vec3(-4.0, 6.0, 3.0))
-        app.scene.look_at(sun, bloodbit.ZERO)
-        let _ = app.scene.camera(bloodbit.Lens {})
-        app.scene.sky = .Some(bloodbit.Sky { energy: 0.5 })
-        Cube { cube, orbit: bloodbit.Orbit { target: bloodbit.vec3(0.0, 0.8, 0.0), distance: 5.0 } }
-    }
-
-    fn turn(mut me: Cube, mut app: bloodbit.App) {
-        app.scene.turn_by(me.cube, bloodbit.UP, app.seconds)
-        me.orbit.update(mut app)
-    }
-}
-
-pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Cube>() }
-}
-```
-
-![The cube](docs/pictures/cube.png)
-
 ## Examples
 
 | | | |
@@ -73,7 +35,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
 | [![Tree](docs/pictures/tree.png)](examples/tree/tree.blood)<br>**[tree](examples/tree/tree.blood)**: nodes that carry nodes | [![Tweens](docs/pictures/tweens.png)](examples/tweens/tweens.blood)<br>**[tweens](examples/tweens/tweens.blood)**: smooth changes of place, turn, size and colour | [![Pick](docs/pictures/pick.png)](examples/pick/pick.blood)<br>**[pick](examples/pick/pick.blood)**: what is below the mouse |
 | [![Walk](docs/pictures/walk.png)](examples/walk/walk.blood)<br>**[walk](examples/walk/walk.blood)**: first person | [![Coins](docs/pictures/coins.png)](examples/coins/coins.blood)<br>**[coins](examples/coins/coins.blood)**: a small game with keys, labels and an own shader | [![Bells](docs/pictures/bells.png)](examples/bells/bells.blood)<br>**[bells](examples/bells/bells.blood)**: sound that comes from a place, with an echo |
 | [![Paint](docs/pictures/paint.png)](examples/paint/paint.blood)<br>**[paint](examples/paint/paint.blood)**: a menu with sliders, a field and a check | [![Swarm](docs/pictures/swarm.png)](examples/swarm/swarm.blood)<br>**[swarm](examples/swarm/swarm.blood)**: 100,000 moving things on all threads | [![Speed](docs/pictures/speed.png)](examples/speed/speed.blood)<br>**[speed](examples/speed/speed.blood)**: motion blur, and views of what the renderer knows |
-| [![Mist](docs/pictures/mist.png)](examples/mist/mist.blood)<br>**[mist](examples/mist/mist.blood)**: fog, glow (bloom) and dark corners (ambient occlusion) | | |
+| [![Mist](docs/pictures/mist.png)](examples/mist/mist.blood)<br>**[mist](examples/mist/mist.blood)**: fog, glow (bloom) and dark corners (ambient occlusion) | [![Cube](docs/pictures/cube.png)](examples/cube/cube.blood)<br>**[cube](examples/cube/cube.blood)**: the smallest program, the place to start | |
 
 Move a thing, in one line:
 

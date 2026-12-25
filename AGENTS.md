@@ -1,6 +1,6 @@
 # bloodbit, for agents
 
-A small 3D game engine in Blood. `README.md` shows a whole program, `docs/roadmap.md` says what comes next.
+A small 3D game engine in Blood. `examples/cube/cube.blood` is a whole program, `docs/roadmap.md` says what comes next.
 
 **The rule of the design: agents make games with this engine, and agents work on it. No editor, no tool windows. An agent must see the
 result of a change fast, as text and as a picture.** Menus for the players of a game stay possible, but they are not a focus.
@@ -86,7 +86,7 @@ library, the input so far (`tape`), the last pictures and the `log`.
 ## Rules
 
 - A feature is done when it has an example, a test and a picture that somebody looked at. Then its row in `docs/roadmap.md` changes, and `README.md` gets its picture when a new example shows it.
-- `README.md` stays short: pictures and examples for people. Instructions go into this file.
+- `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there. Instructions go into this file.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
 - The renderer knows only `stage`. It never sees `bloodbit` or `engine`.
