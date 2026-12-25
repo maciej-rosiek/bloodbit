@@ -36,6 +36,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `python3 tools/compare.py FOLDER [NAMES]`: compares pictures with `docs/pictures`.
+- **`tools/bit api WORD`**: what a game can call, from the code, with fields and words. [`docs/api.md`](docs/api.md) is the same as a short page by topic: read it first.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.
 
 ## Make a game
@@ -103,7 +104,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | --- | --- |
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
-| `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
+| `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
@@ -121,7 +122,9 @@ library, the input so far (`tape`), the last pictures and the `log`.
 
 ## Rules
 
-- A feature is done when it has an example, a test and a picture that somebody looked at. Then its row in `docs/roadmap.md` changes, and `README.md` gets its picture when a new example shows it.
+- A feature is done when agents can find it: a line in `docs/api.md`, or a page of its own in `docs` that this file links. `tools/check.sh` fails for a public name
+  that nothing explains, and for a call in the documents that is not in the code.
+- It also has an example, a test and a picture that somebody looked at. Then its row in `docs/roadmap.md` changes, and `README.md` gets its picture when a new example shows it.
 - `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, with a link to its page on the site. Instructions go into this file.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.

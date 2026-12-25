@@ -1,0 +1,61 @@
+namespace bloodbit
+
+test "a gamepad gives its sticks, its triggers and its buttons for one frame each" {
+    let input = Input {}
+    input.feel_pad(.Seat { seat: 1, here: true }, false)
+    assert input.pad_here(1) && !input.pad_here() && !input.pad_here(9)
+    input.feel_pad(.Pad { seat: 1, button: 0, pressed: true }, false)
+    assert input.pad_pressed(.South, 1) && input.pad_held(.South, 1) && !input.pad_held(.South)
+    input.next_frame()
+    assert !input.pad_pressed(.South, 1) && input.pad_held(.South, 1)
+    input.feel_pad(.Pad { seat: 1, button: 0, pressed: false }, false)
+    assert input.pad_released(.South, 1) && !input.pad_held(.South, 1)
+    input.feel_pad(.Stick { seat: 1, axis: 5, value: 0.5 }, false)
+    assert input.trigger(.Right, 1) == 0.5 && input.trigger(.Left, 1) == 0.0
+    input.feel_pad(.Seat { seat: 1, here: false }, false)
+    assert !input.pad_here(1) && input.trigger(.Right, 1) == 0.0
+}
+
+test "a loose stick rests in the middle, and a full one is 1 long" {
+    let input = Input {}
+    input.feel_pad(.Stick { seat: 0, axis: 0, value: 0.1 }, false)
+    assert input.stick(.Left) == geo.Vec2.ZERO
+    input.feel_pad(.Stick { seat: 0, axis: 0, value: 1.0 }, false)
+    input.feel_pad(.Stick { seat: 0, axis: 1, value: -1.0 }, false)
+    let way = input.stick(.Left)
+    assert way.y > 0.0 && way.x > 0.0 && geo.nearly(way.length(), 1.0)
+    assert input.stick(.Right) == geo.Vec2.ZERO
+}
+
+test "keys, the cross and the stick give one way, never longer than 1" {
+    let input = Input {}
+    input.held.push(Key.W.number())
+    assert input.way() == geo.vec2(0.0, 1.0) && input.way(1) == geo.Vec2.ZERO
+    input.feel_pad(.Pad { seat: 0, button: PadButton.Up.number(), pressed: true }, false)
+    input.feel_pad(.Pad { seat: 0, button: PadButton.Right.number(), pressed: true }, false)
+    assert geo.nearly(input.way().length(), 1.0) && input.way().x > 0.0
+}
+
+test "a name stands for keys and buttons, and a button that the menus took does nothing" {
+    let input = Input {}
+    input.bind("jump", Means { keys: [.Space], pad: [.South] })
+    assert !input.did("jump") && !input.did("fly")
+    input.feel_pad(.Pad { seat: 0, button: 0, pressed: true }, true)
+    assert !input.did("jump")
+    input.feel_pad(.Pad { seat: 0, button: 0, pressed: true }, false)
+    assert input.did("jump") && input.does("jump")
+    input.next_frame()
+    assert !input.did("jump") && input.does("jump")
+    input.drop_all()
+    assert !input.does("jump")
+    input.pressed.push(Key.Space.number())
+    assert input.did("jump") && !input.did("jump", 1)
+}
+
+test "a gamepad that is not there or counts wrong harms nothing" {
+    let input = Input {}
+    input.feel_pad(.Pad { seat: 7, button: 0, pressed: true }, false)
+    input.feel_pad(.Pad { seat: 0, button: 99, pressed: true }, false)
+    input.feel_pad(.Stick { seat: 0, axis: 9, value: 1.0 }, false)
+    assert input.stick(.Left, 7) == geo.Vec2.ZERO && !input.pad_held(.South)
+}

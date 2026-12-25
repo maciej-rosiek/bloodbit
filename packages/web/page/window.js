@@ -7,7 +7,13 @@ const MOTION = 4;
 const TEXT = 5;
 const SIZE = 6;
 const AWAY = 7;
+const PAD = 8;
+const STICK = 9;
+const SEAT = 10;
 const WEB = 4;
+const SEATS = 4;
+const PAD_BUTTONS = [0, 1, 2, 3, 9, 10, null, null, 4, 6, 7, 8, 11, 12, 13, 14, 5];
+const TRIGGERS = [[6, 4], [7, 5]];
 
 const KEYS = {
     Escape: 4194305, Tab: 4194306, Backspace: 4194308, Enter: 4194309, NumpadEnter: 4194310, Insert: 4194311, Delete: 4194312, Pause: 4194313, PrintScreen: 4194314,
@@ -36,8 +42,33 @@ function keyOf({ code, key }) {
     return key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
 }
 
+/// Browsers tell nothing about gamepads by themselves: this compares them with how they were.
+function padWatcher(waiting) {
+    const seats = Array.from({ length: SEATS }, () => null);
+    const lookAt = (pad, seat) => {
+        if (Boolean(pad) !== Boolean(seats[seat])) waiting.push({ kind: SEAT, key: seat, pressed: Number(Boolean(pad)) });
+        if (!pad) { seats[seat] = null; return; }
+        const old = seats[seat] ?? { buttons: [], axes: [] };
+        const buttons = pad.buttons.map(({ pressed }) => pressed);
+        const axes = [...pad.axes.slice(0, 4)];
+        for (const [button, axis] of TRIGGERS) axes[axis] = pad.buttons[button]?.value ?? 0;
+        buttons.forEach((pressed, i) => {
+            const button = PAD_BUTTONS[i] ?? null;
+            if (button !== null && pressed !== (old.buttons[i] ?? false)) waiting.push({ kind: PAD, key: seat, button, pressed: Number(pressed) });
+        });
+        axes.forEach((value, axis) => { if (value !== (old.axes[axis] ?? 0)) waiting.push({ kind: STICK, key: seat, button: axis, x: value }); });
+        seats[seat] = { buttons, axes };
+    };
+    return () => {
+        const pads = document.hasFocus() ? navigator.getGamepads?.() ?? [] : [];
+        for (let seat = 0; seat < SEATS; seat++) lookAt(pads[seat]?.mapping === "standard" ? pads[seat] : null, seat);
+    };
+}
+
 export function windowCalls({ memory, canvas }) {
     const waiting = [];
+    const watchPads = padWatcher(waiting);
+    let watched = false;
     let typed = "";
     let pasted = "";
     let caught = false;
@@ -158,7 +189,9 @@ export function windowCalls({ memory, canvas }) {
             memory.put(dense, "f32", density());
         },
         window_next(to) {
+            if (!watched) watchPads();
             const next = waiting.shift();
+            watched = Boolean(next);
             if (!next) return 0;
             if (next.kind === TEXT) typed = next.text;
             memory.write(to, HAPPENING, next);
@@ -168,6 +201,9 @@ export function windowCalls({ memory, canvas }) {
         window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
+        window_rumble(seat, low, high, seconds) {
+            navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
+        },
         window_change(how) {
             if (how === 1) canvas.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();

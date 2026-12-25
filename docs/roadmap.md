@@ -141,8 +141,8 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files that a game writes (`app.bytes` reads them).
 17. **Terrain**, and **ways to walk** (pathfinding).
-19. **Gamepads and touch.**
-20. Bodies with weight and joints (Shallot has them through box3d).
+19. **Touch**: a stick and buttons on the glass for phones. Gamepads work, on the web too.
+20. **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 21. **Voxels**: clear voxels, loose parts that push each other (with the bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11)), and a mesh with pictures turned into voxels.
 
 ## Large goals

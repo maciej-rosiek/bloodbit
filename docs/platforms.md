@@ -3,7 +3,7 @@
 | | Linux | Windows | macOS | Web |
 | --- | --- | --- | --- | --- |
 | Draws with | Vulkan | Vulkan | Vulkan over Metal (MoltenVK) | WebGPU |
-| Window, keys, sound | SDL | SDL | SDL | the page itself |
+| Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
 | Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on Linux or macOS, with `lld` and Rust |
 | Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `sh tools/web.sh cube`, then `node tools/browser.mjs dist/cube-web --serve` |
 | Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/web.sh` is the whole site |

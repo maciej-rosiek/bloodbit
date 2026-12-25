@@ -6,3 +6,4 @@ cd "$(dirname "$0")/.."
 blood check
 blood test
 blood lint
+python3 tools/api.py --check

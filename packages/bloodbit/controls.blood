@@ -3,8 +3,11 @@ namespace bloodbit
 
 const PER_POINT: f32 = 0.005
 const STEEPEST: f32 = 1.55
+/// Radians a second with a stick at its end.
+const STICK_SPEED: f32 = 2.5
 
-/// Turns round a place: a mouse button turns, the right or the middle one moves the place, the wheel goes near and far.
+/// Turns round a place: a mouse button turns, the right or the middle one moves the place, the wheel goes near and far. On a gamepad the right
+/// stick turns and the triggers go near and far.
 @derive(Copy, std.Show) pub struct Orbit {
     pub target: geo.Vec3 = geo.Vec3.ZERO
     pub distance: f32 = 6.0
@@ -34,6 +37,10 @@ pub fn Orbit.feel(mut me: Orbit, input: Input, height: f32, angle: f32, seconds:
         me.spin = me.spin.scale(left)
         if !input.button(.Right) && !input.button(.Middle) { me.turn += me.drift * seconds }
     }
+    let stick = input.stick(.Right)
+    me.turn -= stick.x * STICK_SPEED * seconds
+    me.lift -= stick.y * STICK_SPEED * seconds
+    me.zoom += (input.trigger(.Left) - input.trigger(.Right)) * 2.0 * seconds
     me.turn += me.spin.x
     me.lift = geo.clamp(me.lift - me.spin.y, me.lowest, me.highest)
     if input.button(.Right) || input.button(.Middle) {
@@ -55,7 +62,8 @@ pub fn Orbit.update(mut me: Orbit, mut app: App) {
     app.scene.turn_to(app.scene.eye, me.turn())
 }
 
-/// Walks with W, A, S, D and looks with the mouse. A click catches the mouse and Escape lets it go. Shift is fast.
+/// Walks with W, A, S, D and looks with the mouse. A click catches the mouse and Escape lets it go. Shift is fast. On a gamepad the left stick
+/// walks, the right one looks, and its press is fast.
 @derive(Copy, std.Show) pub struct Walk {
     /// Where the eyes are.
     pub at: geo.Vec3 = geo.Vec3 { x: 0.0, y: 1.7, z: 5.0 }
@@ -80,11 +88,15 @@ pub fn Walk.feel(mut me: Walk, input: Input, looks: bool, seconds: f32) {
         me.turn -= input.moved.x * me.look_speed
         me.lift = geo.clamp(me.lift - input.moved.y * me.look_speed, -STEEPEST, STEEPEST)
     }
-    let wish = geo.vec3(input.axis(.A, .D), if me.flies { input.axis(.Q, .E) } else { 0.0 }, input.axis(.W, .S))
+    let stick = input.stick(.Right)
+    me.turn -= stick.x * STICK_SPEED * seconds
+    me.lift = geo.clamp(me.lift + stick.y * STICK_SPEED * seconds, -STEEPEST, STEEPEST)
+    let way = input.way()
+    let wish = geo.vec3(way.x, if me.flies { input.axis(.Q, .E) + input.trigger(.Right) - input.trigger(.Left) } else { 0.0 }, -way.y)
     let turn = if me.flies { me.turn() } else { geo.Quat.turned(geo.Vec3.UP, me.turn) }
     let long = wish.length()
-    let speed = me.speed * (if input.held(.Shift) { me.fast } else { 1.0 })
-    let goal = if long > 0.0 { turn.apply(wish.scale(speed / long)) } else { geo.Vec3.ZERO }
+    let speed = me.speed * (if input.held(.Shift) || input.pad_held(.LeftStick) { me.fast } else { 1.0 })
+    let goal = if long > 0.0 { turn.apply(wish.scale(speed / std.f32.max(long, 1.0))) } else { geo.Vec3.ZERO }
     me.way = me.way.lerp(goal, if me.weight > 0.0 { 1.0 - std.f32.exp(-seconds / me.weight) } else { 1.0 })
     me.at = me.at.add(me.way.scale(seconds))
 }
@@ -99,12 +111,12 @@ pub fn Walk.update(mut me: Walk, mut app: App) {
     app.scene.turn_to(app.scene.eye, me.turn())
 }
 
-/// The eyes of a walker that the bodies of the space stop. Space jumps.
+/// The eyes of a walker that the bodies of the space stop. Space or the lower button of a gamepad jumps.
 pub fn Walk.step(mut me: Walk, mut app: App, space: bump.Space, mut walker: bump.Walker) {
     if app.input.clicked(.Left) { app.catch_mouse(true) }
     if app.input.pressed(.Escape) { app.catch_mouse(false) }
     me.feel(app.input, app.mouse_caught(), app.seconds)
-    if app.input.pressed(.Space) { walker.jump(1.1) }
+    if app.input.pressed(.Space) || app.input.pad_pressed(.South) { walker.jump(1.1) }
     walker.walk(space, me.way, app.seconds)
     me.at = walker.at.add(geo.vec3(0.0, walker.height * 0.94, 0.0))
     if !app.scene.alive(app.scene.eye) { return }

@@ -4,7 +4,7 @@
 #include <string.h>
 
 enum { X11, WAYLAND, WINDOWS, MACOS };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -26,6 +26,7 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     memcpy(name, title, length < 127 ? length : 127);
     SDL_SetAppMetadata(name, NULL, NULL);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
+    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
     SDL_PropertiesID wish = SDL_CreateProperties();
     SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, name);
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
@@ -154,6 +155,47 @@ static void turn(uint32_t button, Happening like) {
     waiting[waiting_count++] = like;
 }
 
+enum { SEATS = 4 };
+static SDL_Gamepad* seats[SEATS];
+
+static int seat_of(SDL_JoystickID which) {
+    for (int i = 0; i < SEATS; i++) if (seats[i] && SDL_GetGamepadID(seats[i]) == which) return i;
+    return -1;
+}
+
+static int take_seat(SDL_JoystickID which) {
+    if (seat_of(which) >= 0) return -1;
+    for (int i = 0; i < SEATS; i++) if (!seats[i]) return (seats[i] = SDL_OpenGamepad(which)) ? i : -1;
+    return -1;
+}
+
+static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
+    int seat = -1;
+    switch (event->type) {
+        case SDL_EVENT_GAMEPAD_ADDED:
+            made->kind = SEAT, made->pressed = 1, seat = take_seat(event->gdevice.which);
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            made->kind = SEAT, seat = seat_of(event->gdevice.which);
+            if (seat >= 0) SDL_CloseGamepad(seats[seat]), seats[seat] = NULL;
+            break;
+        case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+        case SDL_EVENT_GAMEPAD_BUTTON_UP:
+            made->kind = PAD, made->button = event->gbutton.button, made->pressed = event->gbutton.down, seat = seat_of(event->gbutton.which);
+            break;
+        case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+            made->kind = STICK, made->button = event->gaxis.axis, seat = seat_of(event->gaxis.which);
+            made->x = event->gaxis.value < 0 ? event->gaxis.value / 32768.0f : event->gaxis.value / 32767.0f;
+            break;
+    }
+    made->key = seat;
+    return seat >= 0;
+}
+
+void window_rumble(uint32_t seat, float low, float high, float seconds) {
+    if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
+}
+
 int32_t window_next(Happening* to) {
     for (;;) {
         if (waiting_count > 0) {
@@ -216,7 +258,10 @@ int32_t window_next(Happening* to) {
                 made.kind = AWAY;
                 break;
             default:
-                continue;
+                memset(&made, 0, sizeof(made));
+                if (!happened_on_pad(&event, &made)) continue;
+                *to = made;
+                return 1;
         }
         made.x *= density, made.y *= density, made.across *= density, made.down *= density;
         *to = made;

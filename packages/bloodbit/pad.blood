@@ -1,0 +1,102 @@
+/// Gamepads, and names for what the player wants, whatever button that is.
+namespace bloodbit
+
+/// The buttons by their place, because each maker writes other letters on them: `South` is A on an Xbox pad and the cross on a PlayStation pad.
+@derive(Copy, Eq, std.Show) pub enum PadButton { South, East, West, North, Back, Guide, Start, LeftStick, RightStick, LeftShoulder, RightShoulder, Up, Down, Left, Right }
+
+@derive(Copy, Eq, std.Show) pub enum Side { Left, Right }
+
+fn PadButton.number(button: PadButton) -> u32 {
+    match button {
+        .South => 0, .East => 1, .West => 2, .North => 3, .Back => 4, .Guide => 5, .Start => 6, .LeftStick => 7, .RightStick => 8,
+        .LeftShoulder => 9, .RightShoulder => 10, .Up => 11, .Down => 12, .Left => 13, .Right => 14
+    }
+}
+
+/// A stick that is let go is not quite in the middle.
+const LOOSE: f32 = 0.15
+
+/// One gamepad. The bits are the numbers of its buttons.
+struct Pad { here: bool = false, held: u32 = 0, pressed: u32 = 0, released: u32 = 0, axes: [f32; 6] = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+
+const SEATS: u32 = 4
+
+fn Input.pad(me: Input, seat: u32) -> Pad { if seat < SEATS { me.pads[seat.to_u64()] } else { Pad {} } }
+
+/// Whether the player at this seat has a gamepad. There are 4 seats, from 0.
+pub fn Input.pad_here(me: Input, seat: u32 = 0) -> bool { me.pad(seat).here }
+pub fn Input.pad_held(me: Input, button: PadButton, seat: u32 = 0) -> bool { me.pad(seat).held >> button.number() & 1 == 1 }
+pub fn Input.pad_pressed(me: Input, button: PadButton, seat: u32 = 0) -> bool { me.pad(seat).pressed >> button.number() & 1 == 1 }
+pub fn Input.pad_released(me: Input, button: PadButton, seat: u32 = 0) -> bool { me.pad(seat).released >> button.number() & 1 == 1 }
+
+/// Where a stick is: x to the right, y away from the player, at most 1 long. In the middle it is exactly 0.
+pub fn Input.stick(me: Input, side: Side, seat: u32 = 0) -> geo.Vec2 {
+    let first: u64 = if side == .Left { 0 } else { 2 }
+    let pad = me.pad(seat)
+    let way = geo.vec2(pad.axes[first], -pad.axes[first + 1])
+    let long = way.length()
+    if long <= LOOSE { return geo.Vec2.ZERO }
+    way.scale(std.f32.min((long - LOOSE) / (1.0 - LOOSE), 1.0) / long)
+}
+
+/// How far a trigger is pulled, from 0 to 1.
+pub fn Input.trigger(me: Input, side: Side, seat: u32 = 0) -> f32 { me.pad(seat).axes[if side == .Left { 4u64 } else { 5 }] }
+
+/// The way that the player wants to go: x to the right, y forward, at most 1 long. It comes from W, A, S, D, the arrows, the left stick and the
+/// cross of a gamepad. The keyboard belongs to the seat 0.
+pub fn Input.way(me: Input, seat: u32 = 0) -> geo.Vec2 {
+    let way = me.stick(.Left, seat).add(geo.vec2(both(me.pad_held(.Left, seat), me.pad_held(.Right, seat)), both(me.pad_held(.Down, seat), me.pad_held(.Up, seat))))
+    if seat == 0 { way = way.add(geo.vec2(both(me.held(.A) || me.held(.Left), me.held(.D) || me.held(.Right)), both(me.held(.S) || me.held(.Down), me.held(.W) || me.held(.Up)))) }
+    let long = way.length()
+    if long > 1.0 { way.scale(1.0 / long) } else { way }
+}
+
+fn both(less: bool, more: bool) -> f32 { (if more { 1.0f32 } else { 0.0 }) - (if less { 1.0f32 } else { 0.0 }) }
+
+/// What does the same thing: any of these keys, buttons of the mouse or buttons of a gamepad.
+pub struct Means { pub keys: Vec<Key> = [], pub mouse: Vec<Button> = [], pub pad: Vec<PadButton> = [] }
+
+/// Gives a name to something that the player can do: `app.input.bind("jump", bloodbit.Means { keys: [.Space], pad: [.South] })`. The same name again changes it.
+pub fn Input.bind(mut me: Input, name: str, move means: Means) { let _ = me.means.put(name.clone(), means) }
+
+/// Whether the player does it now, or began it since the last frame. A name that nobody gave is never done.
+pub fn Input.does(me: Input, name: str, seat: u32 = 0) -> bool {
+    let means = me.means.lookup_str(name) ?? return false
+    for one in means.pad { if me.pad_held(one, seat) { return true } }
+    if seat != 0 { return false }
+    for one in means.keys { if me.held(one) { return true } }
+    for one in means.mouse { if me.button(one) { return true } }
+    false
+}
+pub fn Input.did(me: Input, name: str, seat: u32 = 0) -> bool {
+    let means = me.means.lookup_str(name) ?? return false
+    for one in means.pad { if me.pad_pressed(one, seat) { return true } }
+    if seat != 0 { return false }
+    for one in means.keys { if me.pressed(one) { return true } }
+    for one in means.mouse { if me.clicked(one) { return true } }
+    false
+}
+
+/// Shakes a gamepad: the heavy motor and the light one, each from 0 to 1.
+pub fn App.rumble(mut app: App, heavy: f32, light: f32, seconds: f32, seat: u32 = 0) { app.shakes.push((seat, geo.clamp(heavy, 0.0, 1.0), geo.clamp(light, 0.0, 1.0), seconds)) }
+
+/// Notes what happened on a gamepad. `taken`: the menus used it already.
+fn Input.feel_pad(mut me: Input, event: window.Event, taken: bool) {
+    match event {
+        .Pad { seat, button, pressed } => {
+            if seat >= SEATS || button >= 32 { return }
+            let at = seat.to_u64()
+            let bit = 1u32 << button
+            if !pressed {
+                if me.pads[at].held & bit != 0 { me.pads[at].released = me.pads[at].released | bit }
+                me.pads[at].held = me.pads[at].held & ~bit
+            } else if !taken {
+                me.pads[at].held = me.pads[at].held | bit
+                me.pads[at].pressed = me.pads[at].pressed | bit
+            }
+        }
+        .Stick { seat, axis, value } => { if seat < SEATS && axis < 6 { me.pads[seat.to_u64()].axes[axis.to_u64()] = value } }
+        .Seat { seat, here } => { if seat < SEATS { me.pads[seat.to_u64()] = Pad { here } } }
+        _ => {}
+    }
+}
