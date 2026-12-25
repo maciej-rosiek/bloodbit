@@ -1,8 +1,9 @@
 /// The window and the main loop.
 namespace bloodbit
 
-/// What a game does. `start` builds the scene, and `turn` comes before each frame.
+/// What a game does. `window` says how it opens, `start` builds the scene, and `turn` comes before each frame.
 pub trait Game {
+    fn window() -> Window
     fn start(mut app: App) -> Self
     fn turn(mut me: Self, mut app: App)
 }
@@ -102,13 +103,14 @@ fn App.feel(mut app: App, event: window.Event) {
 }
 
 /// One running game.
-struct Play<G> { app: App, machine: host.Host, game: G }
+pub struct Play<G> { app: App, machine: host.Host, game: G }
 
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os, std.sys.Env } {
     App { place: place.clone(), ui: engine.Engine.new(std.os.args(), std.sys.Env.vars(), wish.title, place.home, place.root, place.parts) }
 }
 
-fn open<G: Game>(wish: Window) -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let wish = G.window()
     let place = Place.find(wish.title)
     let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
     let app = new_app(wish, place)
@@ -142,14 +144,15 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines) -> bool needs { eng
     play.app.ui.screen.frames < play.machine.last && play.app.ui.closing is .None
 }
 
-fn run<G: Game>(wish: Window, lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
-    let play = open<G>(wish)?
+fn run<G: Game>(lines: host.Lines) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let play = open<G>()?
     while play.frame(lines)? {}
     play.machine.close()
 }
 
 /// Compiles all shaders that the game needs into a folder, without a window and without a graphics card: those of the renderer, of `Standard`, and of the scene that `start` made.
-fn compile_shaders<G: Game>(wish: Window, folder: str) needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+    let wish = G.window()
     let place = Place.find(wish.title)
     let app = new_app(wish, place)
     app.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
@@ -167,9 +170,9 @@ fn compile_shaders<G: Game>(wish: Window, folder: str) needs { engine.Os, std.sy
 pub bundle Machine = { gpu.Nri, gpu.Heap, window.Sdl, std.tasks.PoolTasks }
 
 /// Opens the window and plays until the player closes it. Gives the answer for `main`.
-pub fn play<G: Game>(wish: Window) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
     if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
-        return try { compile_shaders<G>(wish, folder)?; 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
+        return try { compile_shaders<G>(folder)?; 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
     let lines = host.Lines.new()
     lines.give(window.new_mixer())
@@ -177,7 +180,7 @@ pub fn play<G: Game>(wish: Window) -> u8 needs { engine.Os, std.sys.Env, gpu.Nat
     scope {
         let speaker = fork { lines.speak() }
         let helpers = fork { lines.shape() }
-        try { run<G>(wish, lines)? } catch {
+        try { run<G>(lines)? } catch {
             gpu.Error { message } => { std.sys.Stdio.eprintln(message); code = 1 }
             window.Error { message } => { std.sys.Stdio.eprintln(message); code = 1 }
         }
@@ -188,4 +191,24 @@ pub fn play<G: Game>(wish: Window) -> u8 needs { engine.Os, std.sys.Env, gpu.Nat
     window.close_speaker()
     host.Lines.release(move lines)
     code
+}
+
+/// Starts a game whose frames somebody else calls for, as a web page does. It uses no threads. Nothing when it cannot start.
+pub fn begin<G: Game>() -> Option<Play<G>> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
+    try {
+        let play = open<G>()?
+        play.machine.alone = true
+        .Some(move play)
+    } catch {
+        gpu.Error { message } => { std.sys.Stdio.eprintln(message); .None }
+        window.Error { message } => { std.sys.Stdio.eprintln(message); .None }
+    }
+}
+
+/// The next frame of such a game. False when it was the last one.
+pub fn Play.step<G: Game>(mut play: Play<G>) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } {
+    let lines = host.Lines.new()
+    let more = try { play.frame(lines)? } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); false } }
+    host.Lines.release(move lines)
+    more
 }

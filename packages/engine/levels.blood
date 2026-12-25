@@ -94,6 +94,13 @@ fn levels_of(mesh: stage.Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
 pub struct LevelJob { round: u32, mesh: u64, surface: u64, shape: stage.Mesh, turn: f32 }
 pub struct LevelsDone { round: u32, mesh: u64, surface: u64, levels: Vec<(f32, Vec<i32>)> }
 
+fn LevelsDone.of(job: LevelJob) -> LevelsDone { LevelsDone { round: job.round, mesh: job.mesh, surface: job.surface, levels: levels_of(job.shape, job.turn) } }
+
+/// Does the work that waits, without a thread.
+pub fn work_off_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) {
+    while jobs.try_recv() is .Ok(job) { let _ = done.try_send(LevelsDone.of(job)) }
+}
+
 /// Works on half of the cores beside the game, until the game closes the jobs.
 pub fn work_on_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) needs { std.tasks.Tasks } {
     let helpers = std.num.max(std.tasks.Tasks.width() / 2, 2) - 1
@@ -101,7 +108,7 @@ pub fn work_on_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<L
         while true {
             let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
             if jobs.is_closed() { return }
-            let _ = done.try_send(LevelsDone { round: job.round, mesh: job.mesh, surface: job.surface, levels: levels_of(job.shape, job.turn) })
+            let _ = done.try_send(LevelsDone.of(job))
         }
     })
 }

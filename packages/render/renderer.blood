@@ -140,12 +140,12 @@ fn Finishers.new(mut device: gpu.Device, texts: Texts) -> Finishers needs { gpu.
     let changes = device.buffer(gpu.UNIFORM, 16)?
     device.write_floats(changes, 0, [1.0, 0.0, 0.0, 0.0])
     Finishers {
-        light: whole(mut device, texts, "finish", texts.finish, [.Texture, .Texture, .Sampler, .Uniform], .Rgba16)?
-        edges: whole(mut device, texts, "smaa_edges", texts.smaa_edges, [.Texture, .Sampler], .Rg8)?
-        weights: whole(mut device, texts, "smaa_weights", texts.smaa_weights, [.Texture, .Texture, .Texture, .Sampler], .Rgba8)?
-        blend: whole(mut device, texts, "smaa_blend", texts.smaa_blend, [.Texture, .Texture, .Sampler], .Rgba16)?
-        upscale: whole(mut device, texts, "upscale", texts.upscale, [.Texture, .Sampler, .Uniform], .Rgba16)?
-        sharpen: whole(mut device, texts, "sharpen", texts.sharpen, [.Texture], .Rgba16)?
+        light: whole(mut device, texts, "finish", texts.finish, [.Plain, .Volume, .Sampler, .Uniform], .Rgba16)?
+        edges: whole(mut device, texts, "smaa_edges", texts.smaa_edges, [.Plain, .Sampler], .Rg8)?
+        weights: whole(mut device, texts, "smaa_weights", texts.smaa_weights, [.Plain, .Plain, .Plain, .Sampler], .Rgba8)?
+        blend: whole(mut device, texts, "smaa_blend", texts.smaa_blend, [.Plain, .Plain, .Sampler], .Rgba16)?
+        upscale: whole(mut device, texts, "upscale", texts.upscale, [.Plain, .Sampler, .Uniform], .Rgba16)?
+        sharpen: whole(mut device, texts, "sharpen", texts.sharpen, [.Plain], .Rgba16)?
         area, search, size, changes
     }
 }
@@ -154,15 +154,17 @@ fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Nati
     device.picture(gpu.TextureShape { width: size, height: size, format: .Depth, drawn: true })?
 }
 
+fn flatten_slots(samples: u32) -> Vec<gpu.Slot> { if samples > 1 { [.Many, .Many, .Many] } else { [.Exact, .Exact, .Exact] } }
+
 pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality) -> Renderer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let frame_layout = device.group_layout([.Uniform, .Texture, .Sampler, .Uniform, .Texture, .Sampler, .Texture])?
+    let frame_layout = device.group_layout([.Uniform, .Compared, .Comparer, .Uniform, .Plain, .Sampler, .Compared])?
     let shadow = shadow_map(mut device, quality.shadow_size)?
     let no_shadow = device.picture(gpu.TextureShape { width: 1, height: 1, format: .Depth, drawn: true })?
     let compare = device.sampler(gpu.SamplerShape { compare: true })?
     let globals = device.buffer(gpu.UNIFORM, GLOBALS)?
-    let flatten_layout = device.group_layout([.Texture, .Texture, .Texture])?
+    let flatten_layout = device.group_layout(flatten_slots(quality.samples))?
     let flatten_pipeline = whole_pipeline(mut device, flatten_layout, texts, "flatten", flatten_text(texts, quality.samples), [.R32, .Rgba8, .Rgba16])?
-    let copy_layout = device.group_layout([.Texture])?
+    let copy_layout = device.group_layout([.Plain])?
     let copy_pipeline = whole_pipeline(mut device, copy_layout, texts, "copy", texts.copy, [.Bgra8])?
     let copy_other = whole_pipeline(mut device, copy_layout, texts, "copy", texts.copy, [.Rgba8])?
     let grades = device.picture(gpu.TextureShape { width: 1, height: 1, layers: 1, format: .Rgba8, flat: .Volume })?
@@ -188,6 +190,7 @@ pub fn Renderer.take_quality(mut me: Renderer, quality: Quality) needs { gpu.Nat
     me.quality = quality
     if old.samples != quality.samples {
         me.device.free_pipeline(me.flatten_pipeline)
+        me.flatten_layout = me.device.group_layout(flatten_slots(quality.samples))?
         me.flatten_pipeline = whole_pipeline(mut me.device, me.flatten_layout, me.texts, "flatten", flatten_text(me.texts, quality.samples), [.R32, .Rgba8, .Rgba16])?
         for i in 0..me.programs.len() { if me.programs[i] is .Some(program) {
             me.device.free_pipeline(program.solid)
@@ -233,8 +236,8 @@ fn records() -> Vec<gpu.Record> {
 
 fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let slots: Vec<gpu.Slot> = [.Uniform]
-    for _ in 0..look.textures.len() {
-        slots.push(.Texture)
+    for slot in look.textures {
+        slots.push(if slot.flat == .Array { .Array } else { .Plain })
         slots.push(.Sampler)
     }
     let blended = look.blend != .Solid

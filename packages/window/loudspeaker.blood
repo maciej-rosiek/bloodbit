@@ -6,6 +6,8 @@ const RATE: u32 = 44100
 const AHEAD: u64 = 1536
 const PART: u64 = 512
 const NAP_MS: i64 = 3
+/// So much waits when only the frames mix.
+const AHEAD_ALONE: u64 = 4096
 
 /// Mixes and plays until the game closes the orders; tells which voices came to their end, and in `worked` for how many nanoseconds it
 /// mixed. While the loudspeaker is not open it only waits.
@@ -28,4 +30,15 @@ pub fn play_orders(mut mixer: sound.Mixer, orders: std.sync.Channel<sound.Order>
         let _ = worked.fetch_add(std.sys.Clock.now() - from, .Relaxed)
         if !hungry { std.sys.Clock.sleep(std.time.millis(NAP_MS)) }
     }
+}
+
+/// Mixes as much as the loudspeaker wants before the next frame, without a thread; tells which voices came to their end.
+pub fn play_turn(mut mixer: sound.Mixer, move orders: Vec<sound.Order>) -> Vec<u64> needs { Sdl } {
+    for order in move orders { mixer.obey(move order) }
+    let part: Vec<f32> = Vec.filled(PART * 2, 0.0f32)
+    while speaker_opened() && queued_sound() < AHEAD_ALONE {
+        mixer.mix(mut part)
+        put_sound(part)
+    }
+    std.mem.take(mut mixer.ended)
 }

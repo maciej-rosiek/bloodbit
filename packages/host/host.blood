@@ -32,6 +32,8 @@ pub struct Host {
     screens: Vec<gpu.Screen> = []
     /// There is no window.
     pub hidden: bool = false
+    /// No threads mix the sound and make the levels of meshes, so each frame does it.
+    pub alone: bool = false
     sparing: bool = false
     /// The game does not keep this frame.
     pub unseen: bool = false
@@ -99,6 +101,7 @@ pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Na
             .Wayland => gpu.WindowHandle.Wayland(frame.display, frame.surface),
             .Windows => gpu.WindowHandle.Windows(frame.surface),
             .Macos => gpu.WindowHandle.Macos(frame.surface),
+            .Web => gpu.WindowHandle.Web,
         }
         host.screens.push(host.renderer.device.screen(handle, e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), e.screen.wait)?)
     }
@@ -163,15 +166,18 @@ pub fn Host.forget(mut host: Host, lines: Lines) needs { gpu.Native, std.Unsafe 
 }
 
 /// Gives the threads beside the game their work, and takes what they finished.
-pub fn Host.exchange(mut host: Host, lines: Lines, seconds: f64, mut e: engine.Engine) needs { engine.Os } {
+pub fn Host.exchange(mut host: Host, lines: Lines, seconds: f64, mut e: engine.Engine) needs { engine.Os, window.Sdl } {
     let shapes = std.mem.take(mut e.level_jobs)
     for job in move shapes { let _ = lines.jobs.try_send(move job) }
+    if host.alone { engine.work_off_levels(lines.jobs, lines.levels) }
     while lines.levels.try_recv() is .Ok(done) { e.take_levels(move done) }
     if host.tape is .Some(_) {
         for note in e.sound_notes() { host.notes.push(note.clone()) }
         let mixing = std.sys.Clock.now()
         e.voices_ended(host.recorder.record(e.sound_orders(), seconds))
         let _ = lines.mixed.fetch_add(std.sys.Clock.now() - mixing, .Relaxed)
+    } else if host.alone {
+        e.voices_ended(window.play_turn(mut host.recorder.mixer, e.sound_orders()))
     } else if e.sound.mixed {
         let changes = e.sound_orders()
         for order in move changes { let _ = lines.orders.try_send(move order) }
@@ -214,8 +220,9 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     true
 }
 
-/// Puts the pixels of the last frame into `screen.shot`.
+/// Puts the pixels of the last frame into `screen.shot`. A browser gives pixels only later, so nothing happens there.
 pub fn Host.look(mut host: Host, mut e: engine.Engine) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if std.os.target() is .Wasm { return }
     if host.finished is .Some(picture) { e.screen.shot = host.renderer.device.read_back(picture)? }
 }
 

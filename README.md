@@ -31,9 +31,11 @@ that the mouse moves.
 /// A cube turns over a floor. The mouse moves the camera.
 namespace cube
 
-struct Cube { cube: bloodbit.Node, orbit: bloodbit.Orbit }
+pub struct Cube { cube: bloodbit.Node, orbit: bloodbit.Orbit }
 
 impl bloodbit.Game for Cube {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Cube" } }
+
     fn start(mut app: bloodbit.App) -> Cube {
         let cube = app.scene.add(bloodbit.box(1.0, 1.0, 1.0), bloodbit.Standard { colour: bloodbit.hex(0xe8590c), roughness: 0.35 })
         app.scene.move_to(cube, bloodbit.vec3(0.0, 1.0, 0.0))
@@ -53,7 +55,7 @@ impl bloodbit.Game for Cube {
 }
 
 pub fn main() -> u8 needs { std.sys.Host } {
-    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Cube>(bloodbit.Window { title: "Cube" }) }
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Cube>() }
 }
 ```
 
