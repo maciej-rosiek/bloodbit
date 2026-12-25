@@ -27,10 +27,9 @@ repository, and never in a game.
 | --- | --- | --- |
 | [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 | MIT | glTF, GLB |
 | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 | MIT or public domain | FBX, OBJ |
-| [tinyply](https://github.com/ddiakopoulos/tinyply) 3.0 | public domain | PLY |
 | [Draco](https://github.com/google/draco) 1.5.9 | Apache 2.0 | packed meshes in glTF |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | packed meshes in glTF |
-| [stb_image, stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | PNG, JPEG, TGA, HDR; a check of Ogg Vorbis |
+| [stb_image, stb_truetype](https://github.com/nothings/stb) | MIT or public domain | PNG, JPEG, TGA, HDR; the curves of OTF |
 | [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
 | [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |

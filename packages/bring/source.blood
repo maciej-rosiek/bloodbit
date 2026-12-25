@@ -1,0 +1,238 @@
+/// The platforms with an API that programs may use. docs/assets.md has the terms and links.
+namespace bring
+
+/// What a platform gave: a file or a folder in the work folder, and what is known about it.
+struct Found { path: str, source: Source, name: str, notes: Vec<str> = [], kind: str = "" }
+
+fn broken(host: str) -> Trouble { Trouble { message: "$host answers in a form that this program does not know" } }
+
+fn key_of(field: std.json.Field) -> str fails { std.json.Bad } {
+    let bytes: Vec<u8> = [34]
+    bytes.push_bytes(field.key_raw)
+    bytes.push(34)
+    let at: u64 = 0
+    std.json.get_str(bytes, mut at)?
+}
+
+/// `polyhaven:brick_wall_001`, or the address of the page of an asset: the platform and its id.
+fn platform_of(word: str) -> Option<(str, str)> {
+    if !word.starts_with("https://") {
+        let parts = word.split(":")
+        if parts.len() != 2 || parts[1].starts_with("/") || parts[1].starts_with("\\") { return .None }
+        return match parts[0].lower() {
+            "polyhaven" | "ambientcg" | "sketchfab" | "freesound" => .Some((parts[0].lower(), parts[1].clone()))
+            "font" | "googlefonts" => .Some(("font", parts[1].clone()))
+            _ => .None
+        }
+    }
+    let pieces: Vec<str> = []
+    for piece in path_in(word).split("/") { if piece.len > 0 { pieces.push(unquoted(piece)) } }
+    if pieces.len() < 2 { return .None }
+    let last = pieces[pieces.len() - 1].clone()
+    match host_of(word) {
+        "polyhaven.com" | "www.polyhaven.com" => if pieces[0] == "a" { .Some(("polyhaven", last)) } else { .None }
+        "ambientcg.com" | "www.ambientcg.com" => if pieces[0] == "a" || pieces[0] == "view" { .Some(("ambientcg", last)) } else { .None }
+        "sketchfab.com" | "www.sketchfab.com" => { let id = ""; for part in last.split("-") { id = part.clone() }; .Some(("sketchfab", id)) }
+        "freesound.org" | "www.freesound.org" => if pieces[pieces.len() - 2] == "sounds" { .Some(("freesound", last)) } else { .None }
+        "fonts.google.com" => if pieces[0] == "specimen" { .Some(("font", pieces[1].replace("+", " "))) } else { .None }
+        _ => .None
+    }
+}
+
+fn plain_id(id: str, host: str) fails { Trouble } {
+    let good = id.len > 0 && id.len < 100
+    for i in 0..id.len { let c = id.byte(i); if !(c >= 97 && c <= 122 || c >= 65 && c <= 90 || c >= 48 && c <= 57 || c == 95 || c == 45) { good = false } }
+    if !good { fail Trouble { message: "\"${one_line(id)}\" is no id of $host" } }
+}
+
+fn Bench.find(mut bench: Bench, word: str, order: Order) -> Option<Found> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble } {
+    if platform_of(word) is .Some((platform, id)) {
+        let host = match platform { "polyhaven" => "Poly Haven", "ambientcg" => "ambientCG", "sketchfab" => "Sketchfab", "freesound" => "Freesound", _ => "Google Fonts" }
+        if platform != "font" { plain_id(id, host)? }
+        return .Some(try {
+            match platform {
+                "polyhaven" => bench.poly_haven(id, order)?
+                "ambientcg" => bench.ambient_cg(id, order)?
+                "sketchfab" => bench.sketchfab(id)?
+                "freesound" => bench.freesound(id)?
+                _ => bench.google_font(id, order)?
+            }
+        } catch { std.json.Bad { .. } => fail broken(host), Trouble { message } => fail Trouble { message } })
+    }
+    if word.starts_with("https://") { return .Some(bench.address(word)?) }
+    if word.starts_with("http://") { fail Trouble { message: "only addresses with https are taken" } }
+    .None
+}
+
+fn sizes(most: u32) -> Vec<str> {
+    let list: Vec<str> = []
+    for (side, name) in [(8192u32, "8k"), (4096, "4k"), (2048, "2k")] { if most >= side { list.push(name.clone()) } }
+    list.push("1k")
+    list
+}
+
+fn Bench.poly_haven(mut bench: Bench, id: str, order: Order) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let about_bytes = bench.ask("https://api.polyhaven.com/info/$id")?
+    let about = std.json.Cursor.new(about_bytes)
+    let author = ""
+    if about.opt_field("authors")? is .Some(found) { let list = found; while list.next_field()? is .Some(one) { let name = key_of(one)?; author = if author == "" { name } else { "$author, $name" } } }
+    let source = Source { title: about.str_or("name", id)?, author, licence: "CC0-1.0", address: "https://polyhaven.com/a/$id" }
+    let files_bytes = bench.ask("https://api.polyhaven.com/files/$id")?
+    let files = std.json.Cursor.new(files_bytes)
+    let folder = bench.new_path("files")
+    let notes: Vec<str> = []
+    for size in sizes(order.texture) {
+        if files.opt_field("hdri")? is .Some(skies) {
+            let sky = (skies.opt_field(size)? ?? continue).field("hdr")?
+            let to = "$folder/$id.hdr"
+            let _ = download(sky.field("url")?.as_str()?, to)?
+            return Found { path: to, source, name: plain_name(id) }
+        }
+        let whole = ((files.opt_field("gltf")? ?? fail Trouble { message: "Poly Haven has no glTF of $id" }).opt_field(size)? ?? continue).field("gltf")?
+        let surface = about.u64_or("type", 2)? == 1
+        if !surface { let _ = download(whole.field("url")?.as_str()?, "$folder/$id.gltf")? }
+        if whole.opt_field("include")? is .Some(found) {
+            let parts = found
+            while parts.next_field()? is .Some(part) {
+                let name = key_of(part)?
+                if !stays_inside(name) || surface && kind_of(ending_of(name).0) != .Picture { continue }
+                let _ = download(part.value.field("url")?.as_str()?, "$folder/$name")?
+            }
+        }
+        return Found { path: if surface { folder } else { "$folder/$id.gltf" }, source, name: plain_name(id), notes }
+    }
+    fail Trouble { message: "Poly Haven has no files of $id in a size for this" }
+}
+
+fn Bench.ambient_cg(mut bench: Bench, id: str, order: Order) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask("https://ambientcg.com/api/v3/assets?id=$id&include=title,type,url,downloads&limit=1")?
+    let assets_ = std.json.Cursor.new(bytes).field("assets")?
+    let one = assets_.next_elem()? ?? fail Trouble { message: "ambientCG has no $id" }
+    let source = Source { title: one.str_or("title", id)?, author: "ambientCG", licence: "CC0-1.0", address: one.str_or("url", "https://ambientcg.com/a/$id")? }
+    let downloads = one.field("downloads")?
+    let best = ""
+    let best_worth: u32 = 0
+    while downloads.next_elem()? is .Some(file) {
+        let what = file.str_or("attributes", "")?.lower()
+        let wanted = sizes(order.texture)
+        let size = if what.contains(wanted[0]) { 8u32 } else if what.contains("1k") { 4 } else { 1 }
+        let worth_ = size + if what.contains("jpg") || what.contains("hdr") { 2 } else { 0 }
+        if worth_ > best_worth { best_worth = worth_; best = file.field("url")?.as_str()? }
+    }
+    if best == "" { fail Trouble { message: "ambientCG has no files of $id" } }
+    let to = bench.new_path("files")
+    let got = download(best, "$to/$id.zip")?
+    let ending = ending_of(path_in(got.address)).0
+    if ending != "zip" && kind_of(ending) != .Other { let other = "$to/$id.$ending"; let _ = try std.sys.Fs.rename("$to/$id.zip", other); return Found { path: other, source, name: plain_name(id) } }
+    Found { path: "$to/$id.zip", source, name: plain_name(id), kind: if one.str_or("type", "")? == "3d-model" { "model" } else { "" } }
+}
+
+fn Bench.sketchfab(mut bench: Bench, id: str) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask("https://api.sketchfab.com/v3/models/$id")?
+    let about = std.json.Cursor.new(bytes)
+    let licence = if about.opt_field("license")? is .Some(one) { one.str_or("slug", one.str_or("label", "")?)? } else { "" }
+    let source = Source { title: about.str_or("name", id)?, author: about.field("user")?.str_or("displayName", "")?, licence: licence_name(licence), address: about.str_or("viewerUrl", "https://sketchfab.com/3d-models/$id")? }
+    if !about.bool_or("isDownloadable", false)? { fail Trouble { message: "the author of ${one_line(source.title)} does not give it for download" } }
+    if (std.sys.Env.var("SKETCHFAB_TOKEN") ?? "") == "" {
+        fail Trouble { message: "Sketchfab gives files only to an account. Put the API token of your account (https://sketchfab.com/settings/password) into SKETCHFAB_TOKEN, or download the file from ${one_line(source.address)} in a browser and run\n  tools/bit add FILE --author \"${one_line(source.author).replace("\"", "'")}\" --licence ${source.licence} --address ${one_line(source.address)}" }
+    }
+    let links_bytes = bench.ask("https://api.sketchfab.com/v3/models/$id/download", "SKETCHFAB_TOKEN", "Token")?
+    let links = std.json.Cursor.new(links_bytes)
+    let to = bench.new_path("files")
+    let name = plain_name(source.title)
+    for (kind, ending) in [("glb", "glb"), ("gltf", "zip")] {
+        let link = (links.opt_field(kind)? ?? continue).field("url")?.as_str()?
+        let _ = download(link, "$to/$name.$ending")?
+        return Found { path: "$to/$name.$ending", source, name }
+    }
+    fail Trouble { message: "Sketchfab has no glTF of it" }
+}
+
+fn Bench.freesound(mut bench: Bench, id: str) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    if (std.sys.Env.var("FREESOUND_TOKEN") ?? "") == "" { fail Trouble { message: "Freesound needs a key: ask for one at https://freesound.org/apiv2/apply and put it into FREESOUND_TOKEN, or download the sound in a browser and `tools/bit add FILE --author NAME --licence NAME --address ADDRESS`. Its API is free only for things that earn no money" } }
+    let bytes = bench.ask("https://freesound.org/apiv2/sounds/$id/?fields=id,name,username,license,url,previews", "FREESOUND_TOKEN", "Token")?
+    let about = std.json.Cursor.new(bytes)
+    let source = Source { title: about.str_or("name", id)?, author: about.str_or("username", "")?, licence: licence_name(about.str_or("license", "")?), address: about.str_or("url", "https://freesound.org/s/$id/")? }
+    let name = plain_name(ending_of(source.title).1)
+    let to = "${bench.new_path("files")}/$name.ogg"
+    let _ = download(about.field("previews")?.field("preview-hq-ogg")?.as_str()?, to)?
+    Found { path: to, source, name, notes: ["it is the listening copy of Freesound, not the first file", "Freesound lets programs use its API for free only when no money is earned with it"] }
+}
+
+/// The value of `name: "..."` in the text form of Google's lists.
+fn values_of(text: str, name: str) -> Vec<str> {
+    let list: Vec<str> = []
+    for line in text.split("\n") {
+        let plain = line.trim()
+        if plain.starts_with("$name: \"") && plain.ends_with("\"") && plain.len > name.len + 4 { list.push(plain[name.len + 3..plain.len - 1].clone()) }
+    }
+    list
+}
+
+fn Bench.google_font(mut bench: Bench, family: str, order: Order) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let folder = ""
+    for i in 0..family.len { let c = family[i..i + 1].lower(); let b = c.byte(0); if b >= 97 && b <= 122 || b >= 48 && b <= 57 { folder = "$folder$c" } }
+    if folder == "" { fail Trouble { message: "font: needs the name of a family, for example font:Pacifico" } }
+    for kind in ["ofl", "apache", "ufl"] {
+        let from_ = "https://raw.githubusercontent.com/google/fonts/main/$kind/$folder"
+        let bytes = bench.ask("$from_/METADATA.pb") ?? continue
+        let text = std.text.from_utf8(bytes) ?? continue
+        let files = values_of(text, "filename")
+        if files.len() == 0 { continue }
+        let file = files[0].clone()
+        for one in files { if one.lower().contains(if order.only == "" { "-regular" } else { order.only.lower() }) { file = one.clone(); break } }
+        if !stays_inside(file) { continue }
+        let to = "${bench.new_path("files")}/$file"
+        let _ = download("$from_/${quoted(file)}", to)?
+        let title = first_of(values_of(text, "name"))
+        let source = Source { title: title.clone(), author: first_of(values_of(text, "designer")), licence: if kind == "ufl" { "Ubuntu Font Licence 1.0" } else { licence_name(kind) }, address: "https://fonts.google.com/specimen/${title.replace(" ", "+")}" }
+        let notes: Vec<str> = if files.len() > 1 && order.only == "" { ["the family has ${files.len()} files: ${listed(files, 12)}; take another one with --only WORD"] } else { [] }
+        return Found { path: to, source, name: plain_name(title), notes }
+    }
+    fail Trouble { message: "Google Fonts has no family \"${one_line(family)}\", or it does not answer" }
+}
+
+/// A file at any address, and for a glTF also the files beside it.
+fn Bench.address(mut bench: Bench, word: str) -> Found needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble } {
+    let address = word.clone()
+    if host_of(word) == "github.com" && word.contains("/blob/") { address = word.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/") }
+    let folder = bench.new_path("files")
+    let first = "$folder/download"
+    let got = download(address, first)?
+    let name = file_of(unquoted(path_in(address)))
+    if kind_of(ending_of(name).0) == .Other { name = file_of(unquoted(path_in(got.address))) }
+    if got.kind.starts_with("text/html") { fail Trouble { message: "${host_of(word)} shows a page there and no file. Download the file in a browser, then\n  tools/bit add FILE --author NAME --licence NAME --address ${one_line(word)}" } }
+    if !stays_inside(name) || kind_of(ending_of(name).0) == .Other { fail Trouble { message: "the address does not end in a name of a file that is known, for example fox.glb" } }
+    let path = "$folder/$name"
+    try { std.sys.Fs.rename(first, path)? } catch { _ => fail Trouble { message: "cannot write $path" } }
+    if ending_of(name).0 == "gltf" { try { bench.beside(address, path, folder)? } catch { std.json.Bad { .. } => fail Trouble { message: "$name is no glTF" }, Trouble { message } => fail Trouble { message } } }
+    Found { path, source: Source { title: ending_of(name).1, address: word.clone() }, name: plain_name(ending_of(name).1) }
+}
+
+fn Bench.beside(mut bench: Bench, address: str, path: str, folder: str) needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = std.sys.Fs.read(path) ?? return
+    let whole = std.json.Cursor.new(bytes)
+    let base = folder_of(address.split("?")[0])
+    let count: u64 = 0
+    for list in ["buffers", "images"] {
+        let all = whole.opt_field(list)? ?? continue
+        while all.next_elem()? is .Some(one) {
+            let link = one.opt_str("uri")? ?? continue
+            let name = unquoted(link)
+            if link.starts_with("data:") || !stays_inside(name) { continue }
+            count += 1
+            if count > 200 { fail Trouble { message: "it has more than 200 files" } }
+            if !(std.sys.Fs.exists("$folder/$name") ?? false) { let _ = download("$base/$link", "$folder/$name")? }
+        }
+    }
+}
+
+test "ids and pages" {
+    assert (platform_of("polyhaven:brick_wall_001") ?? ("", "")).1 == "brick_wall_001"
+    assert (platform_of("https://sketchfab.com/3d-models/low-fox-01674a892f414c0681afdeb563cc8e13") ?? ("", "")).1 == "01674a892f414c0681afdeb563cc8e13"
+    assert (platform_of("https://freesound.org/people/someone/sounds/1234/") ?? ("", "")).1 == "1234"
+    assert (platform_of("https://fonts.google.com/specimen/Open+Sans") ?? ("", "")).1 == "Open Sans"
+    assert platform_of("fox.glb") == .None && platform_of("https://kenney.nl/assets/food-kit") == .None && platform_of("c:\\fox.glb") == .None
+    assert (try plain_id("../x", "Poly Haven")) is .Err(_)
+    assert values_of("name: \"Open Sans\"\nfonts {\n  filename: \"OpenSans[wght].ttf\"\n}", "filename")[0] == "OpenSans[wght].ttf"
+}

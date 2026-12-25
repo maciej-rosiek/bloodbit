@@ -1,7 +1,5 @@
 #include "raw.hpp"
 
-#include <tinyply.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -65,72 +63,135 @@ Raw read_stl(const fs::path& path) {
     return one_part(std::move(part), path);
 }
 
-static std::vector<float> numbers_of(const tinyply::PlyData& data) {
-    const size_t size = size_t(tinyply::PropertyTable[data.t].stride), count = data.buffer.size_bytes() / size;
-    std::vector<float> list(count);
-    const uint8_t* from = data.buffer.get_const();
-    for (size_t i = 0; i < count; i++, from += size) {
-        const auto as = [&](auto kind) { std::memcpy(&kind, from, sizeof kind); return kind; };
-        switch (data.t) {
-            case tinyply::Type::FLOAT32: list[i] = as(float()); break;
-            case tinyply::Type::FLOAT64: list[i] = float(as(double())); break;
-            case tinyply::Type::UINT8: list[i] = float(as(uint8_t())) / 255; break;
-            case tinyply::Type::UINT16: list[i] = float(as(uint16_t())) / 65535; break;
-            default: throw Failure("this PLY file has a kind of number without a reader");
+struct Column { std::string name; size_t size; bool real, below_zero; size_t count_size; };
+struct Table { std::string name; size_t rows; std::vector<Column> columns; };
+
+/// The numbers of a PLY file one after the other, whichever way they are written.
+struct Stream {
+    const Bytes& bytes;
+    size_t at;
+    bool text, big;
+
+    double next(const Column& column, size_t size) {
+        if (text) {
+            while (at < bytes.size() && bytes[at] <= ' ') at++;
+            char word[64];
+            size_t length = 0;
+            while (at < bytes.size() && bytes[at] > ' ' && length < 63) word[length++] = char(bytes[at++]);
+            word[length] = 0;
+            char* end = word;
+            const double value = std::strtod(word, &end);
+            if (length == 0 || end != word + length) throw Failure("this PLY file is broken");
+            return value;
         }
+        if (size > bytes.size() - at) throw Failure("this PLY file is cut off");
+        uint8_t raw[8]{};
+        for (size_t i = 0; i < size; i++) raw[i] = bytes[at + (big ? size - 1 - i : i)];
+        at += size;
+        const auto as = [&](auto kind) { std::memcpy(&kind, raw, sizeof kind); return double(kind); };
+        if (column.real) return size == 4 ? as(float()) : as(double());
+        if (size == 1) return column.below_zero ? as(int8_t()) : as(uint8_t());
+        if (size == 2) return column.below_zero ? as(int16_t()) : as(uint16_t());
+        return column.below_zero ? as(int32_t()) : as(uint32_t());
     }
-    return list;
+};
+
+static Column column_of(const std::string& kind) {
+    for (const auto& [words, column] : std::vector<std::pair<std::string, Column>>{{" char int8 ", {"", 1, false, true, 0}}, {" uchar uint8 ", {"", 1, false, false, 0}}, {" short int16 ", {"", 2, false, true, 0}}, {" ushort uint16 ", {"", 2, false, false, 0}},
+             {" int int32 ", {"", 4, false, true, 0}}, {" uint uint32 ", {"", 4, false, false, 0}}, {" float float32 ", {"", 4, true, true, 0}}, {" double float64 ", {"", 8, true, true, 0}}}) {
+        if (words.find(" " + kind + " ") != std::string::npos) return column;
+    }
+    throw Failure("this PLY file has a kind of number without a reader");
+}
+
+static std::vector<Table> read_head(const Bytes& bytes, Stream& stream) {
+    std::vector<Table> tables;
+    for (int line = 0; line < 1000; line++) {
+        std::string words;
+        while (stream.at < bytes.size() && bytes[stream.at] != '\n') words.push_back(char(bytes[stream.at++]));
+        if (stream.at++ >= bytes.size()) break;
+        std::istringstream list(words);
+        std::string word, kind, name;
+        list >> word >> kind >> name;
+        if (line == 0 && word != "ply") break;
+        if (word == "format") { stream.text = kind == "ascii"; stream.big = kind == "binary_big_endian"; }
+        if (word == "element") {
+            const unsigned long long rows = std::strtoull(name.c_str(), nullptr, 10);
+            if (rows > MOST_CORNERS) throw Failure("more than 20 million corners");
+            tables.push_back({kind, size_t(rows), {}});
+        }
+        if (word == "property" && !tables.empty() && tables.back().columns.size() < 256) {
+            Column column = column_of(kind == "list" ? "uint8" : kind);
+            if (kind == "list") {
+                const Column count = column_of(name);
+                if (count.real) throw Failure("this PLY file is broken");
+                list >> kind >> name;
+                column = column_of(kind);
+                column.count_size = count.size;
+            }
+            column.name = name;
+            tables.back().columns.push_back(column);
+        }
+        if (word == "end_header") return tables;
+    }
+    throw Failure("this is no PLY file");
+}
+
+static int place_of(const std::string& name) {
+    const char* const names[] = {"x", "y", "z", "nx", "ny", "nz", "red", "green", "blue", "s", "t", "u", "v", "texture_u", "texture_v"};
+    for (int i = 0; i < 15; i++) if (name == names[i]) return i < 11 ? i : 9 + (i - 9) % 2;
+    return -1;
 }
 
 Raw read_ply(const fs::path& path) {
     const Bytes bytes = read_file(path);
-    std::istringstream stream(std::string(bytes.begin(), bytes.end()), std::ios::binary);
-    tinyply::PlyFile file;
-    std::shared_ptr<tinyply::PlyData> places, normals, colours, uvs, faces;
-    try {
-        if (!file.parse_header(stream)) throw Failure("this is no PLY file");
-        for (const auto& element : file.get_elements()) if (element.size > MOST_CORNERS) throw Failure("more than 20 million corners");
-        const auto wish = [&](const std::string& element, const std::vector<std::string>& names, uint32_t length) -> std::shared_ptr<tinyply::PlyData> {
-            try { return file.request_properties_from_element(element, names, length); } catch (const std::exception&) { return nullptr; }
-        };
-        places = wish("vertex", {"x", "y", "z"}, 0);
-        normals = wish("vertex", {"nx", "ny", "nz"}, 0);
-        colours = wish("vertex", {"red", "green", "blue"}, 0);
-        for (const auto& names : {std::pair{"s", "t"}, std::pair{"u", "v"}, std::pair{"texture_u", "texture_v"}}) if (!uvs) uvs = wish("vertex", {names.first, names.second}, 0);
-        for (const char* name : {"vertex_indices", "vertex_index"}) if (!faces) faces = wish("face", {name}, 0);
-        if (!places) throw Failure("it has no corners");
-        if (!faces) throw Failure("it has points and no triangles");
-        file.read(stream);
-    } catch (const Failure&) {
-        throw;
-    } catch (const std::exception&) {
-        throw Failure("this PLY file is broken");
-    }
+    Stream stream{bytes, 0, false, false};
     Part part;
-    const std::vector<float> place = numbers_of(*places);
-    const std::vector<float> normal = normals ? numbers_of(*normals) : std::vector<float>(), colour = colours ? numbers_of(*colours) : std::vector<float>(), uv = uvs ? numbers_of(*uvs) : std::vector<float>();
-    part.corners.resize(place.size() / 3);
-    part.normals = normal.size() == place.size();
-    part.colours = colour.size() == place.size();
-    part.uvs = uv.size() == part.corners.size() * 2;
-    for (size_t i = 0; i < part.corners.size(); i++) {
-        Corner& corner = part.corners[i];
-        std::copy_n(&place[i * 3], 3, corner.place);
-        stand_up(corner.place);
-        if (part.normals) { std::copy_n(&normal[i * 3], 3, corner.normal); stand_up(corner.normal); }
-        if (part.colours) for (int k = 0; k < 3; k++) corner.colour[k] = std::pow(colour[i * 3 + size_t(k)], 2.2f);
-        if (part.uvs) { corner.uv[0] = uv[i * 2]; corner.uv[1] = 1 - uv[i * 2 + 1]; }
+    bool has[11]{}, faces = false;
+    for (const Table& table : read_head(bytes, stream)) {
+        const bool corners = table.name == "vertex";
+        if (corners) {
+            for (const Column& column : table.columns) if (const int at = place_of(column.name); at >= 0 && column.count_size == 0) has[at] = true;
+            if (!has[0] || !has[1] || !has[2]) throw Failure("it has no corners");
+            part.normals = has[3] && has[4] && has[5];
+            part.colours = has[6] && has[7] && has[8];
+            part.uvs = has[9] && has[10];
+        }
+        for (size_t row = 0; row < table.rows && !table.columns.empty(); row++) {
+            float values[11]{};
+            for (const Column& column : table.columns) {
+                if (column.count_size == 0) {
+                    const double value = stream.next(column, column.size);
+                    const int at = corners ? place_of(column.name) : -1;
+                    if (at >= 0) values[at] = float(at >= 6 && at < 9 && !column.real ? value / (column.size == 1 ? 255 : 65535) : value);
+                    continue;
+                }
+                const double count = stream.next(Column{"", column.count_size, false, false, 0}, column.count_size);
+                if (count < 0 || count > double(bytes.size() - stream.at)) throw Failure("this PLY file is cut off");
+                const bool sides = table.name == "face" && (column.name == "vertex_indices" || column.name == "vertex_index");
+                faces = faces || sides;
+                uint32_t first = 0, last = 0;
+                for (size_t i = 0; i < size_t(count); i++) {
+                    const double value = stream.next(column, column.size);
+                    if (!sides) continue;
+                    if (!(value >= 0 && value < 4294967296.0)) throw Failure("a triangle names a corner that is not there");
+                    const uint32_t corner = uint32_t(value);
+                    if (i >= 2) part.indices.insert(part.indices.end(), {first, last, corner});
+                    if (i == 0) first = corner;
+                    last = corner;
+                }
+            }
+            if (!corners) continue;
+            Corner corner;
+            std::copy_n(values, 3, corner.place);
+            stand_up(corner.place);
+            if (part.normals) { std::copy_n(values + 3, 3, corner.normal); stand_up(corner.normal); }
+            if (part.colours) for (int k = 0; k < 3; k++) corner.colour[k] = std::pow(std::max(values[6 + k], 0.0f), 2.2f);
+            if (part.uvs) { corner.uv[0] = values[9]; corner.uv[1] = 1 - values[10]; }
+            part.corners.push_back(corner);
+        }
     }
-    const size_t size = size_t(tinyply::PropertyTable[faces->t].stride), count = faces->buffer.size_bytes() / size;
-    if (size != 4 && size != 2 && size != 1) throw Failure("this PLY file has a kind of number without a reader");
-    std::vector<uint32_t> given(count);
-    for (size_t i = 0; i < count; i++) std::memcpy(&given[i], faces->buffer.get_const() + i * size, size);
-    size_t at = 0;
-    for (size_t face = 0; face < faces->count; face++) {
-        const size_t sides = faces->list_sizes.empty() ? count / std::max<size_t>(faces->count, 1) : faces->list_sizes[face];
-        if (sides > count - at) throw Failure("this PLY file is cut off");
-        for (size_t k = 2; k < sides; k++) part.indices.insert(part.indices.end(), {given[at], given[at + k - 1], given[at + k]});
-        at += sides;
-    }
+    if (part.corners.empty()) throw Failure("it has no corners");
+    if (!faces) throw Failure("it has points and no triangles");
     return one_part(std::move(part), path);
 }

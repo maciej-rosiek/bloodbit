@@ -1,29 +1,66 @@
 # Models, pictures, sounds and fonts from other tools
 
-`tools/bit add FILE...` reads a file that somebody downloaded or made, repairs it, and writes one form that loads fast into the folder `assets`.
-`tools/bit add --help` shows all words.
+`tools/bit search WORDS` finds assets on the platforms, with a list and one picture of the previews. `tools/bit add WHAT` brings one into the game: it
+downloads, checks and repairs it, and writes one form that loads fast into the folder `assets`. `tools/bit add --help` shows all words.
+
+```sh
+tools/bit search wooden barrel --kind model --licence cc0
+tools/bit add polyhaven:Barrel_01 --height 0.9      # an id of a platform
+tools/bit add https://ambientcg.com/a/Bricks097     # the page of an asset
+tools/bit add https://example.org/fox.glb --author "A Name" --licence CC-BY-4.0
+tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that you have
+```
 
 | What | Written as | In a game |
 | --- | --- | --- |
 | a model | `assets/fox.model` | `app.model("fox")` |
 | pictures of one material (a folder or a ZIP) | `assets/bricks.material` | `app.material("bricks")` |
 | one picture | `assets/sign.picture` | `app.texture("sign")` |
+| a sky with true light | `assets/sky.hdr` | `bloodbit.Sky { picture: .Some(app.texture("assets/sky.hdr")) }` |
 | a sound | `assets/bell.ogg` | `app.sound("assets/bell.ogg")` |
+| a font | `assets/pacifico.ttf` | `app.font("pacifico")`, for all words on the window |
 
 Beside each file lies one with `.txt` at the end: title, author, licence, address, and what was changed. `assets/CREDITS.txt` holds all of them, and
 `tools/pack.sh` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
 
+## Where assets come from
+
+The program talks to a platform only when it has an official interface for programs. For the others you download the file in a browser and give it to `add`.
+It asks one thing after the other, only over https, and calls itself `asset-tool/1.0` (`BLOODBIT_CLIENT` changes that). Checked in December 2026.
+
+| Platform | How | Account | Licence of the assets | Terms |
+| --- | --- | --- | --- | --- |
+| [Poly Haven](https://polyhaven.com) | `search`, `polyhaven:ID` | no | CC0 | [API](https://github.com/Poly-Haven/Public-API): free; wants the name of the program in each request, and "Powered by Poly Haven" where a program shows its content |
+| [ambientCG](https://ambientcg.com) | `search`, `ambientcg:ID` | no | CC0 | [API v3](https://docs.ambientcg.com/api/) |
+| [Google Fonts](https://fonts.google.com) | `font:FAMILY` | no | OFL, Apache 2.0 or UFL | the files of its [repository](https://github.com/google/fonts) |
+| [Sketchfab](https://sketchfab.com) | `search`, `sketchfab:UID` | `SKETCHFAB_TOKEN` for the download | Creative Commons, each its own | [Download API](https://sketchfab.com/developers/download-api): show author and licence |
+| [Freesound](https://freesound.org) | `search --kind sound`, `freesound:NUMBER` | `FREESOUND_TOKEN` | CC0, CC BY, CC BY-NC | [API](https://freesound.org/docs/api/terms_of_use.html): free only for things that earn no money. It gives the listening copy |
+| GitHub and other addresses | `https://...` | no | say it with `--licence` | for example the packs of [KayKit](https://github.com/KayKit-Game-Assets) (CC0) and the [samples of Khronos](https://github.com/KhronosGroup/glTF-Sample-Assets) |
+| [Kenney](https://kenney.nl/support) | file | no | CC0 | no interface for programs |
+| [Quaternius](https://quaternius.com/faq.html) | file | no | CC0, newer packs QAL | no interface for programs |
+| [Poly Pizza](https://poly.pizza) | file | for its API | CC0 or CC BY | it has an API with a key, but its page stands behind a check for people, so its terms were not read |
+| [OpenGameArt](https://opengameart.org/content/faq) | file | no | each its own | its questions and answers name no interface |
+| [itch.io](https://itch.io/docs/api/overview) | file | for some | each its own | the API is only for the things of the account itself |
+| Mixamo, Fab | file | yes | terms of Adobe and Epic | no public interface known |
+
+Keys come only from the environment. curl reads them itself, so they are in no file and in no list of processes.
+
 ## Formats
 
-"Tried" names the sources of the real files that were read and looked at.
+Real files of these sources were read and looked at.
 
-| Kind | Formats | Tried |
+| Kind | Formats | Tried with files of |
 | --- | --- | --- |
-| Models | glTF, GLB, also with Draco | Khronos samples, KayKit |
-| | FBX | KayKit (Blender) |
-| Pictures of a material | JPEG | Poly Haven |
+| Models | glTF, GLB; also with Draco, meshopt, KTX2 | Khronos, KayKit, Kenney, Poly Haven, three.js |
+| | FBX 7.4 binary | Blender 2.79 and 2.93, Mixamo, KayKit |
+| | OBJ with MTL, STL (text and binary), PLY (text and binary) | assimp, tinyobjloader, 3ds Max, Stanford |
+| | `.blend`, USD, USDZ: only with [Blender](https://www.blender.org) on the PATH | Godot demos, usd-wg, three.js |
+| Pictures | PNG, JPEG, WebP, TGA, BMP, KTX2 (Basis, BC1 to BC7, plain), DDS (BC1 to BC7) | ambientCG, Poly Haven, Google, three.js, bcdec |
+| Light | HDR, EXR, BC6H in DDS | Poly Haven, bcdec |
+| Sound | WAV, FLAC, MP3, Ogg Vorbis | Python, IETF, three.js, Kenney |
+| Fonts | TTF, OTF (its curves become those of TTF) | Google Fonts, Adobe |
 
-Other readers are in `tools/reader`, but nobody tried them with real files yet.
+Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 
 ## What `add` repairs
 
@@ -41,5 +78,9 @@ leaves something out.
 ## Files are not trusted
 
 `bloodbit-read` is a program of its own, so a broken file cannot harm the command or a game. It has limits for the size of a file (1 GB), corners (20 million),
-pictures (512, up to 16384 pixels a side), nodes (100,000), memory and time. It opens no file outside the folder of the model, and nothing in a file is ever started.
+pictures (512, up to 16384 pixels a side), nodes (100,000), memory and time. It opens no file outside the folder of the model, a ZIP cannot write outside its
+folder, and nothing in a file is ever started. Blender opens files with scripts switched off.
 A game reads only the form of the engine, and that reader checks each number that names a part.
+
+`sh tools/broken.sh` damages each file of `tools/reader/samples` in 10,000 ways and reads it; a crash or a hang is a fault. `sh tools/broken.sh 10000 fox.glb` does
+it with your file, and `CHECKED=1` builds the readers with sanitizers first. Run it when you change `tools/reader` or the version of a library.

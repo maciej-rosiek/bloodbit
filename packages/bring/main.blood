@@ -26,6 +26,9 @@ fn best_of(files: [str], kind: Kind) -> Vec<str> {
     best
 }
 
+/// A sky comes with a small picture of it, and with a file for Blender that only shows it.
+fn is_light(file: str) -> bool { let ending = ending_of(file).0; ending == "hdr" || ending == "exr" }
+
 /// The licence that a text file of an archive names. Its words are only data.
 fn licence_in(files: [str]) -> str needs { std.sys.Fs } {
     for file in files {
@@ -53,6 +56,11 @@ fn Bench.through_blender(mut bench: Bench, file: str) -> str needs { std.sys.Pro
 
 const BLENDER: str = "import bpy, sys\nsource, target = sys.argv[sys.argv.index('--') + 1:]\nif source.lower().endswith('.blend'):\n    bpy.ops.wm.open_mainfile(filepath=source, use_scripts=False, load_ui=False)\nelse:\n    bpy.ops.wm.read_factory_settings(use_empty=True)\n    bpy.ops.wm.usd_import(filepath=source)\nbpy.ops.export_scene.gltf(filepath=target, export_format='GLB', export_apply=True, export_yup=True, export_cameras=False, export_lights=False)\n"
 
+fn Bench.add_scene(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let made = bench.through_blender(file)?
+    try { bench.add_model(made, order, name, known)? } catch { Trouble { message } => fail Trouble { message: message.replace(file_of(made), "${file_of(file)} (after Blender)") } }
+}
+
 fn Bench.add_file(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Vec<Told> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     let (ending, _) = ending_of(file)
     match kind_of(ending) {
@@ -60,9 +68,9 @@ fn Bench.add_file(mut bench: Bench, file: str, order: Order, name: str, known: S
         .Picture => [bench.add_picture(file, order, name, known)?]
         .Sound => [bench.add_other(file, order, name, known, .Sound)?]
         .Font => [bench.add_other(file, order, name, known, .Font)?]
-        .Blender => { let made = bench.through_blender(file)?; [bench.add_model(made, order, name, known)?] }
+        .Blender => [bench.add_scene(file, order, name, known)?]
         .Archive => {
-            if ending == "usdz" { let made = bench.through_blender(file)?; return [bench.add_model(made, order, name, known)?] }
+            if ending == "usdz" { return [bench.add_scene(file, order, name, known)?] }
             let to = bench.new_path("files")
             let answer = bench.read("unpack", file, [to.clone()])?
             let list = bench.add_folder(to, order, name, known)?
@@ -79,13 +87,14 @@ fn Bench.add_folder(mut bench: Bench, folder: str, order: Order, name: str, know
     if about.licence == "" { about.licence = licence_in(files) }
     let fits = files.clone()
     if order.only != "" { fits.retain({ (one: str) -> bool => file_of(one).lower().contains(order.only.lower()) }) }
+    let whole: Vec<str> = []
+    for file in best_of(fits, .Model) { if kind_of(ending_of(file).0) == .Model { whole.push(file.clone()) } }
+    let set = set_of(best_of(fits, .Picture))
+    if whole.len() == 0 && set.len() > 1 && order.kind != "model" { return [bench.add_material(set, order, name, about)?] }
+    if whole.len() == 0 && fits.any({ (one: str) -> bool => is_light(one) }) { fits.retain({ (one: str) -> bool => is_light(one) }) }
     for kind in [Kind.Model, Kind.Picture, Kind.Sound, Kind.Font] {
         let found = best_of(fits, kind)
         if found.len() == 0 { continue }
-        if kind == .Picture {
-            let set = set_of(found)
-            if set.len() > 1 { return [bench.add_material(set, order, name, about)?] }
-        }
         if found.len() > 1 && !order.all && order.only == "" {
             let names: Vec<str> = []
             for file in found { names.push(ending_of(file).1.clone()) }
@@ -131,7 +140,7 @@ fn sources_in(folder: str) -> Vec<(str, Source)> needs { std.sys.Fs } fails { Tr
     let list: Vec<(str, Source)> = []
     for file in files_in(folder)? {
         let (ending, _) = ending_of(file)
-        match ending { "model" | "material" | "picture" | "ogg" | "ttf" => {}, _ => continue }
+        match ending { "model" | "material" | "picture" | "hdr" | "ogg" | "ttf" => {}, _ => continue }
         let bytes = std.sys.Fs.read("$file.txt") ?? []
         list.push((file_of(file), Source.read(std.text.from_utf8(bytes) ?? "")))
     }
@@ -164,9 +173,13 @@ fn add(order: Order, mut bench: Bench) -> str needs { std.sys.Host, std.tasks.Ta
     if order.words.len() == 0 { fail Trouble { message: "add what? Give a file, an address or an id" } }
     let text = ""
     for word in order.words {
-        let there = std.sys.Fs.stat(word) ?? fail Trouble { message: "no file $word" }
-        let name = if order.name != "" { order.name.clone() } else { plain_name(ending_of(word).1) }
-        let list = if there.kind == .Dir { bench.add_folder(word, order, name, Source {})? } else { bench.add_file(word, order, name, Source {})? }
+        let found = bench.find(word, order)? ?? Found { path: word.clone(), source: Source {}, name: plain_name(ending_of(word).1) }
+        let there = std.sys.Fs.stat(found.path) ?? fail Trouble { message: "no file $word, and no address or id: `tools/bit add --help` tells the forms" }
+        let name = if order.name != "" { order.name.clone() } else { found.name.clone() }
+        let own = order.clone()
+        if found.kind != "" { own.kind = found.kind }
+        let list = if there.kind == .Dir { bench.add_folder(found.path, own, name, found.source)? } else { bench.add_file(found.path, own, name, found.source)? }
+        if list.len() > 0 { for note in found.notes { list[0].lines.push(note.clone()) } }
         for told in list {
             told.save_source()?
             text = "$text${told.write()}"
@@ -181,11 +194,11 @@ fn add(order: Order, mut bench: Bench) -> str needs { std.sys.Host, std.tasks.Ta
 fn work(words: [str]) -> str needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
     let order = Order.read(words)?
     match order.verb {
-        "add" => {
+        "add" | "search" => {
             let folder = "${std.sys.temp_dir()}/bloodbit-${std.sys.Clock.now()}"
             try { std.sys.Fs.create_dir_mode(folder, 448)? } catch { _ => fail Trouble { message: "cannot make a folder for the work in between" } }
             let bench = Bench { reader: std.sys.Env.var("BLOODBIT_READER") ?? "bloodbit-read", look: std.sys.Env.var("BLOODBIT_LOOK") ?? "", folder: folder.clone() }
-            let answer = try add(order, mut bench)
+            let answer = try { if order.verb == "add" { add(order, mut bench)? } else { bench.search(order)? } }
             let _ = try std.sys.Fs.remove_tree(folder)
             answer?
         }

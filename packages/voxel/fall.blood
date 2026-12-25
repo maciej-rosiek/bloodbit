@@ -1,0 +1,208 @@
+/// How a loose part falls and lies still. This file is the whole of the physics: `Motion.step` moves one part against the ground, and
+/// `World` calls nothing else of it. Bodies of the engine can take its place. Parts do not push each other.
+namespace voxel
+
+/// Where the middle of a part is and how it moves.
+@derive(Copy) pub struct Motion {
+    pub at: geo.Vec3
+    pub turn: geo.Quat = geo.Quat.IDENTITY
+    /// Metres a second, and radians a second round an axis.
+    pub way: geo.Vec3 = geo.Vec3.ZERO
+    pub spin: geo.Vec3 = geo.Vec3.ZERO
+    /// How long it is nearly still, in seconds.
+    still: f32 = 0.0
+}
+
+/// What the voxels of a part say about its movement. Lengths are metres, and a full voxel of one metre weighs 1.
+struct Body {
+    mass: f32
+    /// The middle of the mass, from the corner of the grid.
+    middle: geo.Vec3
+    /// Turns a push round the middle into a spin.
+    light: geo.Basis
+    /// Points of its surface that meet the ground, from the middle.
+    feet: Vec<geo.Vec3>
+    /// From the middle to its farthest foot.
+    reach: f32 = 0.0
+}
+
+const MOST_FEET: u64 = 64
+const MOST_CANDIDATES: u64 = 700
+const ROUGH: f32 = 0.6
+const BOUNCE: f32 = 0.15
+const FASTEST: f32 = 45.0
+/// A part that is so slow for so long lies still.
+const SLOW: f32 = 0.12
+const CALM: f32 = 0.5
+
+/// The points of a voxel that has air beside it: at its corners, its edges, or in the middle of a side.
+fn push_feet(mut to: Vec<geo.Vec3>, at: geo.Vec3, x: (bool, bool), y: (bool, bool), z: (bool, bool)) {
+    for i in steps(x) { for j in steps(y) { for k in steps(z) { to.push(at.add(geo.vec3(i, j, k))) } } }
+}
+fn steps(open: (bool, bool)) -> Vec<f32> { match open { (true, true) => [0.0f32, 1.0], (true, false) => [0.0f32], (false, true) => [1.0f32], (false, false) => [0.5f32] } }
+
+/// A few points of the surface that lie far from each other, in voxels.
+fn Grid.feet(me: Grid) -> Vec<geo.Vec3> {
+    let corners: Vec<geo.Vec3> = []
+    let others: Vec<geo.Vec3> = []
+    for x in 0..me.size.x { for z in 0..me.size.z { for y in 0..me.size.y {
+        if me.known(spot(x, y, z)) == 0 { continue }
+        let open_x = (me.get(spot(x - 1, y, z)) == 0, me.get(spot(x + 1, y, z)) == 0)
+        let open_y = (me.get(spot(x, y - 1, z)) == 0, me.get(spot(x, y + 1, z)) == 0)
+        let open_z = (me.get(spot(x, y, z - 1)) == 0, me.get(spot(x, y, z + 1)) == 0)
+        let count = (if open_x.0 || open_x.1 { 1u32 } else { 0 }) + (if open_y.0 || open_y.1 { 1u32 } else { 0 }) + (if open_z.0 || open_z.1 { 1u32 } else { 0 })
+        if count == 3 { push_feet(mut corners, spot(x, y, z).vec3(), open_x, open_y, open_z) } else if count > 0 { push_feet(mut others, spot(x, y, z).vec3(), open_x, open_y, open_z) }
+    } } }
+    let taken: Vec<geo.Vec3> = []
+    spread_out(thinned(corners), MOST_FEET * 3 / 4, mut taken)
+    spread_out(thinned(others), MOST_FEET, mut taken)
+    taken
+}
+
+fn thinned(points: Vec<geo.Vec3>) -> Vec<geo.Vec3> {
+    let step = points.len() / MOST_CANDIDATES + 1
+    [points[i * step] for i in 0..(points.len() + step - 1) / step]
+}
+
+/// Takes the point that is farthest from all points taken before, again and again.
+fn spread_out(points: [geo.Vec3], most: u64, mut taken: Vec<geo.Vec3>) {
+    if points.len() == 0 { return }
+    if taken.is_empty() { taken.push(points[0]) }
+    let far = [std.f32.INFINITY for _ in points]
+    for one in taken { for i in 0..far.len() { far[i] = std.f32.min(far[i], points[i].sub(one).length_squared()) } }
+    while taken.len() < most {
+        let best: u64 = 0
+        for i in 1..far.len() { if far[i] > far[best] { best = i } }
+        if far[best] <= 0.5 { break }
+        let point = points[best]
+        for i in 0..far.len() { far[i] = std.f32.min(far[i], points[i].sub(point).length_squared()) }
+        taken.push(point)
+    }
+}
+
+fn Grid.body(me: Grid, metres: f32) -> Body {
+    let count = 0.0f64
+    let sum = [0.0f64; 3]
+    let squares = [0.0f64; 6]
+    for x in 0..me.size.x { for z in 0..me.size.z { for y in 0..me.size.y {
+        if me.known(spot(x, y, z)) == 0 { continue }
+        let px = x.to_f64() + 0.5
+        let py = y.to_f64() + 0.5
+        let pz = z.to_f64() + 0.5
+        count += 1.0
+        sum[0] += px
+        sum[1] += py
+        sum[2] += pz
+        squares[0] += px * px
+        squares[1] += py * py
+        squares[2] += pz * pz
+        squares[3] += px * py
+        squares[4] += py * pz
+        squares[5] += pz * px
+    } } }
+    count = std.f64.max(count, 1.0)
+    let mx = sum[0] / count
+    let my = sum[1] / count
+    let mz = sum[2] / count
+    let own = count / 12.0
+    let xx = squares[0] - count * mx * mx + own
+    let yy = squares[1] - count * my * my + own
+    let zz = squares[2] - count * mz * mz + own
+    let xy = -(squares[3] - count * mx * my)
+    let yz = -(squares[4] - count * my * mz)
+    let zx = -(squares[5] - count * mz * mx)
+    let volume = metres.to_f64() * metres.to_f64() * metres.to_f64()
+    let by = volume * metres.to_f64() * metres.to_f64()
+    let heavy = geo.Basis { x: geo.vec3(((yy + zz) * by).to_f32(), (xy * by).to_f32(), (zx * by).to_f32()), y: geo.vec3((xy * by).to_f32(), ((zz + xx) * by).to_f32(), (yz * by).to_f32()), z: geo.vec3((zx * by).to_f32(), (yz * by).to_f32(), ((xx + yy) * by).to_f32()) }
+    let middle = geo.vec3(mx.to_f32(), my.to_f32(), mz.to_f32()).scale(metres)
+    let feet = [foot.scale(metres).sub(middle) for foot in me.feet()]
+    let reach: f32 = 0.0
+    for foot in feet { reach = std.f32.max(reach, foot.length()) }
+    Body { mass: (count * volume).to_f32(), middle, light: heavy.inverse(), feet: move feet, reach }
+}
+
+/// What parts fall on: a grid that stands still.
+struct Ground { grid: view Grid, back: geo.Transform, basis: geo.Basis, metres: f32 }
+
+@derive(Copy) struct Touch { arm: geo.Vec3, normal: geo.Vec3, depth: f32 }
+
+/// The shortest way out of the ground for a point inside it, and how long it is.
+fn Ground.touch(ground: Ground, point: geo.Vec3) -> Option<(geo.Vec3, f32)> {
+    let at = ground.back.apply(point).over(ground.metres)
+    let cell = spot_at(at)
+    if ground.grid.get(cell) == 0 { return .None }
+    let inside = at.sub(cell.vec3())
+    let best = geo.vec3(0.0, 1.0, 0.0)
+    let depth = std.f32.INFINITY
+    for (way, far) in [(spot(0, 1, 0), 1.0 - inside.y), (spot(0, -1, 0), inside.y), (spot(1, 0, 0), 1.0 - inside.x), (spot(-1, 0, 0), inside.x), (spot(0, 0, 1), 1.0 - inside.z), (spot(0, 0, -1), inside.z)] {
+        if far < depth && ground.grid.get(cell.add(way)) == 0 { best = way.vec3(); depth = far }
+    }
+    .Some((ground.basis.apply(best), std.f32.min(depth, 1.0) * ground.metres))
+}
+
+/// How hard something hit the ground, and where.
+@derive(Copy) pub struct Blow { pub at: geo.Vec3, pub speed: f32 }
+
+/// Whether the part lies still, so that nothing moves it any more.
+pub fn Motion.rests(me: Motion) -> bool { me.still >= CALM }
+/// Lets a part that lies still move again.
+pub fn Motion.wake(mut me: Motion) { me.still = 0.0 }
+
+/// A push at a place of the world.
+fn Motion.push(mut me: Motion, body: Body, arm: geo.Vec3, much: geo.Vec3) {
+    me.way = me.way.add(much.over(body.mass))
+    me.spin = me.spin.add(me.turn.apply(body.light.apply(me.turn.inverse().apply(arm.cross(much)))))
+}
+
+/// How much a push of 1 along a line changes the speed of the point there.
+fn Motion.gives(me: Motion, body: Body, arm: geo.Vec3, along: geo.Vec3) -> f32 {
+    let turned = me.turn.apply(body.light.apply(me.turn.inverse().apply(arm.cross(along))))
+    1.0 / body.mass + turned.cross(arm).dot(along)
+}
+
+/// Moves a part for a short time and gives its hardest blow against the ground.
+fn Motion.step(mut me: Motion, body: Body, ground: Ground, gravity: f32, seconds: f32) -> Option<Blow> {
+    me.way.y -= gravity * seconds
+    me.way = me.way.scale(0.9995 * within(me.way))
+    me.spin = me.spin.scale(0.998 * within(me.spin))
+    me.at = me.at.add(me.way.scale(seconds))
+    let half = me.spin.scale(seconds * 0.5)
+    let change = geo.quat(half.x, half.y, half.z, 0.0).mul(me.turn)
+    me.turn = geo.quat(me.turn.x + change.x, me.turn.y + change.y, me.turn.z + change.z, me.turn.w + change.w).normalized()
+    let basis = me.turn.basis()
+    let touches: Vec<Touch> = []
+    let out = geo.Vec3.ZERO
+    for foot in body.feet {
+        let arm = basis.apply(foot)
+        if ground.touch(me.at.add(arm)) is .Some(found) {
+            touches.push(Touch { arm, normal: found.0, depth: found.1 })
+            let far = found.0.scale(std.f32.max(found.1 - ground.metres * 0.05, 0.0) * 0.5)
+            out = geo.vec3(farther(out.x, far.x), farther(out.y, far.y), farther(out.z, far.z))
+        }
+    }
+    me.at = me.at.add(out)
+    let blow: Option<Blow> = .None
+    for round in 0..3u64 {
+        for touch in touches {
+            let speed = me.way.add(me.spin.cross(touch.arm))
+            let into = speed.dot(touch.normal)
+            if into >= 0.0 { continue }
+            if round == 0 && -into > (if blow is .Some(old) { old.speed } else { 0.0 }) { blow = .Some(Blow { at: me.at.add(touch.arm), speed: -into }) }
+            let push = -into * (if into < -1.0 && round == 0 { 1.0 + BOUNCE } else { 1.0 }) / me.gives(body, touch.arm, touch.normal)
+            me.push(body, touch.arm, touch.normal.scale(push))
+            let slide = me.way.add(me.spin.cross(touch.arm))
+            let along = slide.sub(touch.normal.scale(slide.dot(touch.normal)))
+            let fast = along.length()
+            if fast < 0.0001 { continue }
+            let back = along.over(-fast)
+            me.push(body, touch.arm, back.scale(std.f32.min(fast / me.gives(body, touch.arm, back), push * ROUGH)))
+        }
+    }
+    if touches.len() > 0 && me.way.length() < SLOW && me.spin.length() * body.reach < SLOW * 2.0 { me.still += seconds } else { me.still = 0.0 }
+    blow
+}
+
+fn farther(a: f32, b: f32) -> f32 { if std.f32.abs(b) > std.f32.abs(a) { b } else { a } }
+
+/// What makes something too fast just fast enough.
+fn within(way: geo.Vec3) -> f32 { std.f32.min(FASTEST / std.f32.max(way.length(), 0.001), 1.0) }

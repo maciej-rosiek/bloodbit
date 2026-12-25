@@ -1,5 +1,6 @@
 #include "raw.hpp"
 
+#define STBTT_assert(x) ((x) ? (void)0 : throw Failure("this font is broken"))
 #define STB_TRUETYPE_IMPLEMENTATION
 #include <stb_truetype.h>
 
@@ -117,23 +118,53 @@ Bytes joined(const std::map<std::string, Bytes>& tables) {
     }
     return to;
 }
+
+/// The start of a CFF table as `stbtt_InitFont` reads it, but with the true size of the table: stb_truetype itself believes each table to be 512 MB long.
+stbtt_fontinfo outlines_of(const Bytes& table, uint32_t glyphs) {
+    stbtt_fontinfo font{};
+    font.numGlyphs = int(glyphs);
+    font.cff = stbtt__new_buf(table.data(), table.size());
+    stbtt__buf at = font.cff;
+    stbtt__buf_skip(&at, 2);
+    stbtt__buf_seek(&at, stbtt__buf_get8(&at));
+    stbtt__cff_get_index(&at);
+    const stbtt__buf names = stbtt__cff_get_index(&at);
+    stbtt__buf about = stbtt__cff_index_get(names, 0);
+    stbtt__cff_get_index(&at);
+    font.gsubrs = stbtt__cff_get_index(&at);
+    stbtt_uint32 kind = 2, letters = 0, parts = 0, choice = 0;
+    stbtt__dict_get_ints(&about, 17, 1, &letters);
+    stbtt__dict_get_ints(&about, 0x100 | 6, 1, &kind);
+    stbtt__dict_get_ints(&about, 0x100 | 36, 1, &parts);
+    stbtt__dict_get_ints(&about, 0x100 | 37, 1, &choice);
+    font.subrs = stbtt__get_subrs(at, about);
+    if (kind != 2 || letters == 0 || (parts != 0 && choice == 0)) throw Failure("this font has a kind of curves without a reader");
+    if (parts != 0) {
+        stbtt__buf_seek(&at, int(parts));
+        font.fontdicts = stbtt__cff_get_index(&at);
+        font.fdselect = stbtt__buf_range(&at, int(choice), at.size - int(choice));
+    }
+    stbtt__buf_seek(&at, int(letters));
+    font.charstrings = stbtt__cff_get_index(&at);
+    return font;
+}
 }
 
 void read_font(const fs::path& from, const fs::path& to) {
     const Bytes bytes = read_file(from);
     if (bytes.size() < 12) throw Failure("this is no font");
-    stbtt_fontinfo font{};
     const uint32_t sign = wide(bytes, 0);
     if (sign != 0x00010000 && sign != 0x74727565 && sign != 0x4F54544F) throw Failure("this is no TTF or OTF font (WOFF and collections have no reader)");
     std::map<std::string, Bytes> tables = tables_of(bytes);
-    for (const char* name : {"cmap", "head", "hhea", "hmtx", "maxp"}) if (tables[name].size() < 4) throw Failure(std::string("this font has no table ") + name);
-    if (!stbtt_InitFont(&font, bytes.data(), 0)) throw Failure("this font is broken");
-    std::cout << "glyphs " << font.numGlyphs << "\n";
-    if (sign != 0x4F54544F) {
+    const bool cubic = sign == 0x4F54544F;
+    for (const char* name : {"cmap", "head", "hhea", "hmtx", "maxp", cubic ? "CFF " : "glyf"}) if (tables[name].size() < 6) throw Failure(std::string("this font has no table ") + name);
+    std::cout << "glyphs " << narrow(tables["maxp"], 4) << "\n";
+    if (!cubic) {
         write_file(to, bytes);
         return;
     }
     if (tables["head"].size() < 54) throw Failure("this font is cut off");
+    const stbtt_fontinfo font = outlines_of(tables["CFF "], narrow(tables["maxp"], 4));
     Bytes glyphs, places;
     for (int glyph = 0; glyph < font.numGlyphs; glyph++) {
         push(places, uint32_t(glyphs.size()), 4);

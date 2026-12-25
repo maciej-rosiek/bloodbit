@@ -38,6 +38,8 @@ Picture sized(uint64_t width, uint64_t height) {
 /// Light of any strength as colours of a screen, with the curve of Reinhard for what is brighter than white.
 void take_light(Picture& to, const float* from, size_t channels) {
     to.wide_range = true;
+    to.light.resize(size_t(to.width) * to.height * 3);
+    for (size_t i = 0; i < to.light.size() / 3; i++) for (size_t k = 0; k < 3; k++) { const float value = from[i * channels + (channels >= 3 ? k : 0)]; to.light[i * 3 + k] = value > 0 ? std::min(value, 65000.0f) : 0; }
     for (size_t i = 0; i < size_t(to.width) * to.height; i++) {
         for (size_t k = 0; k < 3; k++) {
             float value = from[i * channels + (channels >= 3 ? k : 0)];
@@ -89,6 +91,18 @@ Picture unpack_blocks(const uint8_t* from, uint64_t size, uint32_t width, uint32
     return made;
 }
 
+/// Blocks with light of any strength.
+Picture unpack_light(const uint8_t* from, uint64_t size, uint32_t width, uint32_t height, bool below_zero) {
+    Picture made = sized(width, height);
+    const size_t across = (size_t(width) + 3) / 4, down = (size_t(height) + 3) / 4, row = across * 12;
+    if (size < uint64_t(across) * down * 16) throw Failure("it is cut off");
+    std::vector<float> wide(row * down * 4), light(size_t(width) * height * 3);
+    for (size_t y = 0; y < down; y++) for (size_t x = 0; x < across; x++, from += 16) bcdec_bc6h_float(from, &wide[y * 4 * row + x * 12], int(row), below_zero);
+    for (size_t y = 0; y < height; y++) std::copy_n(&wide[y * row], size_t(width) * 3, &light[y * width * 3]);
+    take_light(made, light.data(), 3);
+    return made;
+}
+
 Picture read_dds(const Bytes& bytes) {
     if (bytes.size() < 128) throw Failure("it is cut off");
     const auto word = [&](size_t at) { uint32_t value; std::memcpy(&value, &bytes[at], 4); return value; };
@@ -107,6 +121,7 @@ Picture read_dds(const Bytes& bytes) {
             if (format == 79 || format == 80) kind = int(Blocks::Bc4);
             if (format == 82 || format == 83) kind = int(Blocks::Bc5);
             if (format >= 97 && format <= 99) kind = int(Blocks::Bc7);
+            if (format >= 94 && format <= 96) return unpack_light(&bytes[at], bytes.size() - at, width, height, format == 96);
             if (format >= 27 && format <= 29) kind = 100;
             if (format == 87 || format == 91) kind = 101;
         } else if (named("DXT1")) kind = int(Blocks::Bc1);
@@ -161,6 +176,7 @@ Picture read_ktx2(const Bytes& bytes) {
     if (format == 137 || format == 138) return blocks(Blocks::Bc3);
     if (format == 139) return blocks(Blocks::Bc4);
     if (format == 141) return blocks(Blocks::Bc5);
+    if (format == 143 || format == 144) return unpack_light(pixels.data(), pixels.size(), width, height, format == 144);
     if (format == 145 || format == 146) return blocks(Blocks::Bc7);
     if (format != 37 && format != 43) throw Failure("this kind of KTX2 has no reader");
     Picture made = sized(width, height);
@@ -185,7 +201,7 @@ Picture read_exr(const Bytes& bytes) {
     for (size_t k = 0; k < 3; k++) {
         size_t from = k;
         if (!chroma) {
-            from = size_t(channels) > k ? 0 : 0;
+            from = 0;
             for (int c = 0; c < part.header.num_channels; c++) {
                 const std::string name = part.header.channels[c].name;
                 if (name.substr(name.find_last_of('.') + 1) == std::string(1, "RGB"[k])) from = size_t(c);
@@ -290,4 +306,61 @@ void fit_picture(Picture& picture, uint32_t most, bool light) {
     picture.pixels = std::move(pixels);
     picture.width = width;
     picture.height = height;
+}
+
+namespace {
+/// One of the four parts of a line in the Radiance form: equal bytes as a count and the byte, others as they are.
+void pack_line(Bytes& to, const std::vector<uint8_t>& line) {
+    for (size_t at = 0; at < line.size();) {
+        size_t same = 1;
+        while (at + same < line.size() && same < 127 && line[at + same] == line[at]) same++;
+        if (same > 2) {
+            to.push_back(uint8_t(128 + same));
+            to.push_back(line[at]);
+            at += same;
+            continue;
+        }
+        size_t end = at + 1;
+        while (end < line.size() && end - at < 128 && !(end + 2 < line.size() && line[end] == line[end + 1] && line[end] == line[end + 2])) end++;
+        to.push_back(uint8_t(end - at));
+        to.insert(to.end(), line.begin() + std::ptrdiff_t(at), line.begin() + std::ptrdiff_t(end));
+        at = end;
+    }
+}
+}
+
+/// A Radiance file (`.hdr`) with the light of a picture, halved until it is not wider than `most`.
+Bytes write_light(const Picture& picture, uint32_t most) {
+    if (!picture.wide_range) throw Failure("it has no light brighter than white");
+    std::vector<float> light = picture.light;
+    size_t width = picture.first_width, height = picture.first_height;
+    while (width > most && width >= 16 && height >= 2) {
+        const size_t wide = width / 2, high = height / 2;
+        std::vector<float> less(wide * high * 3);
+        for (size_t y = 0; y < high; y++) for (size_t x = 0; x < wide; x++) for (size_t k = 0; k < 3; k++) {
+            const float* from = &light[(y * 2 * width + x * 2) * 3 + k];
+            less[(y * wide + x) * 3 + k] = (from[0] + from[3] + from[width * 3] + from[width * 3 + 3]) / 4;
+        }
+        light = std::move(less);
+        width = wide;
+        height = high;
+    }
+    if (width < 8) throw Failure("it is narrower than 8 pixels");
+    const std::string head = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y " + std::to_string(height) + " +X " + std::to_string(width) + "\n";
+    Bytes to(head.begin(), head.end());
+    std::vector<uint8_t> parts[4];
+    for (std::vector<uint8_t>& part : parts) part.resize(width);
+    for (size_t y = 0; y < height; y++) {
+        for (size_t x = 0; x < width; x++) {
+            const float* from = &light[(y * width + x) * 3];
+            const float brightest = std::max({from[0], from[1], from[2]});
+            int power = 0;
+            const float much = brightest < 1e-32f ? 0 : std::frexp(brightest, &power) * 256 / brightest;
+            for (size_t k = 0; k < 3; k++) parts[k][x] = uint8_t(std::min(from[k] * much, 255.0f));
+            parts[3][x] = much == 0 ? 0 : uint8_t(power + 128);
+        }
+        to.insert(to.end(), {2, 2, uint8_t(width >> 8), uint8_t(width & 255)});
+        for (const std::vector<uint8_t>& part : parts) pack_line(to, part);
+    }
+    return to;
 }

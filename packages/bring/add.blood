@@ -147,7 +147,7 @@ fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known
     if raw.pictures.len() == 0 { fail Trouble { message: "${file_of(file)} has no picture" } }
     let first = "${raw.pictures[0].first_width}x${raw.pictures[0].first_height}"
     let (width, height) = (raw.pictures[0].width, raw.pictures[0].height)
-    if raw.pictures[0].wide_range { raw.note("light brighter than white was made darker: the engine has no pictures of light yet") }
+    if raw.pictures[0].wide_range { return bench.add_light(file, order, name, known, first)? }
     if first != "${width}x$height" { raw.note("was $first") }
     let painter = Painter {}
     let _ = painter.keep(name, width, height, raw.pictures[0].pixels, false)
@@ -159,25 +159,50 @@ fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known
     Told { path: path.clone(), lines: ["${width}x$height pixels", "${room(model.memory())} on the graphics card, ${room(size)} on the disk"], use_: use_of("texture", order.folder, name, path), source: source_of(order, raw.facts, known, name), notes: raw.notes.clone() }
 }
 
+/// A picture with light of any strength, mostly a sky all around.
+fn Bench.add_light(mut bench: Bench, file: str, order: Order, name: str, known: Source, first: str) -> Told needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let path = "${order.folder}/$name.hdr"
+    let made = bench.new_path("hdr")
+    let _ = bench.read("light", file, [made.clone(), "${order.texture}"])?
+    let bytes = std.sys.Fs.read(made) ?? fail Trouble { message: "the reader wrote nothing" }
+    let size = bytes.len()
+    save(path, bytes)?
+    Told { path: path.clone(), lines: ["light of any strength, was $first, ${room(size)} on the disk"], use_: "app.scene.sky = .Some(bloodbit.Sky { picture: .Some(app.texture(\"$path\")) })", source: source_of(order, [], known, name), notes: [] }
+}
+
 fn Bench.add_other(mut bench: Bench, file: str, order: Order, name: str, known: Source, kind: Kind) -> Told needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
     let path = if kind == .Sound { "${order.folder}/$name.ogg" } else { "${order.folder}/$name.ttf" }
     try { std.sys.Fs.make_dir_all(order.folder)? } catch { _ => fail Trouble { message: "cannot make the folder ${order.folder}" } }
-    let answer = bench.read(if kind == .Sound { "sound" } else { "font" }, file, [path.clone()])?
+    let ending = ending_of(file).0
+    let answer = if ending == "ogg" || ending == "oga" {
+        save(path, std.sys.Fs.read(file) ?? fail Trouble { message: "cannot read $file" })?
+        Answer { code: 0, out: "", wrong: "" }
+    } else { bench.read(if kind == .Sound { "sound" } else { "font" }, file, [path.clone()])? }
     let notes: Vec<str> = []
     let facts: Vec<str> = []
     for line in answer.out.split("\n") { if line.starts_with("note ") { notes.push(line[5..line.len].clone()) } else if line.len > 0 { facts.push(one_line(line)) } }
-    let size = (std.sys.Fs.read(path) ?? []).len()
-    Told { path: path.clone(), lines: ["${listed(facts, 8)}, ${room(size)} on the disk"], use_: if kind == .Sound { "app.sound(\"$path\")" } else { "app.font(\"$path\")" }, source: source_of(order, [], known, name), notes }
+    let bytes = std.sys.Fs.read(path) ?? []
+    if kind == .Sound {
+        let seconds = try { sound.seconds_of(bytes)? } catch { sound.Error { message } => { let _ = try std.sys.Fs.remove(path); fail Trouble { message: "${file_of(file)} cannot be read: $message" } } }
+        facts.push("${round(seconds.to_f32(), 100.0)} seconds")
+    }
+    let size = bytes.len()
+    Told { path: path.clone(), lines: ["${listed(facts, 8)}, ${room(size)} on the disk"], use_: if kind == .Sound { "app.sound(\"$path\")" } else { use_of("font", order.folder, name, path) }, source: source_of(order, [], known, name), notes }
 }
 
 /// Draws the asset from several sides without a window. Nothing when there is no graphics card or no program for it.
 fn Bench.look_at(bench: Bench, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let (ending, name) = ending_of(path)
     if bench.look == "" || !(ending == "model" || ending == "material") { return "" }
+    bench.paint([path.clone()], name)
+}
+
+/// Starts the program `look` with words and gives the path of its picture.
+fn Bench.paint(bench: Bench, what: [str], name: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let picture = ".cache/look/$name.png"
     try { std.sys.Fs.make_dir_all(".cache/look")? } catch { _ => return "" }
     let command = std.sys.command(bench.look)
-    std.sys.arg(mut command, path)
+    for word in what { std.sys.arg(mut command, word) }
     let words: Vec<str> = ["BLOODBIT_PICTURE=$picture", "BLOODBIT_FRAMES=3"]
     for (key, value) in std.sys.Env.vars() { if !key.starts_with("BLOODBIT_PICTURE") && !key.starts_with("BLOODBIT_FRAMES") { words.push("$key=$value") } }
     command.env = .Some(move words)

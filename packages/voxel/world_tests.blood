@@ -11,19 +11,17 @@ fn yard(mut scene: bloodbit.Scene) -> World {
 
 fn World.wait(mut me: World, mut scene: bloodbit.Scene, seconds: f32) { for _ in 0..(seconds * 60.0).to_u64() { me.fall(mut scene, 1.0 / 60.0) } }
 
-test "boxes fill the same room as the voxels" {
-    let chance = geo.Chance.new(5)
-    let grid = Grid.new(spot(20, 13, 17))
-    for _ in 0..6 { let a = spot(chance.below(20), chance.below(13), chance.below(17)); let _ = grid.fill(a, a.add(spot(chance.below(9), chance.below(9), chance.below(9))), 1) }
-    let again = Grid.new(grid.size)
-    let count: i64 = 0
-    for block in grid.blocks(spot(0, 0, 0), grid.size, 1) { count += block.size.count(); let _ = again.fill(block.at, block.at.add(block.size).sub(spot(1, 1, 1)), 1) }
-    assert count == grid.solid().to_i64()
-    for x in 0..20i32 { for y in 0..13i32 { for z in 0..17i32 { assert (grid.get(spot(x, y, z)) == 0) == (again.get(spot(x, y, z)) == 0) } } }
-    let ball = Grid.new(spot(30, 30, 30))
-    let _ = ball.fill_ball(geo.vec3(15.0, 15.0, 15.0), 14.0, 1)
-    let rough = ball.rough_blocks()
-    assert rough.len() <= MOST_BLOCKS && rough.len() > 1 && middle_of(rough).sub(geo.vec3(15.0, 15.0, 15.0)).length() < 1.0
+test "the weight and the spin of a box are those of the books" {
+    let grid = Grid.new(spot(10, 20, 30))
+    let _ = grid.fill(spot(0, 0, 0), spot(9, 19, 29), 1)
+    let body = grid.body(0.1)
+    assert std.f32.abs(body.mass - 6.0) < 0.001 && body.middle.sub(geo.vec3(0.5, 1.0, 1.5)).length() < 0.0001
+    assert std.f32.abs(1.0 / body.light.x.x - 6.0 / 12.0 * (4.0 + 9.0)) < 0.001
+    assert std.f32.abs(1.0 / body.light.y.y - 6.0 / 12.0 * (1.0 + 9.0)) < 0.001
+    assert std.f32.abs(body.reach - geo.vec3(0.5, 1.0, 1.5).length()) < 0.001
+    let corners: u64 = 0
+    for foot in body.feet { if std.f32.abs(foot.length() - body.reach) < 0.001 { corners += 1 } }
+    assert corners == 8 && body.feet.len() <= MOST_FEET
 }
 
 test "a box falls, lies on the floor and is still" {
@@ -34,8 +32,9 @@ test "a box falls, lies on the floor and is still" {
     world.drop(mut scene, move box, geo.vec3(9.0, 2.0, 1.0), geo.Quat.turned(geo.vec3(0.3, 0.2, 1.0).normalized(), 0.4))
     world.wait(mut scene, 4.0)
     assert world.parts.len() == 1
-    assert world.space.asleep(world.parts[0].body)
-    assert std.f32.abs(world.middle(0).y - 0.8) < 0.05
+    let motion = world.parts[0].motion
+    assert motion.rests()
+    assert std.f32.abs(motion.at.y - 0.8) < 0.05
 }
 
 test "a wall that loses its foot falls, and the same hits give the same world" {
@@ -52,16 +51,14 @@ test "a wall that loses its foot falls, and the same hits give the same world" {
         let place: u64 = world.ground.grid.hash()
         for part in world.parts {
             sum += part.model.grid.solid()
-            let at = world.space.at(part.body)
-            let turn = world.space.turn(part.body)
-            assert at.y > 0.2 && at.y < 5.0
-            for number in [at.x, at.y, at.z, turn.x, turn.w] { place = (place ^ number.to_bits().to_u64()).wrapping_mul(1099511628211) }
+            assert part.motion.at.y > 0.2 && part.motion.at.y < 5.0
+            for number in [part.motion.at.x, part.motion.at.y, part.motion.at.z, part.motion.turn.x, part.motion.turn.w] { place = (place ^ number.to_bits().to_u64()).wrapping_mul(1099511628211) }
         }
         assert sum <= before
         sums.push(place)
     }
     assert sums[0] == sums[1]
-    assert sums[0] == 11356274844564262495
+    assert sums[0] == 13246622071162061737
 }
 
 test "a line finds the nearest of ground and parts" {
@@ -89,32 +86,4 @@ test "there are never more parts than the world allows" {
     }
     world.wait(mut scene, 0.1)
     assert world.parts.len() == 5
-}
-
-test "loose parts lie on each other" {
-    let scene = bloodbit.Scene {}
-    let world = yard(mut scene)
-    for i in 0..3i32 {
-        let box = Grid.new(spot(8, 8, 8))
-        let _ = box.fill(spot(0, 0, 0), spot(7, 7, 7), 1)
-        world.drop(mut scene, move box, geo.vec3(9.0, 0.5 + i.to_f32() * 0.9, 1.0), geo.Quat.IDENTITY)
-    }
-    world.wait(mut scene, 3.0)
-    for i in 0..3u64 { assert std.f32.abs(world.middle(i).y - 0.8 - i.to_f32() * 0.8) < 0.05 }
-}
-
-test "what lies on the ground falls when the ground goes, and old bodies leave" {
-    let scene = bloodbit.Scene {}
-    let world = yard(mut scene)
-    let box = Grid.new(spot(8, 8, 8))
-    let _ = box.fill(spot(0, 0, 0), spot(7, 7, 7), 1)
-    world.drop(mut scene, move box, geo.vec3(9.0, 0.4, 1.0), geo.Quat.IDENTITY)
-    world.wait(mut scene, 2.0)
-    assert world.space.asleep(world.parts[0].body)
-    let _ = world.ground.grid.cut(spot(85, 1, 5), spot(103, 3, 23))
-    world.wait(mut scene, 2.0)
-    assert std.f32.abs(world.middle(0).y - 0.5) < 0.05
-    world.remove(mut scene, 0)
-    world.wait(mut scene, 11.0)
-    assert world.space.count() == 0
 }

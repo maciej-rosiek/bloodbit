@@ -30,10 +30,8 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 
 - What touches the floor of the ground grid (`y` = 0) stands. After a hit, what has no way to the floor falls as a part of its own.
 - `world.parts` are the loose parts. `hit_part` breaks one, `drop` adds one from a grid, `remove` takes one away.
-- `world.space` has the bodies of the parts and of the ground. Put your own crates into it: `fall` moves them too. For a player call
-  `world.tread(app.scene, walker.at, 2.0)`, then `walk.step(mut app, world.space, mut walker)`: it climbs, falls into holes and stops at walls.
-- `heavy` (kilograms of a cubic metre), `space.gravity`, `brittle` (the speed in m/s from which a part cracks), `dust` (parts with fewer voxels vanish), `most_parts` and `most_meshes` are yours to set.
-- `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`.
+- `gravity`, `brittle` (the speed in m/s from which a part cracks), `dust` (parts with fewer voxels vanish), `most_parts` and `most_meshes` are yours to set.
+- `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`. `examples/valley` uses it.
 - `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
   A grid is plain data. The same calls give the same hash on all systems.
 
@@ -60,12 +58,12 @@ land.put(ring.grid, voxel.spot(188, 25, 176).add(ring.corner))
 - `weave.blood` joins equal faces to large rectangles, with a soft shade in the corners. Chunks with many triangles have two coarser levels.
   Only changed chunks get a new mesh, the nearest ones first.
 - `loose.blood` finds what came loose. It looks at upright runs of voxels, the lowest first, so it can stop early when a piece still stands.
-- Weight comes from the bodies of [`bump`](bump.md). A part is a group of at most ten boxes with coarser cells for a rough shape (`boxes.blood`), and the ground gets
-  exact boxes for each chunk, but only near something that moves. A hit faster than `brittle` cracks a part in two.
+- `fall.blood` is a small fall, not a physics engine: `Motion.step(body, ground, gravity, seconds)` moves one part and lets it touch the ground grid with
+  up to 64 of its corners. The bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11) can take the place of this one function.
 
 ## Limits
 
-- A part holds as long as one voxel joins it to the floor: there is no strain in the voxels. Rough parts can lie a voxel or two in each other.
+- Loose parts do not push each other. They lie in each other where they meet.
 - Clear voxels (glass) are not possible: each voxel hides what is behind it.
 - A side of a grid has at most 4096 voxels, a grid at most 255 paints.
 - In a browser there is one thread, so a `World` makes at most 16 meshes in a frame there. The rest follows in the next frames.
@@ -77,11 +75,11 @@ Measured on a Ryzen 7 5700X (16 threads) and an RTX 3070 while other programs ke
 | Work | Mean | Best |
 | --- | --- | --- |
 | Mesh of a chunk, with its coarse levels | 0.41 ms | 0.06 ms |
-| A hit of 12 voxels across in a land of 512 x 128 x 512, with the search for loose parts | 0.10 ms | 0.04 ms |
-| Its new meshes (at most 9 chunks), on one thread | 1.7 ms | 0.4 ms |
-| A step of 200 loose parts, all awake on hills (up to 1,200 contacts) | 4.6 ms | 0.4 ms |
+| A hit of 12 voxels across in a land of 512 x 128 x 512, with the search for loose parts | 0.19 ms | 0.05 ms |
+| Its new meshes (at most 9 chunks), on one thread | 2.5 ms | 0.6 ms |
+| A step of 200 loose parts | 2.9 ms | 0.9 ms |
 | A line across the whole land | 0.006 ms | |
 | Save and load of the land, 17 million voxels in 17 MB | 31 ms and 20 ms | 30 ms and 18 ms |
 
 `examples/valley` draws its 512 x 128 x 512 voxels with 103 to 206 frames a second at 1280 x 720, with 1.1 million triangles in 890 draws. The card needs
-0.7 ms for that. `examples/breach` has 215 to 269 frames a second. During 700 shots in 23 seconds it kept at least 68, and its memory stayed at 487 MB.
+0.7 ms for that. `examples/breach` has 215 to 269 frames a second.

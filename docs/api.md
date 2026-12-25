@@ -13,6 +13,7 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
   movement, `app.mouse_caught()` says whether it is so.
 - Mouse and scene: `app.pick()` is the node below the mouse with place and normal (`Hit`), `app.ray()` the ray.
 - Files (asked for in `start`, read before the next frame): `app.model("fox")`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
+  `app.font("pacifico")` gives all words on the window the letters of a TTF file. A name without an ending is a file in `assets` that [`tools/bit add`](assets.md) made.
 
 ## Values
 
@@ -38,7 +39,8 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 - Whole picture: `scene.sky`, `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
 - Movement: `scene.tween(node, .Move(place), Motion { seconds: 0.5, ease: .Back })`. A `Change` is `.Move`, `.Turn`, `.Size` or `.Tint`. `Ease` is `.Linear`, `.In`, `.Out`,
   `.InOut`, `.Back`, `.Bounce` or `.Elastic`, `Repeat` is `.Once`, `.Again` or `.BackAndForth`. `scene.stop(node)` ends it, `scene.tweening(node)` asks.
-- Models: `scene.play`, `scene.blend`, `scene.rest`, `scene.playing`, `scene.clips`, `scene.find(fox, "Head")`, `scene.room` (the box round it). For a model that code makes:
+- Models: `scene.play(fox, "Run", Act { once: true, then: "Idle", part: "chest", speed: 1.5, fade: 0.2 })`, `scene.blend(fox, "Walk", "Run", 0.4)`, `scene.rest`,
+  `scene.playing`, `scene.clips` (names and seconds), `scene.find(fox, "Head")` is a limb as a node, `scene.name_of`, `scene.room` (the box round it). For a model that code makes:
   `scene.keep_model` and `scene.model`.
 - Particles: `scene.particles(Particles { .. })`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
 - Marks: `scene.decal(Decal { .. })` throws a picture on solid things, `scene.words(Words { .. })` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps

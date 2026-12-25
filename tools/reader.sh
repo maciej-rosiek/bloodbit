@@ -25,14 +25,13 @@ take cgltf jkuhlmann/cgltf 360db1a95480fe102ae9c69b27c5d101167ff5ba /cgltf.h /LI
 take ufbx ufbx/ufbx 29903ab594e6c569e41ec1bf683aff23a5356116 /ufbx.c /ufbx.h /LICENSE
 take meshoptimizer zeux/meshoptimizer 9e1f07b159d3cb777f1c67ed31fc11fd117986f4 /src /LICENSE.md
 take draco google/draco 554628821c3448319d7d4ae48db170b8c63e1aaf /src/draco /LICENSE
-take stb nothings/stb 21866938dc8288aec83f31bb02e655a0d3847cd7 /stb_image.h /stb_truetype.h /stb_vorbis.c /LICENSE
+take stb nothings/stb 21866938dc8288aec83f31bb02e655a0d3847cd7 /stb_image.h /stb_truetype.h /LICENSE
 take dr_libs mackron/dr_libs dfbebc36e7a17a0f9511798c1bd77d96f0e74413 /dr_flac.h /dr_mp3.h /dr_wav.h /LICENSE
 take bcdec iOrange/bcdec 80859ed3b7afb1c527a2a99d70c61457bea72d0c /bcdec.h /LICENSE
 take basisu BinomialLLC/basis_universal 9bebe16726b3a61c8c213eeee3b7cffb462ef34e /transcoder /zstd /LICENSE
 take tinyexr syoyo/tinyexr b9502408878645e830583a87380bd2a3851438f6 /include /src /deps/zstd /deps/math /LICENSE
 take libwebp webmproject/libwebp 4fa21912338357f89e4fd51cf2368325b59e9bd9 /src /COPYING /PATENTS
 take miniz richgel999/miniz 77d0dce8627735138c51770d1799a1ef48f2117d '/*.c' '/*.h' /LICENSE
-take tinyply ddiakopoulos/tinyply c9bb690dfe5e9105961e9e28120c48c9ae084bc6 /source/tinyply.h /source/tinyply.cpp /README.md
 take ogg xiph/ogg be05b13e98b048f0b5a0f5fa8ce514d56db5f822 /include /src /COPYING
 take vorbis xiph/vorbis 0657aee69dec8508a0011f47f3b69d7538e9d262 /include /lib /COPYING
 

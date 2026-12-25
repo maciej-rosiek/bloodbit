@@ -1,0 +1,161 @@
+/// Looks for assets on the platforms that let programs search.
+namespace bring
+
+struct Hit { id: str, kind: str, licence: str, facts: str, title: str, author: str, picture: str, worth: u64 = 0 }
+
+/// The answer of a platform that sends its whole list: kept for a day.
+fn Bench.ask_once(mut bench: Bench, address: str, name: str) -> Vec<u8> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let path = ".cache/found/$name.json"
+    let written = if (try std.sys.Fs.stat(path)) is .Ok(there) { there.modified.ns } else { 0 }
+    if written + 86400000000000 > std.sys.Clock.wall().ns { if (try std.sys.Fs.read(path)) is .Ok(bytes) { return bytes } }
+    let bytes = bench.ask(address)?
+    save(path, bytes)?
+    bytes
+}
+
+fn parts_of(words: str) -> Vec<str> {
+    let list: Vec<str> = []
+    for word in words.lower().split(" ") { if word.len > 0 { list.push(word.clone()) } }
+    list
+}
+
+/// Every word must be somewhere. A word in the name counts more than one in the marks.
+fn worth_of(words: [str], name: str, marks: str) -> u64 {
+    let sum: u64 = 0
+    for word in words {
+        if name.contains(word) { sum += 3 } else if marks.contains(word) { sum += 1 } else { return 0 }
+    }
+    sum
+}
+
+fn Bench.search_poly_haven(mut bench: Bench, words: [str], kind: str) -> Vec<Hit> needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask_once("https://api.polyhaven.com/assets?type=${match kind { "model" => "models", "material" => "textures", _ => "hdris" }}", "polyhaven-$kind")?
+    let all = std.json.Cursor.new(bytes)
+    let list: Vec<Hit> = []
+    while all.next_field()? is .Some(one) {
+        let about = one.value
+        let title = about.str_or("name", "")?
+        let marks = ""
+        for name in ["tags", "categories"] { let some = about.opt_field(name)? ?? continue; while some.next_elem()? is .Some(mark) { marks = "$marks ${mark.as_str()?}" } }
+        let worth_ = worth_of(words, title.lower(), marks.lower())
+        if worth_ == 0 { continue }
+        let author = ""
+        if about.opt_field("authors")? is .Some(found) { let some = found; while some.next_field()? is .Some(name) { author = if author == "" { key_of(name)? } else { "$author, ${key_of(name)?}" } } }
+        let triangles = about.u64_or("polycount", 0)?
+        list.push(Hit { id: "polyhaven:${key_of(one)?}", kind: kind.clone(), licence: "CC0-1.0", facts: if triangles > 0 { "$triangles triangles" } else { "" }, title, author, picture: about.str_or("thumbnail_url", "")?, worth: worth_ * 10000000 + about.u64_or("download_count", 0)? })
+    }
+    list.sort_by({ (a: Hit, b: Hit) -> std.Ordering => b.worth.cmp(a.worth) })
+    list
+}
+
+fn Bench.search_ambient_cg(mut bench: Bench, words: str, kind: str, count: u64) -> Vec<Hit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask("https://ambientcg.com/api/v3/assets?q=${quoted(words)}&type=${match kind { "model" => "3d-model", "material" => "material", _ => "hdri" }}&limit=$count&include=title,type,thumbnails")?
+    let all = std.json.Cursor.new(bytes).field("assets")?
+    let list: Vec<Hit> = []
+    while all.next_elem()? is .Some(one) {
+        let picture = if one.opt_field("thumbnails")? is .Some(some) { some.str_or("256-JPG-FFFFFF", some.str_or("256-PNG", "")?)? } else { "" }
+        list.push(Hit { id: "ambientcg:${one.field("id")?.as_str()?}", kind: kind.clone(), licence: "CC0-1.0", facts: "", title: one.str_or("title", "")?, author: "ambientCG", picture })
+    }
+    list
+}
+
+fn Bench.search_sketchfab(mut bench: Bench, words: str, count: u64, licence: str) -> Vec<Hit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask("https://api.sketchfab.com/v3/search?type=models&downloadable=true&q=${quoted(words)}&count=$count${if licence == "CC0-1.0" { "&license=cc0" } else { "" }}")?
+    let all = std.json.Cursor.new(bytes).field("results")?
+    let list: Vec<Hit> = []
+    while all.next_elem()? is .Some(one) {
+        if one.bool_or("isAgeRestricted", false)? { continue }
+        let picture = ""
+        let wide: u64 = 100000
+        if one.opt_field("thumbnails")? is .Some(some) {
+            let images = some.field("images")?
+            while images.next_elem()? is .Some(image) { let width = image.u64_or("width", 0)?; if width >= 200 && width < wide { wide = width; picture = image.str_or("url", "")? } }
+        }
+        let facts = "${one.u64_or("faceCount", 0)?} triangles"
+        let clips = one.u64_or("animationCount", 0)?
+        if clips > 0 { facts = "$facts, $clips clips" }
+        if one.opt_field("archives")? is .Some(files) { if files.opt_field("glb")? is .Some(glb) { facts = "$facts, ${room(glb.u64_or("size", 0)?)}" } }
+        list.push(Hit { id: "sketchfab:${one.field("uid")?.as_str()?}", kind: "model", licence: licence_name(one.field("license")?.str_or("label", "")?), facts, title: one.str_or("name", "")?, author: one.field("user")?.str_or("displayName", "")?, picture })
+    }
+    list
+}
+
+fn Bench.search_freesound(mut bench: Bench, words: str, count: u64) -> Vec<Hit> needs { std.sys.Process, std.sys.Env, std.sys.Fs } fails { Trouble, std.json.Bad } {
+    let bytes = bench.ask("https://freesound.org/apiv2/search/?query=${quoted(words)}&page_size=$count&fields=id,name,username,license,duration", "FREESOUND_TOKEN", "Token")?
+    let all = std.json.Cursor.new(bytes).field("results")?
+    let list: Vec<Hit> = []
+    while all.next_elem()? is .Some(one) {
+        list.push(Hit { id: "freesound:${one.u64_or("id", 0)?}", kind: "sound", licence: licence_name(one.str_or("license", "")?), facts: "${round(one.f64_or("duration", 0.0)?.to_f32(), 10.0)} s", title: one.str_or("name", "")?, author: one.str_or("username", "")?, picture: "" })
+    }
+    list
+}
+
+/// One from each platform after the other, so that none hides the rest.
+fn mixed(lists: [Vec<Hit>], count: u64) -> Vec<Hit> {
+    let made: Vec<Hit> = []
+    let row: u64 = 0
+    let more = true
+    while more && made.len() < count {
+        more = false
+        for list in lists { if row < list.len() && made.len() < count { made.push(list[row].clone()); more = true } }
+        row += 1
+    }
+    made
+}
+
+/// The previews of all finds on one picture, with the numbers of the list.
+fn Bench.sheet(mut bench: Bench, hits: [Hit]) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if bench.look == "" { return "" }
+    let words: Vec<str> = ["--found"]
+    for i in 0..hits.len {
+        if hits[i].picture == "" { continue }
+        let to = bench.new_path("picture")
+        let _ = download(hits[i].picture, to) ?? continue
+        words.push(std.sys.Fs.resolve(to) ?? to)
+        words.push("${i + 1} ${hits[i].title}")
+    }
+    if words.len() == 1 { return "" }
+    bench.paint(words, "found")
+}
+
+fn Bench.search(mut bench: Bench, order: Order) -> str needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Clock } fails { Trouble } {
+    let words = ""
+    for word in order.words { words = if words == "" { word.clone() } else { "$words $word" } }
+    let plain = parts_of(words)
+    if plain.len() == 0 { fail Trouble { message: "search for what? For example: tools/bit search wooden barrel --kind model" } }
+    let licence = licence_name(order.licence)
+    let kinds: Vec<str> = if order.kind == "" { ["model", "material"] } else { [order.kind.clone()] }
+    let lists: Vec<Vec<Hit>> = []
+    let silent = ""
+    let ask_for = if licence == "" { order.count } else { 24 }
+    for kind in kinds {
+        for platform in ["polyhaven", "ambientcg", "sketchfab", "freesound"] {
+            let fits = match platform { "sketchfab" => kind == "model", "freesound" => kind == "sound", _ => kind != "sound" }
+            if !fits || order.from_ != "" && order.from_ != platform { continue }
+            if platform == "freesound" && (std.sys.Env.var("FREESOUND_TOKEN") ?? "") == "" { fail Trouble { message: "sounds come from Freesound, and it needs a key in FREESOUND_TOKEN (https://freesound.org/apiv2/apply). Without a key: Kenney (https://kenney.nl/assets/category:Audio) has free packs to download in a browser" } }
+            let hits = try {
+                match platform {
+                    "polyhaven" => bench.search_poly_haven(plain, kind)?
+                    "ambientcg" => bench.search_ambient_cg(words, kind, ask_for)?
+                    "sketchfab" => bench.search_sketchfab(words, ask_for, licence)?
+                    _ => bench.search_freesound(words, ask_for)?
+                }
+            } catch { std.json.Bad { .. } => { silent = "$silent$platform answers in a form that this program does not know\n"; continue }, Trouble { message } => { silent = "$silent$message\n"; continue } }
+            if licence != "" { hits.retain({ (one: Hit) -> bool => one.licence.starts_with(licence) }) }
+            lists.push(move hits)
+        }
+    }
+    let found = mixed(lists, order.count)
+    if found.len() == 0 { return "${silent}nothing found for \"${one_line(words)}\"\n" }
+    let text = ""
+    let locked = false
+    for i in 0..found.len() {
+        let one = found[i].clone()
+        text = "$text${i + 1}. ${one.id}  ${one.kind}  ${if one.licence == "" { "licence not known" } else { one.licence.clone() }}${if one.facts == "" { "" } else { "  ${one.facts}" }}  ${one_line(one.title)}, by ${one_line(one.author)}\n"
+        if one.id.starts_with("sketchfab:") { locked = true }
+    }
+    let picture = if order.look { bench.sheet(found) } else { "" }
+    if picture != "" { text = "${text}look at: $picture\n" }
+    if locked && (std.sys.Env.var("SKETCHFAB_TOKEN") ?? "") == "" { text = "${text}Sketchfab gives files only with a key in SKETCHFAB_TOKEN, or through a browser\n" }
+    "$silent${text}take one: tools/bit add ${found[0].id}\n"
+}

@@ -9,9 +9,6 @@
 #define DR_WAV_IMPLEMENTATION
 #define DR_WAV_NO_STDIO
 #include <dr_wav.h>
-#define STB_VORBIS_NO_STDIO
-#define STB_VORBIS_NO_PUSHDATA_API
-#include <stb_vorbis.c>
 #include <vorbis/vorbisenc.h>
 
 #include <algorithm>
@@ -33,16 +30,6 @@ void take(Sound& to, float* from, void (*release)(void*)) {
     if (!from || to.frames == 0 || to.channels == 0) throw Failure("this sound is broken or empty");
     if (to.frames > MOST_BYTES / to.channels / 4) throw Failure("this sound is too long");
     to.numbers.assign(from, from + to.frames * to.channels);
-}
-
-void check_ogg(const Bytes& bytes) {
-    int wrong = 0;
-    stb_vorbis* reader = stb_vorbis_open_memory(bytes.data(), int(bytes.size()), &wrong, nullptr);
-    if (!reader) throw Failure("this Ogg file has no Vorbis sound (Opus has no reader)");
-    const stb_vorbis_info info = stb_vorbis_get_info(reader);
-    const float seconds = stb_vorbis_stream_length_in_seconds(reader);
-    stb_vorbis_close(reader);
-    std::cout << "seconds " << seconds << "\nchannels " << info.channels << "\nrate " << info.sample_rate << "\n";
 }
 
 Bytes pack_ogg(const Sound& sound) {
@@ -100,11 +87,6 @@ void read_sound(const fs::path& from, const fs::path& to) {
     const Bytes bytes = read_file(from);
     if (bytes.size() < 12) throw Failure("this sound is broken or empty");
     const std::string sign(bytes.begin(), bytes.begin() + 4);
-    if (sign == "OggS") {
-        check_ogg(bytes);
-        write_file(to, bytes);
-        return;
-    }
     Sound sound;
     if (sign == "fLaC") {
         drflac_uint64 frames = 0;
@@ -134,5 +116,5 @@ void read_sound(const fs::path& from, const fs::path& to) {
     }
     for (float& value : sound.numbers) value = std::isfinite(value) ? std::clamp(value, -1.0f, 1.0f) : 0;
     write_file(to, pack_ogg(sound));
-    std::cout << "seconds " << double(sound.frames) / sound.rate << "\nchannels " << sound.channels << "\nrate " << sound.rate << "\n";
+    std::cout << "channels " << sound.channels << "\nrate " << sound.rate << "\n";
 }

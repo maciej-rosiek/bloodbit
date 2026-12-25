@@ -111,27 +111,14 @@ Blood needs more code than C# or JavaScript for the same thing, and more code co
 
 ## Assets from online platforms
 
-An agent finds an asset online and brings it into a game with one command. `tools/bit add` takes a file and does 2, 3, 6 and 7 for the
-formats in [`docs/assets.md`](assets.md); addresses, ids and the search come next.
+`tools/bit search` and `tools/bit add` find an asset, download it, check it, repair it and write the form of the engine; [`docs/assets.md`](assets.md) has the
+formats, the platforms with their terms, and what is repaired. Still missing:
 
-1. **`bloodbit add <address, id or file>`** downloads, checks, converts, and writes one internal form that loads fast. It answers in text:
-   size in metres, triangles, materials, animations, memory, licence, what it changed or left out, and one small sheet of previews.
-2. **Formats.** Models: glTF and GLB (with Draco, meshopt and KTX2), then FBX (candidate: [ufbx](https://github.com/ufbx/ufbx)), OBJ with
-   MTL, STL, PLY; later USD, and `.blend` through an installed Blender. Pictures: PNG, JPEG, WebP, TGA, HDR, EXR, KTX2, DDS. Sound: WAV,
-   Ogg, MP3, FLAC. Fonts: TTF, OTF. Small well-known C libraries with a free licence and a fixed version come before own code. The tool
-   converts, so a finished game has only the readers that it needs.
-3. **Repairs**: unit and axis, the origin on the ground, missing normals and tangents, too many triangles, too large textures (compressed for
-   each platform), metal and roughness in one or two pictures, animations for another skeleton of the same kind.
-4. **Sources.** A direct connection only where an official API and the terms allow it. For the others the command takes a file that a
-   person downloaded. No scraping, no way around a login. Keys come from the environment and never go into files or logs. To check, one
-   by one, with links: Poly Haven, ambientCG, Kenney, Quaternius, Poly Pizza, Sketchfab, OpenGameArt, itch.io, Freesound, Google Fonts,
-   Mixamo, Fab.
-5. **Search** from the command: a text list (name, licence, triangles, size) and one small sheet of previews.
-6. **Licences**: the licence, author and address stay beside each asset, and a finished game gets a file with the credits. A warning comes
-   when a licence is unknown, or does not allow sale or changes.
-7. **A downloaded file is not trusted**: limits for size and count, no path outside the target folder, readers tested with broken files,
-   nothing in it ever runs.
-8. **Tests with real files** of several sources and tools. Only small CC0 samples go into this repository, named in `THIRD_PARTY.md`.
+1. **Clips for another skeleton** of the same kind, for example the dances of Mixamo on a knight of KayKit.
+2. **Shape keys** (morph targets): `add` leaves them out and says so.
+3. **Packed pictures for phones**: a card without BC pictures needs ASTC or plain ones.
+4. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
+5. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Missing, by value for a small game
 
@@ -143,7 +130,7 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 17. **Terrain**, and **ways to walk** (pathfinding).
 19. **Touch**: a stick and buttons on the glass for phones. Gamepads work, on the web too.
 20. **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-21. **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
+21. **Voxels**: clear voxels, loose parts that push each other (with the bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11)), and a mesh with pictures turned into voxels.
 
 ## Large goals
 
