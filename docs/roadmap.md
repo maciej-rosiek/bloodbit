@@ -83,11 +83,10 @@ What works is in the table above. Open:
 
 - **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
 - **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
-- **Tests of Windows at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)), later also of macOS, with the CI as an additional check.
 - **Errors that help** ([#21](https://github.com/maciej-rosiek/bloodbit/issues/21)): the file, the line, the wrong value and the likely repair. Checks for NaN and wrong sizes at the
   border of the API. A game that nobody watches never hangs: it ends with an error.
 - **Everything as text files**: scenes, materials, settings. No binary project files.
-- **Limits in the CI**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
+- **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.
 - **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
@@ -162,6 +161,10 @@ that here.
    - Then DLSS: only NVIDIA cards, only Windows and Linux. It is a closed library with [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt),
      which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
    - Small step: one example with the picture at half the size, upscaled by each way, side by side.
+
+## Later
+
+- **Tests of Windows and macOS** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)), at home first, with the CI as an additional check. Tools and features come before.
 
 ## Not planned
 

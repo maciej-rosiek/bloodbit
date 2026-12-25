@@ -33,10 +33,10 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 
 | System | State |
 | --- | --- |
-| Linux (Wayland, X11) | works, checked by the CI |
+| Linux (Wayland, X11) | works, tested before each push |
 | Web (WebGPU) | works, checked by the CI: [all examples](https://bloodbit.maciej-rosiek.workers.dev) |
-| macOS | works, checked by the CI, and [on an Apple M4 Pro](docs/platforms.md) |
-| Windows | works, checked by the CI, but not yet tried [on a real graphics card](docs/platforms.md) |
+| macOS | works [on an Apple M4 Pro](docs/platforms.md) |
+| Windows | worked in the CI, but not tested now, and not yet tried [on a real graphics card](docs/platforms.md) |
 
 ## Examples
 

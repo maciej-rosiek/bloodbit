@@ -28,8 +28,9 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
-- The CI runs every 4 hours (Linux, Windows, macOS) and every 3 hours (web), not for each push. A red run sends an e-mail to the owner, so test here first.
-  `gh workflow run check.yml` (or `web.yml`) starts it by hand after a change that only another system can test.
+- `sh tools/publish.sh`: puts new and changed examples online at once. Run it after each push that changes an example, and `sh tools/publish.sh all` after a change of
+  the engine that players can see. It plays each page in a browser first.
+- The CI runs only by hand, `gh workflow run check.yml` or `web.yml`. `tools/push.sh` and `tools/publish.sh` are the tests.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
@@ -82,7 +83,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 
 ## Four systems
 
-A change must work on Linux, Windows, macOS and the web; the CI proves it. A new example comes into the CI by itself.
+A change must work on Linux and the web: test both here. Do not break Windows and macOS on purpose, but nobody tests them for now ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)).
 
 - A new C function needs a twin in `packages/web/page`, or the page says which one is missing. A changed struct in `packages/gpu/nri.blood`
   changes the same struct in `gpu.js`.
