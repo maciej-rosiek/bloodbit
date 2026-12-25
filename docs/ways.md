@@ -24,4 +24,4 @@ crowd.apart(at); crowd.near(at, { who, place => ... })                          
 - An opening must be about 1.1 m wide with the first values of `Person`; a smaller `cell` finds narrower ones and costs more.
 - Measured on a busy computer, one thread, 64 x 64 m with 65,000 squares: map 0.1 s, refresh 1.5 to 7 ms, path 20 µs, flow 6 ms,
   `flow.way` 0.4 µs, `Crowd.of` with `apart` for 10,000 people 1.4 ms.
-- An example is still missing.
+- Example: [`town`](../examples/town/town.blood), 5,000 people with two flows. Read big values such as a `Flow` through a helper function: `let flow = if a { me.one } else { me.two }` copies all of it.

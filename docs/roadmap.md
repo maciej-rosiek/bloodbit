@@ -44,6 +44,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Bodies, line and shape casts, touches | (Rapier) | `bump.Space`, `Scene.body`, [docs/bump.md](bump.md) |
 | Bodies with weight, friction, joints with motors, breaking, sleep | (Rapier) | `Space.step`, `hinge`, `pin`, `weld`, `rope` |
 | A character that walks, climbs steps and slides along walls | (Rapier) | `bump.Walker`, `Walk.step` |
+| Ways round walls, over stairs and bridges, for one walker or for thousands | (recast-navigation) | `ways.Map`, `Flow`, `Crowd`, [docs/ways.md](ways.md), `examples/town` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
@@ -172,10 +173,9 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 ## Missing, by value for a small game
 
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
-- **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
-- **Terrain**, and **ways to walk**: package `ways` is there (`docs/ways.md`), its example `town` is not finished.
+- **Terrain**: a land from a map of heights, with levels of detail, materials and bodies that stand on it.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([pixel.md](pixel.md)), most of it found while `underbough` was made:

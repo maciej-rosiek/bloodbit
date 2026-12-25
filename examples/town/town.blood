@@ -1,0 +1,151 @@
+/// 5,000 people go to the market and out of the gates again, up the stairs, over the bridge and under it.
+/// A click moves the market, G closes and opens the front gate, a drag turns the view.
+namespace town
+
+const PEOPLE: u64 = 5000
+const HALF: f32 = 50.0
+const WALL: f32 = 38.0
+const GATE: geo.Vec3 = geo.Vec3 { x: 6.0, y: 4.0, z: 0.8 }
+
+struct Town {
+    streets: Streets
+    person: bloodbit.Stamp
+    flag: bloodbit.Node
+    gate: bloodbit.Node
+    door: bump.Body = bump.Body.NONE
+    pressed: geo.Vec2 = geo.Vec2.ZERO
+}
+
+/// A box that people can walk on, and that stops them.
+fn block(mut space: bump.Space, mut scene: bloodbit.Scene, size: geo.Vec3, at: geo.Vec3, colour: u32) {
+    scene.box(size.x, size.y, size.z, at: at, colour: colour, roughness: 0.9)
+    let _ = space.add(.Box(size), at)
+}
+
+/// Eight steps up to `top`, the middle of the edge of a floor, from the direction `out`.
+fn stairs(mut space: bump.Space, mut scene: bloodbit.Scene, top: geo.Vec3, out: geo.Vec3, wide: f32) {
+    for i in 1..8u32 {
+        let high = top.y * (8 - i).to_f32() / 8.0
+        let size = geo.vec3(std.f32.abs(out.z) * wide + std.f32.abs(out.x) * 0.45, high, std.f32.abs(out.x) * wide + std.f32.abs(out.z) * 0.45)
+        block(mut space, mut scene, size, geo.vec3(top.x, high * 0.5, top.z).add(out.scale(i.to_f32() * 0.45 - 0.225)), 0xc9bda6)
+    }
+}
+
+fn gable() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let (a, b, c, d) = (geo.vec3(-0.5, 0.0, 0.5), geo.vec3(0.5, 0.0, 0.5), geo.vec3(0.5, 0.0, -0.5), geo.vec3(-0.5, 0.0, -0.5))
+    let (left, right) = (geo.vec3(-0.5, 1.0, 0.0), geo.vec3(0.5, 1.0, 0.0))
+    mesh.quad(a, left, right, b)
+    mesh.quad(c, right, left, d)
+    mesh.facet(b, right, c)
+    mesh.facet(d, left, a)
+    mesh
+}
+
+fn houses(mut space: bump.Space, mut scene: bloodbit.Scene) {
+    let chance = geo.Chance.new(12)
+    let roof = scene.geometry(gable())
+    let walls = [0xe9dcc3u32, 0xd9c4a0, 0xcfae8a, 0xe4cfc0]
+    let roofs = [0xa8503bu32, 0x8f4a3c, 0xb9684a]
+    for x in -3i32..=3 {
+        for z in -3i32..=3 {
+            if x * x <= 1 && z * z <= 1 || z == 0 && (x == 2 || x * x == 9) || x == 0 && z * z == 9 { continue }
+            let size = geo.vec3(5.0 + chance.single() * 3.0, 3.0 + chance.single() * 2.5, 5.0 + chance.single() * 3.0)
+            let at = geo.vec3(x.to_f32() * 10.5 + chance.single() * 1.4 - 0.7, size.y * 0.5, z.to_f32() * 10.5 + chance.single() * 1.4 - 0.7)
+            block(mut space, mut scene, size, at, walls[chance.below(4).to_u64()])
+            let node = scene.mesh(roof, at: at.with_y(size.y), turn: .{ y: if size.x < size.z { bloodbit.PI * 0.5 } else { 0.0 } }, colour: roofs[chance.below(3).to_u64()], roughness: 0.85)
+            scene.stretch_to(node, geo.vec3(std.f32.max(size.x, size.z) + 0.7, 2.2, std.f32.min(size.x, size.z) + 0.7))
+        }
+    }
+}
+
+/// The wall round the town, with a gate in the middle of each side.
+fn wall(mut space: bump.Space, mut scene: bloodbit.Scene) {
+    let long = WALL - 3.0
+    for side in [-WALL, WALL] {
+        for half in [-1.0f32, 1.0] {
+            let along = half * (3.0 + long * 0.5)
+            for (size, at) in [
+                (geo.vec3(long, 4.5, 1.4), geo.vec3(along, 2.25, side))
+                (geo.vec3(1.4, 4.5, long), geo.vec3(side, 2.25, along))
+                (geo.vec3(2.6, 6.5, 2.6), geo.vec3(half * 4.2, 3.25, side))
+                (geo.vec3(2.6, 6.5, 2.6), geo.vec3(side, 3.25, half * 4.2))
+                (geo.vec3(3.4, 7.0, 3.4), geo.vec3(side, 3.5, half * WALL))
+            ] { block(mut space, mut scene, size, at, 0xa79f93) }
+        }
+    }
+}
+
+/// Two high places with a bridge between them, high enough to go under it.
+fn market(mut space: bump.Space, mut scene: bloodbit.Scene) {
+    block(mut space, mut scene, geo.vec3(14.0, 2.4, 14.0), geo.vec3(0.0, 1.2, 0.0), 0xc9bda6)
+    block(mut space, mut scene, geo.vec3(6.0, 2.4, 6.0), geo.vec3(22.0, 1.2, 0.0), 0xc9bda6)
+    block(mut space, mut scene, geo.vec3(12.0, 0.3, 3.0), geo.vec3(13.0, 2.25, 0.0), 0xc9bda6)
+    for out in [geo.Vec3.LEFT, geo.Vec3.BACK, geo.Vec3.FORWARD] { stairs(mut space, mut scene, out.scale(7.0).with_y(2.4), out, 7.0) }
+    for out in [geo.Vec3.BACK, geo.Vec3.FORWARD] { stairs(mut space, mut scene, out.scale(3.0).add(geo.vec3(22.0, 2.4, 0.0)), out, 4.0) }
+}
+
+fn figure() -> stage.Mesh {
+    let mesh = stage.capsule(0.21, 1.4, 10, 3)
+    mesh.join(stage.ball(0.15, 0.3, 10, 6), geo.placed(geo.vec3(0.0, 0.84, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    mesh
+}
+
+fn build(mut world: ecs.World<Person.Part>, mut scene: bloodbit.Scene, people: u64) -> Town {
+    let space = bump.Space {}
+    block(mut space, mut scene, geo.vec3(HALF * 2.0, 1.0, HALF * 2.0), geo.vec3(0.0, -0.5, 0.0), 0x9aa37c)
+    scene.box(WALL * 2.0, 0.02, WALL * 2.0, at: .{ y: 0.01 }, colour: 0xb8ab94, roughness: 0.95)
+    houses(mut space, mut scene)
+    wall(mut space, mut scene)
+    market(mut space, mut scene)
+    let gate = scene.box(GATE.x, GATE.y, GATE.z, at: .{ y: GATE.y * 0.5, z: WALL }, colour: 0x6b4a2f)
+    scene.show(gate, false)
+    let flag = scene.cone(0.9, 2.4, at: .{ y: 7.0 }, turn: .{ x: bloodbit.PI }, colour: 0xffb02e, emission: 0xff8a00, emission_energy: 0.6)
+    let far = HALF - 2.0
+    let streets = Streets.of(move space, geo.vec3(0.0, 2.4, 0.0), [geo.vec3(0.0, 0.0, far), geo.vec3(0.0, 0.0, -far), geo.vec3(far, 0.0, 0.0), geo.vec3(-far, 0.0, 0.0)])
+    fill(mut world, streets.map, people)
+    Town { streets, person: scene.stamp(figure(), roughness: 0.7), flag, gate }
+}
+
+fn Town.move_market(mut me: Town, mut scene: bloodbit.Scene, at: geo.Vec3) {
+    me.streets.goal = me.streets.map.near(at) ?? return
+    me.streets.ask_again()
+    scene.tween(me.flag, .Move(me.streets.goal.add(geo.vec3(0.0, 4.6, 0.0))), seconds: 0.6)
+}
+
+fn Town.turn_gate(mut me: Town, mut scene: bloodbit.Scene) {
+    let at = scene.position(me.gate)
+    let closed = me.streets.space.alive(me.door)
+    if closed { me.streets.space.remove(me.door) } else { me.door = me.streets.space.add(.Box(GATE), at) }
+    scene.show(me.gate, !closed)
+    me.streets.map.refresh(me.streets.space, geo.Aabb { at: at.sub(GATE.scale(0.5)), size: GATE })
+    me.streets.ask_again()
+}
+
+impl bloodbit.Crowd<Person.Part> for Town {
+    fn start(mut world: ecs.World<Person.Part>, mut app: bloodbit.App) -> Town {
+        app.orbit(target: .{ x: 3.0, z: 4.0 }, distance: 48.0, turn: 0.5, lift: 0.7)
+        app.scene.sky = .Some(.{ ground: 0x8fa3ad })
+        app.scene.sun(at: .{ x: 4.0, y: 6.0, z: 5.0 }, energy: 1.6, reach: 130.0)
+        app.action("gate", "Front gate", keys: [.G], pad: [.South])
+        app.label("Click: move the market")
+        build(mut world, mut app.scene, PEOPLE)
+    }
+
+    fn turn(mut me: Town, mut world: ecs.World<Person.Part>, mut app: bloodbit.App) {
+        if app.input.did("gate") { me.turn_gate(mut app.scene) }
+        if app.input.clicked(.Left) { me.pressed = app.input.mouse }
+        if app.input.let_go(.Left) && app.input.mouse.distance_to(me.pressed) < 6.0 { if app.pick() is .Some(hit) { me.move_market(mut app.scene, hit.at) } }
+    }
+
+    fn draw(part: Person.Part, me: Town, mut to: bloodbit.Sheet) {
+        for i in 0..part.at.len() {
+            let tall = part.tall[i]
+            let turn = if part.way[i].length_squared() > 0.0001 { geo.Quat.looking(part.way[i], bloodbit.UP) } else { geo.Quat.IDENTITY }
+            let colour = if part.home[i] { bloodbit.hsv(0.55 + tall * 0.08, 0.65, 0.75) } else { bloodbit.hsv(tall * 0.35 - 0.27, 0.75, 0.95) }
+            to.put(me.person, at: part.at[i].add(geo.vec3(0.0, 0.7 * tall, 0.0)), turn: turn, size: geo.vec3(1.0, tall, 1.0), colour: colour)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play_crowd<Person.Part, Town>() } }

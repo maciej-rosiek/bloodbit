@@ -1,0 +1,68 @@
+/// How the people go. `Streets` is all that they know, so this needs no window.
+namespace town
+
+/// `patience` is how near to the goal somebody turns round, `pace` metres a second.
+@derive(ecs.Row) struct Person { at: geo.Vec3, way: geo.Vec3 = geo.Vec3.ZERO, home: bool, patience: f32, pace: f32, tall: f32 }
+
+/// The floors, the ways to the market and to the gates, and who is where.
+struct Streets {
+    space: bump.Space
+    map: ways.Map
+    market: ways.Flow
+    out: ways.Flow
+    crowd: ways.Crowd
+    goal: geo.Vec3
+    gates: Vec<geo.Vec3>
+    /// New ways take some turns, and the people use the old ones until then.
+    next: Option<(ways.Flow, ways.Flow)> = Option.None
+}
+
+const REACH: f32 = 0.75
+const PLATES_A_TURN: i32 = 12000
+
+fn Streets.of(move space: bump.Space, goal: geo.Vec3, move gates: Vec<geo.Vec3>) -> Streets {
+    let map = ways.Map.of(space, geo.Aabb { at: geo.vec3(-HALF, -0.5, -HALF), size: geo.vec3(HALF * 2.0, 9.0, HALF * 2.0) })
+    let market = map.flow([goal])
+    let out = map.flow(gates)
+    Streets { space, map, market, out, crowd: ways.Crowd.of([], REACH), goal, gates }
+}
+
+fn Streets.ask_again(mut me: Streets) { me.next = .Some((me.map.flow_start([me.goal]), me.map.flow_start(me.gates))) }
+
+fn Streets.go_on(mut me: Streets) {
+    let (market, out) = std.mem.replace(mut me.next, Option.None) ?? return
+    if market.work(me.map, PLATES_A_TURN) && out.work(me.map, PLATES_A_TURN) { me.market = market; me.out = out } else { me.next = .Some((market, out)) }
+}
+
+fn ask(flow: ways.Flow, map: ways.Map, at: geo.Vec3) -> (geo.Vec3, f32) { (flow.way(map, at), flow.metres(map, at)) }
+
+/// Along the way of all, away from those who are too near, and never through a wall.
+fn go(mut part: Person.Part, me: Streets, seconds: f32) {
+    for i in 0..part.at.len() {
+        let at = part.at[i]
+        let (way, metres) = if part.home[i] { ask(me.out, me.map, at) } else { ask(me.market, me.map, at) }
+        if metres < part.patience[i] { part.home[i] = !part.home[i] }
+        let wish = way.add(me.crowd.apart(at).scale(1.3))
+        if wish.length() > 1.4 { wish = wish.normalized().scale(1.4) }
+        part.way[i] = part.way[i].lerp(wish.scale(part.pace[i]), std.f32.min(seconds * 6.0, 1.0))
+        part.at[i] = me.map.walk(at, part.way[i].scale(seconds))
+    }
+}
+
+impl ecs.Rules<Person.Part> for Town {
+    fn each(mut part: Person.Part, me: Town, step: ecs.Step) { go(mut part, me.streets, step.seconds) }
+    fn whole(mut me: Town, mut world: ecs.World<Person.Part>, step: ecs.Step) {
+        let places: Vec<geo.Vec3> = Vec.with_capacity(world.count())
+        for part in world.parts { places.append_copy(part.at) }
+        me.streets.crowd = ways.Crowd.of(move places, REACH)
+        me.streets.go_on()
+    }
+}
+
+fn fill(mut world: ecs.World<Person.Part>, map: ways.Map, count: u64) {
+    let chance = geo.Chance.new(8)
+    while world.count() < count {
+        let at = map.near(geo.vec3((chance.single() - 0.5) * 98.0, 0.0, (chance.single() - 0.5) * 98.0)) ?? continue
+        let _ = Person.add(mut world, Person { at, home: chance.below(2) == 0, patience: 1.0 + chance.single() * 5.0, pace: 1.2 + chance.single() * 0.9, tall: 0.9 + chance.single() * 0.2 })
+    }
+}

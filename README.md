@@ -80,6 +80,7 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | | | |
 | --- | --- | --- |
 | [![Swarm](docs/pictures/swarm.png)](https://bloodbit.maciej-rosiek.workers.dev/swarm/)<br>**[swarm](https://bloodbit.maciej-rosiek.workers.dev/swarm/)**: 100,000 moving things on all threads ([code](examples/swarm/swarm.blood)) | [![Forest](docs/pictures/forest.png)](https://bloodbit.maciej-rosiek.workers.dev/forest/)<br>**[forest](https://bloodbit.maciej-rosiek.workers.dev/forest/)**: 50,000 trees with all their twigs; the card draws only those in the picture ([code](examples/forest/forest.blood)) | [![Valley](docs/pictures/valley.png)](https://bloodbit.maciej-rosiek.workers.dev/valley/)<br>**[valley](https://bloodbit.maciej-rosiek.workers.dev/valley/)**: a land of 512 x 128 x 512 voxels to dig in ([code](examples/valley/valley.blood)) |
+| [![Town](docs/pictures/town.png)](https://bloodbit.maciej-rosiek.workers.dev/town/)<br>**[town](https://bloodbit.maciej-rosiek.workers.dev/town/)**: 5,000 people on their way through streets, over stairs and a bridge; close a gate and they find another way ([code](examples/town/town.blood)) | | |
 
 ## More
 
