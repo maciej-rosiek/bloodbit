@@ -8,4 +8,4 @@ for tool in git cmake ninja c++ pkg-config; do command -v $tool >/dev/null || mi
 if [ -n "$missing" ]; then echo "Install first:$missing" >&2; exit 1; fi
 [ -f packages/gpu/vendor/nri/lib/libNRI.a ] || sh tools/nri.sh
 [ -f packages/window/vendor/sdl/lib/libSDL3.a ] || sh tools/sdl.sh
-echo "Ready. Try: npm run play"
+echo "Ready. Try: sh tools/run.sh cube"

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Builds an example (or `coins --release`) to dist.
+set -e
+cd "$(dirname "$0")/.."
+. tools/env.sh
+name="$1"
+mkdir -p dist
+blood build "$name.main" "${2:---dev}" -o "dist/$name"

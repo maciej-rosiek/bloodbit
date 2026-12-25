@@ -1,0 +1,83 @@
+/// The arrow keys roll the ball. The button puts all coins back.
+namespace coins
+
+const FIELD: f32 = 8.0
+const COINS: u64 = 12
+const PUSH: f32 = 22.0
+const DRAG: f32 = 1.6
+
+struct Coins { ball: bloodbit.Node, coins: Vec<bloodbit.Node>, x: f32 = 0.0, z: f32 = 0.0, found: u64 = 0, words: u64, again: u64 }
+
+fn Coins.begin(mut me: Coins, mut app: bloodbit.App) {
+    me.found = 0
+    me.x = 0.0
+    me.z = 0.0
+    app.scene.move_to(me.ball, bloodbit.vec3(0.0, 0.5, 0.0))
+    for i in 0..me.coins.len() {
+        let way = i.to_f32() * bloodbit.TAU / COINS.to_f32()
+        let far = if i % 2 == 0 { 6.0 } else { 3.5 }
+        app.scene.stop(me.coins[i])
+        app.scene.size_to(me.coins[i], bloodbit.ONE)
+        app.scene.move_to(me.coins[i], bloodbit.vec3(bloodbit.cos(way) * far, 0.6, bloodbit.sin(way) * far))
+    }
+    app.say(me.words, "0 of $COINS coins")
+}
+
+fn Coins.roll(mut me: Coins, mut app: bloodbit.App) {
+    let time = app.seconds
+    let slower = 1.0 - bloodbit.clamp(DRAG * time, 0.0, 1.0)
+    me.x = (me.x + app.input.axis(.Left, .Right) * PUSH * time) * slower
+    me.z = (me.z + app.input.axis(.Up, .Down) * PUSH * time) * slower
+    let old = app.scene.position(me.ball)
+    let rim = FIELD - 0.5
+    let next = bloodbit.vec3(bloodbit.clamp(old.x + me.x * time, -rim, rim), 0.5, bloodbit.clamp(old.z + me.z * time, -rim, rim))
+    if std.f32.abs(next.x) == rim { me.x = -me.x }
+    if std.f32.abs(next.z) == rim { me.z = -me.z }
+    app.scene.move_to(me.ball, next)
+    let way = next.sub(old)
+    if way.length() > 0.0 { app.scene.turn_by(me.ball, bloodbit.UP.cross(way).normalized(), way.length() * 2.0) }
+}
+
+impl bloodbit.Game for Coins {
+    fn start(mut app: bloodbit.App) -> Coins {
+        let grass = app.scene.shader("shader_type spatial;\nvarying vec3 world;\nvoid vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment() { float tile = mod(floor(world.x) + floor(world.z), 2.0); ALBEDO = mix(vec3(0.1, 0.27, 0.06), vec3(0.14, 0.35, 0.08), tile); }")
+        let field = app.scene.mesh(app.scene.geometry(bloodbit.box(FIELD * 2.0, 0.5, FIELD * 2.0)), grass)
+        app.scene.move_to(field, bloodbit.vec3(0.0, -0.25, 0.0))
+        let ball = app.scene.add(bloodbit.sphere(0.5), bloodbit.Standard { colour: bloodbit.hex(0xe03131), roughness: 0.3 })
+        let stripe = app.scene.add(bloodbit.torus(0.47, 0.06), bloodbit.Standard { colour: bloodbit.WHITE, roughness: 0.3 })
+        let _ = app.scene.attach(stripe, ball)
+        let disc = app.scene.geometry(bloodbit.cylinder(0.35, 0.08))
+        let gold = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0xffc94d), roughness: 0.3, metalness: 0.4 })
+        let coins: Vec<bloodbit.Node> = []
+        for _ in 0..COINS { coins.push(app.scene.mesh(disc, gold)) }
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.8, shadow: true, reach: 60.0 })
+        app.scene.move_to(sun, bloodbit.vec3(4.0, 8.0, 5.0))
+        app.scene.look_at(sun, bloodbit.ZERO)
+        let camera = app.scene.camera(bloodbit.Lens { angle: 45.0 })
+        app.scene.move_to(camera, bloodbit.vec3(0.0, 15.0, 13.0))
+        app.scene.look_at(camera, bloodbit.ZERO)
+        app.scene.sky = .Some(bloodbit.Sky {})
+        let game = Coins { ball, coins, words: app.label("", 20.0, 16.0), again: app.button("Again", 20.0, 48.0) }
+        game.begin(mut app)
+        game
+    }
+
+    fn turn(mut me: Coins, mut app: bloodbit.App) {
+        if app.clicked(me.again) { me.begin(mut app) }
+        me.roll(mut app)
+        let at = app.scene.position(me.ball)
+        for i in 0..me.coins.len() {
+            let coin = me.coins[i]
+            app.scene.turn_to(coin, bloodbit.euler(bloodbit.PI / 2.0, app.time * 2.5, 0.0))
+            if app.scene.size(coin).x < 1.0 || app.scene.position(coin).sub(at).length() > 0.75 { continue }
+            app.scene.size_to(coin, bloodbit.ONE.scale(0.99))
+            app.scene.tween(coin, .Size(bloodbit.ZERO), bloodbit.Motion { seconds: 0.3 })
+            me.found += 1
+            app.say(me.words, if me.found == COINS { "All $COINS coins!" } else { "${me.found} of $COINS coins" })
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Coins>(bloodbit.Window { title: "Coins", width: 1200, height: 800 }) }
+}
