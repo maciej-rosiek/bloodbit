@@ -3,9 +3,9 @@ namespace bloodbit
 
 /// A thing of the scene. It stays the same number until the node is removed; then the number means nothing.
 @derive(Copy, Eq, Hash) pub struct Node { index: u32 = 0, age: u32 = 0 }
-@derive(Copy, Eq, Hash) pub struct Geometry { index: u32 }
-@derive(Copy, Eq, Hash) pub struct Material { index: u32 }
-@derive(Copy, Eq, Hash) pub struct Texture { index: u32 }
+@derive(Copy, Eq, Hash) pub struct Geometry { index: u32, age: u32 }
+@derive(Copy, Eq, Hash) pub struct Material { index: u32, age: u32 }
+@derive(Copy, Eq, Hash) pub struct Texture { index: u32, age: u32 }
 
 /// No node: the parent of the nodes at the top.
 pub const Node.NONE: Node = Node { index: 0, age: 0 }
@@ -49,7 +49,35 @@ struct Entry {
     shadow: bool = true
     tint: geo.Colour = geo.Colour.WHITE
     what: What = What.Group
+    /// A geometry and a material that go with this node.
+    own: Option<(Geometry, Material)> = Option.None
 }
+
+/// The places of a list whose things come and go. A place in use has an even age.
+struct Places { ages: Vec<u32> = [], free: Vec<u32> = [] }
+
+/// A place for a new thing, and its age. It is one more than the list has, or one that was free.
+fn Places.take(mut me: Places) -> (u32, u32) {
+    if me.free.len() > 0 {
+        let index = me.free.pop() ?? 0
+        me.ages[index.to_u64()] += 1
+        return (index, me.ages[index.to_u64()])
+    }
+    me.ages.push(0)
+    ((me.ages.len() - 1).to_u32(), 0)
+}
+
+fn Places.has(me: Places, index: u32, age: u32) -> bool { index.to_u64() < me.ages.len() && me.ages[index.to_u64()] == age }
+
+/// False when the thing was gone already.
+fn Places.leave(mut me: Places, index: u32, age: u32) -> bool {
+    if !me.has(index, age) { return false }
+    me.ages[index.to_u64()] += 1
+    me.free.push(index)
+    true
+}
+
+fn put_at<T>(mut list: Vec<T>, index: u32, move thing: T) { if index.to_u64() == list.len() { list.push(move thing) } else { list[index.to_u64()] = move thing } }
 
 /// A material before the renderer has it: the text of its look and what it is given.
 struct Skin { text: str, numbers: Vec<(str, Vec<f32>)> = [], pictures: Vec<(str, Texture)> = [], version: u32 = 1 }
@@ -71,8 +99,13 @@ pub struct Scene {
     entries: Vec<Entry> = []
     free: Vec<u32> = []
     geometries: Vec<stage.Mesh> = []
+    geometry_places: Places = Places {}
+    /// The geometries that got another shape since the last frame.
+    reshaped: Vec<u32> = []
     skins: Vec<Skin> = []
+    skin_places: Places = Places {}
     textures: Vec<Pixels> = []
+    texture_places: Places = Places {}
     /// The camera that the game sees through.
     pub eye: Node = Node {}
     pub background: geo.Colour = geo.Colour { r: 0.12, g: 0.13, b: 0.15 }
@@ -112,28 +145,51 @@ pub fn Scene.camera(mut me: Scene, lens: Lens) -> Node {
 }
 
 pub fn Scene.geometry(mut me: Scene, move mesh: stage.Mesh) -> Geometry {
-    me.geometries.push(move mesh)
-    Geometry { index: (me.geometries.len() - 1).to_u32() }
+    let (index, age) = me.geometry_places.take()
+    put_at(mut me.geometries, index, move mesh)
+    Geometry { index, age }
 }
+
+/// Another shape for a geometry. All nodes that have it change.
+pub fn Scene.reshape(mut me: Scene, geometry: Geometry, move mesh: stage.Mesh) {
+    if !me.geometry_places.has(geometry.index, geometry.age) { return }
+    me.geometries[geometry.index.to_u64()] = move mesh
+    if !me.reshaped.contains(geometry.index) { me.reshaped.push(geometry.index) }
+}
+
+/// Gives the memory back. Nodes that still have the geometry are not seen any more.
+pub fn Scene.free_geometry(mut me: Scene, geometry: Geometry) { if me.geometry_places.leave(geometry.index, geometry.age) { me.geometries[geometry.index.to_u64()] = stage.Mesh {} } }
 
 pub fn Scene.texture(mut me: Scene, move pixels: Pixels) -> Texture {
-    me.textures.push(move pixels)
-    Texture { index: (me.textures.len() - 1).to_u32() }
+    let (index, age) = me.texture_places.take()
+    put_at(mut me.textures, index, move pixels)
+    Texture { index, age }
 }
 
-pub fn Scene.material(mut me: Scene, standard: Standard) -> Material {
-    me.skins.push(Skin { text: standard.text(), numbers: standard.numbers(), pictures: standard.pictures() })
-    Material { index: (me.skins.len() - 1).to_u32() }
+/// Gives the memory back. Materials that still have the texture are white there.
+pub fn Scene.free_texture(mut me: Scene, texture: Texture) {
+    if !me.texture_places.leave(texture.index, texture.age) { return }
+    me.textures[texture.index.to_u64()] = Pixels { width: 1, height: 1, bytes: [] }
+    for i in 0..me.skins.len() { for k in 0..me.skins[i].pictures.len() { if me.skins[i].pictures[k].1 == texture { me.skins[i].version += 1 } } }
 }
+
+fn Scene.skin(mut me: Scene, move skin: Skin) -> Material {
+    let (index, age) = me.skin_places.take()
+    put_at(mut me.skins, index, move skin)
+    Material { index, age }
+}
+
+/// Gives the memory back. Nodes that still have the material are not seen any more.
+pub fn Scene.free_material(mut me: Scene, material: Material) { if me.skin_places.leave(material.index, material.age) { me.skins[material.index.to_u64()] = Skin { text: "" } } }
+
+pub fn Scene.material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(), numbers: standard.numbers(), pictures: standard.pictures() }) }
 
 /// A material with a look of your own, written in the shading language of Godot.
-pub fn Scene.shader(mut me: Scene, text: str) -> Material {
-    me.skins.push(Skin { text: text.clone() })
-    Material { index: (me.skins.len() - 1).to_u32() }
-}
+pub fn Scene.shader(mut me: Scene, text: str) -> Material { me.skin(Skin { text: text.clone() }) }
 
 /// The material gets the numbers and pictures of `standard`. All things with this material change.
 pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
+    if !me.skin_places.has(material.index, material.age) { return }
     let at = material.index.to_u64()
     let version = me.skins[at].version + 1
     me.skins[at] = Skin { text: standard.text(), numbers: standard.numbers(), pictures: standard.pictures(), version }
@@ -141,6 +197,7 @@ pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
 
 /// Gives a look of your own the numbers for one of its uniforms.
 pub fn Scene.give(mut me: Scene, material: Material, name: str, numbers: [f32]) {
+    if !me.skin_places.has(material.index, material.age) { return }
     let at = material.index.to_u64()
     me.skins[at].version += 1
     for i in 0..me.skins[at].numbers.len() { if me.skins[at].numbers[i].0 == name { me.skins[at].numbers[i] = (name.clone(), numbers.to_vec()); return } }
@@ -148,6 +205,7 @@ pub fn Scene.give(mut me: Scene, material: Material, name: str, numbers: [f32]) 
 }
 
 pub fn Scene.give_texture(mut me: Scene, material: Material, name: str, texture: Texture) {
+    if !me.skin_places.has(material.index, material.age) { return }
     let at = material.index.to_u64()
     me.skins[at].version += 1
     for i in 0..me.skins[at].pictures.len() { if me.skins[at].pictures[i].0 == name { me.skins[at].pictures[i] = (name.clone(), texture); return } }
@@ -157,11 +215,13 @@ pub fn Scene.give_texture(mut me: Scene, material: Material, name: str, texture:
 /// Many meshes can share a geometry and a material; then the card draws them together.
 pub fn Scene.mesh(mut me: Scene, geometry: Geometry, material: Material) -> Node { me.make(.Mesh { geometry, material }) }
 
-/// A mesh with a geometry and a material of its own.
+/// A mesh with a geometry and a material of its own. They go when the node is removed.
 pub fn Scene.add(mut me: Scene, move mesh: stage.Mesh, standard: Standard) -> Node {
     let geometry = me.geometry(move mesh)
     let material = me.material(standard)
-    me.mesh(geometry, material)
+    let node = me.mesh(geometry, material)
+    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    node
 }
 
 fn Scene.detach(mut me: Scene, node: Node) {
@@ -201,6 +261,7 @@ fn Scene.forget(mut me: Scene, node: Node) {
     let at = me.row(node)
     for child in std.mem.take(mut me.entries[at].children) { me.forget(child) }
     me.entries[at].alive = false
+    if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.free_geometry(own.0); me.free_material(own.1) }
     me.free.push(node.index)
 }
 
@@ -256,6 +317,10 @@ pub fn Scene.tint(mut me: Scene, node: Node, colour: geo.Colour) { me.entries[me
 
 pub fn Scene.set_material(mut me: Scene, node: Node, material: Material) {
     if me.entries[me.row(node)].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material } }
+}
+
+pub fn Scene.set_geometry(mut me: Scene, node: Node, geometry: Geometry) {
+    if me.entries[me.row(node)].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material } }
 }
 
 pub fn Scene.set_light(mut me: Scene, node: Node, light: Light) { if me.entries[me.row(node)].what is .Light(_) { me.entries[node.index.to_u64()].what = .Light(light) } }

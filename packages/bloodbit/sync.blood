@@ -4,15 +4,35 @@ namespace bloodbit
 /// All nodes with one geometry and one material are one thing of the stage. Clear ones stand alone, so that the far ones are drawn first.
 @derive(Copy, Eq, Hash) struct Kin { geometry: u32, material: u32, shadow: bool, alone: u32 }
 
-struct Batch { kin: Kin, thing: u32, numbers: Vec<f32> = [], room: geo.Aabb = geo.Aabb {} }
+struct Batch { kin: Kin, thing: u32, alive: bool = true, numbers: Vec<f32> = [], room: geo.Aabb = geo.Aabb {} }
 
 struct Shown {
-    meshes: Vec<u32> = []
-    materials: Vec<(u32, u32)> = []
-    pictures: Vec<u32> = []
+    /// What the stage has for each geometry, material and texture of the scene, with its age. An odd age is that of a free place.
+    meshes: Vec<(u32, u32)> = []
+    materials: Vec<GivenSkin> = []
+    pictures: Vec<(u32, u32)> = []
     batches: Vec<Batch> = []
+    free_batches: Vec<u64> = []
     known: std.Map<Kin, u64> = std.Map.new()
     sky: Option<u32> = Option.None
+}
+
+@derive(Copy) struct GivenSkin { made: u32, version: u32, age: u32 }
+
+const GONE: u32 = 1
+const NONE: u32 = 4294967295
+
+/// The nodes that show this geometry or this material get new things on the stage.
+fn Shown.drop_batches(mut me: Shown, geometry: Option<u32>, material: Option<u32>, mut to: stage.Stage) {
+    for i in 0..me.batches.len() {
+        let batch = me.batches[i]
+        if !batch.alive || batch.kin.geometry != (geometry ?? NONE) && batch.kin.material != (material ?? NONE) { continue }
+        to.drop(batch.thing)
+        let _ = me.known.remove(batch.kin)
+        me.batches[i].alive = false
+        me.batches[i].numbers = []
+        me.free_batches.push(i)
+    }
 }
 
 const SKY: str = "shader_type spatial;\nrender_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { ALBEDO = engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, normalize(far), 0.0); }"
@@ -29,22 +49,54 @@ fn Scene.seen_through(me: Scene) -> stage.Camera {
     stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
 }
 
-fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
-    for i in shown.pictures.len()..me.textures.len() {
+/// The scene keeps no bytes that the stage has.
+fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    for i in 0..me.textures.len() {
+        let age = me.texture_places.ages[i]
+        if i == shown.pictures.len() { shown.pictures.push((0, GONE)) }
+        let (made, old) = shown.pictures[i]
+        if old == age { continue }
+        if old % 2 == 0 { to.drop_picture(made) }
+        let bytes = std.mem.take(mut me.textures[i].bytes)
         let pixels = me.textures[i]
-        shown.pictures.push(to.picture(stage.Picture { width: pixels.width, height: pixels.height, layers: [pixels.bytes.clone()], mips: true }))
+        shown.pictures[i] = (if age % 2 == 0 { to.picture(stage.Picture { width: pixels.width, height: pixels.height, layers: [move bytes], mips: true }) } else { 0 }, age)
     }
-    for i in shown.meshes.len()..me.geometries.len() { shown.meshes.push(to.mesh(me.geometries[i].clone())) }
+}
+
+fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    for i in 0..me.geometries.len() {
+        let age = me.geometry_places.ages[i]
+        if i == shown.meshes.len() { shown.meshes.push((0, GONE)) }
+        let (made, old) = shown.meshes[i]
+        if old == age { continue }
+        if old % 2 == 0 {
+            shown.drop_batches(.Some(i.to_u32()), .None, mut to)
+            to.drop_mesh(made)
+        }
+        shown.meshes[i] = (if age % 2 == 0 { to.mesh(me.geometries[i].clone()) } else { 0 }, age)
+    }
+    for i in std.mem.take(mut me.reshaped) {
+        let (made, age) = shown.meshes[i.to_u64()]
+        if age % 2 == 1 { continue }
+        to.change_mesh(made, me.geometries[i.to_u64()].clone())
+        for k in 0..shown.batches.len() { if shown.batches[k].kin.geometry == i { shown.batches[k].numbers = [] } }
+    }
+}
+
+fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for i in 0..me.skins.len() {
         let skin = me.skins[i]
-        if i < shown.materials.len() && shown.materials[i].1 == skin.version { continue }
-        let look = to.look(skin.text)
-        if i >= shown.materials.len() { shown.materials.push((to.material(look), 0)) }
-        let made = shown.materials[i].0
-        if to.materials[made.to_u64()].look != look { to.change_look(made, look) }
+        let age = me.skin_places.ages[i]
+        let new = i == shown.materials.len()
+        if !new && shown.materials[i].age == age && (age % 2 == 1 || shown.materials[i].version == skin.version) { continue }
+        if !new && shown.materials[i].age != age { shown.drop_batches(.None, .Some(i.to_u32()), mut to) }
+        let look = to.look(if age % 2 == 0 { skin.text.clone() } else { SKY })
+        if new { shown.materials.push(GivenSkin { made: to.material(look), version: 0, age }) }
+        let made = shown.materials[i].made
+        if to.materials[made.to_u64()].look != look || shown.materials[i].age != age { to.change_look(made, look) }
         for (name, numbers) in skin.numbers { to.set(made, name, numbers) }
-        for (name, texture) in skin.pictures { to.set_picture(made, name, .Some(shown.pictures[texture.index.to_u64()])) }
-        shown.materials[i] = (made, skin.version)
+        for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
+        shown.materials[i] = GivenSkin { made, version: skin.version, age }
     }
 }
 
@@ -56,13 +108,14 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
     let place = above.mul(geo.placed(one.at, one.turn, one.stretch))
     match one.what {
         .Mesh { geometry, material } => {
-            let skin = shown.materials[material.index.to_u64()].0
+            if !me.geometry_places.has(geometry.index, geometry.age) || !me.skin_places.has(material.index, material.age) { return me.gather_children(i, place, mut shown, mut found, mut to) }
+            let skin = shown.materials[material.index.to_u64()].made
             let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
             let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear { i.to_u32() + 1 } else { 0 } }
             let at = shown.known.lookup(kin) ?? {
-                let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()], material: skin, shadow: one.shadow })
-                shown.batches.push(Batch { kin, thing })
-                let made = shown.batches.len() - 1
+                let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()].0, material: skin, shadow: one.shadow })
+                let made = shown.free_batches.pop() ?? shown.batches.len()
+                put_at(mut shown.batches, made.to_u32(), Batch { kin, thing })
                 let _ = shown.known.put(kin, made)
                 made
             }
@@ -79,11 +132,15 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
         }
         _ => {}
     }
-    for child in one.children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) }
+    me.gather_children(i, place, mut shown, mut found, mut to)
 }
 
+fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) } }
+
 /// Puts the scene on the stage. The engine calls it once for each frame.
-fn Scene.set_stage(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    me.give_textures(mut shown, mut to)
+    me.give_geometries(mut shown, mut to)
     me.give_materials(mut shown, mut to)
     let found = Found {}
     for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, mut shown, mut found, mut to) } }
@@ -91,6 +148,7 @@ fn Scene.set_stage(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     let lowest = std.f32.INFINITY
     let highest = -std.f32.INFINITY
     for i in 0..shown.batches.len() {
+        if !shown.batches[i].alive { continue }
         let thing = shown.batches[i].thing
         let numbers = std.mem.take(mut found.numbers[i])
         to.show(thing, numbers.len() > 0)

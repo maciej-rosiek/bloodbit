@@ -1,0 +1,83 @@
+namespace bloodbit
+
+test "a scene that makes and removes things all the time does not grow" {
+    let scene = Scene {}
+    let shown = Shown {}
+    let to = stage.Stage {}
+    for i in 0..50u32 {
+        let picture = scene.texture(Pixels { width: 1, height: 1, bytes: [i.to_u8(), 2, 3, 255] })
+        let one = scene.add(sphere(1.0 + i.to_f32()), Standard { picture: .Some(picture) })
+        let glass = scene.add(box(1.0, 1.0, 1.0), Standard { clear: true })
+        scene.set_stage(mut shown, mut to)
+        let at: u32 = if scene.entries[one.index.to_u64()].what is .Mesh { geometry, .. } { geometry.index } else { 99 }
+        assert to.meshes[shown.meshes[at.to_u64()].0.to_u64()].high.y == 1.0 + i.to_f32()
+        scene.remove(one)
+        scene.remove(glass)
+        scene.free_texture(picture)
+    }
+    scene.set_stage(mut shown, mut to)
+    assert scene.geometries.len() == 2 && scene.skins.len() == 2 && scene.textures.len() == 1
+    assert to.meshes.len() == 2 && to.free_meshes.len() == 2
+    assert to.materials.len() == 2
+    assert to.pictures.len() == 1 && to.free_pictures.len() == 1
+    assert to.things.len() == 2 && to.free_things.len() == 2
+    assert shown.batches.len() == 2
+}
+
+test "what a node shows is freed: the node is not seen, and an old name does not reach a new thing" {
+    let scene = Scene {}
+    let shape = scene.geometry(box(1.0, 1.0, 1.0))
+    let paint = scene.material(Standard {})
+    let node = scene.mesh(shape, paint)
+    let child = scene.mesh(scene.geometry(sphere(1.0)), scene.material(Standard {}))
+    let _ = scene.attach(child, node)
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    scene.free_geometry(shape)
+    let newer = scene.geometry(box(9.0, 9.0, 9.0))
+    assert newer.index == shape.index && newer != shape
+    scene.free_geometry(shape)
+    scene.reshape(shape, sphere(3.0))
+    scene.set_stage(mut shown, mut to)
+    assert scene.cast(ray(vec3(3.0, 0.0, 5.0), AHEAD)) is .None
+    let seen: u64 = 0
+    for thing in to.things { if thing.alive && thing.shown { seen += 1 } }
+    assert seen == 1
+    scene.set_geometry(node, newer)
+    scene.set_stage(mut shown, mut to)
+    assert scene.cast(ray(vec3(3.0, 0.0, 9.0), AHEAD)) is .Some(_)
+    scene.free_material(paint)
+    scene.give(paint, "roughness", [1.0])
+    scene.set_stage(mut shown, mut to)
+}
+
+test "a geometry gets another shape for all its nodes" {
+    let scene = Scene {}
+    let shape = scene.geometry(box(1.0, 1.0, 1.0))
+    let paint = scene.material(Standard {})
+    for i in 0..3 { let one = scene.mesh(shape, paint); scene.move_to(one, vec3(i.to_f32() * 5.0, 0.0, 0.0)) }
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    let before = to.things[0].version
+    scene.reshape(shape, box(1.0, 8.0, 1.0))
+    scene.set_stage(mut shown, mut to)
+    assert to.meshes.len() == 1 && to.meshes[0].high.y == 4.0
+    assert to.things[0].version != before
+    assert to.highest > 4.0
+}
+
+test "a freed texture leaves its material without a picture" {
+    let scene = Scene {}
+    let picture = scene.texture(Pixels { width: 1, height: 1, bytes: [1u8, 2, 3, 255] })
+    let paint = scene.material(Standard { picture: .Some(picture) })
+    let _ = scene.mesh(scene.geometry(box(1.0, 1.0, 1.0)), paint)
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.set_stage(mut shown, mut to)
+    assert to.materials[0].pictures[0] is .Some(_)
+    scene.free_texture(picture)
+    scene.set_stage(mut shown, mut to)
+    assert to.materials[0].pictures[0] is .None
+}

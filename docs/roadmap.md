@@ -23,6 +23,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Own shaders | `ShaderMaterial` | `Scene.shader` |
 | Directional, point, spot and ambient light, sky light | `DirectionalLight` ... `HemisphereLight` | `Light`, `Sky` |
 | Shadows for directional, point and spot lights | `castShadow` | `Light.shadow` |
+| Memory that comes back, shapes that change | `dispose`, `BufferAttribute.needsUpdate` | `Scene.free_geometry`, `free_material`, `free_texture`, `reshape` |
 | Scene tree | `Object3D`, `Group` | `Scene` |
 | Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
 | Perspective and flat cameras | `PerspectiveCamera`, `OrthographicCamera` | `Lens` |
@@ -123,7 +124,6 @@ An agent finds an asset online and brings it into a game with one command. This 
 
 1. **glTF and GLB**: meshes, materials and nodes from Blender. The material already has the layout of glTF for its pictures.
    See "Assets from online platforms".
-2. **Forgetting** geometries, materials and textures: today they stay until the game ends.
 3. **Animation**: keyframes for nodes, then skins with bones. A mixer that blends two clips.
 5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
 6. **Fixed time steps** for the rules of a game, apart from the frames.

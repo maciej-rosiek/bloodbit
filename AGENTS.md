@@ -25,6 +25,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   a `Lens` is in degrees.
 - Triangles go clockwise when you look at their front.
 - Nodes with the same geometry and the same material are drawn together. Make one geometry and one material, then many nodes.
+- Memory: what `scene.add` made goes with its node. What you made with `scene.geometry`, `scene.material` or `scene.texture` stays until
+  `scene.free_geometry`, `scene.free_material` or `scene.free_texture`. An old name of a freed thing does nothing. `scene.reshape` changes a shape in place.
 - One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
   sun has its own. A light that comes too late has no shadow.
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
