@@ -11,6 +11,7 @@ if(MSVC)
     set(CMAKE_RUNTIME_OUTPUT_DIRECTORY_RELEASE "${CMAKE_BINARY_DIR}")
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS NOMINMAX)
     add_compile_options(/bigobj /utf-8)
+    add_compile_definitions(__SAFEC_EDITOR=1) # no words of Clang in the headers of tinyexr
 endif()
 
 option(CHECKED "With the sanitizers for addresses and bounds" OFF)
@@ -33,6 +34,12 @@ file(GLOB VORBIS "${LIBS}/vorbis/lib/*.c")
 list(FILTER VORBIS EXCLUDE REGEX "(psytune|tone|barkmel|vorbisfile)\\.c$")
 file(GLOB EXR "${LIBS}/tinyexr/src/*.c")
 list(FILTER EXR EXCLUDE REGEX "(cuda|_vk).*\\.c$")
+if(MSVC) # it knows no blocks that have a value
+    set(SAFE "${LIBS}/tinyexr/src/safec.h")
+    file(READ "${SAFE}" SAFE_TEXT)
+    string(REPLACE "#define _Take(lv) ({ __typeof__(lv) __safec_t = (lv); (lv) = 0; __safec_t; })" "static __inline void *taken_from(void **from) { void *it = *from; *from = 0; return it; }\n#define _Take(lv) taken_from((void **)&(lv))" SAFE_TEXT "${SAFE_TEXT}")
+    file(WRITE "${SAFE}" "${SAFE_TEXT}")
+endif()
 if(CHECKED)
     set_source_files_properties("${LIBS}/vorbis/lib/psy.c" PROPERTIES COMPILE_OPTIONS -fno-sanitize=bounds) # it reads one number of the next row, and takes 0 times of it
 endif()
