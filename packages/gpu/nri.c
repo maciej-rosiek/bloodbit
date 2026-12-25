@@ -10,6 +10,8 @@
 #include "Extensions/NRIStreamer.h"
 #include "Extensions/NRISwapChain.h"
 
+enum { X11, WAYLAND, WINDOWS, MACOS };
+
 static NriCoreInterface core;
 static NriStreamerInterface streams;
 static NriSwapChainInterface chains;
@@ -161,15 +163,19 @@ void gpu_write_texture(NriStreamer* streamer, uint64_t batch, NriTexture* to, co
 void gpu_copy_batch(NriCommandBuffer* commands, NriStreamer* streamer, uint64_t batch) { streams.CmdCopyStreamedData(commands, streamer, batch); }
 void gpu_end_frame(NriStreamer* streamer) { streams.EndStreamerFrame(streamer); }
 
-int32_t gpu_chain(NriDevice* device, const NriQueue* queue, uint32_t wayland, void* display, uint64_t window, uint32_t width, uint32_t height, uint32_t wait, NriSwapChain** chain) {
+int32_t gpu_chain(NriDevice* device, const NriQueue* queue, uint32_t system, void* display, uint64_t window, uint32_t width, uint32_t height, uint32_t wait, NriSwapChain** chain) {
     NriSwapChainDesc desc;
     memset(&desc, 0, sizeof(desc));
-    if (wayland) {
-        desc.window.wayland.display = display;
-        desc.window.wayland.surface = (void*)window;
-    } else {
-        desc.window.x11.dpy = display;
-        desc.window.x11.window = window;
+    switch (system) {
+        case WAYLAND:
+            desc.window.wayland.display = display;
+            desc.window.wayland.surface = (void*)window;
+            break;
+        case WINDOWS: desc.window.windows.hwnd = (void*)window; break;
+        case MACOS: desc.window.metal.caMetalLayer = (void*)window; break;
+        default:
+            desc.window.x11.dpy = display;
+            desc.window.x11.window = window;
     }
     desc.queue = queue;
     desc.width = (uint16_t)width;

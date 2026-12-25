@@ -1,0 +1,110 @@
+# The commands of bloodbit on Windows, in PowerShell:
+#   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and builds NRI (graphics) and SDL (window, input, loudspeaker)
+#   tools\bloodbit.ps1 build cube       builds an example to dist
+#   tools\bloodbit.ps1 run cube         builds it and opens it
+#   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
+# Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
+#   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
+param(
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check")][string]$Do,
+    [Parameter(Position = 1)][string]$Name = "",
+    [switch]$Release
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$root = Split-Path -Parent $PSScriptRoot
+$tools = Join-Path $root ".tools"
+$bloodVersion = "0.0.23"
+$glslangVersion = "16.7.0"
+$nriVersion = "v192"
+$sdlVersion = "release-3.4.20"
+
+function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
+
+function Test-Command([string]$command) { $null -ne (Get-Command $command -ErrorAction SilentlyContinue) }
+
+function Get-Checked([string]$url, [string]$sha256, [string]$file) {
+    Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+    $found = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+    if ($found -ne $sha256) { Remove-Item -LiteralPath $file; throw "$url has not the expected SHA-256" }
+}
+
+function Set-Tools {
+    $places = @("$tools\glslang\bin", "$env:LOCALAPPDATA\Programs\Blood\bin", "$env:ProgramFiles\LLVM\bin", "$env:ProgramFiles\CMake\bin")
+    $env:PATH = (($places | Where-Object { Test-Path -LiteralPath $_ }) + $env:PATH) -join ";"
+}
+
+function New-WorkFolder {
+    $folder = Join-Path ([IO.Path]::GetTempPath()) ("bloodbit-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
+    New-Item -ItemType Directory -Path $folder | Out-Null
+    $folder
+}
+
+function Build-Nri {
+    $to = "$root\packages\gpu\vendor\nri"
+    if (Test-Path -LiteralPath "$to\lib\NRI.lib") { return }
+    $work = New-WorkFolder
+    git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
+    cmake -S "$work\src" -B "$work\build" -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_D3D11_SUPPORT=OFF -DNRI_ENABLE_D3D12_SUPPORT=OFF; Stop-OnFailure "cmake for NRI"
+    cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building NRI"
+    New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\Extensions" | Out-Null
+    Copy-Item "$work\src\Include\*.h" "$to\include"
+    Copy-Item "$work\src\Include\Extensions\*.h" "$to\include\Extensions"
+    Copy-Item "$work\src\LICENSE.txt" $to
+    Get-ChildItem -Recurse -Path "$work\src\_Bin", "$work\build" -Filter "NRI*.lib" | Copy-Item -Destination "$to\lib"
+}
+
+function Build-Sdl {
+    $to = "$root\packages\window\vendor\sdl"
+    if (Test-Path -LiteralPath "$to\lib\SDL3-static.lib") { return }
+    $work = New-WorkFolder
+    git -c advice.detachedHead=false clone -q --depth 1 -b $sdlVersion https://github.com/libsdl-org/SDL.git "$work\src"; Stop-OnFailure "fetching SDL"
+    $without = "GPU", "RENDER", "CAMERA", "JOYSTICK", "HAPTIC", "SENSOR", "DIALOG", "OPENGL", "OPENGLES", "VULKAN" | ForEach-Object { "-DSDL_$_=OFF" }
+    cmake -S "$work\src" -B "$work\build" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF @without; Stop-OnFailure "cmake for SDL"
+    cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building SDL"
+    New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\SDL3" | Out-Null
+    Copy-Item "$work\src\include\SDL3\*.h" "$to\include\SDL3"
+    Copy-Item "$work\src\LICENSE.txt" $to
+    Copy-Item "$work\build\Release\SDL3-static.lib" "$to\lib"
+}
+
+function Install-All {
+    New-Item -ItemType Directory -Force -Path $tools | Out-Null
+    Set-Tools
+    $missing = "git", "cmake", "clang", "lld-link" | Where-Object { -not (Test-Command $_) }
+    if ($missing) { throw "Install first: $($missing -join ', '). The top of this script names the packages." }
+    if (-not (Test-Command "blood")) {
+        Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a" "$tools\install-blood.ps1"
+        & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File "$tools\install-blood.ps1" -Version $bloodVersion; Stop-OnFailure "installing Blood"
+    }
+    if (-not (Test-Command "glslang")) {
+        Get-Checked "https://github.com/KhronosGroup/glslang/releases/download/$glslangVersion/glslang-$glslangVersion-windows-x86_64-release.zip" "33ac52645145fe2f31f4d7bd451d9b5b8843a38d43efb8945aab49cc9fe28ae1" "$tools\glslang.zip"
+        Expand-Archive -LiteralPath "$tools\glslang.zip" -DestinationPath "$tools\glslang" -Force
+    }
+    Build-Nri
+    Build-Sdl
+    Write-Host "Ready. Try: tools\bloodbit.ps1 run cube"
+}
+
+function Build-Program {
+    if ($Name -eq "") { throw "Give the name of an example." }
+    New-Item -ItemType Directory -Force -Path "$root\dist" | Out-Null
+    $speed = if ($Release) { "--release" } else { "--dev" }
+    blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
+}
+
+Push-Location $root
+try {
+    Set-Tools
+    switch ($Do) {
+        "setup" { Install-All }
+        "build" { Build-Program }
+        "run" { Build-Program; & "dist\$Name.exe"; exit $LASTEXITCODE }
+        "check" {
+            blood check; Stop-OnFailure "blood check"
+            blood test; Stop-OnFailure "blood test"
+            blood lint; Stop-OnFailure "blood lint"
+        }
+    }
+} finally { Pop-Location }

@@ -6,3 +6,4 @@ cd "$(dirname "$0")/.."
 name="$1"
 mkdir -p dist
 blood build "$name.main" "${2:---dev}" -o "dist/$name"
+[ "$(uname)" != Darwin ] || cp packages/gpu/vendor/moltenvk/libMoltenVK.dylib dist/

@@ -1,0 +1,113 @@
+name: check
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXAMPLES: cube shapes materials lights tree walk pick tweens coins
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the packages of the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends cmake ninja-build pkg-config mesa-vulkan-drivers libvulkan1 weston xvfb \
+            libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}
+      - run: sh tools/setup.sh
+      - run: sh tools/check.sh
+      - name: Build the examples
+        run: for name in $EXAMPLES; do sh tools/build.sh $name; done
+      - name: Paint the pictures
+        run: PICTURES=dist/pictures sh tools/pictures.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-linux
+          path: dist/pictures
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: macos-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh', 'tools/moltenvk.sh') }}
+      - run: sh tools/setup.sh
+      - run: sh tools/check.sh
+      - name: Build the examples
+        run: for name in $EXAMPLES; do sh tools/build.sh $name; done
+      - name: Paint the pictures
+        run: PICTURES=dist/pictures sh tools/pictures.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-macos
+          path: dist/pictures
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      BLOOD_CPU: x86-64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/AppData/Local/Programs/Blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: windows-${{ hashFiles('tools/bloodbit.ps1') }}
+      - run: tools\bloodbit.ps1 setup
+      - run: tools\bloodbit.ps1 check
+      - name: Build the examples
+        run: foreach ($name in $env:EXAMPLES.Split(" ")) { tools\bloodbit.ps1 build $name }
+      - name: Get a Vulkan that draws without a graphics card
+        run: tools\software-vulkan.ps1
+      - name: Paint the pictures
+        run: |
+          New-Item -ItemType Directory -Force dist\pictures | Out-Null
+          $env:PATH = "$PWD\.tools\glslang\bin;$env:PATH"
+          foreach ($name in $env:EXAMPLES.Split(" ")) {
+            $env:BLOODBIT_HANDS = "examples/$name/hands.txt"
+            $env:BLOODBIT_PICTURE = "dist/pictures/$name.png"
+            & "dist\$name.exe"
+            if ($LASTEXITCODE -ne 0) { throw "$name failed ($LASTEXITCODE)" }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-windows
+          path: dist/pictures

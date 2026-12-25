@@ -1,0 +1,21 @@
+# Gives a Windows computer without a graphics card the loader of Vulkan (LunarG) and the software driver lavapipe (Mesa), for this run of GitHub Actions. Both go beside the programs in dist.
+Set-StrictMode -Version Latest
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
+$root = Split-Path -Parent $PSScriptRoot
+$to = Join-Path $root ".tools\vulkan"
+New-Item -ItemType Directory -Force -Path $to, "$root\dist" | Out-Null
+
+function Get-Checked([string]$url, [string]$sha256, [string]$file) {
+    if (Test-Path -LiteralPath $file) { return }
+    Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant() -ne $sha256) { throw "$url has not the expected SHA-256" }
+}
+
+Get-Checked "https://sdk.lunarg.com/sdk/download/1.4.370.0/windows/vulkan-runtime-components.zip" "c6da9e9a9cd77302e93fa4d1c5e1bbe7587abad80108d5dbebebe0d9ee9dd82f" "$to\loader.zip"
+Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/mesa3d-26.3.3-release-msvc.7z" "13e1eac06eae95235d9fc539479e76249aae620073db2a9f3724c25a4d92f48c" "$to\mesa.7z"
+7z e -y "-o$to" "$to\loader.zip" "VulkanRT-X64-1.4.370.0-Components\x64\vulkan-1.dll" | Out-Null
+7z e -y "-o$to" "$to\mesa.7z" "x64\vulkan_lvp.dll" "x64\lvp_icd.x86_64.json" | Out-Null
+Copy-Item "$to\vulkan-1.dll" "$root\dist"
+$driver = "$to\lvp_icd.x86_64.json"
+if ($env:GITHUB_ENV) { "VK_DRIVER_FILES=$driver" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV } else { Write-Host "Set VK_DRIVER_FILES to $driver" }

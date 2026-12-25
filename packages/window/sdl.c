@@ -3,6 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
+enum { X11, WAYLAND, WINDOWS, MACOS };
 enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY };
 
 typedef struct {
@@ -12,12 +13,15 @@ typedef struct {
 } Happening;
 
 static SDL_Window* window;
+#if defined(SDL_PLATFORM_MACOS)
+static SDL_MetalView metal;
+#endif
 static char typed[256];
 static float wheel_x, wheel_y;
 static Happening waiting[8];
 static int waiting_count;
 
-int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* wayland, void** display, void** surface) {
+int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* system, void** display, void** surface) {
     char name[128] = {0};
     memcpy(name, title, length < 127 ? length : 127);
     SDL_SetAppMetadata(name, NULL, NULL);
@@ -28,20 +32,34 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+#if defined(SDL_PLATFORM_MACOS)
+    SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, true);
+#else
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, true);
+#endif
     window = SDL_CreateWindowWithProperties(wish);
     SDL_DestroyProperties(wish);
     if (!window) return 2;
     SDL_PropertiesID held = SDL_GetWindowProperties(window);
+    *display = NULL;
+#if defined(SDL_PLATFORM_WINDOWS)
+    *system = WINDOWS;
+    *surface = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
+#elif defined(SDL_PLATFORM_MACOS)
+    *system = MACOS;
+    metal = SDL_Metal_CreateView(window);
+    *surface = metal ? SDL_Metal_GetLayer(metal) : NULL;
+#else
     *surface = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL);
-    *wayland = *surface != NULL;
-    if (*wayland) {
+    *system = *surface ? WAYLAND : X11;
+    if (*surface) {
         *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
     } else {
         *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
         *surface = (void*)(uintptr_t)SDL_GetNumberProperty(held, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
     }
-    if (!*display) return 3;
+#endif
+    if (!*surface) return 3;
     SDL_StartTextInput(window);
     return 0;
 }
@@ -64,7 +82,12 @@ int32_t window_run_library(const uint8_t* path, uint64_t length, uint64_t* state
     return play_on ? play_on(state) : -1;
 }
 
-void window_close(void) { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+void window_close(void) {
+#if defined(SDL_PLATFORM_MACOS)
+    SDL_Metal_DestroyView(metal);
+#endif
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
 
 void window_size(uint32_t* width, uint32_t* height, float* density) {
     int w = 0, h = 0;
