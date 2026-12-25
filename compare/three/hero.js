@@ -53,7 +53,7 @@ function knight() {
 for (const [side, clip] of [[-1, 'Idle'], [1, 'Sit_Floor_Idle']]) {
   const friend = knight();
   friend.made.position.x = side * 0.9;
-  friend.made.rotation.y = Math.PI + side * 0.3;
+  friend.made.rotation.y = side * 0.3;
   friend.play(clip);
 }
 const first = knight();
@@ -81,7 +81,7 @@ renderer.setAnimationLoop(() => {
   const haste = 0.5 - 0.5 * Math.cos(clock.elapsedTime * 0.7);
   way += THREE.MathUtils.lerp(1.1, 3, haste) / 3.2 * seconds;
   first.made.position.set(Math.cos(way) * 3.2, 0, -Math.sin(way) * 3.2);
-  first.made.rotation.y = way;
+  first.made.rotation.y = way + Math.PI;
   walk.weight = 1 - haste;
   run.weight = haste;
   if (clock.elapsedTime >= next) {
