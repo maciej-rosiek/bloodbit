@@ -7,6 +7,7 @@ mkdir -p "$work/files"
 cp "$here"/tools/reader/samples/* "$work/files"
 cd "$work"
 add() { case "$(uname)" in MINGW* | MSYS*) pwsh -NoProfile -File "$here/tools/bloodbit.ps1" bit add "$@" ;; *) sh "$here/tools/assets.sh" add "$@" ;; esac; }
+add files/picture.png --no-look >&2
 for file in files/*; do
     case "$file" in *.bin | *.mtl) continue ;; esac
     echo "== $file"

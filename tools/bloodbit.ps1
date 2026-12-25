@@ -114,7 +114,9 @@ function Build-Newer([string]$package, [string[]]$from, [string]$to) {
 function Start-Assets([string[]]$words) {
     $reader = "$tools\reader\build\bloodbit-read.exe"
     if (-not (Test-Path -LiteralPath $reader)) {
-        $git = Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)
+        $git = Split-Path -Parent (Get-Command git).Source
+        while ($git -and -not (Test-Path -LiteralPath "$git\bin\sh.exe")) { $git = Split-Path -Parent $git }
+        if (-not $git) { throw "The sh.exe of Git for Windows is missing. Install first: winget install Git.Git" }
         & "$git\bin\sh.exe" "$root\tools\reader.sh" | Write-Host; Stop-OnFailure "building the reader"
     }
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
