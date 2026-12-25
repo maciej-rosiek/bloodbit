@@ -70,6 +70,7 @@ Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 - **Shape**: missing normals, corners that are there twice, triangles without a surface, and up to ten simpler shapes for far away.
 - **Pictures**: the longest side is 1024 (`--texture`), with smaller copies, packed as BC3 (a quarter of the room; the web page unpacks them for a card without BC3). Occlusion, roughness and metal
   from up to three pictures become one. Smoothness becomes roughness, and a normal map for DirectX is turned round.
+  Equal pictures of more than one model or material lie one time in `assets/shared`, and one time on the card. `add` makes and tidies that folder; keep it with the models.
 - **Clips**: keys that a straight line replaces go away, tracks that move nothing too, and `Armature|Run` becomes `Run`. `--clips walk,run` keeps only some.
 - **Shapes** (shape keys, morph targets): they stay, up to 256 for a mesh, and `add` lists their names; `scene.face(hero, "smile", 1.0)` shows one, and up to 12 can have a say
   in a mesh at a time. Clips of glTF files move them too, clips of FBX files do not.

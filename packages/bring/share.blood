@@ -1,0 +1,54 @@
+/// Models of one pack often have equal pictures. They get one file for each such picture, in the folder `shared` beside them.
+namespace bring
+
+/// Pictures with fewer bytes stay in their models.
+const LEAST_SHARED: u64 = 4096
+
+/// Moves pictures that more than one file of the folder has into files of their own, and takes away those that nobody needs any more.
+fn share(folder: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let files: Vec<str> = []
+    let old: Vec<str> = []
+    for file in files_in(folder)? {
+        let (ending, _) = ending_of(file)
+        if (ending == "model" || ending == "material") && folder_of(file) == folder_of("$folder/x") { files.push(file.clone()) }
+        if ending == "picture" && in_shared(file) { old.push(file.clone()) }
+    }
+    let users: std.Map<str, u32> = std.Map.new()
+    let signs: Vec<Vec<str>> = []
+    for file in files {
+        let own: Vec<str> = []
+        let model = read_made(file) ?? { signs.push([]); continue }
+        for sheet in model.sheets {
+            let sign = sheet.sign()
+            if !own.contains(sign) { users.insert(sign.clone(), (users.lookup(sign) ?? 0) + 1) }
+            own.push(sign)
+        }
+        signs.push(own)
+    }
+    let saved: u64 = 0
+    let changed: u64 = 0
+    for i in 0..files.len() {
+        if !signs[i].any({ (sign: str) -> bool => (users.lookup(sign) ?? 0) > 1 }) { continue }
+        let model = read_made(files[i]) ?? continue
+        let before = changed
+        for k in 0..model.sheets.len() {
+            let sign = signs[i][k].clone()
+            if model.sheets[k].shared != "" || (users.lookup(sign) ?? 0) < 2 || model.sheets[k].room() < LEAST_SHARED { continue }
+            let to = "$folder/shared/$sign.picture"
+            if std.sys.Fs.exists(to) ?? false { saved += model.sheets[k].room() } else { save(to, assets.Model { sheets: [model.sheets[k].clone()] }.write())? }
+            model.sheets[k].copies = []
+            model.sheets[k].shared = sign
+            changed += 1
+        }
+        if changed > before { save(files[i], model.write())? }
+    }
+    for file in old { if !users.contains(ending_of(file).1) { let _ = try std.sys.Fs.remove(file) } }
+    if saved == 0 { "" } else { "equal pictures of the models now lie in $folder/shared one time: ${room(saved)} less\n" }
+}
+
+fn in_shared(file: str) -> bool { file_of(folder_of(file)) == "shared" }
+
+fn read_made(file: str) -> Option<assets.Model> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(file) ?? return .None
+    try { .Some(assets.Model.read(move bytes)?) } catch { assets.Broken { .. } => .None }
+}

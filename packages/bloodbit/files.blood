@@ -59,7 +59,19 @@ fn asset(name: str, kind: str) -> str { if name.contains(".") { name.clone() } e
 
 fn App.read_model(app: App, path: str) -> Option<assets.Model> needs { std.sys.Fs, std.sys.Stdio } {
     let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln(app.place.missing(path, "a file that `sh tools/assets.sh` made")); return .None }
-    try { .Some(assets.Model.read(move bytes)?) } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$path cannot be read: $what"); .None } }
+    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$path cannot be read: $what"); return .None } }
+    for i in 0..model.sheets.len() { if model.sheets[i].shared != "" { app.read_shared(mut model.sheets[i], path) } }
+    .Some(model)
+}
+
+/// Gets the copies of a picture that lies in the folder `shared` beside the file, if the scene does not have it.
+fn App.read_shared(app: App, mut sheet: assets.Sheet, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if app.scene.shared_textures.lookup(sheet.shared) is .Some(texture) { if app.scene.texture_places.has(texture.index, texture.age) { return } }
+    let folder = folder_of(path)
+    let file = "${if folder == "" { "" } else { "$folder/" }}shared/${sheet.shared}.picture"
+    let bytes = std.sys.Fs.read(app.place.file(file)) ?? { std.sys.Stdio.eprintln(app.place.missing(file, "the picture `${sheet.name}` of $path that `tools/bit add` made")); return }
+    let picture = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$file cannot be read: $what"); return } }
+    if !sheet.fill(move picture) { std.sys.Stdio.eprintln("$file has another picture than $path needs; add the model again") }
 }
 
 /// What stands where a model is missing: a pink box that nobody overlooks.
@@ -93,7 +105,7 @@ fn App.read_files(mut app: App) needs { engine.Os } {
         let model = app.read_model(path) ?? continue
         if model.surfaces.len() == 0 { continue }
         let textures: Vec<Texture> = []
-        for sheet in model.sheets { textures.push(app.scene.texture(Pixels { width: sheet.width, height: sheet.height, copies: sheet.copies.clone(), packed: sheet.packed })) }
+        for i in 0..model.sheets.len() { textures.push(app.scene.texture_of(mut model.sheets[i])) }
         let standard = standard_of(model.surfaces[0], textures)
         standard.repeat = geo.vec2(repeat, repeat)
         app.scene.change(material, standard)

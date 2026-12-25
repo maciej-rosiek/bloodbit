@@ -1,0 +1,28 @@
+namespace bring
+
+fn with_picture(name: str, shade: u8) -> assets.Model {
+    let copies = stage.sheets(Vec.filled(64 * 64 * 4, shade), 4, 64, 64, stage.copies(64, 64, true), false)
+    assets.Model { sheets: [assets.Sheet { name: name.clone(), width: 64, height: 64, packed: false, copies }], surfaces: [assets.Surface { name: name.clone(), picture: .Some(0) }] }
+}
+
+test "equal pictures of a folder lie there one time, and go when nobody needs them" {
+    provide { std.sys.Host } {
+        let place = std.testing.TempDir.new()?
+        defer try place.close()
+        let folder = "${place.path()}/assets"
+        for (name, shade) in [("oak", 90u8), ("elm", 90), ("rock", 30)] { save("$folder/$name.model", with_picture(name, shade).write())? }
+        assert share(folder)? != ""
+        assert share(folder)? == ""
+        let oak = read_made("$folder/oak.model") ?? assets.Model {}
+        let rock = read_made("$folder/rock.model") ?? assets.Model {}
+        assert oak.sheets[0].shared == with_picture("oak", 90).sheets[0].sign() && oak.sheets[0].copies.is_empty() && rock.sheets[0].shared == ""
+        let picture = "$folder/shared/${oak.sheets[0].shared}.picture"
+        let kept = read_made(picture) ?? assets.Model {}
+        assert oak.sheets[0].fill(move kept) && oak.sheets[0].copies == with_picture("oak", 90).sheets[0].copies
+        assert sources_in(folder)?.len() == 3
+        save("$folder/oak.model", with_picture("oak", 31).write())?
+        assert share(folder)? == "" && std.sys.Fs.exists(picture)?
+        save("$folder/elm.model", with_picture("elm", 32).write())?
+        assert share(folder)? == "" && !std.sys.Fs.exists(picture)?
+    }
+}

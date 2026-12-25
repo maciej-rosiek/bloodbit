@@ -35,6 +35,8 @@ take miniz richgel999/miniz 77d0dce8627735138c51770d1799a1ef48f2117d '/*.c' '/*.
 take ogg xiph/ogg be05b13e98b048f0b5a0f5fa8ce514d56db5f822 /include /src /COPYING
 take vorbis xiph/vorbis 0657aee69dec8508a0011f47f3b69d7538e9d262 /include /lib /COPYING
 
-cmake -G Ninja -S "$here/tools/reader" -B "$build" -DLIBS="$libs" -DCMAKE_BUILD_TYPE=Release > "$here/.tools/reader/log" || { cat "$here/.tools/reader/log" >&2; exit 1; }
-cmake --build "$build" ${JOBS:+-j "$JOBS"} >> "$here/.tools/reader/log" || { tail -40 "$here/.tools/reader/log" >&2; exit 1; }
+generator="-G Ninja"
+case "$(uname)" in MINGW* | MSYS*) generator="" JOBS="${JOBS:-$(nproc)}" ;; esac
+cmake $generator -S "$here/tools/reader" -B "$build" -DLIBS="$libs" -DCMAKE_BUILD_TYPE=Release > "$here/.tools/reader/log" || { cat "$here/.tools/reader/log" >&2; exit 1; }
+cmake --build "$build" --config Release ${JOBS:+-j "$JOBS"} >> "$here/.tools/reader/log" || { tail -40 "$here/.tools/reader/log" >&2; exit 1; }
 echo "bloodbit-read is in $build"

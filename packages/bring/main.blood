@@ -7,7 +7,10 @@ fn worth(ending: str) -> u32 { match ending { "glb" => 9, "gltf" => 8, "vrm" => 
 fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
     let entries = try { std.fs_ops.walk_dir(folder)? } catch { _ => fail Trouble { message: "cannot look into $folder" } }
     let files: Vec<str> = []
-    for entry in entries { if !entry.is_dir && !entry.path.contains("/__MACOSX/") && !file_of(entry.path).starts_with(".") { files.push(entry.path.clone()) } }
+    for entry in entries {
+        let path = slashes(entry.path)
+        if !entry.is_dir && !path.contains("/__MACOSX/") && !file_of(path).starts_with(".") { files.push(path) }
+    }
     files.sort()
     files
 }
@@ -142,6 +145,7 @@ fn sources_in(folder: str) -> Vec<(str, Source)> needs { std.sys.Fs } fails { Tr
     for file in files_in(folder)? {
         let (ending, _) = ending_of(file)
         if file.ends_with(".clips.txt") { let text = std.sys.Fs.read(file) ?? []; list.push((file_of(file).replace(".clips.txt", ""), Source.read(std.text.from_utf8(text) ?? ""))); continue }
+        if in_shared(file) { continue }
         match ending { "model" | "material" | "picture" | "hdr" | "ogg" | "ttf" => {}, _ => continue }
         let bytes = std.sys.Fs.read("$file.txt") ?? []
         list.push((file_of(file), Source.read(std.text.from_utf8(bytes) ?? "")))
@@ -189,15 +193,16 @@ fn add(order: Order, mut bench: Bench) -> str needs { std.sys.Host, std.tasks.Ta
             if picture != "" { text = "$text  look at: $picture\n" }
         }
     }
+    let shared = share(order.folder)?
     let _ = credits(order.folder)?
-    text
+    "$text$shared"
 }
 
 fn work(words: [str]) -> str needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
     let order = Order.read(words)?
     match order.verb {
         "add" | "search" => {
-            let folder = "${std.sys.temp_dir()}/bloodbit-${std.sys.Clock.now()}"
+            let folder = "${slashes(std.sys.temp_dir())}/bloodbit-${std.sys.Clock.now()}"
             try { std.sys.Fs.create_dir_mode(folder, 448)? } catch { _ => fail Trouble { message: "cannot make a folder for the work in between" } }
             let bench = Bench { reader: std.sys.Env.var("BLOODBIT_READER") ?? "bloodbit-read", look: std.sys.Env.var("BLOODBIT_LOOK") ?? "", folder: folder.clone() }
             let answer = try { if order.verb == "add" { add(order, mut bench)? } else { bench.search(order)? } }
@@ -217,6 +222,6 @@ fn told(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let words: Vec<str> = []
-    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(slashes(word)) }
     provide { std.tasks.PoolTasks } { told(words) }
 }

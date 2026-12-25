@@ -5,6 +5,7 @@
 #   tools\bloodbit.ps1 pack cube        makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
 #   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
+#   tools\bloodbit.ps1 bit add fox.glb  brings an asset into the game, `bit search fox` looks for one (see docs/assets.md)
 # Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
 #   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
@@ -102,7 +103,30 @@ function Build-Program {
     blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
 }
 
+function Build-Newer([string]$package, [string[]]$from, [string]$to) {
+    $newest = $from | ForEach-Object { Get-ChildItem -Recurse -File "$root\packages\$_" } | Sort-Object LastWriteTime | Select-Object -Last 1
+    if ((Test-Path -LiteralPath $to) -and $newest.LastWriteTime -le (Get-Item -LiteralPath $to).LastWriteTime) { return }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+    Push-Location $root
+    try { blood build $package --release -o $to | Write-Host; Stop-OnFailure "building $package" } finally { Pop-Location }
+}
+
+function Start-Assets([string[]]$words) {
+    $reader = "$tools\reader\build\bloodbit-read.exe"
+    if (-not (Test-Path -LiteralPath $reader)) {
+        $git = Split-Path -Parent (Split-Path -Parent (Get-Command git).Source)
+        & "$git\bin\sh.exe" "$root\tools\reader.sh" | Write-Host; Stop-OnFailure "building the reader"
+    }
+    Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
+    if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
+    $env:BLOODBIT_HOME = $root
+    $env:BLOODBIT_READER = $reader
+    $env:BLOODBIT_LOOK = "$root\dist\look.exe"
+    & "$root\dist\bring.exe" @words
+}
+
 function Start-Bit([string[]]$words) {
+    if ($words.Count -gt 0 -and $words[0] -in "add", "search", "credits", "licences") { Start-Assets $words; return }
     $bit = "$tools\bit.exe"
     $newest = Get-ChildItem -Recurse -File "$root\packages\bit" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not (Test-Path -LiteralPath $bit) -or $newest.LastWriteTime -gt (Get-Item -LiteralPath $bit).LastWriteTime) {
