@@ -6,6 +6,15 @@ The conditions for version 1.0 are in [release.md](release.md).
 windows. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
 players of a game stay possible, but they are not a focus.
 
+**Each game decides where it runs, not the engine.** The engine has all options, for native programs and for the web, and says what each one costs:
+
+- A game for both gets the best picture that each system can show, and its code stays the same.
+- A game can say that it needs something, such as ray tracing. Then it may build its rules on it. The web build, or the start on a card that cannot do it, ends with a clear text.
+- The limits of the web never stop a feature for native programs, and a native feature never breaks the web.
+- `tools/bit` tells an agent before the choice which features of a game are missing or simpler on which system.
+
+The second and the last point are open work.
+
 The order of the work: "Made for agents"; glTF together with
 "Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals. Time and difficulty are no reason to leave a large goal out.
 
@@ -116,6 +125,13 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 4. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
 5. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
+## Windows on a true card
+
+Windows and Linux share the Vulkan code, but so far only the CI ran the engine on Windows, with software drawing. Players will use true cards, so this comes before the large goals:
+
+- Play all examples on a computer with Windows and a graphics card, and write the name of the card into [platforms.md](platforms.md).
+- One command that tests Windows at home, with the CI as an additional check ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)).
+
 ## Missing, by value for a small game
 
 - **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
@@ -138,8 +154,8 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 ## Large goals
 
 Each one is a project of its own. They come after the list above; only the first small steps and the choices that keep them possible come
-earlier. One rule for all: the game asks for a feature, the engine asks the card at the start, and falls back by itself. The API stays the
-same on all platforms.
+earlier. One rule for all: the game asks for a feature, the engine asks the card at the start, and falls back by itself, unless the game says that it
+needs the feature. The API stays the same on all platforms.
 
 What the platforms can do (read in December 2026):
 
@@ -153,7 +169,7 @@ What the platforms can do (read in December 2026):
 Metal itself has mesh shaders and ray tracing. To use them, the engine needs the Metal part of NRI in place of Vulkan on macOS. Nobody tried
 that here.
 
-**The star to reach: a world with any number of triangles and any number of lights, where light behaves as in nature, and where the same game still runs in a browser.**
+**The star to reach: a world with any number of triangles and any number of lights, where light behaves as in nature, and where a game that wants it still runs in a browser.**
 
 ### Shapes without a limit
 
@@ -237,7 +253,7 @@ Factories for assets, worlds with proof, characters that think, and a video mode
 
 ## Later
 
-- **Tests of Windows and macOS** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)), at home first, with the CI as an additional check. Tools and features come before.
+- **Tests of macOS at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). It works on a true Mac, and the CI tests it.
 
 ## Not planned
 
