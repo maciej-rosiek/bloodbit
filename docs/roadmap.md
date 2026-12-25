@@ -71,8 +71,8 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 ## Made for agents
 
-1. **One command for all**: done, `tools/bit`. Left: a try on Windows, where the game starts again instead of taking the new code.
-2. **The scene as text**: done, the steps `see`, `why`, `value`, `follow`, `until`, `expect`. Left: entities of a crowd.
+1. **One command for all**: done, `tools/bit`, and `tools\bloodbit.ps1 bit` on Windows, where the game starts again instead of taking the new code.
+2. **The scene as text**: done, the steps `see`, `why`, `value`, `follow`, `until`, `expect`.
 3. **Pictures that cost few tokens**: done, `look`, `views`, `moments`, `diff`.
 4. **Time under control**: done, `at`, `save`, `load`, `same`, `load crash`. A state is the input that leads to it, so a jump back plays from the start.
 5. **Several values at once**: done, `values PATH 0 0.5 1`. Left: values of a constant in the code.

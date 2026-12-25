@@ -2,7 +2,60 @@
 namespace agent
 
 /// All nodes with one name, such as the 64 of `wood`.
-struct Cost { name: str, nodes: Vec<bloodbit.Node> = [], triangles: f64 = 0.0, pixels: u64 = 0 }
+struct Cost {
+    name: str
+    nodes: Vec<bloodbit.Node> = []
+    triangles: f64 = 0.0
+    pixels: u64 = 0
+    /// A crowd has things on the stage and no nodes.
+    things: Vec<u32> = []
+    copies: u64 = 0
+}
+
+/// Entities of a crowd that look the same: they are no nodes.
+struct Many { name: str, things: Vec<u32> = [], copies: u64 = 0, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST }
+
+/// The number in a field of the game, such as the `mote.geometry.index` of a stamp.
+fn number_of(facts: Facts, path: str) -> Option<u64> { for one in facts.all { if one.path == path { return try { .Some(std.num.parse_u64(one.value)?) } catch { _ => .None } } }; .None }
+
+/// What the stage shows and no node of the scene does, by the name of the stamp in the game.
+fn crowds(app: bloodbit.App, facts: Facts) -> Vec<Many> {
+    let there = app.menu.ui.stage
+    let known: std.Set<u32> = std.Set.new()
+    for i in 0..app.scene.entries.len() { if app.scene.entries[i].alive && app.scene.thing_of(app.shown, i.to_u32()) is .Some(thing) { let _ = known.insert(thing) } }
+    if app.shown.sky is .Some(sky) { let _ = known.insert(sky.0) }
+    if app.shown.sketch is .Some(sketch) { let _ = known.insert(sketch.0) }
+    let stamps: Vec<(str, u32, u32)> = []
+    for one in facts.all {
+        if !one.path.ends_with(".geometry.index") { continue }
+        let name = one.path[0..one.path.len() - 15].clone()
+        let (geometry, material) = (number_of(facts, one.path) ?? continue, number_of(facts, "$name.material.index") ?? continue)
+        if geometry < app.shown.meshes.len() && material < app.shown.materials.len() { stamps.push((name, app.shown.meshes[geometry].0, app.shown.materials[material].made)) }
+    }
+    let found: Vec<Many> = []
+    for i in 0..there.things.len() {
+        let thing = there.things[i]
+        if !thing.alive || !thing.shown || thing.instances.len() == 0 || known.contains(i.to_u32()) { continue }
+        let name = "without a name"
+        for stamp in stamps { if stamp.1 == thing.mesh && stamp.2 == thing.material { name = stamp.0.clone() } }
+        let room = there.room(i.to_u32())
+        let at = found.len()
+        for k in 0..found.len() { if found[k].name == name { at = k } }
+        if at == found.len() { found.push(Many { name }) }
+        found[at].things.push(i.to_u32())
+        found[at].copies += thing.instances.len() / stage.INSTANCE
+        found[at].low = found[at].low.min(room.at)
+        found[at].high = found[at].high.max(room.end())
+    }
+    found
+}
+
+/// One line for each crowd.
+fn describe_crowds(all: [Many]) -> str {
+    let lines: Vec<str> = []
+    for one in all { lines.push("crowd ${one.name}: ${one.copies} entities, from ${row_text(one.low, 1)} to ${row_text(one.high, 1)}") }
+    std.text.join(lines, "\n")
+}
 
 /// The name that the game itself gave to a node or to what carries it; of a model that is the model and not its hand.
 fn holder(scene: bloodbit.Scene, names: Names, known: std.Set<u32>, node: bloodbit.Node) -> str {
@@ -40,12 +93,17 @@ fn costs_of(app: bloodbit.App, names: Names, facts: Facts, tally: [(u32, u64)], 
         found[at].triangles += (sums.lookup(thing) ?? 0).to_f64() / (sharing.lookup(thing) ?? 1).to_f64()
         if sight.node(i.to_u32()) is .Some(seen) { found[at].pixels += sight.all[seen].covered }
     }
+    for many in crowds(app, facts) {
+        let sum: u64 = 0
+        for thing in many.things { sum += sums.lookup(thing) ?? 0 }
+        found.push(Cost { name: "crowd ${many.name}", triangles: sum.to_f64(), things: many.things.clone(), copies: many.copies })
+    }
     for one in mut found { if one.name == "without a name" && one.nodes.len() == 1 { one.name = names.name(one.nodes[0].index) } }
     found.sort_by({ (a: Cost, b: Cost) -> std.Ordering => if a.triangles > b.triangles { .Less } else if a.triangles < b.triangles { .Greater } else { .Equal } })
     found
 }
 
-fn Cost.words(me: Cost) -> str { if me.nodes.len() > 1 { "${me.name}[${me.nodes.len()}]" } else { me.name.clone() } }
+fn Cost.words(me: Cost) -> str { if me.copies > 0 { "${me.name}[${me.copies}]" } else if me.nodes.len() > 1 { "${me.name}[${me.nodes.len()}]" } else { me.name.clone() } }
 
 /// `crowd[200] 61 %, floor 20 %`: the largest parts of a sum.
 fn shares(all: [(str, f64)], sum: f64) -> str {
