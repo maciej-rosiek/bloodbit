@@ -19,7 +19,7 @@ A small 3D game engine in Blood. Read `README.md` first, then `docs/roadmap.md` 
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
 - The renderer knows only `stage`. It never sees `bloodbit` or `engine`.
 - Almost no comments; `///` says what a thing is for. Short words. "Colour", not "color".
-- Versions are exact. New work of others goes into `THIRD_PARTY.md` with its licence before it goes into the code.
+- bloodbit is under the MIT licence. Versions are exact. New work of others goes into `THIRD_PARTY.md` with its licence before it goes into the code.
 - The numbers of the uniform block `Frame` are in two places: `packages/render/shaders/frame.glsl` and `Renderer.write_eye` with `push_lights`. Change both.
 
 ## Traps

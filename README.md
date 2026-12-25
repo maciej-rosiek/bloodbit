@@ -124,7 +124,9 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer and Ogg Vorbis),
 `engine` (menus, text, pictures, 3D things and sound in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
 
-## The work of others
+## Licence
 
-Parts of the engine are ports of Godot, meshoptimizer and others. [THIRD_PARTY.md](THIRD_PARTY.md) names them all. Give that file
-with each game.
+bloodbit is under the MIT licence, see [LICENSE](LICENSE). Parts of the engine are ports of Godot, meshoptimizer and others,
+and the fonts are the work of others too. These parts keep their own licences: [THIRD_PARTY.md](THIRD_PARTY.md) names them all.
+
+Give `LICENSE` and `THIRD_PARTY.md` to the players with each game. Your own game can have any licence.

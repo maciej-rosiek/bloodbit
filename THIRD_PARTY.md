@@ -1,6 +1,7 @@
 # Work of others
 
-A program that you make with bloodbit contains all of this, so give this file with it.
+bloodbit itself is under the MIT licence in [LICENSE](LICENSE). The works below keep their own licences.
+A program that you make with bloodbit contains all of this, so give both files with it.
 
 | Work | Licence | How it is used | Where |
 | --- | --- | --- | --- |
