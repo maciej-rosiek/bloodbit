@@ -32,6 +32,7 @@ const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
 const PIXELS_OF_A_PINCH = 24;
+const AFTER_A_FINGER_MS = 800;
 
 function keyOf({ code, key }) {
     if (KEYS[code]) return KEYS[code];
@@ -65,49 +66,81 @@ function padWatcher(waiting) {
     };
 }
 
-/// The buttons that pause or change the view are small and above, where no thumb lies.
-const CORNERS = { 4: "above", 6: "above first" };
+/// The buttons that pause or change the view are small and above, where no thumb lies. Left and Right are for the left thumb.
+const CORNERS = { 4: "above", 6: "above first", 13: "steer", 14: "steer second" };
+
+/// Lets go of what the fingers hold on the glass that is there now.
+let liftGlass = () => {};
 
 /// Sticks and buttons for fingers, which act as the gamepad of the first seat.
 function layGlass(waiting, stick, lines) {
+    liftGlass();
+    liftGlass = () => {};
     document.querySelectorAll(".glass").forEach((old) => old.remove());
     if (!matchMedia("(pointer: coarse)").matches) return;
-    const add = (kind, name, onMove) => {
+    const add = (kind, name, follow) => {
         const piece = Object.assign(document.createElement("div"), { className: `glass ${kind}`, textContent: name });
-        const follow = (event) => {
-            event.preventDefault();
-            const holds = event.type === "pointerdown" || event.type === "pointermove";
-            if (event.type === "pointerdown") piece.setPointerCapture(event.pointerId);
-            if (event.type === "pointermove" && !piece.hasPointerCapture(event.pointerId)) return;
-            piece.classList.toggle("held", holds);
-            onMove(piece, holds ? event : null);
-        };
-        for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) piece.addEventListener(type, follow, { passive: false });
+        for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
+            piece.addEventListener(type, (event) => {
+                event.preventDefault();
+                follow(piece, event, type === "pointerdown" || type === "pointermove");
+            }, { passive: false });
+        }
         document.body.append(piece);
         return piece;
     };
     waiting.push({ kind: SEAT, key: 0, pressed: 1 });
-    if (stick) add("stick", "", (piece, event) => {
-        const { left, top, width } = piece.getBoundingClientRect();
-        const half = width / 2;
-        const way = event ? { x: (event.clientX - left - half) / half, y: (event.clientY - top - half) / half } : { x: 0, y: 0 };
+
+    let thumb = null;
+    const lean = (piece, way) => {
         const long = Math.max(Math.hypot(way.x, way.y), 1);
         Object.entries(way).forEach(([name, value], axis) => {
             waiting.push({ kind: STICK, key: 0, button: axis, x: value / long });
-            piece.style.setProperty(`--${name}`, `${(value / long) * half}px`);
+            piece.style.setProperty(`--${name}`, `${(value / long) * (piece.clientWidth / 2)}px`);
         });
+    };
+    const stickPiece = stick && add("stick", "", (piece, event, holds) => {
+        if (event.type === "pointerdown") thumb ??= event.pointerId;
+        if (event.pointerId !== thumb) return;
+        if (!holds) thumb = null;
+        piece.classList.toggle("held", holds);
+        const { left, top, width } = piece.getBoundingClientRect();
+        const half = width / 2;
+        lean(piece, holds ? { x: (event.clientX - left - half) / half, y: (event.clientY - top - half) / half } : { x: 0, y: 0 });
     });
+
+    // Each finger holds one button, and slides to its neighbours without lifting.
+    const fingers = new Map();
+    const hold = (finger, piece) => {
+        const old = fingers.get(finger);
+        if (old === piece) return;
+        if (piece) fingers.set(finger, piece);
+        else fingers.delete(finger);
+        for (const one of [old, piece]) {
+            const held = [...fingers.values()].includes(one);
+            if (!one || held === one.classList.contains("held")) continue;
+            one.classList.toggle("held", held);
+            waiting.push({ kind: PAD, key: 0, button: Number(one.dataset.button), pressed: Number(held) });
+        }
+    };
     let row = 0;
     lines.split("\n").filter(Boolean).forEach((line) => {
         const button = parseInt(line, 10);
-        let was = false;
         const corner = CORNERS[button];
-        const piece = add(corner ? `button ${corner}` : "button", line.slice(line.indexOf(" ") + 1), (_, event) => {
-            if (Boolean(event) !== was) waiting.push({ kind: PAD, key: 0, button, pressed: Number(!was) });
-            was = Boolean(event);
+        const piece = add(`button ${corner ?? "thumb"}`, line.slice(line.indexOf(" ") + 1), (mine, event, holds) => {
+            if (event.type === "pointerdown") return hold(event.pointerId, mine);
+            if (!holds) return hold(event.pointerId, null);
+            const below = fingers.has(event.pointerId) && document.elementFromPoint(event.clientX, event.clientY)?.closest(".glass.button");
+            if (below && below.dataset.group === mine.dataset.group) hold(event.pointerId, below);
         });
+        piece.dataset.button = button;
+        piece.dataset.group = (corner ?? "thumb").split(" ")[0];
         if (!corner) piece.style.setProperty("--row", row++);
     });
+    liftGlass = () => {
+        for (const finger of [...fingers.keys()]) hold(finger, null);
+        if (thumb !== null) lean(stickPiece, { x: 0, y: 0 });
+    };
 }
 
 export function windowCalls({ memory, canvas }) {
@@ -121,9 +154,11 @@ export function windowCalls({ memory, canvas }) {
     let rate = 0;
     let sound = null;
     let soundEnd = 0;
+    let touched = false;
 
     const density = () => Math.min(devicePixelRatio, MOST_DENSITY);
     const fingers = new Map();
+    let lifted = -Infinity;
 
     const place = ({ clientX, clientY }) => {
         const { left, top } = canvas.getBoundingClientRect();
@@ -139,14 +174,24 @@ export function windowCalls({ memory, canvas }) {
         canvas.height = Math.max(Math.round(canvas.clientHeight * density()), 1);
         waiting.push({ kind: SIZE });
     };
+    // A phone allows sound only when a finger lifts, so each touch and key tries until it runs.
     const startSound = () => {
-        if (!rate || sound) return;
-        sound = new AudioContext({ sampleRate: rate });
-        sound.addEventListener("statechange", () => { document.documentElement.dataset.sound = sound?.state ?? "closed"; });
-        sound.resume();
+        if (!rate || document.hidden) return;
+        touched = true;
+        if (!sound) {
+            sound = new AudioContext({ sampleRate: rate });
+            soundEnd = 0;
+            sound.addEventListener("statechange", () => { document.documentElement.dataset.sound = sound?.state ?? "closed"; });
+        }
+        if (sound.state !== "running") sound.resume().catch(() => {});
     };
+    const dropSound = () => {
+        sound?.close().catch(() => {});
+        sound = null;
+    };
+    // After a trip to another app the sound of a phone often stays dead, so the way back opens a new one.
+    const comeBack = () => { if (touched) startSound(); };
     const onKey = (event) => {
-        startSound();
         const pressed = event.type === "keydown";
         waiting.push({ kind: KEY, key: keyOf(event), pressed: Number(pressed), echo: Number(event.repeat), ...held(event) });
         const command = event.ctrlKey || event.metaKey || event.altKey;
@@ -154,7 +199,7 @@ export function windowCalls({ memory, canvas }) {
         if (!command && !/^F\d+$/.test(event.key)) event.preventDefault();
     };
     const onButton = (event) => {
-        startSound();
+        if (performance.now() - lifted < AFTER_A_FINGER_MS) return;
         waiting.push({ kind: BUTTON, button: BUTTONS[event.button], pressed: Number(event.type === "mousedown"), clicks: event.detail, ...place(event), ...held(event) });
     };
     const turnWheel = (button, event) => {
@@ -179,12 +224,14 @@ export function windowCalls({ memory, canvas }) {
     const onFinger = (event) => {
         if (event.pointerType === "mouse") return;
         event.preventDefault();
-        startSound();
         const before = fingers.get(event.pointerId);
         const down = event.type === "pointerdown";
         const wide = fingers.size === 2 ? spread() : 0;
         if (down || event.type === "pointermove") fingers.set(event.pointerId, event);
-        else fingers.delete(event.pointerId);
+        else {
+            fingers.delete(event.pointerId);
+            lifted = performance.now();
+        }
         if (event.type === "pointermove") {
             if (fingers.size === 1 && before) {
                 const moved = { across: (event.clientX - before.clientX) * density(), down: (event.clientY - before.clientY) * density() };
@@ -200,6 +247,12 @@ export function windowCalls({ memory, canvas }) {
     };
 
     for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) canvas.addEventListener(kind, onFinger, { passive: false });
+    for (const kind of ["pointerdown", "pointerup", "keydown"]) addEventListener(kind, startSound, { capture: true });
+    // Safari sends a mouse after each finger, which would be a second tap.
+    for (const kind of ["touchstart", "touchmove", "touchend"]) addEventListener(kind, (event) => { if (event.cancelable) event.preventDefault(); }, { passive: false });
+    document.addEventListener("visibilitychange", () => (document.hidden ? dropSound() : comeBack()));
+    addEventListener("pagehide", dropSound);
+    addEventListener("pageshow", comeBack);
     addEventListener("keydown", onKey);
     addEventListener("keyup", onKey);
     addEventListener("mouseup", onButton);
@@ -263,13 +316,11 @@ export function windowCalls({ memory, canvas }) {
             rate = wanted;
             return 0;
         },
-        window_silence() {
-            sound?.close();
-            sound = null;
-        },
+        window_silence: dropSound,
         window_speaking: () => Number(sound?.state === "running"),
         window_queued: () => (sound ? Math.max(Math.round((soundEnd - sound.currentTime) * rate), 0) : 0),
         window_sound(from, count) {
+            if (!sound) return;
             const both = new Float32Array(memory.bytes(from, count * 4).slice().buffer);
             const length = count / SIDES;
             const buffer = sound.createBuffer(2, length, rate);
