@@ -1,6 +1,7 @@
 """Compares pictures with those of docs/pictures: `python tools/compare.py dist/pictures`. Fails when one is missing or differs by more than cards differ.
 `python tools/compare.py --screen dist/pictures/window.png cube` looks for the two main colours of an example in a picture of a whole screen."""
 import collections
+import concurrent.futures
 import itertools
 import pathlib
 import struct
@@ -86,20 +87,25 @@ def on_screen(screen, name):
     return good
 
 
-if sys.argv[1] == "--screen":
-    sys.exit(0 if on_screen(pathlib.Path(sys.argv[2]), sys.argv[3]) else 1)
-
-failed = False
-folder = pathlib.Path(sys.argv[1])
-names = sys.argv[2:] or [path.stem for path in sorted(pathlib.Path("docs/pictures").glob("*.png"))]
-for name in names:
+def judged(folder, name):
     path = folder / f"{name}.png"
     if not path.exists():
-        print(f"{name}: no picture")
-        failed = True
-        continue
+        return False, f"{name}: no picture"
     mean, far = compare(pathlib.Path(f"docs/pictures/{name}.png"), path)
     good = mean <= MEAN and far <= FAR_PART
-    failed = failed or not good
-    print(f"{name}: {mean:.3f} of 255 apart in the middle, {far:.3%} far apart{'' if good else ', TOO MUCH'}")
-sys.exit(1 if failed else 0)
+    return good, f"{name}: {mean:.3f} of 255 apart in the middle, {far:.3%} far apart{'' if good else ', TOO MUCH'}"
+
+
+def main():
+    if sys.argv[1] == "--screen":
+        return on_screen(pathlib.Path(sys.argv[2]), sys.argv[3])
+    names = sys.argv[2:] or [path.stem for path in sorted(pathlib.Path("docs/pictures").glob("*.png"))]
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        answers = list(pool.map(judged, [pathlib.Path(sys.argv[1])] * len(names), names))
+    for _, words in answers:
+        print(words)
+    return all(good for good, _ in answers)
+
+
+if __name__ == "__main__":
+    sys.exit(0 if main() else 1)

@@ -33,6 +33,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - The CI tests each push on Linux, Windows and macOS (`check.yml`), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
+- `python3 tools/together.py`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
+  with it, `python3 tools/together.py --remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.

@@ -1,13 +1,11 @@
 name: check
 
-# Beside `site.yml`, which does not wait for it. When pushes come fast, only the newest waits for the run before it.
+# Beside `site.yml`, which does not wait for it. When pushes come fast, only the newest waits. Each system waits for itself alone, because a free Mac can take long.
 on:
   push:
     branches: [main]
     paths-ignore: ['**.md']
   workflow_dispatch:
-
-concurrency: check-${{ github.ref }}
 
 permissions:
   contents: read
@@ -15,6 +13,7 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-24.04
+    concurrency: check-linux-${{ github.ref }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -45,10 +44,14 @@ jobs:
           key: linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}
       - run: sh tools/check.sh
       - name: Build the examples
-        run: for name in $(ls examples); do sh tools/build.sh $name; done
+        run: |
+          python3 tools/together.py
+          sh tools/build.sh entry_all
+          python3 tools/together.py --remove
+          sh tools/build.sh cube
       - name: Paint the pictures
         # Without a card only the last frames are drawn: all 60 of forest took ten minutes. macOS draws all of them.
-        run: BLOODBIT_SPARING=1 PICTURES=dist/pictures sh tools/pictures.sh
+        run: BLOODBIT_SPARING=1 PROGRAM=dist/entry_all PICTURES=dist/pictures sh tools/pictures.sh
       - name: Compare the pictures
         run: python3 tools/compare.py dist/pictures
       - name: Play the test of a game with the command for agents
@@ -80,6 +83,7 @@ jobs:
 
   macos:
     runs-on: macos-15
+    concurrency: check-macos-${{ github.ref }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -105,9 +109,13 @@ jobs:
           key: macos-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh', 'tools/moltenvk.sh') }}
       - run: sh tools/check.sh
       - name: Build the examples
-        run: for name in $(ls examples); do sh tools/build.sh $name; done
+        run: |
+          python3 tools/together.py
+          sh tools/build.sh entry_all
+          python3 tools/together.py --remove
+          sh tools/build.sh cube
       - name: Paint the pictures
-        run: PICTURES=dist/pictures sh tools/pictures.sh
+        run: PROGRAM=dist/entry_all PICTURES=dist/pictures sh tools/pictures.sh
       - name: Compare the pictures
         run: python3 tools/compare.py dist/pictures
       - name: Open a window
@@ -137,6 +145,7 @@ jobs:
 
   windows:
     runs-on: windows-2025
+    concurrency: check-windows-${{ github.ref }}
     timeout-minutes: 45
     defaults:
       run:
@@ -171,16 +180,21 @@ jobs:
           $env:PATH = "$PWD\.tools\vulkan;$env:PATH"
           tools\bloodbit.ps1 check
       - name: Build the examples
-        run: foreach ($name in (Get-ChildItem examples).Name) { tools\bloodbit.ps1 build $name }
+        run: |
+          python tools/together.py
+          tools\bloodbit.ps1 build entry_all
+          python tools/together.py --remove
+          tools\bloodbit.ps1 build cube
       - name: Paint the pictures
         run: |
           New-Item -ItemType Directory -Force dist\pictures | Out-Null
           $env:PATH = "$PWD\.tools\glslang\bin;$env:PATH"
           $env:BLOODBIT_SPARING = "1"
           foreach ($name in (Get-ChildItem examples).Name) {
+            $env:BLOODBIT_EXAMPLE = $name
             $env:BLOODBIT_HANDS = "examples/$name/hands.txt"
             $env:BLOODBIT_PICTURE = "dist/pictures/$name.png"
-            & ".\dist\$name.exe"
+            & .\dist\entry_all.exe
             if ($LASTEXITCODE -ne 0) { throw "$name failed ($LASTEXITCODE)" }
           }
       - name: Play the test of a game with the command for agents
