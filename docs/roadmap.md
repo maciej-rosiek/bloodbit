@@ -141,12 +141,18 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 3. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
 4. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
-## Windows on a true card
+## Windows without a computer with Windows
 
-Windows and Linux share the Vulkan code, but so far only the CI ran the engine on Windows, with software drawing. Players will use true cards, so this comes before the large goals:
+We have no computer with Windows, so [Wine](https://www.winehq.org) stands in for it: it starts the Windows program on Linux with the true card. Tried on 25 December 2026: the program of
+the CI painted all 39 examples on an RTX 3070, and all pictures agree with `docs/pictures` ([platforms.md](platforms.md)). Open:
 
-- Play all examples on a computer with Windows and a graphics card, and write the name of the card into [platforms.md](platforms.md).
-- One command that tests Windows at home, with the CI as an additional check ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)).
+- **One command for it**: the CI keeps its `.exe` files for some days (a side branch did it for the trial), and the command gets them, plays all examples with Wine and compares the
+  pictures. The pictures took about one minute.
+- **A window, keys, sound and a gamepad with Wine.** Not tried: the hidden display of the trial could not show a Vulkan window of the Linux program either.
+- **Several games that start at once with an empty shader cache**: two of 39 lost a file of the cache when three programs ran side by side (`the shader occlusion: ... No such file or directory`).
+  Alone they were right. Find out whether this also happens on Linux.
+- What Wine cannot tell: faults of the Windows drivers of NVIDIA, AMD and Intel, and of Windows itself. The CI tests Windows itself with software drawing
+  ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). Both together on one computer stay open until somebody with such a computer plays a game.
 
 ## More of it in Blood
 

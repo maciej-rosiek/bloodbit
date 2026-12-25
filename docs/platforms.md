@@ -18,7 +18,7 @@ pages that a push changes, plays `cube` in Chrome, and puts them on [the site](h
 | System | Software drawing (CI) | Real card |
 | --- | --- | --- |
 | Linux | lavapipe | NVIDIA RTX 3070 |
-| Windows | lavapipe, the MinGW build of Mesa | nobody tried |
+| Windows | lavapipe, the MinGW build of Mesa | nobody tried Windows itself. The Windows program with Wine 11.0 on Linux, NVIDIA RTX 3070: all 39 examples give the pictures of `docs/pictures`, no window tried |
 | macOS | the virtual Metal card of the runner | Apple M4 Pro, macOS 27.2: all 24 examples give the pictures of `docs/pictures` |
 | Web | SwiftShader in Chrome | NVIDIA RTX 3070, Chrome on Linux: the same pixels as the native program |
 
