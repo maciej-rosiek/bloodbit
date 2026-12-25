@@ -1,4 +1,4 @@
-// Makes the site with all examples that tools/web.sh built: `node tools/site.mjs cube coins`. It is in dist/site; .github/workflows/check.yml puts it online.
+// Makes the site with all examples that tools/web.sh built: `node tools/site.mjs cube coins`. It is in dist/site, and the CI keeps it as the artifact `site`.
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const SOURCE = "https://github.com/maciej-rosiek/bloodbit";

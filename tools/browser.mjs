@@ -1,6 +1,6 @@
 // Opens a game that tools/web.sh made in a hidden Chrome and keeps its picture, without any package of npm:
 //   node tools/browser.mjs dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0] [--software]
-//   node tools/browser.mjs https://maciej-rosiek.github.io/bloodbit/cube/ --picture dist/cube.png
+//   node tools/browser.mjs https://example.org/cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/cube-web --serve
 // BLOODBIT_BROWSER names the program. The command fails when the page writes an error.
 import { spawn } from "node:child_process";
