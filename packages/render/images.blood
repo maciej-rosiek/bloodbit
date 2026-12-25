@@ -19,6 +19,7 @@ struct View {
     copy: gpu.Group
     /// The large picture of the last frame is there.
     gathered: bool = false
+    grower: Option<gpu.Grower> = Option.None
 }
 
 fn Image.format(image: Image) -> gpu.Format {
@@ -101,6 +102,7 @@ fn Renderer.drop_view(mut me: Renderer) {
         for (_, picture) in old.pictures { me.device.free_picture(picture) }
         for step in old.steps { if step is .Some(step) { me.device.free_group(step.group) } }
         me.device.free_group(old.copy)
+        if old.grower is .Some(grower) { me.device.free_grower(grower) }
     }
 }
 
@@ -115,11 +117,11 @@ fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) ne
     let pictures: Vec<(Image, gpu.Picture)> = []
     for image in plan.images {
         if image == .SunShadow || image == .LampShadow { continue }
-        let (w, h) = image.size((width, height), if wish.growth == .Gathered { (across, down) } else { (width, height) }, (across, down))
-        pictures.push((image, me.device.picture(gpu.TextureShape { width: w, height: h, samples: if image.many() { wish.samples } else { 1 }, format: image.format(), drawn: true })?))
+        let (w, h) = image.size((width, height), if wish.growth.gathers() { (across, down) } else { (width, height) }, (across, down))
+        pictures.push((image, me.device.picture(gpu.TextureShape { width: w, height: h, samples: if image.many() { wish.samples } else { 1 }, format: image.format(), drawn: true, written: image == .Gathered && wish.growth == .Learned })?))
     }
     let copy = me.device.group(me.copy_layout, [.View(pictures[0].1.view)])?
-    let view = View { asked: (across, down), width, height, wish, plan: move plan, pictures: move pictures, copy }
+    let view = View { asked: (across, down), width, height, wish, plan: move plan, pictures: move pictures, copy, grower: if wish.growth == .Learned { .Some(me.device.grower((width, height), (across, down))?) } else { .None } }
     for part in view.plan.parts {
         if part.work != .Whole { view.steps.push(.None); continue }
         let key = me.painter(part, wish.samples)?

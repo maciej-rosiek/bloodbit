@@ -27,6 +27,7 @@ const COLOUR_PAINT: u8 = 3
 const DEPTH_WRITE: u8 = 4
 const DEPTH_FIXED: u8 = 7
 const READABLE: u8 = 10
+const WRITABLE: u8 = 11
 const COPY_FROM: u8 = 12
 const COPY_TO: u8 = 13
 
@@ -67,6 +68,8 @@ fn Format.bits(format: Format) -> u64 { match format { .None => 0, .R8 | .Packed
     pub format: Format
     pub flat: Flat = Flat.Plain
     pub drawn: bool = false
+    /// `Device.grow` paints it too.
+    pub written: bool = false
 }
 
 fn TextureShape.bytes(shape: TextureShape) -> u64 {
@@ -76,7 +79,7 @@ fn TextureShape.bytes(shape: TextureShape) -> u64 {
 }
 
 /// How a texture is seen: by shaders, by shaders that want light instead of screen colours, as something to paint, and as a depth that a pass only tests.
-@derive(Copy) pub struct View { texture: u64, seen: u64 = 0, light: u64 = 0, painted: u64 = 0, fixed: u64 = 0, width: u32, height: u32, depth: bool = false, screen: bool = false }
+@derive(Copy) pub struct View { texture: u64, seen: u64 = 0, light: u64 = 0, painted: u64 = 0, fixed: u64 = 0, written: u64 = 0, width: u32, height: u32, depth: bool = false, screen: bool = false }
 
 /// A texture with the views of all of it.
 @derive(Copy) pub struct Picture { pub shape: TextureShape, pub view: View }
@@ -121,6 +124,7 @@ pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs 
     let depth = shape.format == .Depth
     let volume = shape.flat == .Volume
     let usage: u16 = if !shape.drawn { 1 } else if depth { 9 } else { 5 }
+    if shape.written { usage |= 2 }
     let texture: u64 = 0
     check(Nri.texture(device.raw, TextureDesc {
         kind: if volume { 2 } else { 1 }
@@ -140,6 +144,7 @@ pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs 
     }
     if shape.drawn { view.painted = view_of(texture, if depth { 8 } else { 7 }, 0, 0)? }
     if shape.drawn && depth { view.fixed = view_of(texture, 8, 0, DEPTH_FIXED)? }
+    if shape.written { view.written = view_of(texture, 4, 0, 0)? }
     device.fresh.push(texture)
     device.takes(texture, shape.bytes())
     Picture { shape, view }
@@ -147,7 +152,7 @@ pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs 
 
 pub fn Device.free_picture(mut device: Device, picture: Picture) {
     let view = picture.view
-    for raw in [view.seen, view.light, view.painted, view.fixed] { if raw != 0 { device.dig(.View(raw)) } }
+    for raw in [view.seen, view.light, view.painted, view.fixed, view.written] { if raw != 0 { device.dig(.View(raw)) } }
     device.dig(.Texture(view.texture))
 }
 

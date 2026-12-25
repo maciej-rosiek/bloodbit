@@ -9,17 +9,20 @@
 #include "Extensions/NRIHelper.h"
 #include "Extensions/NRIStreamer.h"
 #include "Extensions/NRISwapChain.h"
+#include "Extensions/NRIUpscaler.h"
 
 enum { X11, WAYLAND, WINDOWS, MACOS };
 
 static NriCoreInterface core;
 static NriStreamerInterface streams;
 static NriSwapChainInterface chains;
+static NriUpscalerInterface growers;
+static int trying;
 static uint32_t complaints;
 
 static void on_message(NriMessage kind, const char* file, uint32_t line, const char* message, void* arg) {
     (void)file, (void)line, (void)arg;
-    if (kind == NriMessage_INFO) return;
+    if (kind == NriMessage_INFO || trying) return;
     if (kind == NriMessage_ERROR) complaints++;
     fprintf(stderr, "gpu: %s\n", message);
 }
@@ -52,6 +55,7 @@ int32_t gpu_open(uint32_t check, char* name, uint64_t name_room, NriDevice** dev
     result = nriGetInterface(*device, NRI_INTERFACE(NriCoreInterface), &core);
     if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriStreamerInterface), &streams);
     if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriSwapChainInterface), &chains);
+    if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriUpscalerInterface), &growers);
     if (result == NriResult_SUCCESS) result = core.GetQueue(*device, NriQueueType_GRAPHICS, 0, queue);
     return result;
 }
@@ -225,3 +229,30 @@ NriTexture* gpu_chain_texture(const NriSwapChain* chain, uint32_t index) {
 uint32_t gpu_texture_format(const NriTexture* texture) { return core.GetTextureDesc(texture)->format; }
 int32_t gpu_next(NriSwapChain* chain, NriFence* ready, uint32_t* index) { return chains.AcquireNextTexture(chain, ready, index); }
 int32_t gpu_present(NriSwapChain* chain, NriFence* painted) { return chains.QueuePresent(chain, painted, 0); }
+
+int32_t gpu_grower(NriDevice* device, uint32_t width, uint32_t height, uint32_t large_width, uint32_t large_height, NriUpscaler** grower) {
+    static const float factors[] = {1.0f, 1.3f, 1.5f, 1.7f, 2.0f, 3.0f};
+    float across = (float)large_width / (float)width, down = (float)large_height / (float)height;
+    float factor = across < down ? across : down;
+    NriUpscalerDesc desc;
+    memset(&desc, 0, sizeof(desc));
+    desc.type = NriUpscalerType_DLSR;
+    for (uint32_t i = 0; i < 6; i++)
+        if (factor > factors[i] - 0.01f) desc.mode = (NriUpscalerMode)i;
+    desc.upscaleResolution.w = (NriDim_t)large_width;
+    desc.upscaleResolution.h = (NriDim_t)large_height;
+    desc.flags = NriUpscalerBits_HDR | NriUpscalerBits_DEPTH_INVERTED;
+    if (!growers.IsUpscalerSupported(device, desc.type)) return NriResult_UNSUPPORTED;
+    return growers.CreateUpscaler(device, &desc, grower);
+}
+/* Whether the closed library is there and works with this card and its driver: only a trial tells. */
+uint32_t gpu_learns(NriDevice* device) {
+    NriUpscaler* trial = NULL;
+    trying = 1;
+    int32_t result = gpu_grower(device, 160, 90, 320, 180, &trial);
+    trying = 0;
+    if (trial) growers.DestroyUpscaler(trial);
+    return result == NriResult_SUCCESS;
+}
+void gpu_free_grower(NriUpscaler* grower) { growers.DestroyUpscaler(grower); }
+void gpu_grow(NriCommandBuffer* commands, NriUpscaler* grower, const NriDispatchUpscaleDesc* desc) { growers.CmdDispatchUpscale(commands, grower, desc); }

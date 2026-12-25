@@ -1,0 +1,49 @@
+/// A small picture made large by a network that NVIDIA trained (DLSS). The library is not a part of the engine: `tools/dlss.sh` brings it.
+namespace gpu
+
+/// It keeps the last pictures, so each view of the world has its own.
+@derive(Copy) pub struct Grower { raw: u64, width: u32, height: u32 }
+
+/// What a grower reads and paints. `shift` tells how many pixels the camera moved the small picture, and `fresh` that the last pictures do not count.
+@derive(Copy) pub struct Grown { pub light: View, pub depth: View, pub motion: View, pub to: View, pub shift: (f32, f32), pub fresh: bool }
+
+/// Whether the library is there and works with this card. The first call tries it, which takes a moment.
+pub fn Device.learns(mut device: Device) -> bool needs { Nri } {
+    if std.os.target() is .Wasm { return false }
+    let known = device.learned ?? Nri.learns(device.raw) != 0
+    device.learned = .Some(known)
+    known
+}
+
+/// Makes a picture of `size` as large as `whole`. The card finishes all its work first.
+pub fn Device.grower(mut device: Device, size: (u32, u32), whole: (u32, u32)) -> Grower needs { Nri } fails { Error } {
+    let raw: u64 = 0
+    check(Nri.grower(device.raw, size.0, size.1, whole.0, whole.1, mut raw), "a picture made large by DLSS")?
+    device.growers.push(raw)
+    Grower { raw, width: size.0, height: size.1 }
+}
+
+pub fn Device.free_grower(mut device: Device, grower: Grower) {
+    device.growers.retain { raw => raw != grower.raw }
+    device.dig(.Grower(grower.raw))
+}
+
+/// Between two passes. `grown.to` is a picture with `written`.
+pub fn Device.grow(device: Device, grower: Grower, grown: Grown) needs { Native, std.Unsafe } {
+    let commands = device.turn().draws
+    let (width, height) = (grower.width, grower.height)
+    let written = Use { access: SHADER_WRITES, layout: WRITABLE, stages: COMPUTING }
+    sync(commands, [TextureSync { texture: grown.to.texture, before: Use { access: 0, layout: UNDEFINED, stages: EVERYTHING }, after: written }], [])
+    Nri.grow(commands, grower.raw, GrowDesc {
+        output: Shown { texture: grown.to.texture, view: grown.to.written }
+        input: Shown { texture: grown.light.texture, view: grown.light.seen }
+        motion: Shown { texture: grown.motion.texture, view: grown.motion.seen }
+        depth: Shown { texture: grown.depth.texture, view: grown.depth.seen }
+        width: width.to_u16()
+        height: height.to_u16()
+        shift: [grown.shift.0, grown.shift.1]
+        motion_scale: [-width.to_f32(), -height.to_f32()]
+        flags: if grown.fresh { 1 } else { 0 }
+    })
+    sync(commands, [TextureSync { texture: grown.to.texture, before: written, after: grown.to.rest() }], [])
+}

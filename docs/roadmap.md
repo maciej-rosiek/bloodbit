@@ -64,7 +64,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
 | What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
-| Fewer pixels, made as large as the window: from one picture (FSR 1) or from many | FSR 2 | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
+| Fewer pixels, made as large as the window: from one picture (FSR 1), from many, or by a network (DLSS, Linux with an RTX card, a developer adds it) | FSR 2, DLSS | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
 | Meshes with millions of triangles: each part is as fine as its place in the picture needs | (none) | by itself, `rocks`, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
@@ -101,7 +101,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 ## In the lower packages, not yet in `bloodbit`
 
-These parts work in `engine`, `render` or `host`. They have no short API and no example here, so nobody tried them through `bloodbit`.
+These parts work in `engine`, `render` or `host`. They have no short API and no example here, so nobody tried them through `bloodbit` ([#33](https://github.com/maciej-rosiek/bloodbit/issues/33)).
 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
@@ -126,8 +126,8 @@ What works is in the table above. Open:
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
 
-1. **Promises**: a game says once what must always hold, and the engine checks it in each turn of each run. Also: put the game into a state, play some turns, look at the result.
-2. **Bots that play**: a thousand sessions on all threads find crashes, places where a player is stuck, and states that nobody saw. With a goal: can the game be won, and how
+1. **Promises** ([#34](https://github.com/maciej-rosiek/bloodbit/issues/34)): a game says once what must always hold, and the engine checks it in each turn of each run. Also: put the game into a state, play some turns, look at the result.
+2. **Bots that play** ([#35](https://github.com/maciej-rosiek/bloodbit/issues/35)): a thousand sessions on all threads find crashes, places where a player is stuck, and states that nobody saw. With a goal: can the game be won, and how
    hard is it. They can use the actions of `app.action`, as `tools/bit GAME do jump` does.
 3. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
 4. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
@@ -142,7 +142,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another animal**: `--onto` knows persons only.
 2. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
-3. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
+3. **`bloodbit-read` ready to download** ([#32](https://github.com/maciej-rosiek/bloodbit/issues/32)), so that `add` needs no C++ compiler. It was built on Linux only.
 4. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows without a computer with Windows
@@ -150,7 +150,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 We have no computer with Windows, so [Wine](https://www.winehq.org) stands in for it: it starts the Windows program on Linux with the true card. Tried on 25 December 2026: the program of
 the CI painted all 39 examples on an RTX 3070, and all pictures agree with `docs/pictures` ([platforms.md](platforms.md)). Open:
 
-- **One command for it**: the CI keeps its `.exe` files for some days (a side branch did it for the trial), and the command gets them, plays all examples with Wine and compares the
+- **One command for it** ([#39](https://github.com/maciej-rosiek/bloodbit/issues/39)): the CI keeps its `.exe` files for some days (a side branch did it for the trial), and the command gets them, plays all examples with Wine and compares the
   pictures. The pictures took about one minute.
 - **A window, keys, sound and a gamepad with Wine.** Not tried: the hidden display of the trial could not show a Vulkan window of the Linux program either.
 - **Several games that start at once with an empty shader cache**: two of 39 lost a file of the cache when three programs ran side by side (`the shader occlusion: ... No such file or directory`).
@@ -175,7 +175,7 @@ and it works on all four systems. In this order, because the first ones cost lit
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.
-4. **Shaders**: today GLSL, compiled by `glslang` (C++) and naga (Rust). A compiler of our own for our part of GLSL gives a web page without Rust, and a game that compiles new looks without another program.
+4. **Shaders** ([#44](https://github.com/maciej-rosiek/bloodbit/issues/44)): today GLSL, compiled by `glslang` (C++) and naga (Rust). A compiler of our own for our part of GLSL gives a web page without Rust, and a game that compiles new looks without another program.
    Shaders written in Blood itself come after that, and need help from the language.
    - Small step: one shader of a whole picture from GLSL to SPIR-V, with the same pixels.
 5. **Vulkan called from Blood, without NRI**: the largest step. It fits together with ray tracing and mesh shaders, which need more of Vulkan than now.
@@ -186,11 +186,11 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 ## Missing, by value for a small game
 
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
-- **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
-- **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
+- **Loading while the game runs** ([#30](https://github.com/maciej-rosiek/bloodbit/issues/30)): a new model is read between two frames today, and a large one stops the game for a moment.
+- **Save and load** ([#31](https://github.com/maciej-rosiek/bloodbit/issues/31)) of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-- **In two dimensions** ([pixel.md](pixel.md)), most of it found while `underbough` was made:
+- **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
   - maps of numbers that change: `space.tiles` and `screen.tiles` read only text, and `space.tiles` has no place, so a game makes the bodies at the corner and moves them;
   - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
     many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
@@ -199,11 +199,11 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - ways over a flat map: `ways.Map.flat` counts in x and z, and a changed square needs a whole new map;
   - pictures from a rule in place of a text, sprites and maps from picture files, and tiles that are slopes;
   - a step on many threads.
-- **Noise** in `geo`: `tarn` and `underbough` each have their own soft clouds for hills and caves.
+- **Noise** ([#38](https://github.com/maciej-rosiek/bloodbit/issues/38)) in `geo`: `tarn` and `underbough` each have their own soft clouds for hills and caves.
 - **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
-- **Games for all people**: menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
-- **More languages**: a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
+- **Games for all people** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
+- **More languages** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Then apps for Android and iOS.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
@@ -257,7 +257,7 @@ that here.
 
 1. What stands behind something is not drawn: done, see [drawing.md](drawing.md).
 2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs, and more than 16 copies.
-3. **Pictures and shadows without a limit** (virtual textures, virtual shadow maps).
+3. **Pictures and shadows without a limit** ([#40](https://github.com/maciej-rosiek/bloodbit/issues/40)) (virtual textures, virtual shadow maps).
    - Gives: only the parts of a texture that the picture shows lie on the card, and one very large shadow picture is painted only where somebody sees it.
    - First: 1, loading while the game runs. Shadows as fine as the triangles of 2 need it.
    - Small step: the sun shadow of `city` in pages, beside the four steps of today.
@@ -293,22 +293,20 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 
 ### Sharp and smooth
 
-10. **DLSS.** The rest of the upscaling is there, see [drawing.md](drawing.md). DLSS works only on NVIDIA cards with Windows or Linux. It is a closed library with
-    [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
-    The graphics library NRI can already speak with it (`NRIUpscaler.h`), and the renderer has what it needs: motion for each pixel and a camera that moves by parts of a pixel.
+10. Fewer pixels, made as large as the window: done with FSR 1, a way of our own and DLSS, see [drawing.md](drawing.md). Open: DLSS on Windows.
 
 ### Worlds
 
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
-12. **Large worlds that load in parts.**
+12. **Large worlds that load in parts.** ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41))
     - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
     - First: "Loading while the game runs" from the list above, a land that comes in parts from the disk, and places that stay exact far from the middle of the world.
     - Platforms: all; the web has one thread and less memory, so it sees less far.
     - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
-13. **Matter that moves**: water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
+13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **Play together over a network.** Built late, but nothing before it may make it impossible.
+14. **Play together over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible.
     - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
       message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.

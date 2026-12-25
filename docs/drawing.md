@@ -81,6 +81,7 @@ Mesh shaders would only be a faster way for the last step, and neither WebGPU no
 | `.Stretched` | soft steps between the pixels | | 6.0, 5.9 to 6.0 |
 | `.Sharpened`, from the start | finds the edges in the one picture (AMD FSR 1) | 0.53 ms | 5.9, 5.8 to 5.9 |
 | `.Gathered` | puts the last pictures together | 1.02 ms, of it 0.6 ms for the way itself | 3.2, 4.9 to 5.8 |
+| `.Learned` | a network of NVIDIA puts the last pictures together (DLSS) | 3.39 ms, of it 3.0 ms for the way itself | 3.7, 4.2 to 4.5 |
 
 The last column is the mean difference of a colour, of 255, in a small picture with many thin bars (`paint_tests.blood`). It holds for half the pixels each way. `.Gathered` costs the same for each scene, so it pays when the scene itself costs more than a millisecond.
 
@@ -91,4 +92,14 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 - In a browser the pictures on things are less sharp than on Vulkan, because WebGPU cannot shift their levels.
 - `tools/bit` paints 40 pictures of the same moment before a look, so the look shows a still picture.
 
-Not there: FSR 2 itself (it writes to pictures in ways that WebGPU does not allow), DLSS and XeSS.
+`.Learned` is **DLSS**, a closed library of NVIDIA, so it is not in this repository. A developer adds it on the own computer:
+
+1. `sh tools/dlss.sh` tells the most important rules of [its licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), and `sh tools/dlss.sh accept` downloads it and builds NRI again. `sh tools/dlss.sh remove` takes it away.
+2. `tools/build.sh`, `tools/bit` and `tools/pack.sh` put the library beside the program. A game finds it only there.
+3. A game that others get needs its own application number of NVIDIA: `APPLICATION_ID` in the sources of NRI. Now it is the one for trials.
+
+- It works on Linux with an RTX card. Without the library, on another card, on Windows, macOS and in a browser, `.Learned` does the same as `.Gathered`, and no game must ask.
+- It is the best one when the picture moves, and thin lines do not flicker. But it takes three milliseconds on an RTX 3070 at 2560 x 1440, so it pays only when the scene itself is heavy.
+- It takes a third of the pixels each way, or a half and more. `sharpness = 0.4` becomes 0.5.
+
+Not there: DLSS on Windows (the build of the libraries there does not know it yet), FSR 2 itself (it writes to pictures in ways that WebGPU does not allow), and XeSS.

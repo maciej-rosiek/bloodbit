@@ -30,5 +30,8 @@ if [ "$(uname)" = Darwin ]; then
 </dict></plist>
 END
 fi
+for library in "$bloodbit"/packages/gpu/vendor/nri/lib/libnvidia-ngx-dlss.so.*; do
+    [ ! -f "$library" ] || { cp "$library" "$program/"; cp "$bloodbit/packages/gpu/vendor/nri/LICENSE-DLSS.txt" "$data/"; }
+done
 BLOODBIT_SHADERS="$data/shaders" "$program/$name"
 echo "The game is in $to"

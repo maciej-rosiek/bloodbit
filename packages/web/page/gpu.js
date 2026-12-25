@@ -186,6 +186,9 @@ export function gpuCalls({ memory, card, canvas, complain }) {
 
     return {
         gpu_complaints: nothing,
+        gpu_grower: nothing,
+        gpu_free_grower: nothing,
+        gpu_grow: nothing,
         gpu_open(checked, name, room, to, toQueue) {
             memory.putText(name, room, card.name);
             give(to, device);

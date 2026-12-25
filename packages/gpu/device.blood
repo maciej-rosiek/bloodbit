@@ -18,7 +18,7 @@ const LOAD: u64 = 25165824
 /// The command lists of one frame on its way.
 @derive(Copy) struct Turn { allocator: u64, writes: u64, draws: u64 }
 
-@derive(Copy) enum Dead { Buffer(u64), Texture(u64), View(u64), Set(u64, u64), Pipeline(u64) }
+@derive(Copy) enum Dead { Buffer(u64), Texture(u64), View(u64), Set(u64, u64), Pipeline(u64), Grower(u64) }
 
 @derive(Copy) struct Grave { after: u64, dead: Dead }
 
@@ -59,6 +59,8 @@ pub struct Device {
     /// The numbers of `ask` in the last frame that the card finished. A browser does not tell them.
     pub told: Vec<u32> = []
     timed: u64 = 0
+    learned: Option<bool> = Option.None
+    growers: Vec<u64> = []
     totals: std.Map<str, f64> = std.Map.new()
     pub name: str
     checked: bool = false
@@ -126,9 +128,11 @@ pub fn Device.settle(mut device: Device) needs { Nri } {
 }
 
 /// The last call: the driver ends its threads. Without that, one of them can still work on a shader while the program ends, and crash it.
+/// DLSS crashes at the end of the program when a grower is still there.
 /// The validation would name each buffer that is still there, so it stays out of this.
 pub fn Device.end(mut device: Device) needs { Nri } {
     device.settle()
+    for raw in std.mem.take(mut device.growers) { Nri.free_grower(raw) }
     if !device.checked { Nri.close(device.raw) }
 }
 
@@ -173,6 +177,7 @@ fn Device.bury(mut device: Device, done: u64) needs { Nri } {
             .Buffer(raw) => { device.gives_back(raw); Nri.free_buffer(raw) }
             .Texture(raw) => { device.gives_back(raw); Nri.free_texture(raw) }
             .View(raw) => Nri.free_view(raw),
+            .Grower(raw) => Nri.free_grower(raw),
             .Pipeline(raw) => Nri.free_pipeline(raw),
             .Set(layout, set) => { device.spare.push_entry(layout, set) }
         }

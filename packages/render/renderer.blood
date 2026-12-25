@@ -52,7 +52,7 @@ struct Program {
     pub smooth: bool = true
     /// The size of the world's picture as a part of the whole; below 1 it grows to the whole size.
     pub scale: f32 = 1.0
-    /// How it grows. Many pictures together have soft edges by themselves, so `Gathered` uses neither `samples` nor `smooth`, and helps at the whole size too.
+    /// How it grows. Many pictures together have soft edges by themselves, so `Gathered` and `Learned` use neither `samples` nor `smooth`, and helps at the whole size too.
     pub growth: stage.Growth = stage.Growth.Sharpened
     pub shadow_size: u32 = 4096
     pub soft_shadow: bool = true
@@ -67,11 +67,18 @@ struct Program {
 /// How a frame is seen: by the camera, or by the sun for the shadows.
 @derive(Copy) struct Eye { numbers: gpu.Buffer, group: gpu.Group }
 
+/// DLSS takes a third of the pixels each way, or a half and more, and nothing between.
+const THIRD: f32 = 1.0 / 3.0
+
 /// The quality without what has no effect together.
-fn Quality.settled(quality: Quality) -> Quality { if quality.growth == .Gathered { Quality { samples: 1, smooth: false, ..quality } } else { quality } }
+fn Quality.settled(quality: Quality, mut device: gpu.Device) -> Quality needs { gpu.Nri } {
+    let growth: stage.Growth = if quality.growth == .Learned && !device.learns() { .Gathered } else { quality.growth }
+    let scale = if growth == .Learned && quality.scale < 0.5 { if quality.scale > THIRD { 0.5 } else { THIRD } } else { quality.scale }
+    if growth.gathers() { Quality { samples: 1, smooth: false, growth, scale, ..quality } } else { quality }
+}
 
 /// Textures as sharp as the large picture needs them.
-fn Quality.bias(quality: Quality) -> f32 { std.f32.log2(quality.scale) - (if quality.growth == .Gathered { 1.0 } else { 0.0 }) }
+fn Quality.bias(quality: Quality) -> f32 { std.f32.log2(quality.scale) - (if quality.growth.gathers() { 1.0 } else { 0.0 }) }
 
 pub struct Renderer {
     pub device: gpu.Device
@@ -94,6 +101,8 @@ pub struct Renderer {
     camera_bound: bool = false
     shadow: gpu.Picture
     /// How the camera saw the world on the last picture.
+    /// How many pixels the camera moved this picture.
+    shift: geo.Vec2 = geo.Vec2 {}
     before: Option<geo.Matrix> = Option.None
     screen: gpu.Buffer
     painters: std.Map<str, Painter> = std.Map.new()
@@ -158,7 +167,7 @@ fn shadow_map(mut device: gpu.Device, size: u32) -> gpu.Picture needs { gpu.Nati
 }
 
 pub fn Renderer.new(move device: gpu.Device, move texts: Texts, asked: Quality) -> Renderer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let quality = asked.settled()
+    let quality = asked.settled(mut device)
     let frame_layout = device.group_layout([.Uniform, .Compared, .Comparer, .Uniform, .Plain, .Sampler, .Compared, .Plain, .Rows])?
     let shadow = shadow_map(mut device, quality.shadow_size)?
     let no_shadow = device.picture(gpu.TextureShape { width: 1, height: 1, format: .Depth, drawn: true })?
@@ -190,7 +199,7 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, asked: Quality) 
 
 /// Draws from now on with another quality.
 pub fn Renderer.take_quality(mut me: Renderer, asked: Quality) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let quality = asked.settled()
+    let quality = asked.settled(mut me.device)
     let old = me.quality
     if old == quality { return }
     me.quality = quality
@@ -609,7 +618,8 @@ fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height
     me.sun_steps = if scene.sun.shadow { sun_steps(scene, aspect, me.quality.shadow_size) } else { [] }
     let suns = me.sun_steps.clone()
     let still = scene.camera.projection(aspect)
-    let shift = if me.quality.growth == .Gathered && scene.effects.view == .Picture { shift_of(me.pictures_drawn, me.quality.scale) } else { geo.Vec2 {} }
+    me.shift = if me.quality.growth.gathers() && scene.effects.view == .Picture { shift_of(me.pictures_drawn, me.quality.scale) } else { geo.Vec2 {} }
+    let shift = me.shift
     let shifted = geo.Matrix { w: geo.vec4(2.0 * shift.x / width.to_f32(), -2.0 * shift.y / height.to_f32(), 0.0, 1.0) }
     let projection = shifted.mul(still)
     let view = place.inverse().matrix()
@@ -733,7 +743,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     for look in scene.looks { for slot in look.textures { if slot.source != .Given { looks_read = true } } }
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
-    Wish { sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth == .Gathered { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), view: scene.effects.view }
+    Wish { sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), view: scene.effects.view }
 }
 
 /// Draws the stage as part of the frame that `gpu.Device.start` began. The picture it returns has the size asked for,
@@ -775,6 +785,7 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
                 .LampShadows => me.draw_lamp_shadows(scene, from_eye),
                 .Solid => { me.paint_around(scene, view)?; me.device.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)? }
                 .Blended => me.draw_blended(view, scene, seen, detail),
+                .Learn => me.learn(view),
                 .Whole => me.paint_whole(view, i),
             }
         }
@@ -783,6 +794,12 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     if !scene.covered { view.gathered = true }
     me.view = .Some(move view)
     shown
+}
+
+fn Renderer.learn(me: Renderer, view: View) needs { gpu.Native, std.Unsafe } {
+    let grower = view.grower ?? return
+    let light = view.picture(.Colour).view
+    me.device.grow(grower, gpu.Grown { light, depth: view.picture(.Depth).view, motion: view.picture(.FlatMotion).view, to: view.picture(.Gathered).view, shift: (me.shift.x, me.shift.y), fresh: !view.gathered })
 }
 
 fn Renderer.draw_sun_shadow(mut me: Renderer, scene: stage.Stage, detail: Detail) needs { gpu.Native, std.Unsafe } {
