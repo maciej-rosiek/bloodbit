@@ -132,6 +132,30 @@ Windows and Linux share the Vulkan code, but so far only the CI ran the engine o
 - Play all examples on a computer with Windows and a graphics card, and write the name of the card into [platforms.md](platforms.md).
 - One command that tests Windows at home, with the CI as an additional check ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)).
 
+## More of it in Blood
+
+The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
+and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 1,400 of shell, Python, JavaScript and PowerShell. SDL, NRI, `glslang` and, for the web, naga come from others.
+
+Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
+and it works on all four systems. In this order, because the first ones cost little and help most:
+
+1. **The tools of this repository**: `compare.py`, `api.py`, `sizes.py` and `together.py` as commands in Blood. Then nobody needs Python, and Windows runs the same code.
+   - Small step: `compare.py`, with the same answers for all pictures.
+2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one, first those that Blood packages or our own code read already (PNG, WAV, Ogg Vorbis). Then glTF. Rare and difficult
+   ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.
+   - Small step: a PNG file goes in without a C++ compiler, and `tools/broken.sh` finds nothing.
+3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
+   whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
+   - Small step: the gamepads of `sdl.c` in Blood.
+4. **Shaders**: today GLSL, compiled by `glslang` (C++) and naga (Rust). A compiler of our own for our part of GLSL gives a web page without Rust, and a game that compiles new looks without another program.
+   Shaders written in Blood itself come after that, and need help from the language.
+   - Small step: one shader of a whole picture from GLSL to SPIR-V, with the same pixels.
+5. **Vulkan called from Blood, without NRI**: the largest step. It fits together with ray tracing and mesh shaders, which need more of Vulkan than now.
+   - Small step: `cube` through it, beside NRI.
+
+What stays: the drivers of the card, the JavaScript that a browser demands (as little as possible), and SDL, because windows, keys and sound on three systems are much work and give a player nothing new.
+
 ## Missing, by value for a small game
 
 - **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
