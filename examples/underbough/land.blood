@@ -1,0 +1,175 @@
+/// The land: a grid of squares with water in it. The same seed gives the same land.
+namespace underbough
+
+pub const TILE: f32 = 12.0
+pub const WIDE: i32 = 320
+pub const DEEP: i32 = 112
+/// A lake in the open begins at this row.
+const LAKE: i32 = 41
+const GLOAM_FROM: i32 = 76
+/// How much water a square holds.
+pub const FULL: u8 = 8
+
+@derive(bind.Pack) pub struct Land { pub cells: Vec<u8>, pub water: Vec<u8>, pub tops: Vec<i32>, pub home: geo.Vec2i }
+
+@overflow(wrap)
+pub fn chance_at(x: i32, y: i32, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + y.to_u32() * 668265263 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65536.0
+}
+
+fn soft(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Soft clouds between 0 and 1, so many squares wide.
+fn clouds(x: f32, y: f32, wide: f32, seed: u32) -> f32 {
+    let (u, v) = (x / wide, y / wide)
+    let (cx, cy) = (geo.floor_whole(u), geo.floor_whole(v))
+    let (across, down) = (soft(u - cx.to_f32()), soft(v - cy.to_f32()))
+    geo.mix(geo.mix(chance_at(cx, cy, seed), chance_at(cx + 1, cy, seed), across), geo.mix(chance_at(cx, cy + 1, seed), chance_at(cx + 1, cy + 1, seed), across), down)
+}
+
+pub fn inside(x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < WIDE && y < DEEP }
+fn index(x: i32, y: i32) -> u64 { (y * WIDE + x).to_u64() }
+
+/// Outside of the land all is old root, and above it is air.
+pub fn Land.at(me: Land, x: i32, y: i32) -> u8 { if inside(x, y) { me.cells[index(x, y)] } else if y < 0 && x >= 0 && x < WIDE { AIR } else { ROOT } }
+pub fn Land.set(mut me: Land, x: i32, y: i32, what: u8) { if inside(x, y) { me.cells[index(x, y)] = what } }
+pub fn Land.wet(me: Land, x: i32, y: i32) -> u8 { if inside(x, y) { me.water[index(x, y)] } else { 0 } }
+pub fn Land.pour(mut me: Land, x: i32, y: i32, much: u8) { if inside(x, y) { me.water[index(x, y)] = much } }
+/// The first row of the ground before anybody dug.
+pub fn Land.top(me: Land, x: i32) -> i32 { me.tops[geo.clamp_whole(x, 0, WIDE - 1).to_u64()] }
+pub fn Land.stops(me: Land, x: i32, y: i32) -> bool { solid(me.at(x, y)) }
+
+pub fn square(at: geo.Vec2) -> geo.Vec2i { geo.vec2i(geo.floor_whole(at.x / TILE), geo.floor_whole(at.y / TILE)) }
+pub fn middle(x: i32, y: i32) -> geo.Vec2 { geo.vec2((x.to_f32() + 0.5) * TILE, (y.to_f32() + 0.5) * TILE) }
+
+/// Is all of this wet, such as the middle of a swimmer?
+pub fn Land.under(me: Land, at: geo.Vec2) -> bool {
+    let cell = square(at)
+    let much = me.wet(cell.x, cell.y).to_f32() / FULL.to_f32()
+    much > 0.0 && at.y >= (cell.y.to_f32() + 1.0 - much) * TILE
+}
+
+pub fn grow(seed: u32) -> Land {
+    let me = Land { cells: Vec.filled((WIDE * DEEP).to_u64(), AIR), water: Vec.filled((WIDE * DEEP).to_u64(), 0u8), tops: [], home: geo.vec2i(WIDE / 2, 0) }
+    let chance = geo.Chance.new((seed & 0x7fffffff).to_i32())
+    for x in 0..WIDE { me.tops.push(ground(x, seed)) }
+    me.home.y = me.top(me.home.x) - 1
+    for x in 0..WIDE { for y in 0..DEEP { me.set(x, y, me.rock(x, y, seed)) } }
+    for x in 0..WIDE { for y in LAKE..me.top(x) { me.pour(x, y, FULL) } }
+    me.pools(mut chance)
+    me.pods(mut chance)
+    me.plants(mut chance)
+    me.set(me.home.x, me.home.y, HEARTH)
+    me
+}
+
+fn ground(x: i32, seed: u32) -> i32 {
+    let far = std.f32.abs((x - WIDE / 2).to_f32())
+    let wild = geo.smooth_step(8.0, 34.0, far)
+    let hill = (clouds(x.to_f32(), 0.0, 38.0, seed + 1) - 0.5) * 24.0 + (clouds(x.to_f32(), 0.0, 11.0, seed + 2) - 0.5) * 7.0
+    geo.clamp_whole((38.0 - hill * wild).to_i32(), 20, 52)
+}
+
+fn Land.rock(me: Land, x: i32, y: i32, seed: u32) -> u8 {
+    let top = me.top(x)
+    if x < 2 || x >= WIDE - 2 || y >= DEEP - 3 { return ROOT }
+    if y < top { return AIR }
+    let (across, down, under) = (x.to_f32(), y.to_f32(), y - top)
+    let near_home = (x - WIDE / 2).abs() < 9 && under < 6
+    // Two clouds; where one is near its middle runs a tunnel. Halls are where the other one is high.
+    let tunnel = std.f32.abs(clouds(across, down * 1.5, 19.0, seed + 3) - 0.5) < 0.035 + down * 0.0003
+    let hall = clouds(across, down * 1.7, 15.0, seed + 4) > 0.77 && under > 10
+    let below_lake = top > LAKE - 2
+    if !near_home && (tunnel && under > (if below_lake { 9 } else { -1 }) || hall) { return AIR }
+    if under < 5 && top > LAKE - 2 { return SAND }
+    let loam = 5 + (clouds(across, 7.0, 9.0, seed + 5) * 7.0).to_i32()
+    if under == 0 { return MOSS }
+    if under < loam { return if clouds(across, down, 5.0, seed + 6) > 0.86 { SAND } else { LOAM } }
+    if clouds(across, down, 4.0, seed + 7) > 0.83 { return AMBER }
+    if y > 52 && clouds(across, down, 3.6, seed + 8) > 0.84 { return COPPER }
+    if y > GLOAM_FROM + 4 && clouds(across, down, 3.0, seed + 9) > 0.87 { return CHIME }
+    if y + (clouds(across, 3.0, 12.0, seed + 10) * 9.0).to_i32() > GLOAM_FROM + 4 { GLOAM } else if clouds(across, down, 6.0, seed + 11) > 0.84 { LOAM } else { SLATE }
+}
+
+/// Water at the bottom of some caves.
+fn Land.pools(mut me: Land, mut chance: geo.Chance) {
+    for _ in 0..60 {
+        let (x, y) = (chance.within(4, WIDE - 4), chance.within(55, DEEP - 6))
+        if me.at(x, y) != AIR { continue }
+        let floor = y
+        while me.at(x, floor + 1) == AIR { floor += 1 }
+        for row in 0i32..3 { me.fill(x, floor - row, -1); me.fill(x + 1, floor - row, 1) }
+    }
+}
+
+fn Land.fill(mut me: Land, x: i32, y: i32, way: i32) {
+    let at = x
+    while me.at(at, y) == AIR && (at - x).abs() < 14 && (me.stops(at, y + 1) || me.wet(at, y + 1) > 0) { me.pour(at, y, FULL); at += way }
+}
+
+/// The three sunseeds lie in halls of brick, each deeper than the one before.
+fn Land.pods(mut me: Land, mut chance: geo.Chance) {
+    let from_ = [WIDE / 2 + 28, 22, WIDE - 72]
+    for i in 0u64..3 {
+        let x = from_[i] + chance.below(34)
+        let y = 60 + i.to_i32() * 17 + chance.below(4)
+        for across in -5i32..6 { for down in -4i32..4 {
+            let far = across * across * 2 + down * down * 3
+            if far < 46 { me.set(x + across, y + down, if far >= 32 || down >= 2 { BRICK } else { AIR }); me.pour(x + across, y + down, 0) }
+        } }
+        me.set(x, y + 1, POD)
+        me.set(x - 5, y + 1, AIR)
+        me.set(x + 5, y + 1, AIR)
+    }
+}
+
+fn Land.plants(mut me: Land, mut chance: geo.Chance) {
+    let next = 6
+    for x in 4..WIDE - 4 {
+        let y = me.top(x) - 1
+        if me.at(x, y + 1) != MOSS || me.wet(x, y) > 0 { continue }
+        let home = (x - me.home.x).abs()
+        if x >= next && home > 6 { me.tree(x, y, mut chance); next = x + chance.within(5, 13); continue }
+        if home > 3 && chance.single() < 0.09 { me.set(x, y, BUSH) }
+    }
+    // Vines hang from the roofs of caves, and springcaps stand on their floors.
+    for x in 3..WIDE - 3 { for y in 44..DEEP - 5 {
+        if me.at(x, y) != AIR || me.wet(x, y) > 0 { continue }
+        if me.stops(x, y - 1) && chance.single() < 0.05 { for down in 0..chance.within(2, 9) { if me.at(x, y + down) != AIR { break }; me.set(x, y + down, VINE) } }
+        if me.at(x, y) == AIR && me.stops(x, y + 1) && chance.single() < 0.02 { me.set(x, y, SPRINGCAP) }
+    } }
+}
+
+pub fn Land.tree(mut me: Land, x: i32, y: i32, mut chance: geo.Chance) {
+    let tall = chance.within(5, 10)
+    for i in 0..tall { if me.at(x, y - i) is AIR | LEAVES | SAPLING { me.set(x, y - i, TRUNK) } else { return } }
+    let crown = y - tall
+    for across in -3i32..4 { for down in -2i32..2 {
+        if across * across + down * down * 2 < 9 + chance.below(3) && me.at(x + across, crown + down) == AIR { me.set(x + across, crown + down, LEAVES) }
+    } }
+}
+
+/// Water falls, and then it goes to the side where less of it is. It looks at these squares only, from below, and never makes or loses water.
+pub fn Land.flow(mut me: Land, from_: geo.Vec2i, to: geo.Vec2i, beat: u32) {
+    let y = to.y - 1
+    while y >= from_.y {
+        for step in 0..to.x - from_.x {
+            let x = if beat % 2 == 0 { from_.x + step } else { to.x - 1 - step }
+            let much = me.wet(x, y)
+            if much == 0 { continue }
+            if !me.stops(x, y + 1) {
+                let falls = std.num.min(much, FULL - me.wet(x, y + 1))
+                if falls > 0 { me.pour(x, y + 1, me.wet(x, y + 1) + falls); me.pour(x, y, much - falls); continue }
+            }
+            for way in (if beat % 4 < 2 { [-1i32, 1] } else { [1i32, -1] }) {
+                let here = me.wet(x, y)
+                if me.stops(x + way, y) || here <= me.wet(x + way, y) + 1 { continue }
+                me.pour(x + way, y, me.wet(x + way, y) + 1)
+                me.pour(x, y, here - 1)
+            }
+        }
+        y -= 1
+    }
+}

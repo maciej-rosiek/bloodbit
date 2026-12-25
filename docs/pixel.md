@@ -3,8 +3,9 @@
 `pixel` paints a small picture and shows it with large pixels that stay sharp. `flat` is the physics of two dimensions: weight, joints, casts and a
 character that runs and jumps. Each works without the other. They are optional, and no other package names them.
 
-Four examples: `examples/toys` (a box of toys, all joints), `examples/cave` (a platform game with light), `examples/pinball` (a fast ball, flippers),
-`examples/sneak` (seen from above: guards that see, hunt and go back).
+Six examples: `examples/toys` (a box of toys, all joints), `examples/cave` (a platform game with light), `examples/pinball` (a fast ball, flippers),
+`examples/sneak` (seen from above: guards that see, hunt and go back), `examples/underbough` (a land to dig and build in, with nearly all of both packages),
+`examples/glow` (a cellar with soft light).
 Start one with `sh tools/run.sh cave`.
 
 ## A new game
@@ -52,6 +53,8 @@ screen.follow(hero_at, app.seconds, low, high)                            // mov
 screen.shake(3.0)                                                         // ends by itself
 screen.light(at, 60.0); screen.dark(0x303050)                             // lights first, then the dark takes all else
 for one in walls { screen.wall(space.outline(one)) }                       // before the lights: any shape that stops them; `screen.soak` is how deep its skin is lit
+screen.lamp(at, 4.0, 0xffd9a0, 40.0); screen.glow(corners, 0xff6a2a, 20.0)   // soft light: a round lamp and a shape that shine 40 and 20 pixels far, see below
+screen.radiance(0x101018, 0x80a0ff, 0.8)                                  // in place of `dark`: what is left without light, the sky, how much light walls give back
 screen.over()                                                             // from here places count from the corner of the picture: points, words
 screen.whole = false                                                      // fills the window; else each pixel is the same whole number of pixels of the window
 screen.show(mut app)                                                      // the last call of a turn; `pixel.sheet(320, 180)` is a picture without a window
@@ -101,6 +104,29 @@ screen.shape(space.sight(eye, layers: 1), 0xfff0a0, 0.3)                  // the
 The bodies that the eye and the place are in hide nothing, and a platform with `one_way` hides nobody. For fog, light the hero with a far `screen.light` between walls and call
 `screen.dark`; paint other people only when `space.sees` finds them, as `examples/sneak` does.
 
+## Soft light
+
+`light` and `dark` make the look of an old screen: circles of light with hard shadows. `lamp`, `glow` and `radiance` make light that goes from each place to each other one, as in a true room:
+a large lamp has soft shadows, the sky comes in through a hole, and a red wall makes the floor beside it red. `examples/glow` shows both; L changes from one to the other.
+
+```blood
+for one in walls { screen.shape(space.outline(one), colour); screen.wall(space.outline(one)) }   // a wall gives light back in the colour that is painted there
+for torch in torches { screen.lamp(torch, 3.0, 0xffb870, 30.0) }          // the size, the colour, and how far it is as bright as white; at twice the way half as bright
+screen.glow(lava, 0xff6a2a, 20.0)                                         // any shape shines: lava, a window, a sign
+screen.radiance(0x101018, 0x80a0ff)                                       // the last one: it puts the light on all that is painted so far
+```
+
+- The number of lamps and walls hardly counts, only the size of the picture. `screen.cell = 4` takes less than half of the time, for a large picture, and `1` has the sharpest shadows and takes three times as long. It is 2 at first. A large picture on the web needs 4.
+- A lamp hides what is behind it, so it throws a shadow in the light of others. Give a hero that only carries a light a `screen.light`: `radiance` counts it too.
+- An open place is as bright as the sky. The sky comes from above, and from the sides where nothing is above the edge of the picture. In a cave without a hole give it 0, or make it darker with the depth.
+- Light that goes from wall to wall takes one more step in each turn, so a room gets bright within some turns after a lamp goes on. The first picture is whole at once.
+
+## A land that changes
+
+`examples/underbough/ground.blood` keeps the bodies of a large map in parts of 16 x 16 squares. A changed square makes only its part new, once in each step: `space.remove` for the old
+bodies, `space.tiles` for the new ones, and `space.move_to` to bring them to their place. `screen.wall` takes the outlines of the parts near the picture, so light goes down each new shaft.
+The word `yard` in its menu opens a small land with all things in it, a full bag, and T for a fast day.
+
 ## A hero for a platform game
 
 ```blood
@@ -128,6 +154,8 @@ game plays: `app.sounds.live(numbers)` in each turn, with as many numbers as `ap
   about). Bodies that rest for half a second fall asleep together and cost almost nothing.
 - Bodies without weight always stop a fast body. Between two bodies with weight `fast: true` does it.
 - A light first finds how far each of its rays comes, and then a pixel only looks at its own ray. So many walls cost little.
+- Soft light is made of radiance cascades, in the form that Freeman, Sannikov and Margel wrote about in 2025 ([arXiv 2505.02041](https://arxiv.org/abs/2505.02041)). Long rays are
+  put together from short ones, and the light comes back from far to near: far away many ways and few places, near few ways and many places. No ray looks for a wall.
 - The processor paints, and the card gets one small picture for each frame. The scene of `bloodbit` stays there: models and pixels can be in one game.
 - The same input gives the same state, so `tools/bit`, tapes and `bloodbit.trial` work as in other games.
 
@@ -145,9 +173,20 @@ One thread, release, on an Apple M4 Pro: `blood build toys.measure.main --releas
 | 10 lights and the dark, in a picture of 320 x 180 | 0.26 ms |
 | The same between 100 walls | 0.37 ms |
 
+Soft light, one thread, release, on an AMD Ryzen 7 5700X: `blood build glow.measure.main --release -o dist/measure-light`. The web is the same program as WebAssembly.
+
+| Ten lamps and 100 boxes | Linux | Web |
+| --- | --- | --- |
+| A picture of 320 x 180 | 4.6 ms | 9.3 ms |
+| The same with `cell` 4 | 2.0 ms | 4.0 ms |
+| The same with `cell` 1 | 14 ms | |
+| 480 x 270 | 9.2 ms | 18.8 ms |
+| 480 x 270 with `cell` 4 | 3.7 ms | 7.5 ms |
+
 ## Limits
 
 - A `poly` is convex and has up to eight corners. Weld some for other forms.
 - Only a `wall` stops light: sprites and maps do not by themselves. A light has 1024 rays, so the shadows of very far ones (more than 300 pixels) get steps.
-- One thread does the steps.
+- Soft light knows the picture and 16 cells round it (32 pixels). A lamp farther out gives no light. A wall gives back light in one mean colour, and all walls are dull: no mirrors.
+- One thread does the steps and the light.
 - `bump` and `flat` do not know each other: a body is in one of them.

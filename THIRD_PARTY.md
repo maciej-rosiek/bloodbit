@@ -12,6 +12,7 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [SMAA](https://github.com/iryoku/smaa) | MIT | changed copy | `packages/render/shaders/smaa_*` |
 | [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | MIT | copy | `packages/render/shaders/ffx_*` |
 | [stb_dxt](https://github.com/nothings/stb) | public domain | its method | `packages/stage/packing.blood` |
+| [Holographic Radiance Cascades](https://arxiv.org/abs/2505.02041), a paper of Freeman, Sannikov and Margel | (a paper) | its method, with code of our own | `packages/pixel/cascade.blood` |
 | [three.js](https://github.com/mrdoob/three.js) | MIT | small parts ported to GLSL | the neutral tone mapping in `packages/render/shaders/finish.glsl`, the light of the sky on smooth surfaces in `packages/render/shaders/surface_end.glsl` |
 | [Open Sans](https://github.com/googlefonts/opensans) | SIL OFL 1.1 | copy | `packages/engine/theme/OpenSans_SemiBold.ttf` |
 | [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |

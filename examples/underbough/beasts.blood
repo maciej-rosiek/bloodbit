@@ -1,0 +1,76 @@
+/// Who else lives here: snails that carry a garden, beetles that run, and murks that hunt at night and fear lamps.
+namespace underbough
+
+@derive(Copy, Eq, std.Show) enum Sort { Snail, Skitter, Murk }
+
+/// A murk flies and has a body, the others run. `mind` counts down to the next idea.
+struct Beast { sort: Sort, me: flat.Runner, body: flat.Body = flat.Body.NONE, way: f32 = 1.0, hearts: i32 = 2, hurt: f32 = 0.0, mind: f32 = 0.0, berries: bool = true, gone: bool = false }
+
+const MURK_SIZE: f32 = 5.0
+/// The window round Wick in which murks find a way, in squares.
+const HUNT: geo.Vec2i = geo.Vec2i { x: 64, y: 40 }
+
+/// The way to Wick through the open squares, for all murks at once.
+struct Hunt { map: Option<ways.Map> = Option.None, flow: Option<ways.Flow> = Option.None, corner: geo.Vec2i = geo.Vec2i.ZERO, wait: f32 = 0.0 }
+
+fn Hunt.look(mut me: Hunt, land: Land, to: geo.Vec2, seconds: f32) {
+    me.wait -= seconds
+    if me.wait > 0.0 { return }
+    me.wait = 0.4
+    me.corner = square(to).sub(HUNT.over(2))
+    let costs: Vec<u8> = []
+    for y in 0..HUNT.y { for x in 0..HUNT.x { costs.push(if land.stops(me.corner.x + x, me.corner.y + y) { 0 } else { 1 }) } }
+    let map = ways.Map.flat(costs, HUNT.x)
+    me.flow = .Some(map.flow([me.inner(to)]))
+    me.map = .Some(move map)
+}
+
+fn Hunt.inner(me: Hunt, at: geo.Vec2) -> geo.Vec3 { let place = at.over(TILE).sub(me.corner.real()); geo.vec3(place.x, 0.0, place.y) }
+
+fn Hunt.way(me: Hunt, at: geo.Vec2) -> geo.Vec2 {
+    let place = me.inner(at)
+    if place.x < 1.0 || place.z < 1.0 || place.x > HUNT.x.to_f32() - 1.0 || place.z > HUNT.y.to_f32() - 1.0 { return geo.Vec2.ZERO }
+    match (me.map, me.flow) { (.Some(map), .Some(flow)) => flow.way(map, place).flat(), _ => geo.Vec2.ZERO }
+}
+
+fn Beast.at(me: Beast, space: flat.Space) -> geo.Vec2 { if me.sort == .Murk { space.at(me.body) } else { me.me.middle() } }
+
+fn new_beast(mut space: flat.Space, sort: Sort, at: geo.Vec2) -> Beast {
+    let feet = at.add(geo.vec2(0.0, TILE * 0.5))
+    match sort {
+        .Snail => Beast { sort, me: flat.Runner { at: feet, size: geo.vec2(12.0, 9.0), layers: WALLS } }
+        .Skitter => Beast { sort, me: flat.Runner { at: feet, size: geo.vec2(11.0, 8.0), layers: WALLS, step: 4.0 } }
+        .Murk => Beast { sort, me: flat.Runner {}, body: space.add(flat.Shape.Ball { radius: MURK_SIZE }, at, heavy: 2.0, falls: 0.0, layer: GHOSTS, meets: WALLS, upright: true, grip: 0.0, bounce: 0.3) }
+    }
+}
+
+/// Walks, turns at walls and at edges, and a beetle jumps at Wick.
+fn Beast.run(mut me: Beast, space: flat.Space, hero: geo.Vec2, mut chance: geo.Chance, seconds: f32) {
+    let off = hero.sub(me.me.at)
+    let near = me.sort == .Skitter && std.f32.abs(off.x) < 90.0 && std.f32.abs(off.y) < 40.0
+    me.mind -= seconds
+    if me.mind <= 0.0 {
+        me.mind = 0.6 + chance.single() * 1.6
+        if near { me.way = geo.sign(off.x); if me.me.stands() { me.me.jump(14.0 + chance.single() * 20.0) } } else if chance.single() < 0.3 { me.way = -me.way }
+    }
+    let pace: f32 = if me.sort == .Snail { 7.0 } else if near { 62.0 } else { 26.0 }
+    me.me.run(space, me.way * pace, seconds)
+    if !me.me.stands() || near { return }
+    let ahead = me.me.at.add(geo.vec2(me.way * 8.0, -1.0))
+    if me.me.wall != 0.0 || space.ray(ahead, geo.vec2(0.0, 8.0), layers: WALLS) is .None { me.way = -me.way }
+}
+
+/// Goes straight to whom it sees, else along the open squares, and away from each lamp.
+fn Beast.hunt(mut me: Beast, mut space: flat.Space, hunt: Hunt, hero: geo.Vec2, lamps: [geo.Vec2], seconds: f32) {
+    let at = space.at(me.body)
+    let sees = space.sees(flat.Eye { at, reach: 170.0 }, hero, layers: WALLS)
+    let wish = if sees { hero.sub(at).normalized() } else { hunt.way(at) }
+    for lamp in lamps {
+        let off = at.sub(lamp)
+        let far = off.length()
+        if far < 58.0 { wish = wish.add(off.normalized().scale(3.0 * (1.0 - far / 58.0))); if far < 34.0 { me.hurt = 0.1 } }
+    }
+    let speed = space.speed(me.body).lerp(wish.limit_length(1.2).scale(if sees { 54.0 } else { 34.0 }), 1.0 - std.f32.exp(-seconds * 3.0))
+    space.set_speed(me.body, speed, 0.0)
+    me.way = if hero.x < at.x { -1.0 } else { 1.0 }
+}

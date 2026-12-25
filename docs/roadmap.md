@@ -64,6 +64,8 @@ This page lists only open work below the table "Have". A finished thing moves in
 | A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
 | Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
+| A land in two dimensions to dig and build in: ground that changes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
+| Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sky, walls that give their colour on (optional) | (none) | `Screen.radiance`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |
@@ -106,6 +108,7 @@ What works is in the table above. Open:
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.
 - **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
+- **`tools/bit` and the fields of a game**: `set` changes nodes but no field of the game, and `click` finds a button by its words but no field by its hint.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
 - **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
@@ -175,7 +178,16 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Terrain**, and **ways to walk**: package `ways` is there (`docs/ways.md`), its example `town` is not finished.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-- **In two dimensions** ([pixel.md](pixel.md)): sprites and maps from picture files, tiles that are slopes, paths over a map, water that carries, and a step on many threads.
+- **In two dimensions** ([pixel.md](pixel.md)), most of it found while `underbough` was made:
+  - maps of numbers that change: `space.tiles` and `screen.tiles` read only text, and `space.tiles` has no place, so a game makes the bodies at the corner and moves them;
+  - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
+    many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
+  - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
+  - water that carries and flows, and a `Runner` that swims and climbs: the game changes its gravity and throws it in each step;
+  - ways over a flat map: `ways.Map.flat` counts in x and z, and a changed square needs a whole new map;
+  - pictures from a rule in place of a text, sprites and maps from picture files, and tiles that are slopes;
+  - a step on many threads.
+- **Noise** in `geo`: `tarn` and `underbough` each have their own soft clouds for hills and caves.
 - **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Games for all people**: menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
@@ -254,7 +266,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
    - First: the frame plan with motion, depth and normals. Later 5.
    - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: a room with one coloured wall, with and without.
-   - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays.
+   - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
 5. **Ray tracing** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)): the card asks what a ray hits. Exact shadows, soft ones from large lamps, mirrors that show what is outside of the picture.
    - First: a structure of the scene for the card, storage buffers. NRI can do it, and `nri.c` switches it off today.
    - Platforms: Vulkan cards with `VK_KHR_ray_query`. On others shadow maps and screen space stay.

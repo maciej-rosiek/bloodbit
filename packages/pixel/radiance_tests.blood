@@ -1,0 +1,185 @@
+namespace pixel
+
+fn boxed(x: f32, y: f32, width: f32, height: f32) -> [geo.Vec2; 4] { [v(x, y), v(x + width, y), v(x + width, y + height), v(x, y + height)] }
+
+/// The light at a place, red, green and blue, before it is made to fit a screen.
+fn light_at(me: Screen, x: i32, y: i32) -> [f32; 3] {
+    let soft = me.radiance
+    let count = soft.field.wide * soft.field.high
+    let (column, row) = (geo.floor_whole((x + me.corner.x).to_f32() / soft.cell.to_f32()) - soft.first.x, geo.floor_whole((y + me.corner.y).to_f32() / soft.cell.to_f32()) - soft.first.y)
+    let i = (row * soft.field.wide.to_i32() + column).to_u64()
+    [soft.field.light[i], soft.field.light[count + i], soft.field.light[count * 2 + i]]
+}
+
+fn sum(light: [f32; 3]) -> f32 { light[0] + light[1] + light[2] }
+
+test "a lamp is as bright as white at its reach and half as bright at twice the way, on all sides" {
+    for cell in [1i32, 2, 4] {
+        let me = sheet(200, 200)
+        me.cell = cell
+        me.clear(0xffffff)
+        me.lamp(v(100.0, 100.0), 5.0, 0xffffff, 40.0)
+        me.radiance(0, 0, 0.0)
+        for i in 0..48 {
+            let way = v(geo.cos(i.to_f32() * geo.TAU / 48.0), geo.sin(i.to_f32() * geo.TAU / 48.0))
+            for (far, wish) in [(40.0f32, 1.0f32), (80.0, 0.5)] {
+                let place = v(100.0, 100.0).add(way.scale(far))
+                assert std.f32.abs(light_at(me, floor(place.x), floor(place.y))[0] / wish - 1.0) < 0.2
+            }
+        }
+    }
+}
+
+test "a lamp that moves by a part of a pixel does not flicker, and a shape shines as a disc does" {
+    let (low, high) = (9.0f32, 0.0f32)
+    for i in 0..16 {
+        let me = sheet(120, 80)
+        me.clear(0xffffff)
+        me.lamp(v(40.0 + i.to_f32() * 0.25, 40.0), 3.0, 0xffffff, 40.0)
+        me.radiance(0, 0, 0.0)
+        let light = light_at(me, 90, 40)[0] * (50.0 - i.to_f32() * 0.25) / 40.0
+        low = std.f32.min(low, light)
+        high = std.f32.max(high, light)
+    }
+    assert high / low < 1.1
+    let me = sheet(120, 80)
+    me.clear(0xffffff)
+    me.glow(boxed(36.0, 36.0, 8.0, 8.0), 0xffffff, 40.0)
+    me.radiance(0, 0, 0.0)
+    assert std.f32.abs(light_at(me, 80, 40)[0] - 1.0) < 0.25
+}
+
+test "a wall stops the light, and a large lamp makes the edge of its shadow soft" {
+    let widths: Vec<i32> = []
+    for radius in [2.0f32, 12.0] {
+        let me = sheet(160, 100)
+        me.clear(0xffffff)
+        me.wall(boxed(60.0, 50.0, 6.0, 90.0))
+        me.lamp(v(30.0, 50.0), radius, 0xffffff, 60.0)
+        me.radiance(0, 0, 0.0)
+        assert light_at(me, 80, 20)[0] > 0.5
+        assert light_at(me, 70, 90)[0] < 0.02
+        let edge: i32 = 0
+        for y in 0i32..50 { let light = light_at(me, 120, y * 2)[0]; if light > 0.05 && light < 0.5 { edge += 1 } }
+        widths.push(edge)
+    }
+    assert widths[1] > widths[0] * 2
+}
+
+test "no light slips through a thin wall, also a slanting one, and the skin of a wall is lit" {
+    for turn in 0..24 {
+        let me = sheet(120, 120)
+        me.clear(0xffffff)
+        for quarter in 0..4 {
+            let angle = (quarter.to_f32() + turn.to_f32() / 24.0) * geo.TAU / 4.0
+            let corners: Vec<geo.Vec2> = []
+            for p in boxed(16.0, -20.0, 4.0, 40.0) { corners.push(p.rotated(angle).add(v(60.0, 60.0))) }
+            me.wall(corners)
+        }
+        me.lamp(v(60.0, 60.0), 4.0, 0xffffff, 40.0)
+        me.radiance(0, 0, 0.0)
+        for (x, y) in [(6i32, 60i32), (112, 60), (60, 6), (60, 112), (14, 14), (106, 106)] { assert light_at(me, x, y)[0] < 0.01 }
+        assert light_at(me, 66, 66)[0] > 1.0
+    }
+    let me = sheet(80, 60)
+    me.clear(0xffffff)
+    me.wall(boxed(0.0, 40.0, 80.0, 30.0))
+    me.lamp(v(40.0, 20.0), 4.0, 0xffffff, 40.0)
+    me.radiance(0, 0, 0.0)
+    assert me.seen(v(40.0, 41.0)) & 255 > 150 && me.seen(v(40.0, 56.0)) == 0
+}
+
+/// The exact light of the sky at a place, by many rays of the same cells.
+fn traced(me: Screen, x: i32, y: i32) -> f32 {
+    let soft = me.radiance
+    let (wide, high) = (soft.field.wide.to_i32(), soft.field.high.to_i32())
+    let sum: f32 = 0.0
+    for i in 0..2000 {
+        let angle = (i.to_f32() + 0.5) * geo.TAU / 2000.0
+        let way = v(geo.cos(angle) * 0.1, geo.sin(angle) * 0.1)
+        let p = v((x / soft.cell + RIM).to_f32() + 0.5, (y / soft.cell + RIM).to_f32() + 0.5)
+        let pass: f32 = 1.0
+        while true {
+            p = p.add(way)
+            let (cx, cy) = (floor(p.x), floor(p.y))
+            if cy < 0 { sum += pass; break }
+            if cy >= high { break }
+            if cx < 0 || cx >= wide { if way.y < 0.0 { sum += pass * (if cx < 0 { soft.field.left[cy.to_u64()] } else { soft.field.right[cy.to_u64()] }) }; break }
+            if soft.field.cells[(wide * high * 3 + cy * wide + cx).to_u64()] < 0.5 { break }
+        }
+    }
+    sum / 1000.0
+}
+
+test "the sky through a hole is that of traced rays" {
+    for hole in [0.0f32, 20.0, 60.0] {
+        let me = sheet(100, 100)
+        me.clear(0xffffff)
+        me.wall(boxed(-60.0, 20.0, 110.0 - hole * 0.5, 10.0))
+        me.wall(boxed(50.0 + hole * 0.5, 20.0, 100.0, 10.0))
+        me.radiance(0, 0xffffff, 0.0)
+        for (x, y) in [(50i32, 60i32), (5, 60), (95, 60), (5, 90), (50, 10), (50, 35), (30, 40)] { assert std.f32.abs(light_at(me, x, y)[0] - traced(me, x, y)) < 0.04 }
+    }
+}
+
+test "the sky comes from above, and a red wall makes the floor beside it red" {
+    let me = sheet(100, 100)
+    me.clear(0xffffff)
+    me.radiance(0, 0x80c0ff, 0.0)
+    let open = light_at(me, 50, 50)
+    assert std.f32.abs(open[2] - 1.0) < 0.05 && std.f32.abs(open[0] - 0.5) < 0.04
+    let shades: Vec<[f32; 3]> = []
+    for bounce in [0.0f32, 1.0] {
+        let me = sheet(100, 60)
+        for _ in 0..4 {
+            me.clear(0xffffff)
+            me.rect(v(0.0, 0.0), v(20.0, 60.0), 0xff0000)
+            me.wall(boxed(0.0, 0.0, 20.0, 60.0))
+            me.lamp(v(70.0, 30.0), 4.0, 0xffffff, 40.0)
+            me.radiance(0, 0, bounce)
+        }
+        shades.push(light_at(me, 24, 30))
+    }
+    assert std.f32.abs(shades[0][0] - shades[0][1]) < 0.001
+    assert shades[1][0] > shades[0][0] * 1.1 && std.f32.abs(shades[1][1] - shades[0][1]) < 0.001
+}
+
+test "light between white walls comes to an end, and stays with the world when the picture moves" {
+    let me = sheet(80, 60)
+    let before: f32 = 0.0
+    for turn in 0i32..40 {
+        me.look = v(turn.to_f32(), 0.0)
+        me.clear(0xffffff)
+        for (x, y, width, height) in [(40.0f32, 0.0f32, 70.0f32, 10.0f32), (40.0, 50.0, 70.0, 10.0), (40.0, 0.0, 10.0, 60.0), (100.0, 0.0, 10.0, 60.0)] { me.wall(boxed(x, y, width, height)) }
+        me.lamp(v(75.0, 30.0), 4.0, 0xffffff, 20.0)
+        me.radiance(0, 0, 1.0)
+        let light = sum(light_at(me, 60 - turn, 30))
+        if turn > 25 { assert std.f32.abs(light / before - 1.0) < 0.03 }
+        before = light
+    }
+    assert before > 0.0 && before < 60.0
+}
+
+test "pictures of any size, lamps outside and no lamps do no harm, and `light` counts too" {
+    for (width, height) in [(1u32, 1u32), (2, 1), (7, 3), (33, 64), (65, 32)] {
+        for cell in 1i32..5 {
+            let me = sheet(width, height)
+            me.cell = cell
+            for corner in [v(0.0, 0.0), v(-7.0, 3.0), v(1e5, -1e5)] {
+                me.look = corner
+                me.clear(0xffffff)
+                me.wall([corner, corner.add(v(3.0, 0.0)), corner.add(v(0.0, 3.0))])
+                for place in [corner, corner.add(v(-9.0, -9.0)), corner.add(v(1e6, 1e6)), v(0.0, 0.0)] { me.lamp(place, 3.0); me.glow(boxed(place.x, place.y, 4.0, 4.0)) }
+                me.radiance()
+            }
+            me.clear(0xffffff)
+            me.radiance(0x203040)
+            assert me.seen(me.look) == 0x203040
+        }
+    }
+    let me = sheet(40, 40)
+    me.clear(0xffffff)
+    me.light(v(20.0, 20.0), 15.0, 0xffffff, 9.0)
+    me.radiance()
+    assert me.seen(v(20.0, 20.0)) == 0xffffff && me.seen(v(1.0, 1.0)) == 0
+}

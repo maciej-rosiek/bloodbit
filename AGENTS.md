@@ -127,7 +127,7 @@ In two dimensions the same is a `flat.Space`, see below.
 ## Games of pixels, in two dimensions
 
 [`docs/pixel.md`](docs/pixel.md) has all on one page: `pixel` paints a small picture with sprites, maps, words and light, `flat` is the physics and a character
-that runs and jumps. `examples/cave` is a platform game, `examples/sneak` has guards that see (`space.sees`), `examples/pinball` and `examples/toys` show the physics. A sprite is text in the code, so there are no files.
+that runs and jumps. `examples/cave` is a platform game, `examples/sneak` has guards that see (`space.sees`), `examples/pinball` and `examples/toys` show the physics, `examples/glow` has soft light (`screen.radiance`), and `examples/underbough` tries nearly all of it in one land to dig and build in. A sprite is text in the code, so there are no files.
 [`docs/retro.md`](docs/retro.md) is for the look of old computers: a road or a town in 256 colours (`examples/drive`), figures drawn with a dark line (`examples/chick`), tunes and motors.
 
 ## Run without a window
@@ -194,4 +194,5 @@ library, the input so far (`tape`), the last pictures and the `log`.
 - `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
 - Only a trait function or a plain function can run on other threads: no closure from a parameter and no stored function. Pass columns to systems, not the part: Clang makes vector code only then.
 - Trait functions cannot have `needs`. What a game wants from the machine goes into a list in `App`, and the loop does it.
+- `fma` of `std.simd` is a call for each lane in a browser. Write `mul` and `add`. And `f(if a { me.one } else { me.other })` copies the whole `Vec`: write two calls.
 - `std.f32.min` and `max` are slow in the innermost loops, because they have rules for NaN. There write `if a < b { a } else { b }`.

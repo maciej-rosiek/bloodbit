@@ -1,0 +1,279 @@
+/// Soft light: lamps with a size, shadows with soft edges, a sky, and walls that give their colour to what is beside them.
+namespace pixel
+
+/// So many cells round the picture are counted too, so that a lamp does not go out when it leaves the picture.
+const RIM: i32 = 16
+
+/// Something that shines, in pixels of the picture: a disc, or a shape when it has corners.
+struct Glow { at: geo.Vec2 = geo.Vec2.ZERO, radius: f32 = 0.0, corners: Vec<geo.Vec2> = [], colour: geo.Colour }
+
+/// What soft light keeps from one picture to the next.
+struct Radiance {
+    /// The side of a cell, in pixels.
+    cell: i32 = 0
+    field: Field = Field {}
+    glows: Vec<Glow> = []
+    /// The cell of the world that is the first one.
+    first: geo.Vec2i = geo.Vec2i.ZERO
+    /// The light on the skin of the walls, for the light that they give back.
+    skin: Vec<f32> = []
+    /// Layers of wall between a cell and the open: 0 is open, 255 is deeper than light goes.
+    deep: Vec<u8> = []
+    old: Vec<f32> = []
+    turns: Vec<i32> = []
+}
+
+/// A round lamp for `radiance`. So many pixels far it is as bright as white, and at twice the way half as bright. A large one has softer shadows.
+pub fn Screen.lamp(mut me: Screen, at: geo.Vec2, radius: f32, colour: u32 = 0xffe2b0, reach: f32 = 40.0) {
+    let radius = std.f32.max(radius, 1.0)
+    me.radiance.glows.push(Glow { at: at.sub(me.corner.real()), radius, colour: geo.hex(colour).scale(geo.PI * reach / radius) })
+}
+
+/// A shape that shines, for `radiance`: lava, a window, a sign. `reach` counts as for a `lamp`.
+pub fn Screen.glow(mut me: Screen, corners: [geo.Vec2], colour: u32 = 0xffe2b0, reach: f32 = 40.0) {
+    if corners.len() < 3 { return }
+    let off = me.corner.real()
+    let there: Vec<geo.Vec2> = []
+    let round_: f32 = 0.0
+    for i in 0..corners.len() {
+        there.push(corners[i].sub(off))
+        round_ += corners[if i + 1 == corners.len() { 0 } else { i + 1 }].sub(corners[i]).length()
+    }
+    me.radiance.glows.push(Glow { corners: move there, colour: geo.hex(colour).scale(geo.TAU * geo.PI * reach / std.f32.max(round_, 1.0)) })
+}
+
+/// Like `dark`, with light that goes from each `lamp` and `glow` round to all places that see them, and from the walls on. Each `wall` counts, also one that came after the lamps.
+/// `rest` is what is left of white where no light is, `sky` comes from above and makes an open place as bright as itself, and `bounce` says how much of the light a wall gives back in its own colour.
+pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000, bounce: f32 = 0.8) {
+    let cell = most(me.cell, 1)
+    let wide = (me.width / cell + RIM * 2 + 1).to_u64()
+    let high = (me.height / cell + RIM * 2 + 1).to_u64()
+    let first = geo.vec2i(floor(me.corner.x.to_f32() / cell.to_f32()) - RIM, floor(me.corner.y.to_f32() / cell.to_f32()) - RIM)
+    let soft = std.mem.replace(mut me.radiance, Radiance {})
+    let fresh = soft.field.wide != wide || soft.field.high != high || soft.cell != cell
+    if fresh {
+        soft.cell = cell
+        soft.field.resize(wide, high)
+        soft.skin = Vec.filled(wide * high * 3, 0.0)
+        soft.old = Vec.filled(wide * high * 3, 0.0)
+        soft.deep = Vec.filled(wide * high, 0u8)
+    }
+    let away = first.sub(soft.first)
+    soft.first = first
+    let far = fresh || away.x.abs() >= wide.to_i32() || away.y.abs() >= high.to_i32()
+    if !far && away != geo.Vec2i.ZERO { soft.shift(away) }
+    if far { for i in 0..soft.skin.len() { soft.skin[i] = 0.0 } }
+    // The light that walls give back comes from the picture before. The first one has none, so it goes round some times.
+    let bounce = geo.clamp(bounce, 0.0, 1.0)
+    for _ in 0..(if far && bounce > 0.0 { 4i32 } else { 1 }) {
+        me.fill(mut soft, bounce)
+        soft.field.shine(geo.hex(sky).scale(2.0))
+        soft.smooth((me.soak / cell.to_f32() + 0.5).to_u64())
+    }
+    soft.glows.clear()
+    me.lit(soft, geo.hex(rest))
+    me.radiance = move soft
+    me.light.clear()
+    me.sides.clear()
+}
+
+/// Moves what is known of the skin with the picture.
+fn Radiance.shift(mut me: Radiance, away: geo.Vec2i) {
+    let (wide, high) = (me.field.wide.to_i32(), me.field.high.to_i32())
+    let count = (wide * high).to_u64()
+    std.mem.swap(mut me.skin, mut me.old)
+    for y in 0..high {
+        for x in 0..wide {
+            let (from_x, from_y) = (x + away.x, y + away.y)
+            let known = from_x >= 0 && from_y >= 0 && from_x < wide && from_y < high
+            for c in 0u64..3 { me.skin[c * count + (y * wide + x).to_u64()] = if known { me.old[c * count + (from_y * wide + from_x).to_u64()] } else { 0.0 } }
+        }
+    }
+}
+
+/// Puts walls and lamps into the cells.
+fn Screen.fill(me: Screen, mut soft: Radiance, bounce: f32) {
+    let cell = soft.cell
+    let (wide, high) = (soft.field.wide.to_i32(), soft.field.high.to_i32())
+    let count = (wide * high).to_u64()
+    // The first pixel of the first cell, in pixels of the picture.
+    let begin = geo.vec2i(soft.first.x * cell - me.corner.x, soft.first.y * cell - me.corner.y)
+    let part = 1.0 / (cell * cell).to_f32()
+    let line = wide * cell + 1
+    if soft.turns.len() != line.to_u64() { soft.turns = Vec.filled(line.to_u64(), 0) }
+    for i in 0..count { soft.field.cells[i] = 0.0; soft.field.cells[count + i] = 0.0; soft.field.cells[count * 2 + i] = 0.0; soft.field.cells[count * 3 + i] = 1.0 }
+
+    // For each row the places where a side begins or ends a wall. All sides go round the same way, so walls may lie on each other.
+    let cuts: Vec<Vec<(i32, i32)>> = []
+    for _ in 0..high * cell { cuts.push([]) }
+    for (a, b) in me.sides {
+        if a.y == b.y { continue }
+        let (low, end, sign) = if a.y < b.y { (a, b, 1i32) } else { (b, a, -1i32) }
+        for y in most(edge_of(low.y) - begin.y, 0)..least(edge_of(end.y) - begin.y, high * cell) {
+            let x = low.x + (end.x - low.x) * ((y + begin.y).to_f32() + 0.5 - low.y) / (end.y - low.y)
+            cuts[y.to_u64()].push((most(least(edge_of(x) - begin.x, line - 1), 0), sign))
+        }
+    }
+    for y in 0..high * cell {
+        if cuts[y.to_u64()].len() == 0 { continue }
+        for (x, sign) in cuts[y.to_u64()] { soft.turns[x.to_u64()] += sign }
+        let inside: i32 = 0
+        for x in 0..line {
+            inside += soft.turns[x.to_u64()]
+            soft.turns[x.to_u64()] = 0
+            if inside != 0 && x < line - 1 { soft.field.cells[count * 3 + (y / cell * wide + x / cell).to_u64()] -= part }
+        }
+    }
+    for y in 0..high {
+        for x in 0..wide {
+            let i = (y * wide + x).to_u64()
+            let full = 1.0 - soft.field.cells[count * 3 + i]
+            if full <= 0.001 { soft.deep[i] = 0u8; continue }
+            soft.deep[i] = if full > 0.5 { 255u8 } else { 0u8 }
+            if bounce <= 0.0 || soft.skin[i] + soft.skin[count + i] + soft.skin[count * 2 + i] <= 0.0 { continue }
+            let own = me.painted_at(x * cell + begin.x, y * cell + begin.y, cell)
+            for c in 0u64..3 { soft.field.cells[c * count + i] = own[c] * soft.skin[c * count + i] * bounce * full }
+        }
+    }
+    for glow in soft.glows { soft.field.put(glow, begin, cell, mut soft.deep) }
+}
+
+/// The colour of a cell of the picture, or of the nearest one.
+fn Screen.painted_at(me: Screen, x: i32, y: i32, cell: i32) -> [f32; 3] {
+    let sum: [f32; 3] = [0.0, 0.0, 0.0]
+    for down in 0..cell {
+        for right in 0..cell {
+            let at = (most(least(y + down, me.height - 1), 0) * me.width + most(least(x + right, me.width - 1), 0)).to_u64() * 4
+            for c in 0u64..3 { sum[c] += me.bytes[at + c].to_f32() }
+        }
+    }
+    let by = 1.0 / (255 * cell * cell).to_f32()
+    [sum[0] * by, sum[1] * by, sum[2] * by]
+}
+
+/// A lamp hides what is behind it.
+fn Field.put(mut me: Field, glow: Glow, begin: geo.Vec2i, cell: i32, mut deep: [u8]) {
+    let count = me.wide * me.high
+    let step = cell.to_f32() * 0.25
+    let (low, end) = if glow.corners.len() > 0 { bounds(glow.corners) } else { (geo.vec2(glow.at.x - glow.radius, glow.at.y - glow.radius), geo.vec2(glow.at.x + glow.radius, glow.at.y + glow.radius)) }
+    let from_ = geo.vec2i(most(floor(low.x) - begin.x, 0) / cell, most(floor(low.y) - begin.y, 0) / cell)
+    let to = geo.vec2i(least((floor(end.x) - begin.x) / cell + 1, me.wide.to_i32()), least((floor(end.y) - begin.y) / cell + 1, me.high.to_i32()))
+    for y in from_.y..to.y {
+        for x in from_.x..to.x {
+            let hits: i32 = 0
+            for down in 0..4i32 { for right in 0..4i32 { if glow.holds(geo.vec2((x * cell + begin.x).to_f32() + (right.to_f32() + 0.5) * step, (y * cell + begin.y).to_f32() + (down.to_f32() + 0.5) * step)) { hits += 1 } } }
+            if hits == 0 { continue }
+            let full = hits.to_f32() / 16.0
+            let i = y.to_u64() * me.wide + x.to_u64()
+            let send = [glow.colour.r, glow.colour.g, glow.colour.b]
+            for c in 0u64..3 { me.cells[c * count + i] = me.cells[c * count + i] * (1.0 - full) + send[c] * full }
+            me.cells[count * 3 + i] *= 1.0 - full
+            deep[i] = 0u8
+        }
+    }
+}
+
+fn bounds(corners: [geo.Vec2]) -> (geo.Vec2, geo.Vec2) {
+    let (low, high) = (corners[0], corners[0])
+    for p in corners { low = low.min(p); high = high.max(p) }
+    (low, high)
+}
+
+fn Glow.holds(me: Glow, at: geo.Vec2) -> bool {
+    if me.corners.len() == 0 { return at.sub(me.at).length_squared() <= me.radius * me.radius }
+    let inside = false
+    for i in 0..me.corners.len() {
+        let a = me.corners[i]
+        let b = me.corners[if i + 1 == me.corners.len() { 0 } else { i + 1 }]
+        if (a.y <= at.y) != (b.y <= at.y) && at.x < a.x + (b.x - a.x) * (at.y - a.y) / (b.y - a.y) { inside = !inside }
+    }
+    inside
+}
+
+/// Takes the pattern out of the light, and lets it go `layers` cells into the walls.
+fn Radiance.smooth(mut me: Radiance, layers: u64) {
+    let (wide, high) = (me.field.wide, me.field.high)
+    let count = wide * high
+    std.mem.swap(mut me.field.light, mut me.old)
+    for c in 0u64..3 {
+        for y in 0..high {
+            for x in 0..wide {
+                let i = y * wide + x
+                let at = c * count + i
+                let own = me.old[at]
+                if x == 0 || y == 0 || x + 1 == wide || y + 1 == high || me.deep[i] != 0 { me.field.light[at] = own; continue }
+                let sum = own * 4.0
+                for beside in [i - 1, i + 1, i - wide, i + wide] { sum += if me.deep[beside] == 0 { me.old[c * count + beside] } else { own } }
+                me.field.light[at] = sum * 0.125
+            }
+        }
+    }
+    for i in 0..count { if me.deep[i] != 0 { for c in 0u64..3 { me.field.light[c * count + i] = 0.0 } } }
+    for i in 0..me.skin.len() { me.skin[i] = 0.0 }
+    for layer in 1..layers + 1 {
+        for y in 1..high - 1 {
+            for x in 1..wide - 1 {
+                let i = y * wide + x
+                if me.deep[i] != 255 { continue }
+                let (red, green, blue, found) = (0.0f32, 0.0f32, 0.0f32, 0.0f32)
+                for beside in [i - 1, i + 1, i - wide, i + wide] {
+                    if me.deep[beside].to_u64() + 1 != layer { continue }
+                    red += me.field.light[beside]
+                    green += me.field.light[count + beside]
+                    blue += me.field.light[count * 2 + beside]
+                    found += 1.0
+                }
+                if found == 0.0 { continue }
+                me.deep[i] = layer.to_u8()
+                me.field.light[i] = red / found
+                me.field.light[count + i] = green / found
+                me.field.light[count * 2 + i] = blue / found
+                if layer == 1 { for c in 0u64..3 { me.skin[c * count + i] = me.field.light[c * count + i] } }
+            }
+        }
+    }
+    // Each layer is a little darker.
+    for i in 0..count {
+        if me.deep[i] == 0 || me.deep[i] == 255 { continue }
+        let depth = (me.deep[i].to_f32() - 0.5) / (layers.to_f32() + 0.5)
+        let part = 1.0 - depth * depth
+        for c in 0u64..3 { me.field.light[c * count + i] *= part }
+    }
+}
+
+/// Puts the light on the picture. Bright light keeps its colour and does not go over white.
+fn Screen.lit(mut me: Screen, soft: Radiance, rest: geo.Colour) {
+    let (wide, count) = (soft.field.wide, soft.field.wide * soft.field.high)
+    let shown: Vec<f32> = Vec.filled(count * 4, 0.0)
+    for i in 0..count {
+        let (r, g, b) = (soft.field.light[i], soft.field.light[count + i], soft.field.light[count * 2 + i])
+        let bright = if r > g { r } else { g }
+        let most = if b > bright { b * b } else { bright * bright }
+        let part = 1.0 / std.f32.sqrt(std.f32.sqrt(1.0 + most * most))
+        shown[i * 4] = rest.r + r * part
+        shown[i * 4 + 1] = rest.g + g * part
+        shown[i * 4 + 2] = rest.b + b * part
+    }
+    let begin = geo.vec2i(me.corner.x - soft.first.x * soft.cell, me.corner.y - soft.first.y * soft.cell)
+    let more = me.light.len() > 0
+    let by = 1.0 / soft.cell.to_f32()
+    let line: Vec<f32> = Vec.filled(wide * 4, 0.0)
+    for y in 0..me.height {
+        let down = ((y + begin.y).to_f32() + 0.5) * by - 0.5
+        let row = down.to_u64()
+        let low = down - row.to_f32()
+        lay(mut line, 0, shown, row * wide * 4, wide * 4, 1.0 - low, false)
+        lay(mut line, 0, shown, (row + 1) * wide * 4, wide * 4, low, true)
+        for x in 0..me.width {
+            let right = ((x + begin.x).to_f32() + 0.5) * by - 0.5
+            let i = right.to_u64()
+            let (left, next) = (std.simd.f32x4.load_slice(line, i * 4), std.simd.f32x4.load_slice(line, i * 4 + 4))
+            let level = std.simd.f32x4.to_array(std.simd.f32x4.add(std.simd.f32x4.mul(std.simd.f32x4.sub(next, left), std.simd.f32x4.splat(right - i.to_f32())), left))
+            let at = (y * me.width + x).to_u64()
+            for c in 0u64..3 {
+                let value = me.bytes[at * 4 + c].to_f32() * (level[c] + (if more { me.light[at * 3 + c] } else { 0.0 }))
+                me.bytes[at * 4 + c] = (if value > 255.0 { 255.0 } else { value }).to_u8()
+            }
+        }
+    }
+}

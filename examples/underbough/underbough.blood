@@ -1,0 +1,172 @@
+/// A land under an old tree. Dig, build, make tools, light the caves, and bring the three sunseeds to the hearth.
+/// A and D run, Space jumps, W and S climb, the left button digs and hits, the right one builds, E uses, C opens the bag, 1 to 9 or the wheel choose, Escape stops.
+namespace underbough
+
+const RUN: f32 = 88.0
+const HIGH: f32 = 31.0
+/// How far the hands of Wick come, in pixels.
+const ARM: f32 = 64.0
+/// The seconds of a day.
+const DAY: f32 = 300.0
+const HEARTS: i32 = 10
+
+/// What stays for the next start.
+@derive(bind.Pack) struct Kept { seed: u32, land: Land, bag: Bag = Bag {}, at: geo.Vec2, clock: f32 = 0.3, hearts: i32 = HEARTS, given: u32 = 0, wagons: Vec<geo.Vec2> = [], yard: bool = false }
+
+struct Underbough {
+    screen: pixel.Screen
+    art: Pictures
+    kept: Kept
+    ground: Ground
+    hero: flat.Runner
+    left: bool = false
+    climbs: bool = false
+    strides: f32 = 0.0
+    hurt: f32 = 0.0
+    breath: f32 = 1.0
+    heal: f32 = 0.0
+    aim: geo.Vec2 = geo.Vec2.ZERO
+    /// The square that Wick digs, and how much of it is done.
+    dug: geo.Vec2i = geo.Vec2i.ZERO
+    done: f32 = 0.0
+    swing: f32 = 0.0
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    count: u32 = 0
+    loose: Loose = Loose {}
+    beasts: Vec<Beast> = []
+    hunt: Hunt = Hunt {}
+    lamps: Vec<geo.Vec2> = []
+    air: Air = Air {}
+    motes: ecs.World<Mote.Part>
+    dust: pixel.Dust = pixel.Dust {}
+    crafts: bool = false
+    pause: Pause
+    told: str = ""
+    tells: f32 = 0.0
+    tune: Tune = Tune {}
+    sounds: Noises
+}
+
+struct Noises { hop: bloodbit.Sound, tick: bloodbit.Sound, crack: bloodbit.Sound, put: bloodbit.Sound, pick: bloodbit.Sound, hurt: bloodbit.Sound, boom: bloodbit.Sound, made: bloodbit.Sound, splash: bloodbit.Sound }
+
+/// The menu that stops the game.
+struct Pause { open: bool = false, panel: bloodbit.Control, go_on: bloodbit.Control, music: bloodbit.Control, rain: bloodbit.Control, seed: bloodbit.Control, fresh: bloodbit.Control }
+
+fn feet(cell: geo.Vec2i) -> geo.Vec2 { middle(cell.x, cell.y).add(geo.vec2(0.0, TILE * 0.5)) }
+
+fn new_kept(seed: u32) -> Kept { let land = grow(seed); let at = feet(land.home.sub(geo.vec2i(3, 0))); Kept { seed, land, at } }
+
+fn new_pause(mut app: bloodbit.App) -> Pause {
+    let panel = app.menu.panel(.Middle)
+    let title = app.menu.label(panel, "Underbough")
+    app.menu.letters(title, 26, 0xffe27a)
+    let go_on = app.menu.button(panel, "Go on")
+    let row = app.menu.row(panel)
+    let _ = app.menu.label(row, "Music")
+    let music = app.menu.slider(row, 0.0, 1.0, 0.5)
+    let rain = app.menu.check(panel, "Rain", false)
+    let seed = app.menu.field(panel, "a word for a new land")
+    let fresh = app.menu.button(panel, "New land")
+    app.menu.show(panel, false)
+    Pause { panel, go_on, music, rain, seed, fresh }
+}
+
+fn seed_of(words: str) -> u32 { let seed: u32 = 7; for letter in std.bytes.of_str(words) { seed = seed.wrapping_mul(31).wrapping_add(letter.to_u32()) }; seed & 0xffffff }
+
+/// The size of the picture: the window in large pixels, so that a phone sees enough too.
+fn fitted(app: bloodbit.App) -> (u32, u32) {
+    let size = app.size()
+    let by = std.f32.max(geo.round_whole(std.f32.min(size.x, size.y) / 216.0).to_f32(), 1.0)
+    (geo.clamp(size.x / by, 180.0, 560.0).to_u32(), geo.clamp(size.y / by, 180.0, 560.0).to_u32())
+}
+
+fn Underbough.enter(mut me: Underbough, move kept: Kept) {
+    me.ground = Ground.of(kept.land)
+    me.hero = flat.Runner { at: kept.at, size: geo.vec2(8.0, 17.0), step: TILE + 0.5, layers: WALLS | LOOSE }
+    me.loose = Loose {}
+    me.beasts.clear()
+    for at in kept.wagons { me.loose.wagons.push(new_wagon(mut me.ground.space, at)) }
+    me.kept = move kept
+    me.crafts = false
+    me.screen.follow(me.hero.middle(), 0.0, geo.Vec2.ZERO, geo.vec2(WIDE.to_f32(), DEEP.to_f32()).scale(TILE))
+}
+
+fn Underbough.save(mut me: Underbough, mut app: bloodbit.App) {
+    me.kept.at = me.hero.at
+    me.kept.wagons = [me.ground.space.at(one.car) for one in me.loose.wagons]
+    app.save("land", me.kept)
+}
+
+fn Underbough.tell(mut me: Underbough, words: str) { me.told = words.clone(); me.tells = 4.0 }
+
+fn Underbough.stop(mut me: Underbough, mut app: bloodbit.App, yes: bool) {
+    me.pause.open = yes
+    app.menu.show(me.pause.panel, yes)
+    if yes { app.menu.focus(me.pause.go_on); me.save(mut app) }
+}
+
+fn Underbough.ask(mut me: Underbough, mut app: bloodbit.App) {
+    if app.input.did("stop") { me.stop(mut app, !me.pause.open) }
+    if !me.pause.open { return }
+    me.tune.loud = app.menu.value(me.pause.music)
+    if app.menu.changed(me.pause.rain) { me.air.rain = if app.menu.on(me.pause.rain) { 1.0 } else { 0.0 } }
+    if app.menu.clicked(me.pause.go_on) { me.stop(mut app, false) }
+    if app.menu.clicked(me.pause.fresh) || app.menu.sent(me.pause.seed) {
+        let words = app.menu.words(me.pause.seed)
+        me.enter(if words == "yard" { yard() } else { new_kept(if words == "" { app.chance.below(0xffffff).to_u32() } else { seed_of(words) }) })
+        me.stop(mut app, false)
+    }
+}
+
+/// The place that the hands point to: the mouse or the finger, or the right stick of a gamepad.
+fn Underbough.point(mut me: Underbough, app: bloodbit.App) {
+    let stick = app.input.stick(.Right)
+    if app.input.pad_here() && stick.length() > 0.3 { me.aim = me.hero.middle().add(geo.vec2(stick.x, -stick.y).scale(ARM * 0.9)) } else if app.input.moved != geo.Vec2.ZERO || app.input.clicked(.Left) || !app.input.pad_here() { me.aim = me.screen.mouse(app) }
+}
+
+impl bloodbit.Game for Underbough {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Underbough" } }
+
+    fn start(mut app: bloodbit.App) -> Underbough {
+        app.hints(true, way: "Walk", at: .Top)
+        app.action("jump", "Jump", keys: [.Space, .W, .Up], pad: [.South])
+        app.action("dig", "Dig", mouse: [.Left], pad: [.RightShoulder])
+        app.action("build", "Build", keys: [.F], mouse: [.Right], pad: [.LeftShoulder, .East])
+        app.action("use", "Use", keys: [.E], pad: [.West])
+        app.action("bag", "Bag", keys: [.C, .Tab], pad: [.North])
+        app.action("next", "Next", keys: [.X], pad: [.Right])
+        app.action("before", "Before", keys: [.Z], pad: [.Left])
+        app.action("stop", "Menu", keys: [.Escape], pad: [.Start])
+        let (width, height) = fitted(app)
+        let kept = app.saved<Kept>("land") ?? new_kept(app.chance.below(0xffffff).to_u32())
+        let sounds = Noises {
+            hop: app.sounds.make(pixel.blip(240.0, 460.0, 0.1, .Triangle, 0.35)), tick: app.sounds.make(pixel.blip(1800.0, 700.0, 0.04, .Noise, 0.3)), crack: app.sounds.make(pixel.blip(2600.0, 300.0, 0.16, .Noise, 0.45))
+            put: app.sounds.make(pixel.blip(200.0, 130.0, 0.08, .Triangle, 0.6)), pick: app.sounds.make(pixel.blip(700.0, 1300.0, 0.07, .Triangle, 0.3)), hurt: app.sounds.make(pixel.blip(330.0, 90.0, 0.25))
+            boom: app.sounds.make(pixel.blip(900.0, 40.0, 0.8, .Noise, 0.8)), made: app.sounds.make(pixel.blip(520.0, 1040.0, 0.22, .Triangle, 0.5)), splash: app.sounds.make(pixel.blip(5000.0, 900.0, 0.2, .Noise, 0.25))
+        }
+        let me = Underbough { screen: pixel.screen(mut app, width, height), art: pictures(), kept: new_empty(), ground: Ground {}, hero: flat.Runner {}, motes: motes(), pause: new_pause(mut app), sounds }
+        me.enter(move kept)
+        me.tell("bring three sunseeds to the hearth")
+        me
+    }
+
+    fn turn(mut me: Underbough, mut app: bloodbit.App) {
+        let (width, height) = fitted(app)
+        let _ = me.screen.resize(width, height)
+        me.ask(mut app)
+        if !me.pause.open {
+            me.point(app)
+            me.act(mut app)
+            for _ in 0..me.beat.steps(app.seconds) { me.step(mut app, me.beat.each) }
+            me.dust.turn(app.seconds)
+            if app.every(30.0) { me.save(mut app) }
+        }
+        me.paint(app)
+        me.screen.show(mut app)
+        app.sounds.live(me.tune.play(app.sounds.wanted(app.seconds), me.night()))
+    }
+}
+
+fn new_empty() -> Kept { Kept { seed: 0, land: Land { cells: [], water: [], tops: [], home: geo.Vec2i.ZERO }, at: geo.Vec2.ZERO } }
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Underbough>() } }

@@ -1,0 +1,158 @@
+/// The rules of the land without a window and a graphics card.
+namespace underbough
+
+/// Wick on a flat floor of slate with much air above, far from all beasts.
+fn clear(mut me: Underbough) {
+    let home = me.kept.land.home
+    for y in home.y - 24..home.y + 8 { for x in home.x - 30..home.x + 30 { me.kept.land.set(x, y, if y > home.y { SLATE } else { AIR }); me.kept.land.pour(x, y, 0); me.ground.touch(x, y) } }
+    me.beasts.clear()
+    me.ground.settle(me.kept.land)
+    me.hero.at = feet(home)
+    me.hero.speed = geo.Vec2.ZERO
+}
+
+fn water_of(land: Land) -> u64 { let sum: u64 = 0; for much in land.water { sum += much.to_u64() }; sum }
+
+/// One turn in which the mouse is on a square and a button is down.
+fn uses(mut trial: bloodbit.Trial<Underbough>, cell: geo.Vec2i, seconds: f64, button: u32) needs { engine.Os } {
+    for i in 0..(seconds * 60.0).to_u64() + 2 {
+        let by = std.f32.max(geo.round_whole(720.0 / 216.0).to_f32(), 1.0)
+        let picture = geo.vec2(trial.game.screen.width.to_f32(), trial.game.screen.height.to_f32())
+        let off = geo.vec2(1280.0, 720.0).sub(picture.scale(by)).scale(0.5).floor()
+        let at = middle(cell.x, cell.y).sub(trial.game.screen.look.round()).scale(by).add(off)
+        let events: Vec<window.Event> = [.Motion { x: at.x, y: at.y, across: 1.0, down: 0.0, held: window.Held {} }]
+        if i == 0 { events.push(.Button { button, pressed: true, twice: false, x: at.x, y: at.y, held: window.Held {} }) }
+        trial.turn(events)
+    }
+    trial.turn([.Button { button, pressed: false, twice: false, x: 0.0, y: 0.0, held: window.Held {} }])
+}
+
+test "the same seed gives the same land, with three pods and a hearth" {
+    let one = grow(5)
+    let other = grow(5)
+    assert one.cells == other.cells && one.water == other.water
+    assert one.cells != grow(6).cells
+    for seed in 1u32..9 { let land = grow(seed); assert [what for what in land.cells if what == POD].len() == 3 && land.at(land.home.x, land.home.y) == HEARTH }
+}
+
+test "water falls and spreads, and none of it is lost" {
+    let land = grow(5)
+    let before = water_of(land)
+    for beat in 0u32..200 { land.flow(geo.vec2i(2, 0), geo.vec2i(WIDE - 2, DEEP - 3), beat) }
+    assert water_of(land) == before
+    for x in 2..WIDE - 2 { for y in 0..DEEP - 3 { if land.stops(x, y) { assert land.wet(x, y) == 0 } } }
+}
+
+test "the bag makes things only from what it has, and some only at a bench" {
+    let bag = Bag {}
+    assert !bag.make(RECIPES[0], true) && bag.pick() == 0
+    bag.add(TRUNK, 4)
+    for _ in 0..4 { assert bag.make(RECIPES[0], false) }
+    assert bag.has(PLANKS) == 12 && bag.has(TRUNK) == 0
+    assert !bag.make(RECIPES[4], false) && bag.make(RECIPES[4], true) && bag.pick() == 1
+    bag.slot = 3
+    bag.choose(PLANKS)
+    assert bag.held() == PLANKS && [what for what in bag.bar if what == PLANKS].len() == 1
+}
+
+test "Wick runs over steps, digs loam and builds with it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        let home = trial.game.kept.land.home
+        trial.game.change(mut trial.app, home.add(geo.vec2i(2, 0)), LOAM)
+        trial.hold(.D, 0.35)
+        assert trial.game.hero.at.y < feet(home).y - 10.0
+        trial.hold(.A, 0.45)
+        uses(mut trial, home.add(geo.vec2i(2, 0)), 0.8, 1)
+        assert trial.game.kept.land.at(home.x + 2, home.y) == AIR
+        trial.wait(1.0)
+        trial.game.hero.at = feet(home.add(geo.vec2i(1, 0)))
+        trial.wait(0.6)
+        assert trial.game.kept.bag.has(LOAM) == 1
+        let there = square(trial.game.hero.at).add(geo.vec2i(3, 0))
+        uses(mut trial, geo.vec2i(there.x, home.y), 0.1, 2)
+        assert trial.game.kept.land.at(there.x, home.y) == LOAM && trial.game.kept.bag.has(LOAM) == 0
+    }
+}
+
+test "rock wants a pick" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        let below = trial.game.kept.land.home.add(geo.vec2i(1, 1))
+        uses(mut trial, below, 2.5, 1)
+        assert trial.game.kept.land.at(below.x, below.y) == SLATE
+        trial.game.kept.bag.add(ROOT_PICK, 1)
+        uses(mut trial, below, 1.2, 1)
+        assert trial.game.kept.land.at(below.x, below.y) == AIR
+    }
+}
+
+test "a tree falls in one piece and becomes wood, and sand falls to the floor" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        let home = trial.game.kept.land.home
+        for up in 0i32..6 { trial.game.kept.land.set(home.x + 8, home.y - up, TRUNK) }
+        trial.game.shatter(mut trial.app, home.add(geo.vec2i(8, 0)))
+        assert trial.game.loose.logs.len() == 1 && trial.game.kept.land.at(home.x + 8, home.y - 4) == AIR
+        trial.wait(3.6)
+        assert trial.game.loose.logs.is_empty() && [one.what for one in trial.game.loose.drops if one.what == TRUNK].len() == 6
+        let high = home.sub(geo.vec2i(8, 6))
+        trial.game.change(mut trial.app, high.add(geo.vec2i(0, 1)), LOAM)
+        trial.game.change(mut trial.app, high, SAND)
+        trial.game.shatter(mut trial.app, high.add(geo.vec2i(0, 1)))
+        trial.wait(2.5)
+        assert trial.game.kept.land.at(high.x, home.y) == SAND && trial.game.loose.sand.is_empty()
+    }
+}
+
+test "a wagon carries Wick, and a blastcap opens the rock" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        let home = trial.game.kept.land.home
+        trial.game.loose.wagons.push(new_wagon(mut trial.game.ground.space, trial.game.hero.at.add(geo.vec2(0.0, -12.0))))
+        trial.game.hero.at.y -= 30.0
+        trial.wait(1.0)
+        let start = trial.game.hero.at.x
+        trial.press(.E)
+        trial.wait(1.5)
+        assert trial.game.hero.at.x > start + 30.0
+        trial.press(.E)
+        let rock = home.add(geo.vec2i(-20, 2))
+        trial.game.bang(mut trial.app, middle(rock.x, rock.y))
+        assert trial.game.kept.land.at(rock.x, rock.y) == AIR && trial.game.kept.land.at(rock.x + 5, rock.y) == SLATE
+    }
+}
+
+test "a murk comes round a wall, a lamp drives it off, and it does not outlive the morning" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        trial.game.kept.clock = 0.0
+        let home = trial.game.kept.land.home
+        for up in 0i32..9 { trial.game.change(mut trial.app, home.add(geo.vec2i(7, -up)), BRICK) }
+        trial.game.beasts.push(new_beast(mut trial.game.ground.space, .Murk, middle(home.x + 13, home.y - 1)))
+        let bitten = false
+        for _ in 0..200 { if !bitten { trial.wait(0.1); bitten = trial.game.hurt > 0.0 } }
+        assert bitten
+        trial.game.kept.clock = 0.5
+        trial.wait(0.2)
+        assert [one.sort for one in trial.game.beasts if one.sort == .Murk].is_empty()
+    }
+}
+
+test "three sunseeds wake the tree, and the land comes back at the next start" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        trial.game.change(mut trial.app, trial.game.kept.land.home, HEARTH)
+        trial.game.kept.bag.add(SUNSEED, 3)
+        for _ in 0..3 { trial.press(.E); trial.wait(0.1) }
+        assert trial.game.kept.given == 3 && trial.game.kept.bag.has(SUNSEED) == 0
+        let kept = trial.app.saved<Kept>("land") ?? new_kept(1)
+        assert kept.given == 3 && kept.land.cells == trial.game.kept.land.cells
+    }
+}

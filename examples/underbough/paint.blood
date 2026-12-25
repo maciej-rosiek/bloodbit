@@ -1,0 +1,237 @@
+/// How the land looks: the sky of the hour, the squares near Wick, light that rock stops, and the bag on top.
+namespace underbough
+
+fn tone(what: u8) -> u32 {
+    match what { 1 => 0x704a55, 2 => 0x4b9b5f, 3 => 0x5b6c92, 4 => 0x3e3a66, 5 => 0xe6bd8c, 6 => 0x7a5248, 7 => 0x4fb596, 8 => 0xc58a58, 9 => 0x5fe0c0, 10 => 0xf08a4b, 11 => 0x7fd1e8, 12 => 0xffe27a, 16 => 0xe56b8f, 19 => 0xa85f6b, 21 | 22 => 0x9fd06c, _ => 0xaab3c5 }
+}
+
+fn mixed(a: u32, b: u32, part: f32) -> u32 { geo.hex(a).lerp(geo.hex(b), geo.clamp(part, 0.0, 1.0)).number() }
+
+/// How near the hour is to the rise or the fall of the sun.
+fn Underbough.dusk(me: Underbough) -> f32 { let high = geo.sin((me.kept.clock - 0.25) * geo.TAU); geo.clamp(1.0 - std.f32.abs(high - 0.02) * 4.0, 0.0, 1.0) }
+
+/// The squares that the picture shows, with some more round it.
+fn Underbough.window(me: Underbough, more: i32) -> (geo.Vec2i, geo.Vec2i) {
+    let low = square(me.screen.look).sub(geo.vec2i(more, more))
+    let high = square(me.screen.look.add(geo.vec2(me.screen.width.to_f32(), me.screen.height.to_f32()))).add(geo.vec2i(more + 1, more + 1))
+    (geo.vec2i(std.num.max(low.x, 0), std.num.max(low.y, 0)), geo.vec2i(std.num.min(high.x, WIDE), std.num.min(high.y, DEEP)))
+}
+
+fn Underbough.paint(mut me: Underbough, app: bloodbit.App) {
+    me.screen.follow(me.hero.middle().add(geo.vec2(me.hero.speed.x * 0.2, -8.0)), app.seconds, geo.Vec2.ZERO, geo.vec2(WIDE.to_f32(), DEEP.to_f32()).scale(TILE))
+    me.paint_sky()
+    let (low, high) = me.window(0)
+    for y in low.y..high.y { for x in low.x..high.x { me.paint_square(x, y) } }
+    me.paint_hearth()
+    me.paint_loose()
+    me.paint_beasts()
+    me.paint_wick()
+    for y in low.y..high.y { for x in low.x..high.x { me.paint_water(x, y) } }
+    me.dust.paint(mut me.screen)
+    if me.done > 0.0 { me.paint_cracks() }
+    me.shine()
+    me.paint_motes()
+    me.screen.over()
+    me.paint_bag(app)
+}
+
+fn Underbough.paint_sky(mut me: Underbough) {
+    let (night, dusk, depth) = (me.night(), me.dusk(), me.depth())
+    if depth >= 1.0 { me.screen.clear(0x17131f); return }
+    me.screen.clear(0)
+    me.screen.fade(mixed(mixed(0x4f9fd0, 0x232558, night), 0x5a4a90, dusk * 0.7), mixed(mixed(0xbfe6e0, 0x4a4a88, night), 0xffb27a, dusk))
+    let look = me.screen.look
+    let size = geo.vec2(me.screen.width.to_f32(), me.screen.height.to_f32())
+    if night > 0.2 { for i in 0u64..70 { let twinkle = geo.sin(me.screen.time * 2.0 + i.to_f32()) * 0.3 + 0.7; me.screen.dot(look.add(geo.vec2(retro.scatter(i) * size.x, retro.scatter(i + 200) * size.y * 0.7)), 0xffffff, night * twinkle) } }
+    let hour = (me.kept.clock - 0.25) * geo.TAU
+    let round = geo.vec2(size.x * 0.5, size.y * 0.75)
+    let sun = look.add(round).add(geo.vec2(-geo.cos(hour) * size.x * 0.42, -geo.sin(hour) * size.y * 0.62))
+    let moon = look.add(round).add(geo.vec2(geo.cos(hour) * size.x * 0.42, geo.sin(hour) * size.y * 0.62))
+    me.screen.disc(sun, 15.0, mixed(0xfff3cf, 0xff9a5c, dusk))
+    me.screen.disc(moon, 10.0, 0xdfe6ff)
+    me.screen.disc(moon.add(geo.vec2(4.0, -3.0)), 8.0, mixed(0x4f9fd0, 0x2c2e64, night))
+    // Two rows of far hills, and the old tree behind them.
+    let home = me.kept.land.home.x.to_f32() * TILE
+    let line = look.y + size.y * 0.5 + (38.0 * TILE - look.y - size.y * 0.5) * 0.35
+    let trunk = look.x + size.x * 0.5 + (home - look.x - size.x * 0.5) * 0.3
+    let bark = mixed(mixed(0x5f7fa0, 0x2a2c5c, night), 0xa07088, dusk * 0.6)
+    me.screen.shape([geo.vec2(trunk - 26.0, line + 90.0), geo.vec2(trunk - 13.0, line - 60.0), geo.vec2(trunk - 40.0, line - 104.0), geo.vec2(trunk, line - 84.0), geo.vec2(trunk + 44.0, line - 110.0), geo.vec2(trunk + 14.0, line - 56.0), geo.vec2(trunk + 28.0, line + 90.0)], bark)
+    let awake = me.kept.given.to_f32() / 3.0
+    for i in 0u64..9 { let at = geo.vec2(trunk - 76.0 + i.to_f32() * 19.0, line - 108.0 - geo.sin(i.to_f32() * 0.39) * 34.0); me.screen.disc(at, 22.0 + retro.scatter(i + 40) * 9.0, mixed(bark, 0xffd070, awake * 0.6)) }
+    for (row, slow, tall) in [(0u64, 0.45f32, 34.0f32), (1, 0.6, 22.0)] {
+        let colour = mixed(mixed([0x7fb8b8u32, 0x4f9490][row], [0x33386eu32, 0x282c58][row], night), 0xb07a86, dusk * 0.5)
+        let base = look.y + size.y * 0.5 + (39.0 * TILE - look.y - size.y * 0.5) * slow
+        for x in 0..me.screen.width {
+            let far = look.x * slow + x.to_f32() + row.to_f32() * 700.0
+            let high = base - tall * (0.6 + geo.sin(far * 0.021) * 0.4 + geo.sin(far * 0.057 + 2.0) * 0.18)
+            me.screen.rect(geo.vec2(std.f32.floor(look.x) + x.to_f32(), high), geo.vec2(1.0, std.f32.max(look.y + size.y - high, 0.0)), colour)
+        }
+    }
+}
+
+fn Underbough.paint_square(mut me: Underbough, x: i32, y: i32) {
+    let what = me.kept.land.at(x, y)
+    let at = middle(x, y)
+    let way = (retro.scatter((y * WIDE + x).to_u64()) * 4.0).to_u32()
+    if y > me.kept.land.top(x) || y == me.kept.land.top(x) && !solid(what) { if !(kind(what).stops is .All | .Belt) { me.screen.rect(at.sub(geo.vec2(6.0, 6.0)), geo.vec2(TILE, TILE), if y > GLOAM_FROM + 4 { 0x2a2645 } else if (way + y.to_u32()) % 3 == 0 { 0x463648 } else { 0x403042 }) } }
+    match what {
+        0 => return
+        1 | 2 => me.screen.art(me.art.loam, at, frame: way)
+        3 | 10 => me.screen.art(me.art.slate, at, frame: way)
+        4 | 11 => me.screen.art(me.art.gloam, at, frame: way)
+        5 => me.screen.art(me.art.sand, at, frame: way)
+        6 => me.screen.art(me.art.trunk, at, frame: way)
+        7 => me.screen.art(me.art.leaves, at, frame: way)
+        8 => me.screen.art(me.art.planks, at, frame: way)
+        9 => me.screen.art(if y > GLOAM_FROM { me.art.gloam } else { me.art.slate }, at, frame: way)
+        17 | 18 => me.screen.art(me.art.belt, at, frame: (me.screen.time * 16.0).to_u32(), flip: what == BELT_LEFT)
+        19 => me.screen.art(me.art.brick, at, frame: way)
+        23 => me.screen.art(me.art.root, at, frame: way)
+        24 => return
+        _ => {}
+    }
+    if what == LANTERN && hangs(me.kept.land, geo.vec2i(x, y)) { return }
+    let things = me.art.things[what.to_u64()]
+    if things.frames > 0 { me.screen.art(things, at, frame: if what is LANTERN | SPRINGCAP { (me.screen.time * 3.0).to_u32() + way } else { way }, flip: what is BUSH | BARE_BUSH && way % 2 == 1) }
+    if !(kind(what).stops is .All) || what is PLANKS | BRICK | DOOR { return }
+    // A light line above and a dark one below and beside, where the rock ends.
+    let corner = at.sub(geo.vec2(6.0, 6.0))
+    let open = [me.kept.land.stops(x, y - 1), me.kept.land.stops(x, y + 1), me.kept.land.stops(x - 1, y), me.kept.land.stops(x + 1, y)]
+    if !open[1] { me.screen.rect(corner.add(geo.vec2(0.0, 11.0)), geo.vec2(TILE, 1.0), 0x1c1626, 0.7) }
+    if !open[2] { me.screen.rect(corner, geo.vec2(1.0, TILE), 0x1c1626, 0.6) }
+    if !open[3] { me.screen.rect(corner.add(geo.vec2(11.0, 0.0)), geo.vec2(1.0, TILE), 0x1c1626, 0.6) }
+    if !open[0] { if what == MOSS { me.screen.art(me.art.moss, corner.add(geo.vec2(6.0, 2.0)), frame: way) } else { me.screen.rect(corner, geo.vec2(TILE, 1.0), 0xffffff, 0.22) } }
+}
+
+fn Underbough.paint_water(mut me: Underbough, x: i32, y: i32) {
+    let much = me.kept.land.wet(x, y)
+    if much == 0 { return }
+    let covered = me.kept.land.wet(x, y - 1) > 0
+    let high = if covered { TILE } else { std.f32.max(std.f32.floor(much.to_f32() * TILE / FULL.to_f32()), 1.0) }
+    let corner = geo.vec2(x.to_f32() * TILE, (y + 1).to_f32() * TILE - high)
+    me.screen.rect(corner, geo.vec2(TILE, high), 0x2f7fb8, 0.55)
+    if !covered { for i in 0..12 { let wave = geo.sin((corner.x + i.to_f32()) * 0.35 + me.screen.time * 2.5) > 0.2; me.screen.dot(corner.add(geo.vec2(i.to_f32(), if wave { 0.0 } else { 1.0 })), 0xbff0ff, 0.8) } }
+}
+
+fn Underbough.paint_hearth(mut me: Underbough) {
+    let at = middle(me.kept.land.home.x, me.kept.land.home.y).sub(geo.vec2(0.0, 2.0))
+    me.screen.art(me.art.hearth, at)
+    for i in 0..me.kept.given { me.screen.art(me.art.things[SUNSEED.to_u64()], at.add(geo.vec2((i.to_f32() - 1.0) * 7.0, -9.0 + geo.sin(me.screen.time * 2.0 + i.to_f32()) * 1.5)), size: 0.7) }
+}
+
+
+fn Underbough.paint_loose(mut me: Underbough) {
+    for one in me.loose.logs {
+        let (at, turn) = (me.ground.space.at(one.body), me.ground.space.turn(one.body))
+        me.screen.shape(me.ground.space.outline(one.body), 0x7a5248)
+        for k in 0..one.long { me.screen.line(me.ground.space.place(one.body, geo.vec2(-3.0, (k.to_f32() - one.long.to_f32() * 0.5) * TILE + 3.0)), me.ground.space.place(one.body, geo.vec2(-1.0, (k.to_f32() - one.long.to_f32() * 0.5) * TILE + 9.0)), 0x5c3c3c) }
+        let crown = at.add(geo.vec2(0.0, -one.long.to_f32() * TILE * 0.5).rotated(turn))
+        for i in 0u64..6 { me.screen.disc(crown.add(geo.Vec2.from_angle(i.to_f32() * 1.05 + turn).scale(10.0)), 9.0, [0x2f8f83u32, 0x226e70, 0x4fb596][i % 3]) }
+    }
+    for one in me.loose.sand { me.screen.art(me.art.sand, me.ground.space.at(one.body)) }
+    for one in me.loose.wagons {
+        let (at, turn) = (me.ground.space.at(one.car), me.ground.space.turn(one.car))
+        me.screen.shape(me.ground.space.outline(one.car), 0xf7c65b)
+        me.screen.line(me.ground.space.place(one.car, geo.vec2(-15.0, 2.0)), me.ground.space.place(one.car, geo.vec2(14.0, 2.0)), 0x8d4a5f)
+        me.screen.disc(at.add(geo.vec2(0.0, 1.0).rotated(turn)), 2.0, if one.drives != 0.0 { 0x5fe0c0 } else { 0x8d4a5f })
+        for wheel in one.wheels {
+            let middle = me.ground.space.at(wheel)
+            me.screen.disc(middle, 5.0, 0x3b3a52)
+            me.screen.disc(middle, 3.0, 0xaab3c5)
+            me.screen.line(middle, middle.add(geo.Vec2.from_angle(me.ground.space.turn(wheel)).scale(4.0)), 0x3b3a52)
+        }
+    }
+    for one in me.ground.hung {
+        let at = me.ground.space.at(one.body)
+        me.screen.line(middle(one.cell.x, one.cell.y).sub(geo.vec2(0.0, 6.0)), at.sub(geo.vec2(0.0, 4.0)), 0x67708c)
+        me.screen.art(me.art.things[LANTERN.to_u64()], at, frame: (me.screen.time * 3.0).to_u32(), turn: me.ground.space.turn(one.body))
+    }
+    for i in 0..me.loose.drops.len() { let what = me.loose.drops[i].what; me.screen.art(me.art.of(what), me.ground.space.at(me.loose.drops[i].body), size: if what == SUNSEED { 1.0 } else { 0.6 }) }
+    for one in me.loose.caps { me.screen.art(me.art.things[BLASTCAP.to_u64()], me.ground.space.at(one.body), turn: me.ground.space.turn(one.body), size: 0.9, paint: if (one.left * 8.0).to_u32() % 2 == 0 { .None } else { .Some(0xffffff) }) }
+}
+
+fn Pictures.of(me: Pictures, what: u8) -> view pixel.Art {
+    match what { 1 => me.loam, 3 => me.slate, 4 => me.gloam, 5 => me.sand, 6 => me.trunk, 8 => me.planks, 17 => me.belt, 19 => me.brick, _ => me.things[what.to_u64()] }
+}
+
+fn Underbough.paint_beasts(mut me: Underbough) {
+    for one in me.beasts {
+        let at = one.at(me.ground.space)
+        let frame = (me.screen.time * (if one.sort == .Snail { 1.5 } else { 7.0 })).to_u32()
+        let paint: Option<u32> = if one.hurt > 0.0 && frame % 2 == 0 { .Some(0xffffff) } else { .None }
+        match one.sort {
+            .Snail => { me.screen.art(me.art.snail, at, frame: frame, flip: one.way < 0.0); if one.berries { me.screen.dot(at.sub(geo.vec2(one.way * 3.0, 4.0)), 0xe56b8f) } }
+            .Skitter => me.screen.art(me.art.skitter, at, frame: frame, flip: one.way < 0.0, paint: paint)
+            .Murk => me.screen.art(me.art.murk, at, frame: frame / 2, paint: paint, alpha: 0.9)
+        }
+    }
+}
+
+fn Underbough.paint_wick(mut me: Underbough) {
+    let at = me.hero.middle().add(geo.vec2(0.0, 1.0))
+    if (me.hurt * 12.0).to_u32() % 2 == 1 { return }
+    let frame: u32 = if me.climbs { (me.hero.at.y / 7.0).to_u32() % 2 * 2 } else if !me.hero.stands() { 3 } else if std.f32.abs(me.hero.speed.x) < 5.0 { 0 } else { 1 + (me.strides / 10.0).to_u32() % 2 }
+    me.screen.art(me.art.hero, at, frame: frame, flip: me.left)
+    let top = at.sub(geo.vec2(me.hero.speed.x * 0.02, 8.0))
+    let flicker = geo.sin(me.screen.time * 17.0)
+    me.screen.disc(top.sub(geo.vec2(0.0, 1.0)), 2.4, 0xf08a4b)
+    me.screen.disc(top.sub(geo.vec2(me.hero.speed.x * 0.02 + flicker * 0.6, 3.5)), 1.4, 0xf7c65b)
+    me.screen.dot(top.sub(geo.vec2(me.hero.speed.x * 0.03 + flicker, 6.0)), 0xffe27a)
+    let held = me.kept.bag.pick()
+    let hand = at.add(geo.vec2(if me.left { -6.0 } else { 6.0 }, 1.0))
+    if held > 0 { let swings = if me.done > 0.0 || me.swing > 0.0 { geo.sin(me.screen.time * 22.0) * 0.8 } else { 0.0 }; me.screen.art(me.art.things[ROOT_PICK.to_u64() + held.to_u64() - 1], hand, size: 0.75, flip: me.left, turn: if me.left { -swings } else { swings }) }
+}
+
+fn Underbough.paint_cracks(mut me: Underbough) {
+    let corner = middle(me.dug.x, me.dug.y).sub(geo.vec2(6.0, 6.0))
+    let count = (me.done * 26.0).to_u64()
+    for i in 0..count { me.screen.dot(corner.add(geo.vec2(2.0 + retro.scatter(i) * 8.0, 2.0 + retro.scatter(i + 60) * 8.0)), 0x14121f, 0.8) }
+    me.screen.rim([corner, corner.add(geo.vec2(11.0, 0.0)), corner.add(geo.vec2(11.0, 11.0)), corner.add(geo.vec2(0.0, 11.0))], 0xfff3cf, 0.5)
+}
+
+/// Sun, lamps and Wick shine, and rock stops them.
+fn Underbough.shine(mut me: Underbough) {
+    let (night, dusk, depth) = (me.night(), me.dusk(), me.depth())
+    let look = me.screen.look
+    let size = geo.vec2(me.screen.width.to_f32(), me.screen.height.to_f32())
+    let (low, high) = me.window(5)
+    let roof = std.num.max(low.y - 12, 0)
+    for y in roof / PART..(high.y - 1) / PART + 1 { for x in low.x / PART..(high.x - 1) / PART + 1 { for body in me.ground.parts[(y * ACROSS + x).to_u64()].dark { me.screen.wall(me.ground.space.outline(body)) } } }
+    me.screen.soak = 9.0
+    // The sun and the moon stand far above the picture, so their light comes down shafts.
+    let hour = (me.kept.clock - 0.25) * geo.TAU
+    let day = 1.0 - night
+    let slant = -geo.cos(hour)
+    if depth < 1.0 { me.screen.light(look.add(geo.vec2(size.x * (0.5 + (if night > 0.5 { -slant } else { slant }) * 0.7), -190.0)), 1100.0, mixed(mixed(0xfff4dc, 0x9fb0ff, night), 0xffb888, dusk * 0.7), (1.05 - night * 0.6) * (1.0 - depth * 0.6)) }
+    // By day in the open a lamp adds little, so that nothing becomes white.
+    let shade = 1.0 - day * (1.0 - depth) * 0.75
+    me.lamps.clear()
+    let known: Vec<(geo.Vec2, u8)> = []
+    for y in low.y..high.y { for x in low.x..high.x { let what = me.kept.land.at(x, y); if kind(what).reach > 0.0 { known.push((middle(x, y), what)) } } }
+    for (at, what) in known {
+        let flicker = geo.sin(me.screen.time * 8.0 + at.x) * 1.5
+        let place = at
+        if what == LANTERN { me.lamps.push(at); for one in me.ground.hung { if one.cell == square(at) { place = me.ground.space.at(one.body) } } }
+        if what == HEARTH { me.lamps.push(at) }
+        let reach = kind(what).reach + (if what == HEARTH { me.kept.given.to_f32() * 40.0 } else { 0.0 })
+        me.screen.light(place, reach + flicker, kind(what).glow, (if what is AMBER | CHIME { 0.6 } else { 1.0 }) * shade)
+    }
+    for one in me.loose.caps { me.screen.light(me.ground.space.at(one.body), 30.0, 0xff8050) }
+    for one in me.loose.drops { if one.what == SUNSEED { me.screen.light(me.ground.space.at(one.body), 50.0, 0xffe27a) } }
+    me.screen.light(me.hero.middle().sub(geo.vec2(0.0, 8.0)), 88.0 + geo.sin(me.screen.time * 11.0) * 1.5, 0xffd8a0, 0.85 * shade)
+    me.screen.dark(mixed(mixed(mixed(0x60667c, 0x2c2e50, night), 0x6a4a60, dusk * 0.5), 0x2c2a3c, depth))
+}
+
+fn Underbough.paint_motes(mut me: Underbough) {
+    let (night, depth) = (me.night(), me.depth())
+    if depth >= 1.0 { return }
+    for part in me.motes.parts { for i in 0..part.at.len() {
+        let at = part.at[i]
+        let cell = square(at)
+        if cell.y >= me.kept.land.top(cell.x) || solid(me.kept.land.at(cell.x, cell.y)) { continue }
+        if me.air.rain > 0.0 { me.screen.line(at, at.add(geo.vec2(0.4, 6.0)), 0x9fd0ff, 0.5); continue }
+        if i % 5 != 0 { continue }
+        let blink = geo.sin(part.phase[i] * 2.0)
+        if night > 0.5 { if blink > 0.0 { me.screen.dot(at, 0xd8ff8a, blink) } } else { me.screen.dot(at, 0xfff3cf, 0.6) }
+    } }
+}

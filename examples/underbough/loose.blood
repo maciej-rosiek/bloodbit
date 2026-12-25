@@ -1,0 +1,50 @@
+/// What lies, falls and rolls in the land: things to pick up, sand, felled trees, blastcaps and wagons.
+namespace underbough
+
+@derive(Copy) struct Drop { body: flat.Body, what: u8, age: f32 = 0.0 }
+struct Sand { body: flat.Body, age: f32 = 0.0 }
+struct Log { body: flat.Body, long: i32, age: f32 = 0.0 }
+struct Cap { body: flat.Body, left: f32 = 1.7 }
+struct Wagon { car: flat.Body, wheels: [flat.Body; 2], links: [flat.Link; 2], drives: f32 = 0.0, next: f32 = 1.0 }
+
+struct Loose { drops: Vec<Drop> = [], sand: Vec<Sand> = [], logs: Vec<Log> = [], caps: Vec<Cap> = [], wagons: Vec<Wagon> = [] }
+
+const MOST_DROPS: u64 = 160
+
+fn box_of(width: f32, height: f32) -> flat.Shape { flat.Shape.Box { size: geo.vec2(width, height) } }
+
+fn new_wagon(mut space: flat.Space, at: geo.Vec2) -> Wagon {
+    let car = space.add(box_of(30.0, 7.0), at, heavy: 6.0, layer: LOOSE, meets: WALLS | LOOSE, grip: 0.9)
+    let wheels = [flat.Body.NONE; 2]
+    let links = [flat.Link.NONE; 2]
+    for i in 0u64..2 {
+        let place = at.add(geo.vec2(if i == 0 { -10.0 } else { 10.0 }, 6.0))
+        wheels[i] = space.add(flat.Shape.Ball { radius: 5.0 }, place, heavy: 1.2, layer: SMALL, meets: WALLS, grip: 1.6)
+        links[i] = space.wheel(wheels[i], car, place, geo.vec2(0.0, 1.0), low: -3.0, high: 3.0, often: 6.0)
+    }
+    Wagon { car, wheels, links }
+}
+
+fn Wagon.motor(mut me: Wagon, mut space: flat.Space, way: f32) {
+    me.drives = way
+    for link in me.links { space.hold(link, low: -3.0, high: 3.0, often: 6.0, speed: way * 13.0, force: if way == 0.0 { 0.0 } else { 6e4 }) }
+    space.push(me.car, geo.vec2(way, 0.0), space.at(me.car))
+}
+
+/// Stands: goes right. Goes: stands, and the next time it goes the other way.
+fn Wagon.toggle(mut me: Wagon, mut space: flat.Space) { if me.drives != 0.0 { me.motor(mut space, 0.0) } else { me.motor(mut space, me.next); me.next = -me.next } }
+
+fn Loose.drop(mut me: Loose, mut space: flat.Space, what: u8, at: geo.Vec2, mut chance: geo.Chance) {
+    if what == AIR { return }
+    if me.drops.len() >= MOST_DROPS { space.remove(me.drops[0].body); me.drops = me.drops[1..].to_vec() }
+    let speed = geo.vec2(chance.single() * 50.0 - 25.0, -40.0 - chance.single() * 30.0)
+    me.drops.push(Drop { what, body: space.add(flat.Shape.Ball { radius: 3.0 }, at, heavy: 0.3, layer: SMALL, meets: WALLS, bounce: 0.3, speed: speed, drag: 0.3) })
+}
+
+/// Water carries what floats: up to the surface, and slower.
+fn lift(mut space: flat.Space, land: Land, body: flat.Body, heavy: f32, seconds: f32) {
+    let at = space.at(body)
+    if !land.under(at) { return }
+    space.push(body, space.gravity.scale(-1.5 * heavy * seconds), at)
+    space.set_speed(body, space.speed(body).scale(std.f32.exp(-seconds * 2.5)), space.spin(body) * std.f32.exp(-seconds * 2.0))
+}

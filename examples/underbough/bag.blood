@@ -1,0 +1,103 @@
+/// The bag, the bar and the list of things to make, painted over the picture and used with the mouse or a finger.
+namespace underbough
+
+const SLOT: f32 = 18.0
+const LINE: f32 = 14.0
+/// The things of the bag stand in rows of six.
+const ROW: u64 = 6
+
+/// Where the bar begins, in pixels of the picture.
+fn Underbough.bar_at(me: Underbough) -> geo.Vec2 { geo.vec2(std.f32.floor((me.screen.width.to_f32() - SLOT * SLOTS.to_f32()) * 0.5), me.screen.height.to_f32() - SLOT - 4.0) }
+
+/// The list to make, and the bag beside it or below it when the picture is narrow.
+fn Underbough.panels(me: Underbough) -> (geo.Vec2, geo.Vec2, geo.Vec2) {
+    let size = geo.vec2(148.0, LINE * RECIPES.len().to_f32() / 2.0 + 16.0)
+    let narrow = me.screen.width < 300
+    let left = std.f32.floor((me.screen.width.to_f32() - (if narrow { size.x } else { size.x * 2.0 + 6.0 })) * 0.5)
+    (geo.vec2(left, 30.0), if narrow { geo.vec2(left, 36.0 + size.y) } else { geo.vec2(left + size.x + 6.0, 30.0) }, size)
+}
+
+fn within(at: geo.Vec2, corner: geo.Vec2, size: geo.Vec2) -> bool { let off = at.sub(corner); off.x >= 0.0 && off.y >= 0.0 && off.x < size.x && off.y < size.y }
+
+fn Underbough.over_panel(me: Underbough, at: geo.Vec2) -> bool { let (make, bag, size) = me.panels(); within(at, make, size) || within(at, bag, size) }
+
+/// All things in the bag that a slot can hold, and then the tools.
+fn Bag.things(me: Bag) -> Vec<u8> { [what for what in 1u8..36 if me.has(what) > 0] }
+
+fn recipe_place(make: geo.Vec2, i: u64) -> geo.Vec2 { make.add(geo.vec2(4.0 + (i % 2).to_f32() * 71.0, 13.0 + (i / 2).to_f32() * LINE)) }
+fn thing_place(bag: geo.Vec2, i: u64) -> geo.Vec2 { bag.add(geo.vec2(5.0 + (i % ROW).to_f32() * 23.0, 14.0 + (i / ROW).to_f32() * 19.0)) }
+
+/// A click on the bar or in the bag. True when it was for them.
+fn Underbough.touch_panels(mut me: Underbough, mut app: bloodbit.App) -> bool {
+    let at = me.screen.mouse(app).sub(me.screen.look)
+    let bar = me.bar_at()
+    if within(at, bar, geo.vec2(SLOT * SLOTS.to_f32(), SLOT)) { me.kept.bag.slot = ((at.x - bar.x) / SLOT).to_u64(); return true }
+    if !me.crafts { return false }
+    let (make, bag, _) = me.panels()
+    let bench = me.near(BENCH, 4) is .Some(_)
+    for i in 0..RECIPES.len() {
+        if !within(at, recipe_place(make, i), geo.vec2(70.0, LINE)) { continue }
+        if me.kept.bag.make(RECIPES[i], bench) { app.play(me.sounds.made); me.tell("${RECIPES[i].count} ${kind(RECIPES[i].makes).name}") } else if RECIPES[i].bench && !bench { me.tell("this wants a bench near you") }
+    }
+    let things = me.kept.bag.things()
+    for i in 0..things.len() { if within(at, thing_place(bag, i), geo.vec2(22.0, 18.0)) { me.kept.bag.choose(things[i]) } }
+    me.over_panel(at)
+}
+
+fn Underbough.words(mut me: Underbough, text: str, at: geo.Vec2, colour: u32 = 0xfff3cf, middle: bool = false) { me.screen.say(text, at, colour: colour, middle: middle, shade: .Some(0x14121f)) }
+
+fn Underbough.paint_bag(mut me: Underbough, app: bloodbit.App) {
+    let size = geo.vec2(me.screen.width.to_f32(), me.screen.height.to_f32())
+    let bar = me.bar_at()
+    me.screen.rect(bar.sub(geo.vec2(2.0, 2.0)), geo.vec2(SLOT * SLOTS.to_f32() + 4.0, SLOT + 4.0), 0x14121f, 0.7)
+    for i in 0..SLOTS {
+        let corner = bar.add(geo.vec2(i.to_f32() * SLOT, 0.0))
+        me.screen.rect(corner.add(geo.vec2(1.0, 1.0)), geo.vec2(SLOT - 2.0, SLOT - 2.0), if i == me.kept.bag.slot { 0x67708c } else { 0x2b2a4c }, 0.9)
+        let what = me.kept.bag.bar[i]
+        let count = me.kept.bag.has(what)
+        if what == AIR || count == 0 { continue }
+        me.screen.art(me.art.of(what), corner.add(geo.vec2(9.0, 8.0)))
+        me.words("$count", corner.add(geo.vec2(SLOT - 1.0 - pixel.wide("$count").to_f32(), 12.0)))
+    }
+    for i in 0..HEARTS / 2 { let left = me.kept.hearts - i * 2; me.screen.art(me.art.heart, geo.vec2(9.0 + i.to_f32() * 9.0, 9.0), frame: if left >= 2 { 0 } else if left == 1 { 1 } else { 2 }) }
+    if me.breath < 1.0 { me.screen.rect(geo.vec2(6.0, 15.0), geo.vec2(44.0 * me.breath, 2.0), 0x7fd1e8) }
+    for i in 0u32..3 { me.screen.art(me.art.things[SUNSEED.to_u64()], geo.vec2(size.x - 10.0 - i.to_f32() * 13.0, 10.0), alpha: if i < me.kept.given { 1.0 } else { 0.25 }) }
+    if me.tells > 0.0 { me.words(me.told, geo.vec2(size.x * 0.5, 36.0), 0xf7c65b, true) } else if me.kept.bag.held() != AIR { me.words(kind(me.kept.bag.held()).name, geo.vec2(size.x * 0.5, bar.y - 9.0), 0xaab3c5, true) }
+    if me.crafts { me.paint_panels() }
+    if me.crafts || app.input.pad_here() { me.paint_hand() }
+}
+
+fn Underbough.paint_hand(mut me: Underbough) {
+    let at = me.aim.sub(me.screen.look)
+    me.screen.ring(at, 3.5, 0xfff3cf, 0.9)
+}
+
+fn Underbough.paint_panels(mut me: Underbough) {
+    let (make, bag, size) = me.panels()
+    let bench = me.near(BENCH, 4) is .Some(_)
+    let at = me.aim.sub(me.screen.look)
+    for corner in [make, bag] { me.screen.rect(corner, size, 0x14121f, 0.88) }
+    me.words("make", make.add(geo.vec2(5.0, 5.0)), 0xf7c65b)
+    me.words("bag", bag.add(geo.vec2(5.0, 5.0)), 0xf7c65b)
+    for i in 0..RECIPES.len() {
+        let place = recipe_place(make, i)
+        let can = me.kept.bag.can(RECIPES[i], bench)
+        if within(at, place, geo.vec2(70.0, LINE)) {
+            me.screen.rect(place, geo.vec2(70.0, LINE - 1.0), 0x2b2a4c)
+            let wants = "${kind(RECIPES[i].makes).name}:"
+            for (what, count) in RECIPES[i].of { if what != AIR { wants.push(" $count ${kind(what).name}") } }
+            if RECIPES[i].bench { wants.push(", bench") }
+            me.words(wants, geo.vec2(me.screen.width.to_f32() * 0.5, make.y - 8.0), if can { 0xfff3cf } else { 0xe56b8f }, true)
+        }
+        me.screen.art(me.art.of(RECIPES[i].makes), place.add(geo.vec2(7.0, 6.0)), alpha: if can { 1.0 } else { 0.35 })
+        me.words(kind(RECIPES[i].makes).name, place.add(geo.vec2(16.0, 4.0)), if can { 0xfff3cf } else { 0x67708c })
+    }
+    let things = me.kept.bag.things()
+    for i in 0..things.len() {
+        let place = thing_place(bag, i)
+        if within(at, place, geo.vec2(22.0, 18.0)) { me.screen.rect(place, geo.vec2(22.0, 18.0), 0x2b2a4c); me.words(kind(things[i]).name, bag.add(geo.vec2(30.0, 5.0)), 0xaab3c5) }
+        me.screen.art(me.art.of(things[i]), place.add(geo.vec2(8.0, 7.0)))
+        let count = me.kept.bag.has(things[i])
+        me.words("$count", place.add(geo.vec2(21.0 - pixel.wide("$count").to_f32(), 12.0)))
+    }
+}
