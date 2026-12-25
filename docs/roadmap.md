@@ -43,6 +43,9 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
 | Sprites, free or upright, many in one draw | `Sprite` | `Scene.sprite`, `Scene.sprites` |
+| Decals: pictures on what is there, with light and shadow | `DecalGeometry` | `Scene.decal`, `Scene.decals` |
+| Words in the world, with a rim, also through walls | (`troika-three-text`) | `Scene.words` |
+| Lines with a width; lines for one turn that show what a game thinks | `Line2`, `BoxHelper`, `ArrowHelper` | `Scene.lines`, `Scene.sketch` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
@@ -142,7 +145,6 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files that a game writes (`app.bytes` reads them).
 17. **Terrain**, and **ways to walk** (pathfinding).
-18. **Lines, text in 3D, decals**, debug drawing.
 19. **Gamepads and touch.**
 20. Bodies with weight and joints (Shallot has them through box3d).
 21. **Voxels**: clear voxels, loose parts that push each other (with the bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11)), and a mesh with pictures turned into voxels.

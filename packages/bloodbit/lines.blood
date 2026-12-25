@@ -1,0 +1,119 @@
+/// Lines in the world, for wires, paths and to see what a game thinks. They have the same width near and far.
+namespace bloodbit
+
+/// Collects lines. Give them to `Scene.lines` once, or put them into `Scene.sketch` in each turn.
+pub struct Lines { mesh: stage.Mesh = stage.Mesh {} }
+
+/// True before the first line.
+pub fn Lines.empty(me: Lines) -> bool { me.mesh.empty() }
+/// Takes all lines out.
+pub fn Lines.clear(mut me: Lines) { me.mesh = stage.Mesh {} }
+
+/// One line between two places of the world.
+pub fn Lines.line(mut me: Lines, from_: geo.Vec3, to: geo.Vec3, colour: geo.Colour = geo.Colour.WHITE) {
+    let way = to.sub(from_)
+    let first = me.mesh.corners()
+    // Each corner knows the other end; the shader moves it to its side.
+    for (place, other, side) in [(from_, way, -1.0f32), (from_, way, 1.0), (to, way.neg(), -1.0), (to, way.neg(), 1.0)] {
+        let _ = me.mesh.corner(stage.Corner { place, normal: other, colour, uv: geo.vec2(side, 0.0) })
+    }
+    me.mesh.triangle(first, first + 1, first + 2)
+    me.mesh.triangle(first, first + 2, first + 3)
+}
+
+/// A line from point to point; `closed` goes back to the first one.
+pub fn Lines.path(mut me: Lines, points: [geo.Vec3], colour: geo.Colour = geo.Colour.WHITE, closed: bool = false) {
+    for i in 1..points.len { me.line(points[i - 1], points[i], colour) }
+    if closed && points.len > 2 { me.line(points[points.len - 1], points[0], colour) }
+}
+
+/// The edges of a box, which `place` moves, turns and stretches: with size 1 it reaches from -0.5 to 0.5.
+pub fn Lines.box(mut me: Lines, place: geo.Transform, colour: geo.Colour = geo.Colour.WHITE) {
+    for i in 0..4u32 {
+        let a = if i % 2 == 0 { -0.5f32 } else { 0.5 }
+        let b = if i / 2 == 0 { -0.5f32 } else { 0.5 }
+        me.line(place.apply(vec3(-0.5, a, b)), place.apply(vec3(0.5, a, b)), colour)
+        me.line(place.apply(vec3(a, -0.5, b)), place.apply(vec3(a, 0.5, b)), colour)
+        me.line(place.apply(vec3(a, b, -0.5)), place.apply(vec3(a, b, 0.5)), colour)
+    }
+}
+
+/// The edges between two corners of a box.
+pub fn Lines.room(mut me: Lines, low: geo.Vec3, high: geo.Vec3, colour: geo.Colour = geo.Colour.WHITE) { me.box(geo.placed(low.add(high).scale(0.5), geo.Quat.IDENTITY, high.sub(low)), colour) }
+
+/// A ring around an axis.
+pub fn Lines.ring(mut me: Lines, at: geo.Vec3, radius: f32, axis: geo.Vec3 = geo.Vec3.UP, colour: geo.Colour = geo.Colour.WHITE) {
+    let y = axis.normalized()
+    let x = (if std.f32.abs(y.y) > 0.9 { geo.Vec3.RIGHT } else { geo.Vec3.UP }).cross(y).normalized()
+    let z = x.cross(y)
+    let points: Vec<geo.Vec3> = []
+    for i in 0..32u32 { let turn = i.to_f32() * TAU / 32.0; points.push(at.add(x.scale(cos(turn) * radius)).add(z.scale(sin(turn) * radius))) }
+    me.path(points, colour, true)
+}
+
+/// Three rings that show a ball.
+pub fn Lines.ball(mut me: Lines, at: geo.Vec3, radius: f32, colour: geo.Colour = geo.Colour.WHITE) {
+    for axis in [geo.Vec3.RIGHT, geo.Vec3.UP, geo.Vec3.BACK] { me.ring(at, radius, axis, colour) }
+}
+
+/// A line with a point at `to`: a way, a speed, a force.
+pub fn Lines.arrow(mut me: Lines, from_: geo.Vec3, to: geo.Vec3, colour: geo.Colour = geo.Colour.WHITE) {
+    me.line(from_, to, colour)
+    let way = to.sub(from_)
+    let long = way.length()
+    if long < 0.00001 { return }
+    let y = way.scale(1.0 / long)
+    let x = (if std.f32.abs(y.y) > 0.9 { geo.Vec3.RIGHT } else { geo.Vec3.UP }).cross(y).normalized()
+    for side in [x, x.neg(), x.cross(y), y.cross(x)] { me.line(to, to.sub(y.scale(long * 0.18)).add(side.scale(long * 0.08)), colour) }
+}
+
+/// The three ways of a place: x red, y green, z blue.
+pub fn Lines.axes(mut me: Lines, place: geo.Transform, size: f32 = 1.0) {
+    let at = place.origin
+    me.arrow(at, at.add(place.basis.x.normalized().scale(size)), hex(0xff4040))
+    me.arrow(at, at.add(place.basis.y.normalized().scale(size)), hex(0x50d050))
+    me.arrow(at, at.add(place.basis.z.normalized().scale(size)), hex(0x5080ff))
+}
+
+/// How lines look: `width` in pixels of the picture, or in metres when `metres` is true. `through`: things before them do not hide them.
+@derive(Copy) pub struct Pen { pub width: f32 = 2.0, pub metres: bool = false, pub through: bool = false }
+
+/// Drawn last, so that nothing covers them.
+const OVER_ALL: i32 = 1000
+
+fn line_text(through: bool) -> str {
+    let modes = if through { ", depth_test_disabled" } else { "" }
+    "shader_type spatial;
+render_mode unshaded, shadows_disabled, cull_disabled, skip_vertex_transform$modes;
+uniform float width;
+uniform float metres;
+void vertex() {
+    vec3 here = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+    vec3 there = (MODELVIEW_MATRIX * vec4(VERTEX + NORMAL, 1.0)).xyz;
+    if (!engine_parallel) {
+        if (here.z > -0.05 && there.z < -0.05) here = mix(here, there, (here.z + 0.05) / (here.z - there.z));
+        else if (there.z > -0.05 && here.z < -0.05) there = mix(there, here, (there.z + 0.05) / (there.z - here.z));
+    }
+    vec4 a = PROJECTION_MATRIX * vec4(here, 1.0);
+    vec4 b = PROJECTION_MATRIX * vec4(there, 1.0);
+    vec2 way = (b.xy / b.w - a.xy / a.w) * VIEWPORT_SIZE;
+    way = length(way) > 0.0001 ? normalize(way) : vec2(1.0, 0.0);
+    float pixels = metres > 0.5 ? max(width * abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y * 0.5 / a.w, 1.0) : width;
+    a.xy += (vec2(-way.y, way.x) * UV.x - way * 0.5) * pixels / VIEWPORT_SIZE * a.w;
+    a.z *= 1.001;
+    POSITION = a;
+    NORMAL = vec3(0.0, 0.0, 1.0);
+}
+void fragment() { ALBEDO = COLOR.rgb; }
+"
+}
+
+/// Lines that stay, as one node.
+pub fn Scene.lines(mut me: Scene, move lines: Lines, pen: Pen = Pen {}) -> Node {
+    let material = me.skin(Skin { text: line_text(pen.through), numbers: [("width", [pen.width]), ("metres", [if pen.metres { 1.0 } else { 0.0 }])], order: if pen.through { OVER_ALL } else { 0 } })
+    let geometry = me.geometry(move lines.mesh)
+    let node = me.mesh(geometry, material)
+    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    me.entries[node.index.to_u64()].shadow = false
+    node
+}

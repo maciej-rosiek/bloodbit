@@ -19,6 +19,8 @@ struct Shown {
     /// For each cloud of particles its thing, the material of it, and the version that it has.
     clouds: Vec<(u32, u32, u32)> = []
     dot: Option<u32> = Option.None
+    /// The thing with the lines of this turn, and its mesh.
+    sketch: Option<(u32, u32)> = Option.None
     /// The lowest and the highest place of what is not in the scene.
     low: f32 = std.f32.INFINITY
     high: f32 = std.f32.NEG_INFINITY
@@ -135,6 +137,7 @@ fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
         if new { shown.materials.push(GivenSkin { made: to.material(look), version: 0, age }) }
         let made = shown.materials[i].made
         if to.materials[made.to_u64()].look != look || shown.materials[i].age != age { to.change_look(made, look) }
+        to.materials[made.to_u64()].order = skin.order
         for (name, numbers) in skin.numbers { to.set(made, name, numbers) }
         for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
         if skin.bones { to.set_picture(made, "bones", shown.bones) }
@@ -188,6 +191,27 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
 
 fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) } }
 
+fn Scene.give_sketch(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    if me.sketch.empty() { if shown.sketch is .Some(old) { to.show(old.0, false) }; return }
+    if shown.sketch is .None {
+        let material = to.material(to.look(line_text(true)))
+        to.set(material, "width", [2.0])
+        to.materials[material.to_u64()].order = OVER_ALL
+        let mesh = to.mesh(stage.Mesh {})
+        shown.sketch = .Some((to.thing(stage.Thing { mesh, material, shadow: false }), mesh))
+        if shown.sketch is .Some(new) {
+            let instances: Vec<f32> = []
+            stage.push_instance(mut instances, geo.Transform.IDENTITY, geo.Colour.WHITE, geo.Vec4 {})
+            to.set_instances(new.0, move instances)
+        }
+    }
+    if shown.sketch is .Some(now) {
+        to.change_mesh(now.1, me.sketch.mesh.clone())
+        to.set_room(now.0, .Some(geo.Aabb { at: me.sketch.mesh.low, size: me.sketch.mesh.high.sub(me.sketch.mesh.low) }))
+        to.show(now.0, true)
+    }
+}
+
 /// Each cloud of particles is one thing of the stage, with a square for all of them.
 fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for i in 0..me.clouds.len() {
@@ -215,6 +239,7 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.give_geometries(mut shown, mut to)
     me.give_materials(mut shown, mut to)
     me.give_clouds(mut shown, mut to)
+    me.give_sketch(mut shown, mut to)
     to.clock = me.time
     let found = Found {}
     for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, mut shown, mut found, mut to) } }

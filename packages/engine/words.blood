@@ -1,0 +1,50 @@
+/// Words as a picture of their own, for signs and names in the world.
+namespace engine
+
+/// The size of the picture and its pixels: `colour` where the letters are and `rim` around them, `wide` pixels. Lines stand in the middle.
+pub fn Engine.paint_words(mut e: Engine, text: str, size: i32, colour: geo.Colour, rim: geo.Colour, wide: f32) -> (u32, u32, Vec<u8>) {
+    let font = e.theme_db_fallback_font()
+    if font == 0 { return (1, 1, [0u8, 0, 0, 0]) }
+    let lines = e.break_lines(font, size, text, 0.0, false)
+    let letters = letters_of(text)
+    let steps = e.steps(font, size, letters)
+    let across: f32 = 1.0
+    for line in lines { across = std.f32.max(across, line.width) }
+    let high = e.line_height(font, size)
+    let edge = std.f32.ceil(wide) + 2.0
+    let width = (across + edge * 2.0).to_u64()
+    let height = (high * std.num.max(lines.len(), 1).to_f32() + edge * 2.0).to_u64()
+    let covers = [Vec.filled(width * height, 0.0f32), Vec.filled(width * height, 0.0f32)]
+    for row_of in 0..lines.len() {
+        let line = lines[row_of]
+        let pen = geo.vec2(edge + std.f32.floor((across - line.width) / 2.0), edge + high * row_of.to_f32() + e.ascent(font, size))
+        for i in line.from_..line.to {
+            let from_ = e.font_for(font, letters[i])
+            for (layer, grow) in [(0u64, 0.0f32), (1, wide)] {
+                if layer == 1 && wide <= 0.0 { continue }
+                let shape = paint_glyph(e.fonts[row(from_)], e.fonts[row(from_)].glyph(letters[i]), size.to_f32(), 0.0, grow)
+                for y in 0..shape.2 {
+                    for x in 0..shape.1 {
+                        let to_x = (pen.x + shape.0.x).to_i64() + x.to_i64()
+                        let to_y = (pen.y + shape.0.y).to_i64() + y.to_i64()
+                        if to_x < 0 || to_y < 0 || to_x >= width.to_i64() || to_y >= height.to_i64() { continue }
+                        let at = to_y.to_u64() * width + to_x.to_u64()
+                        covers[layer][at] = std.f32.max(covers[layer][at], shape.3[y * shape.1 + x])
+                    }
+                }
+            }
+            pen.x += steps[i]
+        }
+    }
+    let pixels: Vec<u8> = []
+    pixels.reserve(width * height * 4)
+    for at in 0..width * height {
+        let inner = covers[0][at] * colour.a
+        let outer = std.f32.max(covers[1][at], covers[0][at]) * rim.a
+        let all = if wide > 0.0 { std.f32.max(inner, outer) } else { inner }
+        let share = if wide > 0.0 { covers[0][at] } else { 1.0 }
+        for (a, b) in [(colour.r, rim.r), (colour.g, rim.g), (colour.b, rim.b)] { pixels.push(((a * share + b * (1.0 - share)) * 255.0 + 0.5).to_u8()) }
+        pixels.push((geo.clamp(all, 0.0, 1.0) * 255.0 + 0.5).to_u8())
+    }
+    (width.to_u32(), height.to_u32(), move pixels)
+}

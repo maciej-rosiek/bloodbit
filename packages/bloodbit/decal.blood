@@ -1,0 +1,79 @@
+/// Pictures that lie on what is already there: signs, dirt, bullet holes, the ring below a chosen unit.
+namespace bloodbit
+
+/// A box that throws a picture along its -y on all solid things in it. A new node looks down; turn it for a wall.
+@derive(Copy) pub struct Decal {
+    pub picture: Option<Texture> = Option.None
+    pub colour: geo.Colour = geo.Colour.WHITE
+    /// How wide and how long the picture is, in metres.
+    pub width: f32 = 1.0
+    pub length: f32 = 1.0
+    /// How far above and below the node it still finds something.
+    pub reach: f32 = 0.5
+    pub roughness: f32 = 0.8
+    pub metalness: f32 = 0.0
+    /// Shines by itself so many times the colour.
+    pub glow: f32 = 0.0
+}
+
+const DECAL: str = "shader_type spatial;
+render_mode cull_disabled, shadows_disabled, depth_test_disabled, depth_draw_never;
+uniform vec4 colour : source_color;
+uniform float roughness;
+uniform float metalness;
+uniform float glow;
+uniform sampler2D picture : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+uniform sampler2D normals : hint_normal_roughness_texture, filter_nearest, repeat_disable;
+varying vec4 to_x;
+varying vec4 to_y;
+varying vec4 to_z;
+varying vec3 up;
+void vertex() {
+    mat4 back = transpose(inverse(MODELVIEW_MATRIX));
+    to_x = back[0];
+    to_y = back[1];
+    to_z = back[2];
+    up = normalize(MODELVIEW_MATRIX[1].xyz);
+}
+void fragment() {
+    if (FRONT_FACING) discard;
+    float depth = texture(depths, SCREEN_UV).r;
+    if (depth <= 0.0) discard;
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, depth, 1.0);
+    vec4 place = vec4(behind.xyz / behind.w, 1.0);
+    vec3 at = vec3(dot(to_x, place), dot(to_y, place), dot(to_z, place));
+    if (any(greaterThan(abs(at), vec3(0.5)))) discard;
+    NORMAL = normalize(texture(normals, SCREEN_UV).xyz * 2.0 - 1.0);
+    LIGHT_VERTEX = place.xyz;
+    float pixel = (engine_parallel ? 1.0 : -place.z) * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+    vec2 size = vec2(textureSize(picture, 0));
+    float level = log2(max(pixel * max(length(to_x.xyz) * size.x, length(to_z.xyz) * size.y), 1.0));
+    vec4 paint = textureLod(picture, at.xz + 0.5, level) * colour * COLOR;
+    ALBEDO = paint.rgb;
+    EMISSION = paint.rgb * glow;
+    ROUGHNESS = roughness;
+    METALLIC = metalness;
+    ALPHA = paint.a * smoothstep(0.15, 0.4, dot(NORMAL, up)) * smoothstep(0.5, 0.4, abs(at.y));
+}
+"
+
+/// One picture on what is there. The renderer reads the depth of the picture for it, which costs one more pass.
+pub fn Scene.decal(mut me: Scene, decal: Decal) -> Node {
+    let (geometry, material) = me.decals(decal)
+    let node = me.mesh(geometry, material)
+    me.entries[node.index.to_u64()].own = .Some((geometry, material))
+    node
+}
+
+/// For many: give both to `Scene.mesh` for each of them.
+pub fn Scene.decals(mut me: Scene, decal: Decal) -> (Geometry, Material) {
+    let c = decal.colour
+    let pictures: Vec<(str, Texture)> = []
+    if decal.picture is .Some(picture) { pictures.push(("picture", picture)) }
+    let numbers: Vec<(str, Vec<f32>)> = [("colour", [c.r, c.g, c.b, c.a]), ("roughness", [decal.roughness]), ("metalness", [decal.metalness]), ("glow", [decal.glow])]
+    let mesh = stage.box(vec3(1.0, 1.0, 1.0))
+    let shape = stage.Mesh {}
+    shape.join(mesh, geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, vec3(decal.width, decal.reach * 2.0, decal.length)))
+    (me.geometry(move shape), me.skin(Skin { text: DECAL, numbers: move numbers, pictures: move pictures, order: -10 }))
+}

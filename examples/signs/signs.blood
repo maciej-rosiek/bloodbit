@@ -1,0 +1,115 @@
+/// A yard with painted ground, holes in a wall, names over heads, and lines that show the plan of the guards. The key 1 hides the lines; a click makes a hole.
+namespace signs
+
+struct Guard { node: bloodbit.Node, name: bloodbit.Node, path: Vec<geo.Vec3>, way: f32 }
+
+pub struct Signs { guards: Vec<Guard>, hole: (bloodbit.Geometry, bloodbit.Material), ring: bloodbit.Node, orbit: bloodbit.Orbit, planned: bool = true }
+
+const SIDE: u32 = 128
+
+/// Paints a picture: `paint` gives the red, green, blue and alpha of a place from -1 to 1.
+fn painted(paint: |f32, f32| -> [f32; 4]) -> bloodbit.Pixels {
+    let bytes: Vec<u8> = []
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            for part in paint((x.to_f32() + 0.5) / 64.0 - 1.0, (y.to_f32() + 0.5) / 64.0 - 1.0) { bytes.push((std.f32.min(std.f32.max(part, 0.0), 1.0) * 255.0).to_u8()) }
+        }
+    }
+    bloodbit.Pixels { width: SIDE, height: SIDE, bytes: move bytes }
+}
+
+/// 1 inside, 0 outside, with a soft edge.
+fn inside(far: f32) -> f32 { std.f32.min(std.f32.max(0.5 - far * 64.0, 0.0), 1.0) }
+
+fn hole(x: f32, y: f32) -> [f32; 4] {
+    let far = std.f32.sqrt(x * x + y * y)
+    let turn = std.f32.atan2(y, x)
+    let ragged = 0.55 + std.f32.sin(turn * 7.0) * 0.12 + std.f32.sin(turn * 13.0 + 1.0) * 0.1
+    let grey = if far < 0.22 { 0.02f32 } else { 0.32 }
+    [grey, grey * 0.95, grey * 0.9, inside(far - ragged)]
+}
+
+fn arrow(x: f32, y: f32) -> [f32; 4] {
+    let head = std.f32.max(std.f32.abs(x) * 1.25 - (y + 0.95), y + 0.15)
+    let tail = std.f32.max(std.f32.abs(x) - 0.24, std.f32.max(-0.2 - y, y - 0.9))
+    [1.0, 1.0, 1.0, inside(std.f32.min(head, tail)) * 0.92]
+}
+
+fn ring(x: f32, y: f32) -> [f32; 4] { [1.0, 1.0, 1.0, inside(std.f32.abs(std.f32.sqrt(x * x + y * y) - 0.82) - 0.12)] }
+
+impl bloodbit.Game for Signs {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Signs" } }
+
+    fn start(mut app: bloodbit.App) -> Signs {
+        let _ = app.scene.add(bloodbit.plane(400.0, 400.0), bloodbit.Standard { colour: bloodbit.hex(0x6b7075), roughness: 0.95 })
+        let brick = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0xb08a6a), roughness: 0.9 })
+        for (x, z, wide, high, deep) in [(0.0f32, -5.0f32, 12.0f32, 3.0f32, 0.5f32), (-6.0, -1.5, 0.5, 3.0, 7.5), (3.4, 0.2, 1.6, 1.0, 1.6), (4.6, -1.4, 1.2, 1.8, 1.2)] {
+            let part = app.scene.mesh(app.scene.geometry(bloodbit.box(wide, high, deep)), brick)
+            app.scene.move_to(part, bloodbit.vec3(x, high / 2.0, z))
+        }
+        let arrows = app.scene.texture(painted(|x, y| arrow(x, y)))
+        for i in 0..3 {
+            let sign = app.scene.decal(bloodbit.Decal { picture: .Some(arrows), colour: bloodbit.hex(0xf2c230), width: 1.3, length: 1.9 })
+            app.scene.move_to(sign, bloodbit.vec3(-4.0 + i.to_f32() * 2.1, 0.0, 3.6 - i.to_f32() * 0.5))
+            app.scene.turn_to(sign, bloodbit.euler(0.0, -1.0 - i.to_f32() * 0.2, 0.0))
+        }
+        let hole = app.scene.decals(bloodbit.Decal { picture: .Some(app.scene.texture(painted(|x, y| hole(x, y)))), width: 0.32, length: 0.32, reach: 0.15 })
+        for i in 0..26 {
+            let hit = app.scene.mesh(hole.0, hole.1)
+            app.scene.move_to(hit, bloodbit.vec3(-3.8 + i.to_f32() * 0.17, 1.2 + std.f32.sin(i.to_f32() * 2.4) * 0.55 + std.f32.sin(i.to_f32() * 0.31) * 0.7, -4.75))
+            app.scene.turn_to(hit, bloodbit.euler(bloodbit.PI / 2.0, 0.0, 0.0).mul(bloodbit.euler(0.0, i.to_f32(), 0.0)))
+        }
+        let ring = app.scene.decal(bloodbit.Decal { picture: .Some(app.scene.texture(painted(|x, y| ring(x, y)))), colour: bloodbit.hex(0x5dff8f), width: 1.7, length: 1.7, glow: 0.8 })
+
+        let wall_words = app.scene.words(bloodbit.Words { text: "YARD 7", height: 1.1, colour: bloodbit.hex(0xf4efe2), rim_width: 0.0, facing: false, lit: true })
+        app.scene.move_to(wall_words, bloodbit.vec3(2.9, 2.0, -4.73))
+        let guards: Vec<Guard> = []
+        let body = app.scene.geometry(bloodbit.capsule(0.32, 1.5))
+        for (name, colour, path) in [
+            ("Ada\n12 / 20", 0x4f86c6u32, [bloodbit.vec3(-3.6, 0.0, -2.6), bloodbit.vec3(0.4, 0.0, -3.2), bloodbit.vec3(1.0, 0.0, 0.4), bloodbit.vec3(-3.2, 0.0, 1.2)])
+            ("Grace\n20 / 20", 0xc65f4f, [bloodbit.vec3(1.8, 0.0, 2.0), bloodbit.vec3(6.3, 0.0, 2.0), bloodbit.vec3(6.3, 0.0, -3.2), bloodbit.vec3(1.8, 0.0, -3.2)])
+        ] {
+            let node = app.scene.mesh(body, app.scene.material(bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.6 }))
+            let words = app.scene.words(bloodbit.Words { text: name.clone(), height: 0.3, through: true })
+            app.scene.move_to(words, bloodbit.vec3(0.0, 1.25, 0.0))
+            let _ = app.scene.attach(words, node)
+            guards.push(Guard { node, name: words, path: path.to_vec(), way: 0.35 })
+        }
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, colour: bloodbit.hex(0xffecd0), energy: 2.0, shadow: true })
+        app.scene.move_to(sun, bloodbit.vec3(6.0, 9.0, 7.0))
+        app.scene.look_at(sun, bloodbit.ZERO)
+        let _ = app.scene.camera(bloodbit.Lens { angle: 48.0 })
+        app.scene.sky = .Some(bloodbit.Sky {})
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        Signs { guards: move guards, hole, ring, orbit: bloodbit.Orbit { target: bloodbit.vec3(0.6, 0.9, -0.8), distance: 11.5, turn: 0.18, lift: 0.36 } }
+    }
+
+    fn turn(mut me: Signs, mut app: bloodbit.App) {
+        if app.input.pressed(.One) { me.planned = !me.planned }
+        for i in 0..me.guards.len() {
+            let count = me.guards[i].path.len()
+            me.guards[i].way += app.seconds * 0.3
+            let step = std.f32.floor(me.guards[i].way)
+            let from_ = me.guards[i].path[step.to_u64() % count]
+            let to = me.guards[i].path[(step.to_u64() + 1) % count]
+            let at = from_.lerp(to, me.guards[i].way - step)
+            app.scene.move_to(me.guards[i].node, at.add(bloodbit.vec3(0.0, 0.75, 0.0)))
+            if i == 0 { app.scene.move_to(me.ring, at) }
+            if !me.planned { continue }
+            let lifted: Vec<geo.Vec3> = []
+            for place in me.guards[i].path { lifted.push(place.add(bloodbit.vec3(0.0, 0.05, 0.0))) }
+            app.scene.sketch.path(lifted, bloodbit.hex(0x7fd4ff), true)
+            app.scene.sketch.arrow(at.add(bloodbit.vec3(0.0, 0.8, 0.0)), at.add(to.sub(from_).normalized().scale(1.3)).add(bloodbit.vec3(0.0, 0.8, 0.0)), bloodbit.hex(0xffe04a))
+            app.scene.sketch.ball(at.add(bloodbit.vec3(0.0, 0.75, 0.0)), 0.85, bloodbit.hex(0xff5fa8))
+        }
+        me.orbit.update(mut app)
+        if app.input.clicked(.Left) && app.pick() is .Some(hit) {
+            let mark = app.scene.mesh(me.hole.0, me.hole.1)
+            app.scene.move_to(mark, hit.at)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Signs>() }
+}

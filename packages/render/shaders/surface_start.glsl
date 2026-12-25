@@ -9,6 +9,9 @@ vec3 ALBEDO = vec3(1.0), EMISSION = vec3(0.0), LIGHT, LIGHT_COLOR, DIFFUSE_LIGHT
 vec3 NORMAL_MAP = vec3(0.5, 0.5, 1.0);
 float ALPHA = 1.0, NORMAL_MAP_DEPTH = 1.0, AO = 1.0, ROUGHNESS = 1.0, SPECULAR = 0.5, METALLIC = 0.0, ATTENUATION = 1.0, ALPHA_SCISSOR_THRESHOLD = 0.0;
 
+#ifdef MOVED_LIGHT
+vec3 LIGHT_VERTEX;
+#endif
 #ifdef IN_VERTEX
 #define fwidth(x) (x)
 #define dFdx(x) (x)

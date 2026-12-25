@@ -13,18 +13,28 @@ namespace bloodbit
     pub cutoff: f32 = 0.5
     /// Gets light and fog as other things do. False shows the colours as they are.
     pub lit: bool = false
+    /// False: it lies on the xy plane of its node and does not turn to the camera.
+    pub facing: bool = true
+    /// Things before it do not hide it. Only for clear ones.
+    pub through: bool = false
 }
 
-fn sprite_text(cut: bool, lit: bool) -> str {
-    let modes = if lit { "" } else { ", unshaded" }
+fn sprite_text(cut: bool, lit: bool, through: bool) -> str {
+    let modes = "${if lit { "" } else { ", unshaded" }}${if through { ", depth_test_disabled" } else { "" }}"
     let ends = if cut { "    if (paint.a < cutoff) discard;\n" } else { "    ALPHA = paint.a;\n" }
     "shader_type spatial;
 render_mode cull_disabled, skip_vertex_transform$modes;
 uniform vec4 colour : source_color;
 uniform float cutoff;
 uniform float upright;
+uniform float facing;
 uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 void vertex() {
+    if (facing < 0.5) {
+        VERTEX = (MODELVIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+        NORMAL = normalize(MODELVIEW_MATRIX[2].xyz);
+        return;
+    }
     vec3 middle = (MODELVIEW_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
     vec3 up = upright > 0.5 ? mat3(VIEW_MATRIX) * vec3(0.0, 1.0, 0.0) : vec3(0.0, 1.0, 0.0);
     vec3 side = upright > 0.5 ? normalize(cross(up, engine_parallel ? vec3(0.0, 0.0, 1.0) : -middle)) : vec3(1.0, 0.0, 0.0);
@@ -38,10 +48,10 @@ ${ends}    ALBEDO = paint.rgb;
 "
 }
 
-fn sprite_mesh(sprite: Sprite) -> stage.Mesh {
-    let mesh = quad(sprite.width, sprite.height)
+fn sprite_mesh(width: f32, height: f32) -> stage.Mesh {
+    let mesh = quad(width, height)
     // Turned, it needs the same room in every way.
-    let reach = vec2(sprite.width, sprite.height).length() / 2.0
+    let reach = vec2(width, height).length() / 2.0
     mesh.low = vec3(-reach, -reach, -reach)
     mesh.high = vec3(reach, reach, reach)
     mesh
@@ -60,7 +70,7 @@ pub fn Scene.sprites(mut me: Scene, sprite: Sprite) -> (Geometry, Material) {
     let pictures: Vec<(str, Texture)> = []
     if sprite.picture is .Some(picture) { pictures.push(("picture", picture)) }
     let c = sprite.colour
-    let numbers: Vec<(str, Vec<f32>)> = [("colour", [c.r, c.g, c.b, c.a]), ("cutoff", [sprite.cutoff]), ("upright", [if sprite.upright { 1.0 } else { 0.0 }])]
-    let material = me.skin(Skin { text: sprite_text(sprite.cutoff > 0.0, sprite.lit), numbers: move numbers, pictures: move pictures })
-    (me.geometry(sprite_mesh(sprite)), material)
+    let numbers: Vec<(str, Vec<f32>)> = [("colour", [c.r, c.g, c.b, c.a]), ("cutoff", [sprite.cutoff]), ("upright", [if sprite.upright { 1.0 } else { 0.0 }]), ("facing", [if sprite.facing { 1.0 } else { 0.0 }])]
+    let material = me.skin(Skin { text: sprite_text(sprite.cutoff > 0.0, sprite.lit, sprite.through && sprite.cutoff <= 0.0), numbers: move numbers, pictures: move pictures })
+    (me.geometry(sprite_mesh(sprite.width, sprite.height)), material)
 }

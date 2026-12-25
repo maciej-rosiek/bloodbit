@@ -128,6 +128,10 @@ float engine_sun_step(int step, vec2 at, float depth) {
     return light / 6.0;
 }
 
+// Where the light falls: the place of the pixel, or the one that a look chose with LIGHT_VERTEX.
+vec3 lit_place;
+vec3 lit_normal;
+
 // 1 in the sun, 0 where something stands before it.
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
@@ -224,7 +228,7 @@ void engine_lamp(int number) {
     ATTENUATION = 1.0;
     LIGHT_COLOR = colour.rgb * PI;
     if (place.w > 0.5) {
-        vec3 to = place.xyz - seen_place;
+        vec3 to = place.xyz - lit_place;
         float away = length(to);
         if (away >= colour.w) return;
         LIGHT = to / max(away, 0.0001);
@@ -235,7 +239,7 @@ void engine_lamp(int number) {
             ATTENUATION *= cone * cone;
         }
         if (ATTENUATION <= 0.0) return;
-        if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, seen_place, normalize(seen_normal), away, place.w < 1.5);
+        if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
     }
     engine_shine();
 }
@@ -253,7 +257,7 @@ vec3 engine_sky_seen(vec3 way, float rough) {
     if (engine_around_at.w < 0.5) return engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, world, rough);
     if (engine_around_at.w > 1.5) {
         // The place on the wall that the surface sees, seen from the middle of the room.
-        vec3 from = (INV_VIEW_MATRIX * vec4(seen_place, 1.0)).xyz - engine_around_at.xyz;
+        vec3 from = (INV_VIEW_MATRIX * vec4(lit_place, 1.0)).xyz - engine_around_at.xyz;
         vec3 walls = (engine_around_room.xyz * sign(world) - from) / (world + vec3(equal(world, vec3(0.0))) * 0.0001);
         world = from + world * max(min(walls.x, min(walls.y, walls.z)), 0.0);
     }
@@ -305,6 +309,9 @@ void main() {
     FRAGCOORD = gl_FragCoord;
     SCREEN_UV = gl_FragCoord.xy / VIEWPORT_SIZE;
     take_varyings();
+#ifdef MOVED_LIGHT
+    LIGHT_VERTEX = seen_place;
+#endif
 #ifdef HAS_FRAGMENT
     look_fragment();
 #endif
@@ -314,15 +321,23 @@ void main() {
 #ifdef SCISSOR
     if (ALPHA < ALPHA_SCISSOR_THRESHOLD) discard;
 #endif
+#ifdef MOVED_LIGHT
+    lit_place = LIGHT_VERTEX;
+    lit_normal = NORMAL;
+    if (!engine_parallel) VIEW = -normalize(lit_place);
+#else
+    lit_place = seen_place;
+    lit_normal = normalize(seen_normal);
+#endif
 #ifndef DEPTH_ONLY
     vec3 around = vec3(0.0);
 #ifdef UNSHADED
     painted_light = vec4(ALBEDO + EMISSION, ALPHA);
 #else
-    ALBEDO = engine_tinted(ALBEDO, seen_place);
+    ALBEDO = engine_tinted(ALBEDO, lit_place);
     LIGHT = engine_sun_way.xyz;
     LIGHT_COLOR = engine_sun_colour.rgb * PI;
-    ATTENUATION = engine_sunlight(seen_place, normalize(seen_normal));
+    ATTENUATION = engine_sunlight(lit_place, lit_normal);
     engine_shine();
     for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
@@ -335,7 +350,7 @@ void main() {
     painted_light = vec4(ALBEDO * DIFFUSE_LIGHT + SPECULAR_LIGHT + EMISSION, ALPHA);
 #endif
 #ifndef NO_FOG
-    vec4 fog = engine_fog_before(seen_place);
+    vec4 fog = engine_fog_before(lit_place);
 #ifdef ADDED
     painted_light.rgb *= 1.0 - fog.a;
 #elif defined(MULTIPLIED)
