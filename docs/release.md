@@ -7,7 +7,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 - [ ] Three small but whole games, each made by a new agent that knows only the README: one with physics and a character, one with thousands of units, one with downloaded models, animation and sound.
 
 ## Platforms
-- [ ] Linux, Windows, macOS and web: the CI builds, tests, paints each example, opens a window and starts a finished game on a system without tools.
+- [x] Linux, Windows, macOS and web: the CI builds, tests, paints each example, opens a window and starts a finished game on a system without tools. Runs: [Linux](https://github.com/maciej-rosiek/bloodbit/actions/runs/51786236452), [Windows](https://github.com/maciej-rosiek/bloodbit/actions/runs/51784637343), [macOS](https://github.com/maciej-rosiek/bloodbit/actions/runs/51783596271), [web](https://github.com/maciej-rosiek/bloodbit/actions/runs/51783709622).
 - [ ] Each platform ran on a real graphics card at least once, with the name of the card in `docs/platforms.md`.
 
 ## Correct

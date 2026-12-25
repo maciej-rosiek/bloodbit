@@ -26,7 +26,7 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | --- | --- |
 | Linux (Wayland, X11) | works, checked by the CI |
 | Web (WebGPU) | works, checked by the CI: [all examples](https://bloodbit.maciej-rosiek.workers.dev) |
-| Windows, macOS | [in progress](https://github.com/maciej-rosiek/bloodbit/issues/1) |
+| Windows, macOS | works, checked by the CI, but not yet tried [on a real graphics card](docs/platforms.md) |
 
 ## Examples
 
