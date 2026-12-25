@@ -1,0 +1,514 @@
+/// Bodies with weight: they fall, press, slide, spin, rest and hang on joints. A soft solver in small steps.
+namespace bump
+
+const STEPS: i32 = 4
+/// Slower than this for `CALM` seconds a pile falls asleep.
+const SLOW: f32 = 0.06
+const CALM: f32 = 0.5
+/// The fastest way out of another body, in metres a second.
+const PUSH: f32 = 3.0
+/// The arm of the rolling brake as a part of the radius.
+const ROLL: f32 = 0.02
+const NO_BASIS: geo.Basis = geo.Basis { x: geo.Vec3.ZERO, y: geo.Vec3.ZERO, z: geo.Vec3.ZERO }
+
+/// A body with weight, or one that the game carries. `light` and `ease` are one divided by the weight and by the inertia; 0 for a carried one.
+@derive(Copy) struct Mover {
+    held: u32 = NOTHING
+    light: f32 = 0.0
+    ease: geo.Basis = NO_BASIS
+    /// `ease` as the body is turned at the start of the step.
+    now: geo.Basis = NO_BASIS
+    /// The middle of the weight, in the body and in the world.
+    inner: geo.Vec3 = geo.Vec3.ZERO
+    middle: geo.Vec3 = geo.Vec3.ZERO
+    thin: f32 = 0.0
+    long: f32 = 0.0
+    calm: f32 = 0.0
+    asleep: bool = false
+    carried: bool = false
+    motion: Motion = Motion {}
+}
+
+/// `way` is how far the middle went in this step, and `veer` how far it turned round each axis.
+@derive(Copy) struct Motion { speed: geo.Vec3 = geo.Vec3.ZERO, spin: geo.Vec3 = geo.Vec3.ZERO, way: geo.Vec3 = geo.Vec3.ZERO, veer: geo.Vec3 = geo.Vec3.ZERO, turn: geo.Quat = geo.Quat.IDENTITY }
+
+/// A push along one way at one point: how it turns the two bodies, and how hard it is so far.
+@derive(Copy) struct Row {
+    arm_one: geo.Vec3 = geo.Vec3.ZERO
+    arm_other: geo.Vec3 = geo.Vec3.ZERO
+    turn_one: geo.Vec3 = geo.Vec3.ZERO
+    turn_other: geo.Vec3 = geo.Vec3.ZERO
+    weight: f32 = 0.0
+    hard: f32 = 0.0
+}
+
+/// `one` and `other` are the places from the middles; the inner ones turn with the bodies.
+@derive(Copy) struct Grip {
+    one: geo.Vec3 = geo.Vec3.ZERO
+    other: geo.Vec3 = geo.Vec3.ZERO
+    inner_one: geo.Vec3 = geo.Vec3.ZERO
+    inner_other: geo.Vec3 = geo.Vec3.ZERO
+    gap: f32 = 0.0
+    closing: f32 = 0.0
+    most: f32 = 0.0
+    press: Row = Row {}
+    across: Row = Row {}
+    along: Row = Row {}
+}
+
+@derive(Copy) struct Contact {
+    /// The two bodies, and the parts of them.
+    pair: u64
+    piece: u64
+    one: u32 = 0
+    other: u32 = 0
+    normal: geo.Vec3 = geo.Vec3.UP
+    across: geo.Vec3 = geo.Vec3.RIGHT
+    along: geo.Vec3 = geo.Vec3.BACK
+    grip: f32 = 0.6
+    bounce: f32 = 0.0
+    fresh: bool = true
+    /// Round bodies sink in a little, which brakes their rolling: the arm of that, in metres, and the push so far.
+    roll: f32 = 0.0
+    rolled: geo.Vec3 = geo.Vec3.ZERO
+    count: u64 = 0
+    points: [Grip; 4] = [Grip {}; 4]
+}
+
+/// A hit that began in the last step. `normal` shows from `other` to `one`, `hard` is the push in kilograms times metres a second.
+@derive(Copy, std.Show) pub struct Knock { pub one: Body, pub other: Body, pub at: geo.Vec3, pub normal: geo.Vec3, pub hard: f32, pub speed: f32 }
+
+fn Basis_plus(a: geo.Basis, b: geo.Basis) -> geo.Basis { geo.Basis { x: a.x.add(b.x), y: a.y.add(b.y), z: a.z.add(b.z) } }
+fn Basis_times(a: geo.Basis, by: f32) -> geo.Basis { geo.Basis { x: a.x.scale(by), y: a.y.scale(by), z: a.z.scale(by) } }
+fn round_basis(all: f32) -> geo.Basis { geo.Basis { x: geo.vec3(all, 0.0, 0.0), y: geo.vec3(0.0, all, 0.0), z: geo.vec3(0.0, 0.0, all) } }
+/// The inertia of a point: how hard it is to turn at the end of this arm.
+fn arm(way: geo.Vec3) -> geo.Basis {
+    let all = way.length_squared()
+    geo.Basis { x: geo.vec3(all, 0.0, 0.0).sub(way.scale(way.x)), y: geo.vec3(0.0, all, 0.0).sub(way.scale(way.y)), z: geo.vec3(0.0, 0.0, all).sub(way.scale(way.z)) }
+}
+fn turned_basis(inner: geo.Basis, turn: geo.Quat) -> geo.Basis { let basis = turn.basis(); basis.mul(inner).mul(basis.transposed()) }
+
+/// Room and inertia for one kilogram, round the middle of the core.
+fn Core.mass(core: Core) -> (f32, geo.Basis) {
+    let r = core.round
+    let ball = 4.18879 * r * r * r
+    match core.kind {
+        .Point => (ball, round_basis(0.4 * r * r)),
+        .Line => {
+            let half = core.y.length()
+            let pipe = 6.283185 * r * r * half
+            let all = ball + pipe
+            let way = core.y.over(half)
+            let long = (pipe * (r * r * 0.25 + half * half / 3.0) + ball * (0.4 * r * r + half * half + 0.75 * half * r)) / all
+            let round = (pipe * r * r * 0.5 + ball * 0.4 * r * r) / all
+            let along = geo.Basis { x: way.scale(way.x), y: way.scale(way.y), z: way.scale(way.z) }
+            (all, Basis_plus(round_basis(long), Basis_times(along, round - long)))
+        },
+        .Triangle => (0.0, NO_BASIS),
+        .Box => {
+            let sum = Basis_plus(Basis_plus(arm(core.x), arm(core.y)), arm(core.z))
+            (8.0 * core.x.length() * core.y.length() * core.z.length(), Basis_times(sum, 1.0 / 3.0))
+        },
+    }
+}
+
+fn Core.thin(core: Core) -> f32 {
+    match core.kind { .Box => std.f32.min(core.x.length(), std.f32.min(core.y.length(), core.z.length())), _ => core.round }
+}
+
+/// Gives a body its weight.
+fn Space.load(mut space: Space, body: Body, kept: Kept) {
+    let index = body.index.to_u64()
+    let shape = space.held[index].shape
+    let cores: Vec<Core> = if shape.core(geo.Vec3.ZERO, geo.Quat.IDENTITY) is .Some(core) { [core] } else { space.cores(shape, geo.Vec3.ZERO, geo.Quat.IDENTITY) }
+    let all: f32 = 0.0
+    let inner = geo.Vec3.ZERO
+    let thin: f32 = std.f32.INFINITY
+    for core in cores { let (room, _) = core.mass(); all += room; inner = inner.add(core.at.scale(room)); thin = std.f32.min(thin, core.thin()) }
+    if !(all > 0.0) { return }
+    inner = inner.over(all)
+    let sum = NO_BASIS
+    for core in cores {
+        let (room, own) = core.mass()
+        sum = Basis_plus(sum, Basis_times(Basis_plus(own, arm(core.at.sub(inner))), room * kept.heavy / all))
+    }
+    let mover = Mover { held: body.index, light: 1.0 / kept.heavy, ease: sum.inverse(), inner, thin, motion: Motion { speed: kept.speed, spin: kept.spin } }
+    let (low, high) = space.room(space.held[index])
+    mover.long = high.sub(low).length() * 0.5
+    space.new_mover(body, mover)
+}
+
+fn Space.new_mover(mut space: Space, body: Body, new: Mover) {
+    if space.movers.is_empty() { space.movers.push(Mover {}) }
+    let at = space.free_movers.pop() ?? { space.movers.push(Mover {}); (space.movers.len() - 1).to_u32() }
+    space.movers[at.to_u64()] = new
+    space.held[body.index.to_u64()].mover = at
+    space.place_mover(space.held[body.index.to_u64()])
+}
+
+fn Space.place_mover(mut space: Space, held: Held) {
+    if held.mover == 0 { return }
+    let at = held.mover.to_u64()
+    space.movers[at].motion.turn = held.turn
+    space.movers[at].middle = held.at.add(held.turn.apply(space.movers[at].inner))
+}
+
+fn Space.unload(mut space: Space, body: Body) {
+    let index = body.index.to_u64()
+    let at = space.held[index].mover
+    if at == 0 { return }
+    space.movers[at.to_u64()] = Mover {}
+    space.free_movers.push(at)
+    space.held[index].mover = 0
+}
+
+fn Space.mover(space: Space, body: Body) -> u64 { if space.alive(body) { space.held[body.index.to_u64()].mover.to_u64() } else { 0 } }
+
+/// Metres a second, and radians a second round each axis.
+pub fn Space.speed(space: Space, body: Body) -> geo.Vec3 { let at = space.mover(body); if at == 0 { geo.Vec3.ZERO } else { space.movers[at].motion.speed } }
+pub fn Space.spin(space: Space, body: Body) -> geo.Vec3 { let at = space.mover(body); if at == 0 { geo.Vec3.ZERO } else { space.movers[at].motion.spin } }
+pub fn Space.asleep(space: Space, body: Body) -> bool { let at = space.mover(body); at != 0 && space.movers[at].asleep }
+
+/// How fast the place of the world moves that is on this body.
+pub fn Space.speed_at(space: Space, body: Body, at: geo.Vec3) -> geo.Vec3 {
+    let mover = space.mover(body)
+    if mover == 0 { return geo.Vec3.ZERO }
+    space.movers[mover].motion.speed.add(space.movers[mover].motion.spin.cross(at.sub(space.movers[mover].middle)))
+}
+
+pub fn Space.set_speed(mut space: Space, body: Body, speed: geo.Vec3, spin: geo.Vec3) {
+    let at = space.mover(body)
+    if at == 0 { return }
+    space.wake(at)
+    space.movers[at].motion.speed = speed
+    space.movers[at].motion.spin = spin
+}
+
+/// Pushes at a place of the world, with kilograms times metres a second.
+pub fn Space.push(mut space: Space, body: Body, hard: geo.Vec3, at: geo.Vec3) {
+    let index = space.mover(body)
+    if index == 0 { return }
+    space.wake(index)
+    let mover = space.movers[index]
+    space.movers[index].motion.speed = mover.motion.speed.add(hard.scale(mover.light))
+    space.movers[index].motion.spin = mover.motion.spin.add(turned_basis(mover.ease, mover.motion.turn).apply(at.sub(mover.middle).cross(hard)))
+}
+
+/// Moves a body without weight in the next step, so that it pushes others and takes them along: a lift, a door.
+pub fn Space.carry(mut space: Space, body: Body, at: geo.Vec3, turn: geo.Quat, seconds: f32) {
+    if !space.alive(body) || seconds <= 0.0 { return }
+    let held = space.held[body.index.to_u64()]
+    if held.mover == 0 { space.new_mover(body, Mover { held: body.index, carried: true }) }
+    let mover = space.mover(body)
+    if !space.movers[mover].carried { return }
+    let by = turn.mul(held.turn.inverse())
+    let half = if by.w < 0.0 { -2.0 } else { 2.0f32 }
+    let speed = at.sub(held.at).over(seconds)
+    space.movers[mover].motion.speed = speed
+    space.movers[mover].motion.spin = geo.vec3(by.x, by.y, by.z).scale(half / seconds)
+    if speed != geo.Vec3.ZERO || by.w * by.w < 1.0 { space.wake_around(body) }
+}
+
+fn Space.wake(mut space: Space, mover: u64) { space.movers[mover].asleep = false; space.movers[mover].calm = 0.0 }
+
+fn Space.wake_around(mut space: Space, body: Body) {
+    if space.movers.is_empty() { return }
+    let (low, high) = space.room(space.held[body.index.to_u64()])
+    let room = geo.vec3(SOON * 2.0, SOON * 2.0, SOON * 2.0)
+    let found: Vec<u32> = []
+    space.tree.near(low.sub(room), high.add(room), { item => found.push(item) })
+    for item in found { let mover = space.held[item.to_u64()].mover.to_u64(); if mover != 0 { space.wake(mover) } }
+}
+
+/// Moves all bodies with weight by this time.
+pub fn Space.step(mut space: Space, seconds: f32) {
+    space.knocks.clear()
+    if space.movers.len() < 2 || seconds <= 0.0 { return }
+    space.find_contacts()
+    space.drop_joints()
+    space.sleep(seconds)
+    let motions: Vec<Motion> = Vec.with_capacity(space.movers.len())
+    for i in 0..space.movers.len() { space.movers[i].now = turned_basis(space.movers[i].ease, space.movers[i].motion.turn); motions.push(if space.movers[i].asleep { Motion { turn: space.movers[i].motion.turn } } else { space.movers[i].motion }) }
+    let busy: Vec<u64> = []
+    for i in 0..space.contacts.len() { if !space.rests(space.contacts[i]) { busy.push(i) } }
+    for i in busy { space.contacts[i].ready(space.movers, motions) }
+    let h = seconds / STEPS.to_f32()
+    let soft = Soft.of(std.f32.min(30.0, 0.25 / h), 10.0, h)
+    let hard = Soft.of(std.f32.min(60.0, 0.5 / h), 10.0, h)
+    let firm = Soft.of(std.f32.min(60.0, 0.25 / h), 2.0, h)
+    for _ in 0..STEPS {
+        for i in 1..motions.len() {
+            let mover = space.movers[i]
+            if mover.light == 0.0 || mover.asleep { continue }
+            motions[i].speed = motions[i].speed.add(space.gravity.scale(h))
+            motions[i].spin = motions[i].spin.scale(1.0 / (1.0 + h * 0.2))
+        }
+        for i in 0..space.joints.len() { space.joints[i].start(space.movers, mut motions) }
+        for i in busy { space.contacts[i].start(space.movers, mut motions) }
+        for i in 0..space.joints.len() { space.joints[i].solve(space.movers, mut motions, firm, h, true) }
+        for i in busy { space.contacts[i].solve(space.movers, mut motions, if space.contacts[i].other == 0 || space.contacts[i].one == 0 { hard } else { soft }, h, true) }
+        for i in 1..motions.len() { if !space.movers[i].asleep { motions[i].go(h) } }
+        for i in 0..space.joints.len() { space.joints[i].solve(space.movers, mut motions, firm, h, false) }
+        for i in busy { space.contacts[i].solve(space.movers, mut motions, soft, h, false) }
+    }
+    for i in busy { space.contacts[i].bounce_back(space.movers, mut motions) }
+    space.finish(motions)
+    space.tell()
+}
+
+fn Space.rests(space: Space, contact: Contact) -> bool {
+    let one = space.movers[contact.one.to_u64()]
+    let other = space.movers[contact.other.to_u64()]
+    (one.asleep || one.light == 0.0) && (other.asleep || other.light == 0.0)
+}
+
+fn Motion.go(mut motion: Motion, h: f32) {
+    motion.way = motion.way.add(motion.speed.scale(h))
+    motion.veer = motion.veer.add(motion.spin.scale(h))
+    let spin = motion.spin.scale(h * 0.5)
+    let by = geo.Quat { x: spin.x, y: spin.y, z: spin.z, w: 0.0 }.mul(motion.turn)
+    motion.turn = geo.Quat { x: motion.turn.x + by.x, y: motion.turn.y + by.y, z: motion.turn.z + by.z, w: motion.turn.w + by.w }.normalized()
+}
+
+/// How a soft push answers: by how much of the depth in a second, and how much it gives way.
+@derive(Copy) struct Soft { rate: f32, share: f32, yields: f32 }
+
+fn Soft.of(often: f32, damping: f32, h: f32) -> Soft {
+    let omega = geo.TAU * often
+    let one = 2.0 * damping + h * omega
+    let two = h * omega * one
+    let three = 1.0 / (1.0 + two)
+    Soft { rate: omega / one, share: two * three, yields: three }
+}
+
+fn weight_for(one: Mover, other: Mover, at_one: geo.Vec3, at_other: geo.Vec3, way: geo.Vec3) -> f32 {
+    let a = at_one.cross(way)
+    let b = at_other.cross(way)
+    let sum = one.light + other.light + a.dot(one.now.apply(a)) + b.dot(other.now.apply(b))
+    if sum > 0.0 { 1.0 / sum } else { 0.0 }
+}
+
+fn Motion.at(motion: Motion, arm: geo.Vec3) -> geo.Vec3 { motion.speed.add(motion.spin.cross(arm)) }
+
+fn Row.ready(mut row: Row, one: Mover, other: Mover, at_one: geo.Vec3, at_other: geo.Vec3, way: geo.Vec3) {
+    row.arm_one = at_one.cross(way)
+    row.arm_other = at_other.cross(way)
+    row.turn_one = one.now.apply(row.arm_one)
+    row.turn_other = other.now.apply(row.arm_other)
+    let ease = one.light + other.light + row.arm_one.dot(row.turn_one) + row.arm_other.dot(row.turn_other)
+    row.weight = if ease > 0.0 { 1.0 / ease } else { 0.0 }
+}
+
+@inline(always) fn Row.speed(row: Row, pair: Pair, way: geo.Vec3) -> f32 { pair.one.speed.sub(pair.other.speed).dot(way) + row.arm_one.dot(pair.one.spin) - row.arm_other.dot(pair.other.spin) }
+
+@inline(always) fn Row.push(row: Row, mut pair: Pair, way: geo.Vec3, hard: f32) {
+    pair.one.speed = pair.one.speed.add(way.scale(hard * pair.light_one))
+    pair.one.spin = pair.one.spin.add(row.turn_one.scale(hard))
+    pair.other.speed = pair.other.speed.sub(way.scale(hard * pair.light_other))
+    pair.other.spin = pair.other.spin.sub(row.turn_other.scale(hard))
+}
+
+fn Contact.ready(mut contact: Contact, movers: Vec<Mover>, motions: Vec<Motion>) {
+    let one = movers[contact.one.to_u64()]
+    let other = movers[contact.other.to_u64()]
+    let normal = contact.normal
+    let (across, along) = sideways(normal)
+    contact.across = across
+    contact.along = along
+    for i in 0..contact.count {
+        let grip = contact.points[i]
+        grip.press.ready(one, other, grip.one, grip.other, normal)
+        grip.across.ready(one, other, grip.one, grip.other, across)
+        grip.along.ready(one, other, grip.one, grip.other, along)
+        grip.closing = motions[contact.one.to_u64()].at(grip.one).sub(motions[contact.other.to_u64()].at(grip.other)).dot(normal)
+        grip.inner_one = one.motion.turn.inverse().apply(grip.one)
+        grip.inner_other = other.motion.turn.inverse().apply(grip.other)
+        grip.most = 0.0
+        contact.points[i] = grip
+    }
+}
+
+/// The two motions of a contact or a joint, with all that a push needs.
+@derive(Copy) struct Pair { one: Motion, other: Motion, light_one: f32, light_other: f32, ease_one: geo.Basis, ease_other: geo.Basis }
+
+fn Pair.of(movers: Vec<Mover>, motions: Vec<Motion>, one: u32, other: u32) -> Pair {
+    let a = movers[one.to_u64()]
+    let b = movers[other.to_u64()]
+    Pair { one: motions[one.to_u64()], other: motions[other.to_u64()], light_one: a.light, light_other: b.light, ease_one: a.now, ease_other: b.now }
+}
+
+fn Pair.push(mut pair: Pair, hard: geo.Vec3, at_one: geo.Vec3, at_other: geo.Vec3) {
+    pair.one.speed = pair.one.speed.add(hard.scale(pair.light_one))
+    pair.one.spin = pair.one.spin.add(pair.ease_one.apply(at_one.cross(hard)))
+    pair.other.speed = pair.other.speed.sub(hard.scale(pair.light_other))
+    pair.other.spin = pair.other.spin.sub(pair.ease_other.apply(at_other.cross(hard)))
+}
+
+fn Pair.back(pair: Pair, mut motions: Vec<Motion>, one: u32, other: u32) {
+    if one != 0 { motions[one.to_u64()] = pair.one }
+    if other != 0 { motions[other.to_u64()] = pair.other }
+}
+
+/// Begins with the pushes of the step before.
+fn Contact.start(contact: Contact, movers: Vec<Mover>, mut motions: Vec<Motion>) {
+    let pair = Pair.of(movers, motions, contact.one, contact.other)
+    for i in 0..contact.count {
+        contact.points[i].press.push(mut pair, contact.normal, contact.points[i].press.hard)
+        contact.points[i].across.push(mut pair, contact.across, contact.points[i].across.hard)
+        contact.points[i].along.push(mut pair, contact.along, contact.points[i].along.hard)
+    }
+    if contact.roll > 0.0 { pair.twist(contact.rolled) }
+    pair.back(mut motions, contact.one, contact.other)
+}
+
+fn Contact.solve(mut contact: Contact, movers: Vec<Mover>, mut motions: Vec<Motion>, soft: Soft, h: f32, pushes: bool) {
+    let pair = Pair.of(movers, motions, contact.one, contact.other)
+    let normal = contact.normal
+    let (across, along) = (contact.across, contact.along)
+    let nearer = pair.one.way.sub(pair.other.way).dot(normal)
+    for i in 0..contact.count {
+        let row = contact.points[i].press
+        let gap = contact.points[i].gap + nearer + row.arm_one.dot(pair.one.veer) - row.arm_other.dot(pair.other.veer)
+        let bias: f32 = 0.0
+        let share: f32 = 1.0
+        let yields: f32 = 0.0
+        if gap > 0.0 { bias = gap / h } else if pushes { bias = more(soft.rate * gap, -PUSH); share = soft.share; yields = soft.yields }
+        let press = more(row.hard - row.weight * share * (row.speed(pair, normal) + bias) - yields * row.hard, 0.0)
+        row.push(mut pair, normal, press - row.hard)
+        contact.points[i].press.hard = press
+        contact.points[i].most = more(contact.points[i].most, press)
+    }
+    for i in 0..contact.count {
+        let first = contact.points[i].across
+        let second = contact.points[i].along
+        let one = first.hard - first.weight * first.speed(pair, across)
+        let other = second.hard - second.weight * second.speed(pair, along)
+        let most = contact.grip * contact.points[i].press.hard
+        let size = one * one + other * other
+        if size > most * most { let part = most / std.f32.sqrt(size); one *= part; other *= part }
+        first.push(mut pair, across, one - first.hard)
+        second.push(mut pair, along, other - second.hard)
+        contact.points[i].across.hard = one
+        contact.points[i].along.hard = other
+    }
+    if contact.roll > 0.0 { contact.brake(mut pair) }
+    pair.back(mut motions, contact.one, contact.other)
+}
+
+fn Contact.brake(mut contact: Contact, mut pair: Pair) {
+    let spin = pair.one.spin.sub(pair.other.spin)
+    let fast = spin.length()
+    if fast < 1e-6 { return }
+    let most: f32 = 0.0
+    for i in 0..contact.count { most += contact.points[i].press.hard * contact.roll }
+    let rolled = contact.rolled.sub(spin.scale(pair.twist_weight(spin.over(fast))))
+    let size = rolled.length()
+    if size > most { rolled = rolled.scale(most / size) }
+    pair.twist(rolled.sub(contact.rolled))
+    contact.rolled = rolled
+}
+
+fn Contact.bounce_back(mut contact: Contact, movers: Vec<Mover>, mut motions: Vec<Motion>) {
+    if contact.bounce == 0.0 { return }
+    let pair = Pair.of(movers, motions, contact.one, contact.other)
+    for i in 0..contact.count {
+        let grip = contact.points[i]
+        if grip.closing > -1.0 || grip.most == 0.0 { continue }
+        let press = more(grip.press.hard - grip.press.weight * (grip.press.speed(pair, contact.normal) + contact.bounce * grip.closing), 0.0)
+        grip.press.push(mut pair, contact.normal, press - grip.press.hard)
+        contact.points[i].press.hard = press
+        contact.points[i].most = more(grip.most, press)
+    }
+    pair.back(mut motions, contact.one, contact.other)
+}
+
+/// Puts the bodies where they went. A fast one stops at the first body without weight on its way.
+fn Space.finish(mut space: Space, motions: Vec<Motion>) {
+    for i in 1..motions.len() {
+        let mover = space.movers[i]
+        if mover.held == NOTHING || mover.asleep { continue }
+        let index = mover.held.to_u64()
+        let motion = motions[i]
+        let way = motion.way
+        if mover.light > 0.0 && way.length() > mover.thin * 0.5 { way = way.scale(space.free_share(index, mover, way)) }
+        let middle = mover.middle.add(way)
+        space.movers[i].middle = middle
+        space.movers[i].motion = Motion { speed: if mover.carried { geo.Vec3.ZERO } else { motion.speed }, spin: if mover.carried { geo.Vec3.ZERO } else { motion.spin }, way: geo.Vec3.ZERO, turn: motion.turn }
+        space.held[index].turn = motion.turn
+        space.held[index].at = middle.sub(motion.turn.apply(mover.inner))
+        space.lay(index)
+    }
+}
+
+fn Space.free_share(space: Space, index: u64, mover: Mover, way: geo.Vec3) -> f32 {
+    let held = space.held[index]
+    let core = Core { kind: .Point, at: mover.middle, round: mover.thin * 0.5 }
+    let (middle, half) = core.room()
+    let share: f32 = 1.0
+    space.tree.along(middle, way, half, { item, longest =>
+        let other = space.held[item.to_u64()]
+        if other.mover == 0 && (other.layer & held.meets) != 0 && (held.layer & other.meets) != 0 {
+            if space.meets(other, core, way, longest) is .Some((met, _)) { share = std.f32.min(share, met) }
+        }
+        std.f32.min(share, longest)
+    })
+    share
+}
+
+fn Space.tell(mut space: Space) {
+    for i in 0..space.contacts.len() {
+        let contact = space.contacts[i]
+        if !contact.fresh { continue }
+        let hard: f32 = 0.0
+        let speed: f32 = 0.0
+        let at = geo.Vec3.ZERO
+        for k in 0..contact.count {
+            let grip = contact.points[k]
+            if grip.most <= 0.0 { continue }
+            hard += grip.most
+            speed = std.f32.max(speed, -grip.closing)
+            at = at.add((if contact.one != 0 { space.movers[contact.one.to_u64()].middle.add(grip.one) } else { space.movers[contact.other.to_u64()].middle.add(grip.other) }).scale(grip.most))
+        }
+        if speed < 0.5 { continue }
+        space.contacts[i].fresh = false
+        space.knocks.push(Knock { one: space.body((contact.pair >> 32).to_u32()), other: space.body((contact.pair & 0xFFFF_FFFF).to_u32()), at: at.over(hard), normal: contact.normal, hard, speed })
+    }
+}
+
+/// Bodies that touch or hang together fall asleep and wake together.
+fn Space.sleep(mut space: Space, seconds: f32) {
+    let above: Vec<u32> = Vec.with_capacity(space.movers.len())
+    for i in 0..space.movers.len() {
+        above.push(i.to_u32())
+        let mover = space.movers[i]
+        if mover.asleep { continue }
+        let slow = mover.motion.speed.length() + mover.motion.spin.length() * mover.long < SLOW * 2.0 && !(mover.carried && mover.motion.speed != geo.Vec3.ZERO)
+        space.movers[i].calm = if slow { mover.calm + seconds } else { 0.0 }
+    }
+    for contact in space.contacts { if space.movers[contact.one.to_u64()].light > 0.0 && space.movers[contact.other.to_u64()].light > 0.0 { join(mut above, contact.one, contact.other) } }
+    for joint in space.joints { if joint.alive && space.movers[joint.one.to_u64()].light > 0.0 && space.movers[joint.other.to_u64()].light > 0.0 { join(mut above, joint.one, joint.other) } }
+    let least: Vec<f32> = Vec.filled(space.movers.len(), std.f32.INFINITY)
+    for i in 1..space.movers.len() { if space.movers[i].light > 0.0 { let top = top_of(mut above, i.to_u32()).to_u64(); least[top] = std.f32.min(least[top], space.movers[i].calm) } }
+    for i in 1..space.movers.len() {
+        let mover = space.movers[i]
+        if mover.light == 0.0 { continue }
+        let asleep = least[top_of(mut above, i.to_u32()).to_u64()] > CALM
+        if asleep && !mover.asleep { space.movers[i].motion.speed = geo.Vec3.ZERO; space.movers[i].motion.spin = geo.Vec3.ZERO }
+        space.movers[i].asleep = asleep
+    }
+}
+
+fn top_of(mut above: Vec<u32>, from_: u32) -> u32 {
+    let at = from_
+    while above[at.to_u64()] != at { above[at.to_u64()] = above[above[at.to_u64()].to_u64()]; at = above[at.to_u64()] }
+    at
+}
+
+fn join(mut above: Vec<u32>, one: u32, other: u32) {
+    let a = top_of(mut above, one)
+    let b = top_of(mut above, other)
+    if a < b { above[b.to_u64()] = a } else { above[a.to_u64()] = b }
+}
+
+/// How many pairs of parts press on each other.
+pub fn Space.presses(space: Space) -> u64 { space.contacts.len() }

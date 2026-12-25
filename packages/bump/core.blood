@@ -143,17 +143,21 @@ fn apart(a: Core, b: Core) -> Option<Near> {
 }
 
 /// The side through which the way out is the shortest.
-@derive(Copy) struct Sides { a: Core, b: Core, gap: f32 = std.f32.NEG_INFINITY, normal: geo.Vec3 = geo.Vec3.UP }
+@derive(Copy) struct Sides { a: Core, b: Core, favour: f32 = 0.0, gap: f32 = std.f32.NEG_INFINITY, normal: geo.Vec3 = geo.Vec3.UP }
 
 fn Sides.try_(mut me: Sides, side: geo.Vec3) {
     let size = side.length_squared()
     if size < 1e-12 { return }
     let normal = signed(me.a.at.sub(me.b.at), side).over(std.f32.sqrt(size))
+    if me.a.kind != .Triangle && me.b.kind != .Triangle {
+        let gap = me.a.at.sub(me.b.at).dot(normal) - me.a.spread(normal) - me.b.spread(normal)
+        if gap > me.gap + me.favour { me.gap = gap; me.normal = normal }
+        return
+    }
     let one = me.a.farthest(normal.neg()).sub(me.b.farthest(normal)).dot(normal)
-    if one > me.gap { me.gap = one; me.normal = normal }
-    if me.a.kind != .Triangle && me.b.kind != .Triangle { return }
+    if one > me.gap + me.favour { me.gap = one; me.normal = normal }
     let other = me.b.farthest(normal.neg()).sub(me.a.farthest(normal)).dot(normal)
-    if other > me.gap { me.gap = other; me.normal = normal.neg() }
+    if other > me.gap + me.favour { me.gap = other; me.normal = normal.neg() }
 }
 
 fn Sides.faces(mut me: Sides, core: Core) {
@@ -171,10 +175,33 @@ fn Sides.edges(mut me: Sides, edge: geo.Vec3) {
     }
 }
 
+/// How far the core reaches from its middle; not for triangles.
+fn Core.spread(core: Core, way: geo.Vec3) -> f32 {
+    match core.kind {
+        .Line => std.f32.abs(core.y.dot(way)),
+        .Box => std.f32.abs(core.x.dot(way)) + std.f32.abs(core.y.dot(way)) + std.f32.abs(core.z.dot(way)),
+        _ => 0.0,
+    }
+}
+
 fn overlap(a: Core, b: Core) -> Near {
+    let sides = sides_of(a, b, 0.0, std.f32.INFINITY)
+    Near { gap: sides.gap - a.round - b.round, normal: sides.normal, at: touch_at(a, b, sides) }
+}
+
+fn touch_at(a: Core, b: Core, sides: Sides) -> geo.Vec3 {
+    let lifted = apart(a.moved(sides.normal.scale(CLOSE * 4.0 - sides.gap)), b)
+    if lifted is .Some(found) { found.at } else { b.farthest(sides.normal).add(sides.normal.scale(b.round)) }
+}
+
+/// `favour` is how much better an edge must be than a side. Gives up early when a side shows a gap of more than `far`.
+fn sides_of(a: Core, b: Core, favour: f32, far: f32) -> Sides {
     let sides = Sides { a, b }
     sides.faces(a)
+    if sides.gap > far { return sides }
     sides.faces(b)
+    if sides.gap > far { return sides }
+    sides.favour = favour
     match a.kind {
         .Point => {},
         .Line => sides.edges(a.y),
@@ -186,12 +213,33 @@ fn overlap(a: Core, b: Core) -> Near {
         sides.normal = if std.f32.abs(line.x) + std.f32.abs(line.z) > std.f32.abs(line.y) * 0.01 { line.cross(geo.Vec3.UP).normalized() } else if line.y != 0.0 { geo.Vec3.RIGHT } else { geo.Vec3.UP }
         sides.gap = 0.0
     }
-    let lifted = apart(a.moved(sides.normal.scale(CLOSE * 4.0 - sides.gap)), b)
-    let at = if lifted is .Some(found) { found.at } else { b.farthest(sides.normal).add(sides.normal.scale(b.round)) }
-    Near { gap: sides.gap - a.round - b.round, normal: sides.normal, at }
+    sides
 }
 
-fn near(a: Core, b: Core) -> Near { apart(a, b) ?? overlap(a, b) }
+fn near(a: Core, b: Core) -> Near {
+    if a.kind == .Point { if beside(a.at, b, a.round) is .Some(found) { return found } }
+    if b.kind == .Point { if beside(b.at, a, 0.0) is .Some(found) { return Near { gap: found.gap - b.round, normal: found.normal.neg(), at: b.at.sub(found.normal.scale(b.round)) } } }
+    apart(a, b) ?? overlap(a, b)
+}
+
+/// The gap between a ball and a body whose core it does not touch.
+fn beside(at: geo.Vec3, core: Core, round: f32) -> Option<Near> {
+    let from_ = at.sub(core.at)
+    let on = match core.kind {
+        .Point => geo.Vec3.ZERO,
+        .Line => core.y.scale(share_of(from_, core.y)),
+        .Box => core.x.scale(share_of(from_, core.x)).add(core.y.scale(share_of(from_, core.y))).add(core.z.scale(share_of(from_, core.z))),
+        .Triangle => on_triangle(Tip { way: from_.neg() }, Tip { way: core.x.sub(from_) }, Tip { way: core.y.sub(from_) }).way().add(from_),
+    }
+    let way = from_.sub(on)
+    let long = way.length()
+    if long < CLOSE { return .None }
+    let normal = way.over(long)
+    .Some(Near { gap: long - round - core.round, normal, at: core.at.add(on).add(normal.scale(core.round)) })
+}
+
+/// Where the point is along a half side, from -1 to 1.
+fn share_of(way: geo.Vec3, side: geo.Vec3) -> f32 { more(less(way.dot(side) / side.length_squared(), 1.0), -1.0) }
 
 /// The share of `way` that the first can go before the gap is `spare`; nothing when it does not come so near.
 fn reach(a: Core, way: geo.Vec3, b: Core, longest: f32) -> Option<(f32, Near)> {

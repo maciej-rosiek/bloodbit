@@ -85,6 +85,7 @@ Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and 
 `app.pick()` and `scene.cast(ray)` find nodes. For things that stop each other use a `bump.Space`: `docs/bump.md` has the whole API on one page, and
 `examples/court` is a game with it. `scene.body(node, mut space)` makes a body from the triangles of a node, `space.ray` and `space.sweep` ask what
 is on the way, and `bump.Walker` is a character that climbs steps and slides along walls (`Walk.step` for first person).
+With `heavy: 20.0` a body falls, rests and pushes: call `space.step(app.seconds)` in each turn. `examples/tower` has joints and a motor.
 
 ## Run without a window
 

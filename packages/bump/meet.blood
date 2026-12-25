@@ -1,0 +1,171 @@
+/// Finds which bodies with weight press on what, and keeps the pushes of the step before.
+namespace bump
+
+const SAME_PLACE: f32 = 0.0016
+
+/// Where the contact of two parts is in the list.
+@derive(Copy, Eq, Ord) struct Key { pair: u64, piece: u64, at: u32 }
+
+fn earlier(a: Key, b: Key) -> bool { a.pair < b.pair || a.pair == b.pair && a.piece < b.piece }
+
+/// The place in the sorted list, or its end.
+fn find_key(keys: Vec<Key>, key: Key) -> u64 {
+    let low: u64 = 0
+    let high = keys.len()
+    while low < high { let middle = (low + high) / 2; if earlier(keys[middle], key) { low = middle + 1 } else { high = middle } }
+    if low < keys.len() && keys[low].pair == key.pair && keys[low].piece == key.piece { low } else { keys.len() }
+}
+
+fn Space.find_contacts(mut space: Space) {
+    let old = std.mem.take(mut space.contacts)
+    let keys = std.mem.take(mut space.keys)
+    let new: Vec<Contact> = Vec.with_capacity(old.len() + 16)
+    for contact in old { if space.rests(contact) && space.still_there(contact) { new.push(contact) } }
+    let resting = new.len()
+    let around: Vec<u32> = []
+    let parts: Vec<u32> = []
+    for i in 1..space.movers.len() {
+        let mover = space.movers[i]
+        if mover.asleep || mover.light == 0.0 { continue }
+        let held = space.held[mover.held.to_u64()]
+        let (low, high) = space.room(held)
+        let room = geo.vec3(SOON, SOON, SOON)
+        let box = Branch { low, one: 0, high, other: 0 }
+        around.clear()
+        space.tree.near(low.sub(room), high.add(room), { item => around.push(item) })
+        std.slice.sort_u32(mut around)
+        for item in around {
+            let other = space.held[item.to_u64()]
+            if item == mover.held || (held.layer & other.meets) == 0 || (other.layer & held.meets) == 0 { continue }
+            let second = space.movers[other.mover.to_u64()]
+            if second.light > 0.0 && !second.asleep && other.mover.to_u64() < i { continue }
+            let (other_low, other_high) = space.room(other)
+            if !box.meets(other_low.sub(room), other_high.add(room)) { continue }
+            if space.joined(i.to_u32(), other.mover) { continue }
+            let first = std.num.min(item, mover.held)
+            let last = std.num.max(item, mover.held)
+            space.meet(first, last, mut parts, mut new)
+        }
+    }
+    let sorted: Vec<Key> = Vec.with_capacity(new.len())
+    for i in 0..new.len() {
+        let key = Key { pair: new[i].pair, piece: new[i].piece, at: i.to_u32() }
+        sorted.push(key)
+        if i < resting { continue }
+        let before = find_key(keys, key)
+        if before < keys.len() { new[i].remember(old[keys[before].at.to_u64()], space.movers) }
+    }
+    std.slice.sort_unstable(mut sorted)
+    space.keys = move sorted
+    space.contacts = move new
+}
+
+fn Space.still_there(space: Space, contact: Contact) -> bool {
+    let one = space.held[contact.pair >> 32]
+    let other = space.held[contact.pair & 0xFFFF_FFFF]
+    one.alive && other.alive && one.mover == contact.one && other.mover == contact.other
+}
+
+fn Contact.remember(mut contact: Contact, old: Contact, movers: Vec<Mover>) {
+    contact.fresh = old.fresh
+    contact.rolled = old.rolled
+    let one = movers[contact.one.to_u64()].motion.turn.inverse()
+    let other = movers[contact.other.to_u64()].motion.turn.inverse()
+    let used: [bool; 4] = [false; 4]
+    for i in 0..contact.count {
+        let inner_one = one.apply(contact.points[i].one)
+        let inner_other = other.apply(contact.points[i].other)
+        let best: u64 = 4
+        let least = SAME_PLACE
+        for k in 0..old.count {
+            if used[k] { continue }
+            let far = std.f32.min(inner_one.distance_squared_to(old.points[k].inner_one), inner_other.distance_squared_to(old.points[k].inner_other))
+            if far < least { least = far; best = k }
+        }
+        if best == 4 { continue }
+        used[best] = true
+        let point = old.points[best]
+        let slide = old.across.scale(point.across.hard).add(old.along.scale(point.along.hard))
+        contact.points[i].press.hard = point.press.hard
+        let (across, along) = sideways(contact.normal)
+        contact.points[i].across.hard = slide.dot(across)
+        contact.points[i].along.hard = slide.dot(along)
+    }
+}
+
+fn sideways(normal: geo.Vec3) -> (geo.Vec3, geo.Vec3) {
+    let across = (if std.f32.abs(normal.x) < 0.7 { geo.Vec3.RIGHT } else { geo.Vec3.BACK }).cross(normal).normalized()
+    (across, normal.cross(across))
+}
+
+/// Adds a contact for each two parts of two bodies that are near.
+fn Space.meet(space: Space, first: u32, last: u32, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+    let one = space.held[first.to_u64()]
+    let other = space.held[last.to_u64()]
+    let blank = Contact { pair: (first.to_u64() << 32) | last.to_u64(), piece: 0, one: one.mover, other: other.mover, grip: std.f32.sqrt(one.grip * other.grip), bounce: std.f32.max(one.bounce, other.bounce) }
+    let a = one.shape.core(one.at.sub(other.at), one.turn)
+    let b = other.shape.core(geo.Vec3.ZERO, other.turn)
+    if a is .Some(core_a) {
+        if b is .Some(core_b) { if press(core_a, core_b) is .Some(found) { space.note(blank, found, other.at, mut new) }; return }
+        space.meet_parts(blank, core_a, other, false, 0, mut parts, mut new)
+        return
+    }
+    if b is .Some(core_b) { space.meet_parts(blank, core_b.moved(other.at.sub(one.at)), one, true, 0, mut parts, mut new); return }
+    let group_one = one.shape is .Group { .. }
+    if !group_one && !(other.shape is .Group { .. }) { return }
+    let asks = if group_one { one } else { other }
+    let hears = if group_one { other } else { one }
+    let index = asks.shape.many() ?? return
+    for k in 0..space.solids[index].cores.len() { space.meet_parts(blank, space.solids[index].cores[k].turned(asks.turn).moved(asks.at.sub(hears.at)), hears, !group_one, k, mut parts, mut new) }
+}
+
+/// `core` counts from the place of `held`, whose parts it meets. `turned` when `core` is of the second body of the contact.
+fn Space.meet_parts(space: Space, blank: Contact, core: Core, held: Held, turned: bool, k: u64, mut parts: Vec<u32>, mut new: Vec<Contact>) {
+    let index = held.shape.many() ?? return
+    let solid = space.solids[index]
+    let here = core.turned(held.turn.inverse())
+    let (middle, half) = here.room()
+    let room = half.add(geo.vec3(SOON, SOON, SOON))
+    parts.clear()
+    solid.tree.near(middle.sub(room), middle.add(room), { item => parts.push(item) })
+    std.slice.sort_u32(mut parts)
+    let triangles = solid.cores.is_empty()
+    let flats: Vec<u32> = []
+    for flat in [true, false] {
+        for item in parts {
+            let part = solid.part(item)
+            let found = press(here, part) ?? continue
+            if triangles {
+                let face = part.x.cross(part.y).normalized()
+                if (std.f32.abs(face.dot(found.normal)) > 0.9999) != flat { continue }
+                if flat { flats.push(item) } else if solid.covered(found.points[0].at, flats) { continue }
+            } else if !flat { continue }
+            let normal = held.turn.apply(found.normal)
+            for i in 0..found.count { found.points[i].at = held.turn.apply(found.points[i].at) }
+            found.normal = if turned { normal.neg() } else { normal }
+            let contact = blank
+            contact.piece = if turned { (item.to_u64() << 32) | k } else { (k << 32) | item.to_u64() }
+            space.note(contact, found, held.at, mut new)
+        }
+    }
+}
+
+/// The edge between two triangles is no edge for a body that lies on one of them.
+fn Solid.covered(solid: Solid, at: geo.Vec3, flats: Vec<u32>) -> bool {
+    for item in flats { if near(Core { kind: .Point, at }, solid.part(item)).gap < SOON { return true } }
+    false
+}
+
+fn Space.note(space: Space, blank: Contact, found: Press, from_: geo.Vec3, mut new: Vec<Contact>) {
+    let contact = blank
+    contact.normal = found.normal
+    contact.count = found.count
+    contact.roll = found.round * ROLL
+    let one = space.movers[contact.one.to_u64()].middle
+    let other = space.movers[contact.other.to_u64()].middle
+    for i in 0..found.count {
+        let at = found.points[i].at.add(from_)
+        contact.points[i] = Grip { one: at.sub(one), other: at.sub(other), gap: found.points[i].gap }
+    }
+    new.push(contact)
+}

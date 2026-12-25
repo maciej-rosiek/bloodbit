@@ -1,4 +1,4 @@
-# Bodies, casts and walkers (package `bump`)
+# Bodies, weight, casts and walkers (package `bump`)
 
 ## How to use it
 
@@ -20,6 +20,27 @@ walker.walk(space, wish, app.seconds)                                           
 walker.jump(1.2); walker.stands(); walker.ground; walker.middle()
 ```
 
+Bodies with weight:
+
+```blood
+let crate = space.add(bump.Shape.Box { size }, at, heavy: 20.0, grip: 0.6, bounce: 0.1)     // kilograms; also speed, spin, meets (layers that stop it)
+let table = space.group([bump.Piece { shape: top, at: up }, bump.Piece { shape: leg }])     // many shapes in one body; the mass comes from all
+space.step(app.seconds)                                                                     // moves all that has weight
+if !space.asleep(crate) { app.scene.move_to(node, space.at(crate)); app.scene.turn_to(node, space.turn(crate)) }
+
+space.push(crate, hard, at)                                                                 // kilograms times metres a second
+space.speed(crate); space.spin(crate); space.set_speed(crate, speed, spin); space.gravity
+space.carry(lift, at, turn, seconds)                                                        // before a step: a body without weight goes there, pushes and takes along
+for knock in space.knocks { knock.one; knock.other; knock.at; knock.hard; knock.speed }     // the new hits of the last step, for sounds and damage
+
+let door = space.hinge(panel, wall, at, axis, low: 0.0, high: 1.5, speed: 2.0, force: 50.0) // also pin, weld, rope; `Body.NONE` is the world
+space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
+space.holds(door); space.cut(door)
+let before = space.clone()                                                                  // the whole state; the same steps give the same result
+```
+
+`examples/tower` uses weight, joints and a motor.
+
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
 `Node.tagged(space.tag(hit.body))` is the node of a body that `scene.body` made. `examples/court` uses all of it.
 
@@ -33,11 +54,17 @@ First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves
   once. A space is always up to date, there is nothing to call before a question.
 - Questions only read the space, so many threads can ask at the same time.
 - A walker slides along walls, climbs steps up to `step`, stays on the ground when it goes down, and slides off slopes above `steepest`.
+- Weight: four small steps in each step, with soft contacts that keep the pushes of the step before (the "soft step" way that Erin Catto wrote
+  about). Bodies that rest for half a second fall asleep together and cost nothing until something touches them. A fast body stops at the first
+  body without weight on its way.
+- Only `+ - * /` and square roots, in a fixed order, so each system must give the same numbers. Two runs and a copy do in the tests; nobody has
+  compared two systems yet.
 - `Scene.cast` and `App.pick` use the same tree for meshes of 64 triangles or more. They need no bodies.
 
 ## Measured
 
-One thread, release, on a busy computer (load 40 on 16 threads): `blood build court.measure.main --release -o dist/measure`.
+One thread, release, on a busy computer (load 40 on 16 threads): `blood build court.measure.main --release -o dist/measure`,
+and `court.rubble.main` for the bodies with weight (mean of the first three seconds).
 
 | What | Time for one |
 | --- | --- |
@@ -47,6 +74,8 @@ One thread, release, on a busy computer (load 40 on 16 threads): `blood build co
 | A step of a walker on them | 10 µs |
 | A body that moves up to 10 cm, 10,000 in the space | 0.8 µs |
 | All that touch among 10,000 balls (5,400 pairs) | 16 ms; boxes 29 ms |
+| `step` of 216 boxes and balls that fall on a heap (420 contacts) | 1.5 to 2.1 ms |
+| The same with 1,000 (1,650 contacts) and 2,744 (4,729) | 6.4 to 9.5 ms and 20 to 38 ms |
 
 Two things made the tree four times faster: `if a < b { a } else { b }` in place of `std.f32.min`, which also has rules for numbers that
 are none, and no loop over a list of three tuples in the innermost function.
@@ -54,5 +83,7 @@ are none, and no loop over a list of three tuples in the innermost function.
 ## Limits
 
 - Triangles do not meet triangles. For a moving thing take balls, boxes and capsules.
-- Bodies have no weight: a game moves them. `examples/court` lets balls jump with a few lines.
-- A body that moves does not carry a walker; `walker.ground` tells which one it is.
+- A body of triangles has no weight. Use a group of boxes for a rough thing that falls.
+- A step runs on one thread.
+- Two bodies on one joint do not press on each other.
+- A walker does not push. Give it a body and `carry` that along, as `examples/court` does.

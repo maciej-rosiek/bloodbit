@@ -1,0 +1,193 @@
+namespace bump
+
+const CUBE: Shape = Shape.Box { size: geo.Vec3 { x: 1.0, y: 1.0, z: 1.0 } }
+
+fn grounded() -> Space {
+    let space = Space {}
+    let _ = space.add(Shape.Box { size: geo.vec3(100.0, 2.0, 100.0) }, geo.vec3(0.0, -1.0, 0.0))
+    space
+}
+
+fn run(mut space: Space, seconds: f32) { for _ in 0..(seconds * 60.0).to_i32() { space.step(TICK) } }
+
+fn tilt(space: Space, body: Body) -> f32 { 1.0 - space.turn(body).apply(geo.Vec3.UP).y }
+
+test "the mass of shapes is that of the books" {
+    let space = Space {}
+    let ball = space.add(Shape.Ball { radius: 0.5 }, geo.Vec3.ZERO, heavy: 10.0)
+    let crate = space.add(Shape.Box { size: geo.vec3(1.0, 2.0, 3.0) }, geo.Vec3.ZERO, heavy: 12.0)
+    let one = space.movers[space.mover(ball)].ease.inverse()
+    let two = space.movers[space.mover(crate)].ease.inverse()
+    assert one.x.nearly(geo.vec3(1.0, 0.0, 0.0)) && one.y.nearly(geo.vec3(0.0, 1.0, 0.0))
+    assert std.f32.abs(two.x.x - 13.0) < 0.001 && std.f32.abs(two.y.y - 10.0) < 0.001 && std.f32.abs(two.z.z - 5.0) < 0.001
+    let half = Shape.Box { size: geo.vec3(1.0, 2.0, 1.5) }
+    let both = space.group([Piece { shape: half, at: geo.vec3(4.0, 0.0, -0.75) }, Piece { shape: half, at: geo.vec3(4.0, 0.0, 0.75) }])
+    let group = space.movers[space.mover(space.add(both, geo.Vec3.ZERO, heavy: 12.0))]
+    assert group.inner.nearly(geo.vec3(4.0, 0.0, 0.0))
+    let three = group.ease.inverse()
+    assert std.f32.abs(three.x.x - 13.0) < 0.001 && std.f32.abs(three.y.y - 10.0) < 0.001 && std.f32.abs(three.z.z - 5.0) < 0.001
+    let long = Shape.Capsule { radius: 0.5, height: 1.0001 }
+    let round = space.movers[space.mover(space.add(long, geo.Vec3.ZERO, heavy: 10.0))].ease.inverse()
+    assert std.f32.abs(round.x.x - 1.0) < 0.001 && std.f32.abs(round.y.y - 1.0) < 0.001
+}
+
+test "a body falls as fast as in the books and rests on the ground" {
+    let space = grounded()
+    let ball = space.add(Shape.Ball { radius: 0.5 }, geo.vec3(0.0, 10.0, 0.0), heavy: 3.0)
+    let crate = space.add(CUBE, geo.vec3(5.0, 10.0, 0.0), heavy: 30.0)
+    run(mut space, 1.0)
+    assert std.f32.abs(space.at(ball).y - (10.0 - 4.905)) < 0.06 && std.f32.abs(space.at(ball).y - space.at(crate).y) < 0.001
+    run(mut space, 2.0)
+    assert std.f32.abs(space.at(ball).y - 0.5) < 0.01 && std.f32.abs(space.at(crate).y - 0.5) < 0.01
+    assert space.asleep(ball) && space.asleep(crate)
+}
+
+test "a tower of ten boxes stands" {
+    let space = grounded()
+    let boxes: Vec<Body> = []
+    for i in 0..10 { boxes.push(space.add(CUBE, geo.vec3(0.0, 0.5 + i.to_f32() * 1.01, 0.0), heavy: 10.0)) }
+    run(mut space, 5.0)
+    for i in 0..10u64 { assert std.f32.abs(space.at(boxes[i]).y - (0.5 + i.to_f32())) < 0.05 && space.at(boxes[i]).flat().length() < 0.03 && tilt(space, boxes[i]) < 0.001 }
+    assert space.asleep(boxes[9])
+    space.push(boxes[5], geo.vec3(200.0, 0.0, 0.0), space.at(boxes[5]))
+    run(mut space, 3.0)
+    assert space.at(boxes[9]).y < 6.0
+}
+
+test "a box slides down a steep slope and stays on a flat one" {
+    for (grip, moves) in [(0.3f32, true), (0.8, false)] {
+        let space = Space {}
+        let lean = geo.Quat.turned(geo.Vec3.BACK, 0.5)
+        let _ = space.add(Shape.Box { size: geo.vec3(100.0, 2.0, 20.0) }, lean.apply(geo.vec3(0.0, -1.0, 0.0)), turn: lean, grip: grip)
+        let crate = space.add(CUBE, lean.apply(geo.vec3(0.0, 0.5, 0.0)), turn: lean, grip: grip, heavy: 5.0)
+        run(mut space, 2.0)
+        let way = space.at(crate).distance_to(lean.apply(geo.vec3(0.0, 0.5, 0.0)))
+        let books = 0.5 * 9.81 * (geo.sin(0.5) - grip * geo.cos(0.5)) * 4.0
+        assert if moves { std.f32.abs(way - books) < 0.15 } else { way < 0.05 }
+    }
+}
+
+test "a ball jumps back to the height that its bounce gives" {
+    let space = grounded()
+    let ball = space.add(Shape.Ball { radius: 0.25 }, geo.vec3(0.0, 4.25, 0.0), heavy: 1.0, bounce: 0.7)
+    let knocks: u64 = 0
+    let top: f32 = 0.0
+    for i in 0..100 {
+        space.step(TICK)
+        knocks += space.knocks.len()
+        for knock in space.knocks { assert knock.speed > 0.5 && knock.hard > 0.5 && (knock.one == ball || knock.other == ball) }
+        if knocks == 1 { top = std.f32.max(top, space.at(ball).y - 0.25) }
+    }
+    assert knocks >= 1 && std.f32.abs(top - 4.0 * 0.49) < 0.25
+}
+
+test "a fast small ball does not go through a thin wall" {
+    let space = Space {}
+    let _ = space.add(Shape.Box { size: geo.vec3(0.05, 10.0, 10.0) }, geo.Vec3.ZERO)
+    let ball = space.add(Shape.Ball { radius: 0.1 }, geo.vec3(-5.0, 0.0, 0.0), heavy: 1.0, speed: geo.vec3(200.0, 0.0, 0.0))
+    run(mut space, 0.5)
+    assert space.at(ball).x < 0.0
+}
+
+test "boxes rest on triangles and roll over their edges" {
+    let space = Space {}
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    for z in 0..=20 { for x in 0..=20 { points.push(geo.vec3(x.to_f32() - 10.0, 0.0, z.to_f32() - 10.0)) } }
+    for z in 0u32..20 { for x in 0u32..20 { let at = z * 21 + x; for corner in [at, at + 1, at + 22, at, at + 22, at + 21] { corners.push(corner) } } }
+    let _ = space.add(space.solid(move points, move corners), geo.Vec3.ZERO, grip: 0.0)
+    let crate = space.add(CUBE, geo.vec3(-6.0, 0.51, 0.3), heavy: 5.0, grip: 0.0, speed: geo.vec3(3.0, 0.0, 0.0))
+    let ball = space.add(Shape.Ball { radius: 0.4 }, geo.vec3(-6.0, 0.41, 5.2), heavy: 5.0, speed: geo.vec3(3.0, 0.0, 0.0))
+    let highest: f32 = 0.0
+    for _ in 0..180 { space.step(TICK); highest = std.f32.max(highest, std.f32.max(space.at(crate).y - 0.5, space.at(ball).y - 0.4)) }
+    assert std.f32.abs(space.at(crate).x - 3.0) < 0.05 && std.f32.abs(space.at(ball).x - 3.0) < 0.2 && highest < 0.03
+    assert std.f32.abs(space.at(crate).z - 0.3) < 0.02 && tilt(space, crate) < 0.0005
+}
+
+test "joints hold, turn, stop and break" {
+    let space = Space {}
+    let hung = space.add(CUBE, geo.vec3(2.0, 0.0, 0.0), heavy: 5.0)
+    let _ = space.pin(hung, Body.NONE, geo.Vec3.ZERO)
+    let far: f32 = 0.0
+    let lowest: f32 = 0.0
+    for _ in 0..300 { space.step(TICK); far = std.f32.max(far, std.f32.abs(space.at(hung).length() - 2.0)); lowest = std.f32.min(lowest, space.at(hung).y) }
+    assert far < 0.02 && lowest < -1.9
+
+    let door = space.add(Shape.Box { size: geo.vec3(1.0, 2.0, 0.1) }, geo.vec3(20.5, 0.0, 0.0), heavy: 10.0)
+    let _ = space.hinge(door, Body.NONE, geo.vec3(20.0, 0.0, 0.0), geo.Vec3.UP, high: 1.2, speed: 2.0, force: 50.0)
+    run(mut space, 3.0)
+    let way = space.turn(door).apply(geo.Vec3.RIGHT)
+    assert std.f32.abs(way.y) < 0.01 && std.f32.abs(std.f32.atan2(-way.z, way.x) - 1.2) < 0.02
+    assert std.f32.abs(space.at(door).y) < 0.02
+
+    let one = space.add(CUBE, geo.vec3(40.0, 0.0, 0.0), heavy: 5.0)
+    let other = space.add(CUBE, geo.vec3(41.0, 0.0, 0.0), heavy: 5.0)
+    let _ = space.pin(one, Body.NONE, geo.vec3(40.0, 0.5, 0.0))
+    let glue = space.weld(one, other, geo.vec3(40.5, 0.0, 0.0))
+    run(mut space, 2.0)
+    assert space.holds(glue) && std.f32.abs(space.at(one).distance_to(space.at(other)) - 1.0) < 0.01
+    assert space.turn(one).apply(geo.Vec3.RIGHT).dot(space.turn(other).apply(geo.Vec3.RIGHT)) > 0.999
+    space.push(other, geo.vec3(0.0, 0.0, 500.0), space.at(other))
+    space.hold(glue, strong: 300.0)
+    run(mut space, 0.5)
+    assert !space.holds(glue)
+
+    let swing = space.add(Shape.Ball { radius: 0.2 }, geo.vec3(60.0, 1.0, 0.0), heavy: 1.0)
+    let _ = space.rope(swing, Body.NONE, geo.vec3(60.0, 1.0, 0.0), geo.vec3(60.0, 4.0, 0.0))
+    space.move_to(swing, geo.vec3(60.0, 3.5, 0.0))
+    run(mut space, 3.0)
+    assert std.f32.abs(space.at(swing).y - 1.0) < 0.03
+}
+
+test "a lift takes a box along, and a pile wakes when its floor goes" {
+    let space = Space {}
+    let lift = space.add(Shape.Box { size: geo.vec3(4.0, 1.0, 4.0) }, geo.vec3(0.0, -0.5, 0.0))
+    let crate = space.add(CUBE, geo.vec3(0.0, 0.5, 0.0), heavy: 5.0)
+    run(mut space, 1.0)
+    assert space.asleep(crate)
+    for i in 1..=120 { space.carry(lift, geo.vec3(i.to_f32() * 0.01, -0.5 + i.to_f32() * 0.02, 0.0), geo.Quat.IDENTITY, TICK); space.step(TICK) }
+    assert std.f32.abs(space.at(lift).y - 1.9) < 0.001 && std.f32.abs(space.at(crate).y - 2.9) < 0.03 && std.f32.abs(space.at(crate).x - 1.2) < 0.05
+    run(mut space, 1.5)
+    assert space.asleep(crate)
+    space.remove(lift)
+    run(mut space, 1.0)
+    assert space.at(crate).y < 0.0
+}
+
+fn pile(seed: i32) -> Space {
+    let space = grounded()
+    for side in [-1.0f32, 1.0] {
+        let _ = space.add(Shape.Box { size: geo.vec3(20.0, 6.0, 1.0) }, geo.vec3(0.0, 3.0, side * 8.0))
+        let _ = space.add(Shape.Box { size: geo.vec3(1.0, 6.0, 20.0) }, geo.vec3(side * 8.0, 3.0, 0.0))
+    }
+    let chance = geo.Chance.new(seed)
+    let table = space.group([Piece { shape: Shape.Box { size: geo.vec3(1.4, 0.1, 1.0) }, at: geo.vec3(0.0, 0.4, 0.0) }, Piece { shape: Shape.Box { size: geo.vec3(0.2, 0.8, 0.8) }, at: geo.vec3(-0.5, 0.0, 0.0) }, Piece { shape: Shape.Box { size: geo.vec3(0.2, 0.8, 0.8) }, at: geo.vec3(0.5, 0.0, 0.0) }])
+    for i in 0..60 {
+        let shape = if i % 6 == 0 { table } else { any_shape(mut chance) }
+        let _ = space.add(shape, geo.vec3(within(mut chance, -2.0, 2.0), 1.0 + i.to_f32() * 0.5, within(mut chance, -2.0, 2.0)), turn: any_turn(mut chance), heavy: within(mut chance, 1.0, 20.0))
+    }
+    space
+}
+
+fn Space.trace(space: Space) -> u64 {
+    let sum: u64 = 0
+    for held in space.held { for part in [held.at.x, held.at.y, held.at.z, held.turn.x, held.turn.y, held.turn.z] { sum = sum.wrapping_mul(1099511628211).wrapping_add(part.to_bits().to_u64()) } }
+    sum
+}
+
+test "a pile of all shapes comes to rest, and a copy goes on the same" {
+    let space = pile(3)
+    run(mut space, 2.0)
+    let copy = space.clone()
+    run(mut space, 2.0)
+    run(mut copy, 2.0)
+    assert space.trace() == copy.trace()
+    run(mut space, 14.0)
+    let deepest: f32 = 0.0
+    let awake: i32 = 0
+    space.meetings(ALL, ALL, { body, touch => if space.mover(body) + space.mover(touch.body) > 0 { deepest = std.f32.max(deepest, touch.deep) } })
+    for i in 1..space.movers.len() { if !space.movers[i].asleep { awake += 1 } }
+    for held in space.held { assert held.at.y > -1.01 && held.at.length() < 14.0 }
+    assert deepest < 0.07
+    assert awake == 0
+}

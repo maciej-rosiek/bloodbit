@@ -1,0 +1,176 @@
+/// Where two bodies press on each other: up to four points for each side that touches.
+namespace bump
+
+/// Bodies this near press already, so that they are never deep in each other.
+const SOON: f32 = 0.02
+const CORNERS: u64 = 8
+
+/// `at` is in the middle between the two skins.
+@derive(Copy) struct Point { at: geo.Vec3 = geo.Vec3.ZERO, gap: f32 = 0.0 }
+
+/// `normal` shows from the second body to the first.
+@derive(Copy) struct Press { normal: geo.Vec3 = geo.Vec3.UP, points: [Point; 4] = [Point {}; 4], count: u64 = 0, round: f32 = 0.0 }
+
+/// The corners of the flat side that looks most in this direction, and how well it does. A point has one corner, a line two.
+@derive(Copy) struct Face { corners: [geo.Vec3; 8] = [geo.Vec3.ZERO; 8], count: u64 = 0, normal: geo.Vec3 = geo.Vec3.UP, looks: f32 = 0.0 }
+
+fn Face.add(mut face: Face, corner: geo.Vec3) { if face.count < CORNERS { face.corners[face.count] = corner; face.count += 1 } }
+
+fn Core.face(core: Core, way: geo.Vec3) -> Face {
+    let face = Face {}
+    match core.kind {
+        .Point => face.add(core.at),
+        .Line => { face.add(core.at.sub(core.y)); face.add(core.at.add(core.y)) },
+        .Triangle => {
+            face.normal = signed(way, core.x.cross(core.y)).normalized()
+            face.looks = face.normal.dot(way)
+            face.add(core.at)
+            face.add(core.at.add(core.x))
+            face.add(core.at.add(core.y))
+        },
+        .Box => {
+            let sides = [(core.x, core.y, core.z), (core.y, core.z, core.x), (core.z, core.x, core.y)]
+            let best: u64 = 0
+            let most: f32 = -1.0
+            for i in 0u64..3 {
+                let looks = std.f32.abs(sides[i].0.dot(way)) / std.f32.max(sides[i].0.length(), 1e-9)
+                if looks > most { most = looks; best = i }
+            }
+            let out = signed(way, sides[best].0)
+            let (across, along) = (sides[best].1, sides[best].2)
+            let middle = core.at.add(out)
+            face.normal = out.normalized()
+            face.looks = most
+            face.add(middle.sub(across).sub(along))
+            face.add(middle.add(across).sub(along))
+            face.add(middle.add(across).add(along))
+            face.add(middle.sub(across).add(along))
+        },
+    }
+    face
+}
+
+/// Keeps what is on the inner side of a plane.
+fn Face.cut(face: Face, normal: geo.Vec3, d: f32) -> Face {
+    let left = Face { normal: face.normal, looks: face.looks }
+    let sides = if face.count == 2 { 1 } else { face.count }
+    if face.count == 1 { if face.corners[0].dot(normal) <= d { left.add(face.corners[0]) }; return left }
+    for i in 0..sides {
+        let one = face.corners[i]
+        let other = face.corners[(i + 1) % face.count]
+        let first = one.dot(normal) - d
+        let second = other.dot(normal) - d
+        if first <= 0.0 { left.add(one) }
+        if first * second < 0.0 { left.add(one.lerp(other, first / (first - second))) }
+        if sides == 1 && second <= 0.0 { left.add(other) }
+    }
+    left
+}
+
+/// The part of `other` that is over this side.
+fn Face.over(face: Face, other: Face) -> Face {
+    let middle = geo.Vec3.ZERO
+    for i in 0..face.count { middle = middle.add(face.corners[i]) }
+    middle = middle.over(face.count.to_f32())
+    let left = other
+    for i in 0..face.count {
+        let one = face.corners[i]
+        let edge = face.corners[(i + 1) % face.count].sub(one)
+        let out = edge.cross(face.normal).normalized()
+        if out.dot(one.sub(middle)) < 0.0 { out = out.neg() }
+        left = left.cut(out, out.dot(one) + 0.0005)
+    }
+    left
+}
+
+fn press(a: Core, b: Core) -> Option<Press> {
+    let flat_only = (a.kind == .Box || a.kind == .Triangle) && (b.kind == .Box || b.kind == .Triangle)
+    if flat_only {
+        let sides = sides_of(a, b, 0.001, SOON)
+        if sides.gap > SOON { return .None }
+        return press_flat(a, b, Near { gap: sides.gap, normal: sides.normal, at: geo.Vec3.ZERO }, Press { normal: sides.normal })
+    }
+    let found = near(a, b)
+    if found.gap > SOON { return .None }
+    let round = if a.round > 0.0 && b.round > 0.0 { std.f32.min(a.round, b.round) } else { a.round + b.round }
+    let alone = Press { normal: found.normal, count: 1, round }
+    alone.points[0] = Point { at: found.at.add(found.normal.scale(found.gap * 0.5)), gap: found.gap }
+    if a.kind is .Point { return .Some(alone) }
+    if b.kind is .Point { return .Some(alone) }
+    if a.kind is .Line { if b.kind is .Line { return .Some(side_by_side(a, b, found, alone)) } }
+    press_flat(a, b, found, alone)
+}
+
+/// `alone` is the answer when no two sides lie on each other; it has no point yet when only the sides gave the normal.
+fn press_flat(a: Core, b: Core, found: Near, alone: Press) -> Option<Press> {
+    let one = a.face(found.normal.neg())
+    let other = b.face(found.normal)
+    if more(one.looks, other.looks) < 0.995 {
+        if alone.count > 0 { return .Some(alone) }
+        let edge = apart(a.moved(found.normal.scale(CLOSE * 4.0 - found.gap)), b) ?? return .None
+        if edge.gap > SOON + CLOSE * 4.0 { return .None }
+        let single = Press { normal: found.normal, count: 1 }
+        single.points[0] = Point { at: edge.at.add(found.normal.scale(found.gap * 0.5)), gap: found.gap }
+        return .Some(single)
+    }
+    let turned = one.looks > other.looks
+    let flat = if turned { one } else { other }
+    let on = if turned { other } else { one }
+    let kept = flat.over(on)
+    let rounds = a.round + b.round
+    let foot = flat.corners[0].dot(flat.normal)
+    let points: [Point; 8] = [Point {}; 8]
+    let count: u64 = 0
+    let skin = if turned { a.round } else { b.round }
+    for i in 0..kept.count {
+        let deep = kept.corners[i].dot(flat.normal) - foot
+        if deep - rounds > SOON { continue }
+        points[count] = Point { at: kept.corners[i].add(flat.normal.scale((skin * 2.0 - rounds - deep) * 0.5)), gap: deep - rounds }
+        count += 1
+    }
+    if count == 0 { return if alone.count > 0 { .Some(alone) } else { .None } }
+    let normal = if turned { flat.normal.neg() } else { flat.normal }
+    .Some(four(points, count, Press { normal, round: alone.round }))
+}
+
+/// Two capsules that lie along each other touch at both ends of the common part.
+fn side_by_side(a: Core, b: Core, found: Near, alone: Press) -> Press {
+    let way = a.y.normalized()
+    if std.f32.abs(way.dot(b.y.normalized())) < 0.995 { return alone }
+    let reach = a.y.length()
+    let common = b.face(found.normal).cut(way, way.dot(a.at) + reach).cut(way.neg(), reach - way.dot(a.at))
+    let press = Press { normal: found.normal, round: alone.round }
+    for i in 0..std.num.min(common.count, 2) {
+        let over = a.at.sub(common.corners[i]).dot(found.normal)
+        let gap = over - a.round - b.round
+        if gap > SOON { continue }
+        press.points[press.count] = Point { at: common.corners[i].add(found.normal.scale(b.round + gap * 0.5)), gap }
+        press.count += 1
+    }
+    if press.count == 0 { alone } else { press }
+}
+
+/// The deepest point, the one farthest from it, and the two that make the largest area with these.
+fn four(points: [Point; 8], count: u64, blank: Press) -> Press {
+    let press = blank
+    if count <= 4 { for i in 0..count { press.points[i] = points[i] }; press.count = count; return press }
+    let first: u64 = 0
+    for i in 1..count { if points[i].gap < points[first].gap { first = i } }
+    let second = first
+    let far: f32 = 0.0
+    for i in 0..count { let long = points[i].at.distance_squared_to(points[first].at); if long > far { far = long; second = i } }
+    let edge = points[second].at.sub(points[first].at)
+    let third = first
+    let fourth = first
+    let most: f32 = 0.0
+    let least: f32 = 0.0
+    for i in 0..count {
+        let area = edge.cross(points[i].at.sub(points[first].at)).dot(press.normal)
+        if area > most { most = area; third = i }
+        if area < least { least = area; fourth = i }
+    }
+    press.points[0] = points[first]
+    press.count = 1
+    for i in [second, third, fourth] { if i != first { press.points[press.count] = points[i]; press.count += 1 } }
+    press
+}

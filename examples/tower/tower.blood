@@ -1,0 +1,119 @@
+/// A ball on a chain swings into a tower of planks, and a wheel stirs the rest. A click throws a ball, R builds the tower again, a drag with the right button turns the camera.
+namespace tower
+
+const PLANK: geo.Vec3 = geo.Vec3 { x: 3.0, y: 0.5, z: 0.9 }
+
+/// A body and the node that shows it.
+@derive(Copy, std.Show) struct Part { node: bloodbit.Node, body: bump.Body }
+
+@derive(std.Show) pub struct Tower {
+    space: bump.Space
+    look: bloodbit.Orbit = bloodbit.Orbit { target: geo.Vec3 { x: 2.0, y: 4.0, z: 0.0 }, distance: 19.0, turn: 0.45, lift: 0.22 }
+    parts: Vec<Part> = []
+    wood: Vec<bloodbit.Material> = []
+    iron: bloodbit.Material
+    planks: u64 = 0
+    hits: u64 = 0
+}
+
+fn Tower.add(mut me: Tower, mut scene: bloodbit.Scene, move mesh: stage.Mesh, material: bloodbit.Material, shape: bump.Shape, at: geo.Vec3, kept: bump.Kept) -> bump.Body {
+    let node = scene.mesh(scene.geometry(move mesh), material)
+    let body = me.space.add(shape, at, kept)
+    me.parts.push(Part { node, body })
+    body
+}
+
+fn Tower.ball(mut me: Tower, mut scene: bloodbit.Scene, radius: f32, at: geo.Vec3, kept: bump.Kept) -> bump.Body {
+    me.add(mut scene, bloodbit.sphere(radius), me.iron, bump.Shape.Ball { radius }, at, kept)
+}
+
+/// Three planks for each floor, each floor across the one below.
+fn Tower.build(mut me: Tower, mut scene: bloodbit.Scene) {
+    let plank = scene.geometry(bloodbit.box(PLANK.x, PLANK.y, PLANK.z))
+    for i in 0i32..54 {
+        let floor = i / 3
+        let turn = bloodbit.turned(bloodbit.UP, if floor % 2 == 0 { 0.0 } else { bloodbit.PI * 0.5 })
+        let at = turn.apply(bloodbit.vec3(0.0, 0.25 + floor.to_f32() * 0.5, (i % 3 - 1).to_f32() * 1.0))
+        let body = me.space.add(bump.Shape.Box { size: PLANK }, at, turn: turn, heavy: 8.0, grip: 0.45)
+        me.parts.push(Part { node: scene.mesh(plank, me.wood[(i % 4).to_u64()]), body })
+    }
+}
+
+/// Links of a chain, and a heavy ball at its end.
+fn Tower.hang(mut me: Tower, mut scene: bloodbit.Scene) {
+    let top = bloodbit.vec3(-1.5, 13.0, 0.0)
+    let way = bloodbit.vec3(-0.82, -0.57, 0.12).normalized()
+    let before = bump.Body.NONE
+    let turn = geo.Quat.looking(way, bloodbit.UP).mul(bloodbit.turned(bloodbit.RIGHT, bloodbit.PI * 0.5))
+    for i in 0..10 {
+        let link = me.add(mut scene, bloodbit.capsule(0.09, 0.78), me.iron, bump.Shape.Capsule { radius: 0.09, height: 0.78 }, top.add(way.scale(i.to_f32() * 0.8 + 0.4)), bump.Kept { turn, heavy: 20.0 })
+        let _ = me.space.pin(link, before, top.add(way.scale(i.to_f32() * 0.8)))
+        before = link
+    }
+    let ball = me.ball(mut scene, 0.9, top.add(way.scale(8.9)), bump.Kept { heavy: 700.0, speed: bloodbit.vec3(6.0, -8.6, 0.0) })
+    let _ = me.space.weld(ball, before, top.add(way.scale(8.0)))
+}
+
+/// A cross of two beams that a motor turns.
+fn Tower.stir(mut me: Tower, mut scene: bloodbit.Scene) {
+    let at = bloodbit.vec3(5.5, 0.55, 0.0)
+    let beam = bump.Shape.Box { size: bloodbit.vec3(4.0, 0.5, 0.3) }
+    let cross = me.space.group([bump.Piece { shape: beam }, bump.Piece { shape: beam, turn: bloodbit.turned(bloodbit.UP, bloodbit.PI * 0.5) }])
+    let body = me.space.add(cross, at, heavy: 60.0)
+    let _ = me.space.hinge(body, bump.Body.NONE, at, bloodbit.UP, speed: 1.5, force: 900.0)
+    let node = scene.group()
+    let geometry = scene.geometry(bloodbit.box(4.0, 0.5, 0.3))
+    for i in 0..2 {
+        let one = scene.mesh(geometry, me.iron)
+        scene.turn_to(one, bloodbit.turned(bloodbit.UP, i.to_f32() * bloodbit.PI * 0.5))
+        let _ = scene.attach(one, node)
+    }
+    me.parts.push(Part { node, body })
+}
+
+fn Tower.fresh(mut me: Tower, mut scene: bloodbit.Scene) {
+    for part in me.parts { me.space.remove(part.body); scene.remove(part.node) }
+    me.parts.clear()
+    me.build(mut scene)
+    me.hang(mut scene)
+    me.stir(mut scene)
+}
+
+impl bloodbit.Game for Tower {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Tower" } }
+
+    fn start(mut app: bloodbit.App) -> Tower {
+        let me = Tower { space: bump.Space {}, iron: app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0x4a5560), metalness: 0.9, roughness: 0.35 }) }
+        for colour in [0xd9a066u32, 0xc98b4f, 0xe3b47c, 0xb9793f] { me.wood.push(app.scene.material(bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.7 })) }
+        let ground = app.scene.add(bloodbit.box(80.0, 1.0, 80.0), bloodbit.Standard { colour: bloodbit.hex(0x8d9a86), roughness: 0.95 })
+        app.scene.move_to(ground, bloodbit.vec3(0.0, -0.5, 0.0))
+        let _ = me.space.add(bump.Shape.Box { size: bloodbit.vec3(80.0, 1.0, 80.0) }, bloodbit.vec3(0.0, -0.5, 0.0))
+        me.fresh(mut app.scene)
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 2.0, shadow: true, reach: 45.0 })
+        app.scene.turn_to(sun, bloodbit.euler(-0.8, 0.9, 0.0))
+        app.scene.sky = .Some(bloodbit.Sky { ground: bloodbit.hex(0x7c8876) })
+        let _ = app.scene.camera(bloodbit.Lens { angle: 50.0 })
+        let _ = app.label("Click: throw a ball. R: build again. Right button: look.", 16.0, 12.0)
+        me
+    }
+
+    fn turn(mut me: Tower, mut app: bloodbit.App) {
+        if app.input.pressed(.R) { me.fresh(mut app.scene) }
+        if app.input.clicked(.Left) {
+            let line = app.ray()
+            let _ = me.ball(mut app.scene, 0.3, line.from_.add(line.way), bump.Kept { heavy: 25.0, bounce: 0.2, speed: line.way.scale(28.0) })
+        }
+        me.space.step(std.f32.min(app.seconds, 1.0 / 30.0))
+        me.hits += me.space.knocks.len()
+        for part in me.parts {
+            if me.space.asleep(part.body) { continue }
+            app.scene.move_to(part.node, me.space.at(part.body))
+            app.scene.turn_to(part.node, me.space.turn(part.body))
+        }
+        me.look.update(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Tower>() }
+}

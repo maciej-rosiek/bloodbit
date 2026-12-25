@@ -1,0 +1,227 @@
+/// What holds two bodies together.
+namespace bump
+
+@derive(Copy, Eq, Hash, std.Show) pub struct Link { index: u32 = NOTHING, age: u32 = 0 }
+pub const Link.NONE: Link = Link { index: NOTHING, age: 0 }
+
+@derive(Copy, Eq) enum Tie { Pin, Hinge, Weld, Rope }
+
+/// How a joint holds. Angles are in radians from how the bodies stand when it is made.
+@derive(Copy, std.Show) pub struct Hold {
+    /// Breaks when it must hold more than this, in newtons.
+    pub strong: f32 = std.f32.INFINITY
+    pub low: f32 = std.f32.NEG_INFINITY
+    pub high: f32 = std.f32.INFINITY
+    /// A hinge turns by itself, in radians a second, with at most this force, in newton metres.
+    pub speed: f32 = 0.0
+    pub force: f32 = 0.0
+}
+
+/// The inner places and ways count from the middles of the bodies and turn with them.
+@derive(Copy) struct Joint {
+    tie: Tie
+    alive: bool = true
+    age: u32 = 0
+    body_one: Body
+    body_other: Body
+    one: u32 = 0
+    other: u32 = 0
+    inner_one: geo.Vec3
+    inner_other: geo.Vec3
+    axis_one: geo.Vec3 = geo.Vec3.UP
+    axis_other: geo.Vec3 = geo.Vec3.UP
+    /// The second body as the first one saw it.
+    seen: geo.Quat = geo.Quat.IDENTITY
+    long: f32 = 0.0
+    hold: Hold = Hold {}
+    pull: geo.Vec3 = geo.Vec3.ZERO
+    twist: geo.Vec3 = geo.Vec3.ZERO
+    motor: f32 = 0.0
+    stop: f32 = 0.0
+    /// The most that it had to hold in the last step, in newtons.
+    load: f32 = 0.0
+}
+
+fn Space.tie(mut space: Space, tie: Tie, one: Body, other: Body, at_one: geo.Vec3, at_other: geo.Vec3, axis: geo.Vec3, hold: Hold) -> Link {
+    let a = space.mover(one)
+    let b = space.mover(other)
+    if space.movers.is_empty() || space.movers[a].light + space.movers[b].light == 0.0 { return Link.NONE }
+    let turn_a = space.movers[a].motion.turn.inverse()
+    let turn_b = space.movers[b].motion.turn.inverse()
+    let joint = Joint {
+        tie, body_one: one, body_other: other, one: a.to_u32(), other: b.to_u32()
+        inner_one: turn_a.apply(at_one.sub(space.movers[a].middle)), inner_other: turn_b.apply(at_other.sub(space.movers[b].middle))
+        axis_one: turn_a.apply(axis.normalized()), axis_other: turn_b.apply(axis.normalized())
+        seen: turn_a.mul(space.movers[b].motion.turn), long: at_one.distance_to(at_other), hold
+    }
+    space.wake(a)
+    space.wake(b)
+    let index = space.free_joints.pop() ?? { space.joints.push(joint); (space.joints.len() - 1).to_u32() }
+    joint.age = space.joints[index.to_u64()].age
+    space.joints[index.to_u64()] = joint
+    Link { index, age: joint.age }
+}
+
+/// Holds one place of the first body at the same place of the other, which turns freely. `other` can be a body without weight, or `Body.NONE` for the world.
+pub fn Space.pin(mut space: Space, one: Body, other: Body, at: geo.Vec3, hold: Hold = Hold {}) -> Link { space.tie(.Pin, one, other, at, at, geo.Vec3.UP, hold) }
+/// Turns only round an axis: a door, a wheel.
+pub fn Space.hinge(mut space: Space, one: Body, other: Body, at: geo.Vec3, axis: geo.Vec3, hold: Hold = Hold {}) -> Link { space.tie(.Hinge, one, other, at, at, axis, hold) }
+/// Makes one piece of two bodies.
+pub fn Space.weld(mut space: Space, one: Body, other: Body, at: geo.Vec3, hold: Hold = Hold {}) -> Link { space.tie(.Weld, one, other, at, at, geo.Vec3.UP, hold) }
+/// Keeps two places not farther from each other than they are now.
+pub fn Space.rope(mut space: Space, one: Body, other: Body, at_one: geo.Vec3, at_other: geo.Vec3, hold: Hold = Hold {}) -> Link { space.tie(.Rope, one, other, at_one, at_other, geo.Vec3.UP, hold) }
+
+/// False when it broke, was cut, or lost a body.
+pub fn Space.holds(space: Space, link: Link) -> bool { link.index.to_u64() < space.joints.len() && space.joints[link.index.to_u64()].alive && space.joints[link.index.to_u64()].age == link.age }
+
+pub fn Space.cut(mut space: Space, link: Link) { if space.holds(link) { space.end_joint(link.index.to_u64()) } }
+
+/// Another motor or other ends for a joint.
+pub fn Space.hold(mut space: Space, link: Link, hold: Hold) {
+    if !space.holds(link) { return }
+    let joint = space.joints[link.index.to_u64()]
+    space.joints[link.index.to_u64()].hold = hold
+    space.wake(joint.one.to_u64())
+    space.wake(joint.other.to_u64())
+}
+
+fn Space.end_joint(mut space: Space, index: u64) {
+    let joint = space.joints[index]
+    space.joints[index].alive = false
+    space.joints[index].age = joint.age.wrapping_add(1)
+    space.free_joints.push(index.to_u32())
+    if space.alive(joint.body_one) { space.wake(joint.one.to_u64()) }
+    if space.alive(joint.body_other) { space.wake(joint.other.to_u64()) }
+}
+
+fn Space.drop_joints(mut space: Space) {
+    for i in 0..space.joints.len() {
+        let joint = space.joints[i]
+        if !joint.alive { continue }
+        let lost = !space.alive(joint.body_one) || joint.body_other != Body.NONE && !space.alive(joint.body_other)
+        space.joints[i].load = 0.0
+        if lost || joint.hold.strong < joint.load { space.end_joint(i) }
+    }
+}
+
+/// Two bodies on one joint do not press on each other.
+fn Space.joined(space: Space, one: u32, other: u32) -> bool {
+    for joint in space.joints { if joint.alive && joint.tie != .Rope && (joint.one == one && joint.other == other || joint.one == other && joint.other == one) { return true } }
+    false
+}
+
+fn Joint.idle(joint: Joint, movers: Vec<Mover>) -> bool {
+    let one = movers[joint.one.to_u64()]
+    let other = movers[joint.other.to_u64()]
+    !joint.alive || (one.asleep || one.light == 0.0) && (other.asleep || other.light == 0.0)
+}
+
+/// The three ways of a weld, or the two that a hinge does not turn round and the one that it does.
+fn Joint.ways(joint: Joint, axis: geo.Vec3) -> (geo.Vec3, geo.Vec3, geo.Vec3) {
+    if joint.tie == .Weld { return (geo.Vec3.RIGHT, geo.Vec3.UP, geo.Vec3.BACK) }
+    let (across, along) = sideways(axis)
+    (across, along, axis)
+}
+
+fn Joint.start(joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>) {
+    if joint.idle(movers) { return }
+    let pair = Pair.of(movers, motions, joint.one, joint.other)
+    let axis = pair.one.turn.apply(joint.axis_one)
+    pair.push(joint.pull, pair.one.turn.apply(joint.inner_one), pair.other.turn.apply(joint.inner_other))
+    pair.twist(joint.twist.add(axis.scale(joint.motor + joint.stop)))
+    pair.back(mut motions, joint.one, joint.other)
+}
+
+fn Pair.twist(mut pair: Pair, hard: geo.Vec3) {
+    pair.one.spin = pair.one.spin.add(pair.ease_one.apply(hard))
+    pair.other.spin = pair.other.spin.sub(pair.ease_other.apply(hard))
+}
+
+/// One divided by how easily the two turn against each other round this way.
+fn Pair.twist_weight(pair: Pair, way: geo.Vec3) -> f32 {
+    let ease = way.dot(pair.ease_one.apply(way)) + way.dot(pair.ease_other.apply(way))
+    if ease > 0.0 { 1.0 / ease } else { 0.0 }
+}
+
+fn Joint.solve(mut joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>, soft: Soft, h: f32, pushes: bool) {
+    if joint.idle(movers) { return }
+    let pair = Pair.of(movers, motions, joint.one, joint.other)
+    let rate = if pushes { soft.rate } else { 0.0 }
+    let share = if pushes { soft.share } else { 1.0 }
+    let yields = if pushes { soft.yields } else { 0.0 }
+    if joint.tie == .Hinge || joint.tie == .Weld { joint.solve_turn(mut pair, h, rate, share, yields) }
+    let at_one = pair.one.turn.apply(joint.inner_one)
+    let at_other = pair.other.turn.apply(joint.inner_other)
+    let away = movers[joint.one.to_u64()].middle.add(pair.one.way).add(at_one).sub(movers[joint.other.to_u64()].middle.add(pair.other.way).add(at_other))
+    let speed = pair.one.at(at_one).sub(pair.other.at(at_other))
+    let pull = joint.pull
+    if joint.tie == .Rope {
+        let long = away.length()
+        let way = away.normalized()
+        let gap = long - joint.long
+        let weight = weight_for(movers[joint.one.to_u64()], movers[joint.other.to_u64()], at_one, at_other, way)
+        let bias = if gap < 0.0 { gap / h } else { rate * gap }
+        let now = -joint.pull.length()
+        let next = if gap < 0.0 { now - weight * (speed.dot(way) + bias) } else { now - weight * share * (speed.dot(way) + bias) - yields * now }
+        pull = way.scale(std.f32.min(next, 0.0))
+    } else {
+        let ease = Basis_plus(Basis_plus(round_basis(pair.light_one + pair.light_other), at_end(pair.ease_one, at_one)), at_end(pair.ease_other, at_other))
+        pull = joint.pull.sub(ease.inverse().apply(speed.add(away.scale(rate))).scale(share)).sub(joint.pull.scale(yields))
+    }
+    pair.push(pull.sub(joint.pull), at_one, at_other)
+    joint.pull = pull
+    joint.load = std.f32.max(joint.load, pull.length() / h)
+    pair.back(mut motions, joint.one, joint.other)
+}
+
+/// How easily a push at the end of the arm moves that end by turning.
+fn at_end(ease: geo.Basis, arm: geo.Vec3) -> geo.Basis {
+    geo.Basis { x: ease.apply(arm.cross(geo.Vec3.RIGHT)).cross(arm), y: ease.apply(arm.cross(geo.Vec3.UP)).cross(arm), z: ease.apply(arm.cross(geo.Vec3.BACK)).cross(arm) }
+}
+
+fn Joint.solve_turn(mut joint: Joint, mut pair: Pair, h: f32, rate: f32, share: f32, yields: f32) {
+    let axis = pair.one.turn.apply(joint.axis_one)
+    let (first, second, third) = joint.ways(axis)
+    let by = pair.one.turn.mul(joint.seen).mul(pair.other.turn.inverse())
+    let off = if joint.tie == .Weld { geo.vec3(by.x, by.y, by.z).scale(if by.w < 0.0 { -2.0 } else { 2.0 }) } else { pair.other.turn.apply(joint.axis_other).cross(axis) }
+    for way in [first, second, third] {
+        if joint.tie == .Hinge && way == axis { continue }
+        let now = joint.twist.dot(way)
+        let speed = pair.one.spin.sub(pair.other.spin).dot(way)
+        let change = -pair.twist_weight(way) * share * (speed + rate * off.dot(way)) - yields * now
+        joint.twist = joint.twist.add(way.scale(change))
+        pair.twist(way.scale(change))
+    }
+    if joint.tie != .Hinge { return }
+    let weight = pair.twist_weight(axis)
+    if joint.hold.force > 0.0 {
+        let speed = pair.one.spin.sub(pair.other.spin).dot(axis)
+        let motor = geo.clamp(joint.motor - weight * (speed - joint.hold.speed), -joint.hold.force * h, joint.hold.force * h)
+        pair.twist(axis.scale(motor - joint.motor))
+        joint.motor = motor
+    } else { joint.motor = 0.0 }
+    if joint.hold.low == std.f32.NEG_INFINITY && joint.hold.high == std.f32.INFINITY { return }
+    let angle = 2.0 * turn_angle(geo.vec3(by.x, by.y, by.z).dot(axis), by.w)
+    let below = angle - joint.hold.low
+    let above = joint.hold.high - angle
+    let side: f32 = if below < above { 1.0 } else { -1.0 }
+    let gap = std.f32.min(below, above)
+    let speed = pair.one.spin.sub(pair.other.spin).dot(axis) * side
+    let now = std.f32.max(joint.stop * side, 0.0)
+    let next = if gap > 0.0 { now - weight * (speed + gap / h) } else { now - weight * share * (speed + rate * gap) - yields * now }
+    let stop = std.f32.max(next, 0.0) * side
+    pair.twist(axis.scale(stop - joint.stop))
+    joint.stop = stop
+}
+
+/// The angle whose sine and cosine go like these two, from minus to plus a quarter turn. Own arithmetic, so it is the same on each system.
+fn turn_angle(sine: f32, cosine: f32) -> f32 {
+    let s = if cosine < 0.0 { -sine } else { sine }
+    let c = std.f32.abs(cosine)
+    let steep = std.f32.abs(s) > c
+    let t = if steep { c / std.f32.abs(s) } else { std.f32.abs(s) / std.f32.max(c, 1e-9) }
+    let q = t * t
+    let angle = t * (0.99997726 + q * (-0.33262347 + q * (0.19354346 + q * (-0.11643287 + q * (0.05265332 - q * 0.01172120)))))
+    let whole = if steep { geo.PI * 0.5 - angle } else { angle }
+    if s < 0.0 { -whole } else { whole }
+}

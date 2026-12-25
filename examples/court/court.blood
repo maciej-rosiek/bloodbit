@@ -4,10 +4,11 @@ namespace court
 
 const YARD: u32 = 1
 const BALLS: u32 = 2
+const PERSON: u32 = 4
 const COUNT: i32 = 300
 const ROUND: [(f32, f32); 7] = [(7.0, 7.0), (-6.5, 7.0), (-6.5, 1.5), (-7.0, -4.0), (0.0, -7.5), (7.5, -7.5), (7.5, 2.0)]
 
-@derive(Copy, std.Show) struct Ball { node: bloodbit.Node, body: bump.Body, at: geo.Vec3, speed: geo.Vec3 }
+@derive(Copy, std.Show) struct Ball { node: bloodbit.Node, body: bump.Body }
 
 @derive(std.Show) pub struct Court {
     space: bump.Space
@@ -55,29 +56,9 @@ fn Court.fill(mut me: Court, mut scene: bloodbit.Scene) {
     for i in 0..COUNT {
         let at = bloodbit.vec3(chance.single() * 22.0 - 11.0, 2.5 + chance.single() * 4.0, chance.single() * 22.0 - 11.0)
         let speed = bloodbit.vec3(chance.single() * 6.0 - 3.0, 0.0, chance.single() * 6.0 - 3.0)
-        let body = me.space.add(bump.Shape.Ball { radius: 0.2 }, at, layer: BALLS, tag: i.to_u64())
-        me.balls.push(Ball { node: scene.mesh(ball, colours[(i % 4).to_u64()]), body, at, speed })
+        let body = me.space.add(bump.Shape.Ball { radius: 0.2 }, at, layer: BALLS, heavy: 0.5, bounce: 0.75, speed: speed)
+        me.balls.push(Ball { node: scene.mesh(ball, colours[(i % 4).to_u64()]), body })
     }
-}
-
-/// A ball flies to the first thing on its way and jumps off it. Another ball takes a part of the speed.
-fn Court.fly(mut me: Court, i: u64, seconds: f32) {
-    let ball = me.balls[i]
-    ball.speed.y -= 9.8 * seconds
-    let left = seconds
-    for _ in 0..3 {
-        let way = ball.speed.scale(left)
-        let hit = me.space.sweep(bump.Shape.Ball { radius: 0.2 }, ball.at, way, but: ball.body) ?? { ball.at = ball.at.add(way); break }
-        ball.at = ball.at.add(way.normalized().scale(hit.distance))
-        left -= hit.distance / std.f32.max(ball.speed.length(), 0.001)
-        let against = ball.speed.dot(hit.normal)
-        ball.speed = ball.speed.sub(hit.normal.scale(against * (if against < -0.6 { 1.72 } else { 1.0 }))).scale(0.995)
-        if me.space.layer(hit.body) == BALLS { me.balls[me.space.tag(hit.body)].speed = me.balls[me.space.tag(hit.body)].speed.add(hit.normal.scale(against * 0.7)) }
-    }
-    if ball.at.y < -20.0 { ball.at = bloodbit.vec3(0.0, 5.0, 0.0); ball.speed = geo.Vec3.ZERO }
-    ball.at = me.space.free(bump.Shape.Ball { radius: 0.2 }, ball.at, but: ball.body)
-    me.space.move_to(ball.body, ball.at)
-    me.balls[i] = ball
 }
 
 fn Court.wish(mut me: Court, app: bloodbit.App) -> geo.Vec3 {
@@ -109,6 +90,7 @@ impl bloodbit.Game for Court {
         let _ = app.scene.attach(face, figure)
         let me = Court { space: bump.Space {}, walker: bump.Walker { at: bloodbit.vec3(7.5, 0.0, 5.0), layers: YARD }, figure }
         me.look.target = me.walker.at
+        me.walker.but = me.space.add(me.walker.shape(), me.walker.middle(), layer: PERSON)
         me.yard(mut app.scene)
         me.fill(mut app.scene)
         let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.7, shadow: true })
@@ -126,20 +108,10 @@ impl bloodbit.Game for Court {
         me.walker.walk(me.space, wish, seconds)
         app.scene.move_to(me.figure, me.walker.middle())
         if wish.length() > 0.0 { app.scene.turn_to(me.figure, app.scene.turn(me.figure).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(seconds * 12.0, 0.0, 1.0))) }
-        me.kick()
-        for i in 0..me.balls.len() { me.fly(i, seconds); app.scene.move_to(me.balls[i].node, me.balls[i].at) }
+        me.space.carry(me.walker.but, me.walker.middle(), geo.Quat.IDENTITY, seconds)
+        me.space.step(seconds)
+        for ball in me.balls { app.scene.move_to(ball.node, me.space.at(ball.body)); app.scene.turn_to(ball.node, me.space.turn(ball.body)) }
         me.see(mut app)
-    }
-}
-
-/// The walker pushes the balls that it touches.
-fn Court.kick(mut me: Court) {
-    let hits: Vec<bump.Touch> = []
-    me.space.touches(me.walker.shape(), me.walker.middle(), { touch => hits.push(touch) }, layers: BALLS, spare: 0.05)
-    for hit in hits {
-        let i = me.space.tag(hit.body)
-        let away = bloodbit.vec3(-hit.normal.x, 0.3, -hit.normal.z).normalized()
-        me.balls[i].speed = me.balls[i].speed.add(away.scale(std.f32.max(me.walker.speed.length() * 1.3 - me.balls[i].speed.dot(away), 0.0)))
     }
 }
 
