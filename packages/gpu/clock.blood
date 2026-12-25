@@ -6,8 +6,11 @@ const MARKS: u64 = 64
 /// The first frames make pipelines and fill memory, so they do not count for the mean.
 const WARMING: u64 = 10
 
-/// The marks of one frame on its way.
-struct Clock { raw: u64, buffer: u64, names: Vec<str> = [] }
+/// The marks of one frame on its way. `copied` names those that are in the buffer.
+struct Clock { raw: u64, buffer: u64, names: Vec<str> = [], copied: Vec<str> = [] }
+
+/// A card may tell two marks in the wrong order. Then nothing is known to lie between them.
+fn between(first: u64, second: u64) -> u64 { if second > first { second - first } else { 0 } }
 
 /// From now on `mark` counts, and `spent` tells the times.
 pub fn Device.time(mut device: Device) needs { Nri } fails { Error } {
@@ -32,25 +35,25 @@ pub fn Device.mark(mut device: Device, name: str) needs { Nri } {
 fn Device.stop_clock(mut device: Device) needs { Nri } {
     let at = device.frame % FRAMES
     if at >= device.clocks.len() || device.clocks[at].names.len() == 0 { return }
-    let commands = device.turn().draws
-    let marks = device.clocks[at].names.len().to_u32()
-    Nri.mark(commands, device.clocks[at].raw, marks)
-    Nri.copy_marks(commands, device.clocks[at].raw, marks + 1, device.clocks[at].buffer)
+    Nri.mark(device.turn().draws, device.clocks[at].raw, device.clocks[at].names.len().to_u32())
 }
 
-/// Reads what the card noted when it drew the frame before with the same clock.
+/// Reads the marks that the last frame with this clock copied, and copies those that it made. A frame cannot copy its own: Metal writes the last ones after the copy.
 fn Device.restart_clock(mut device: Device) needs { Nri } {
     let at = device.frame % FRAMES
     if at >= device.clocks.len() { return }
-    let names = std.mem.take(mut device.clocks[at].names)
+    let names = std.mem.take(mut device.clocks[at].copied)
     if names.len() > 0 {
         let marks: Vec<u64> = Vec.filled(MARKS, 0)
         let length = Nri.read_marks(device.raw, device.clocks[at].buffer, mut marks, names.len().to_u32() + 1)
         device.spent = []
-        for i in 0..names.len() { device.spent.push((names[i].clone(), (marks[i + 1] - marks[i]).to_f64() * length)) }
+        for i in 0..names.len() { device.spent.push((names[i].clone(), between(marks[i], marks[i + 1]).to_f64() * length)) }
         device.timed += 1
         if device.timed > WARMING { for (name, spent) in device.spent { device.totals.insert(name.clone(), (device.totals.lookup_str(name) ?? 0.0) + spent) } }
     }
+    device.clocks[at].copied = std.mem.take(mut device.clocks[at].names)
+    let made = device.clocks[at].copied.len().to_u32()
+    if made > 0 { Nri.copy_marks(device.turn().draws, device.clocks[at].raw, made + 1, device.clocks[at].buffer) }
     Nri.clear_marks(device.turn().draws, device.clocks[at].raw, MARKS.to_u32())
 }
 
