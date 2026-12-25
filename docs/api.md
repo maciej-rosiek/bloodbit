@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [voxels](voxel.md), [models and files](assets.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [voxels](voxel.md), [models and files](assets.md).
 
 A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` builds the scene, `turn` comes before each frame. All else hangs on `app`.
 

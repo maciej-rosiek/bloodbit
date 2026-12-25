@@ -100,6 +100,7 @@ Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and 
 `app.pick()` and `scene.cast(ray)` find nodes. For things that stop each other use a `bump.Space`: `docs/bump.md` has the whole API on one page, and
 `examples/court` is a game with it. `scene.body(node, mut space)` makes a body from the triangles of a node, `space.ray` and `space.sweep` ask what
 is on the way, and `bump.Walker` is a character that climbs steps and slides along walls (`Walk.step` for first person).
+For paths and crowds that find their way use `ways`: `docs/ways.md`.
 With `heavy: 20.0` a body falls, rests and pushes: call `space.step(app.seconds)` in each turn. `examples/tower` has joints and a motor.
 
 ## Run without a window
@@ -120,7 +121,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 ## Packages
 
-`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `stage` (what is drawn, as plain data;
+`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `ways` (paths and crowds), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](docs/voxel.md).
