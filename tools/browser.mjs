@@ -1,5 +1,6 @@
 // Opens a game that tools/web.sh made in a hidden Chrome and keeps its picture, without any package of npm:
 //   node tools/browser.mjs dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0] [--software]
+//   node tools/browser.mjs https://maciej-rosiek.github.io/bloodbit/cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/cube-web --serve
 // BLOODBIT_BROWSER names the program. The command fails when the page writes an error.
 import { spawn } from "node:child_process";
@@ -17,21 +18,23 @@ const PATIENCE_MS = 120_000;
 
 const { values: wish, positionals: [folder] } = parseArgs({
     allowPositionals: true,
-    options: { picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
+    options: { picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
 });
 
 const server = createServer(async (request, answer) => {
-    const path = normalize(decodeURIComponent(new URL(request.url, "http://page").pathname)).replace(/^[/\\]+/, "") || "index.html";
+    const asked = normalize(decodeURIComponent(new URL(request.url, "http://page").pathname)).replace(/^[/\\]+/, "");
+    const path = asked === "" || asked.endsWith("/") ? `${asked}index.html` : asked;
     if (path.startsWith("..")) return answer.writeHead(403).end();
     try {
-        const body = path === "hands.txt" && wish.hands ? await readFile(wish.hands) : await readFile(join(folder, path));
+        const body = await readFile(join(folder, path));
         answer.writeHead(200, { "content-type": TYPES[extname(path)] ?? "application/octet-stream", "cache-control": "no-store" }).end(body);
     } catch {
         answer.writeHead(path === "favicon.ico" ? 204 : 404).end();
     }
 });
-await new Promise((ready) => server.listen(Number(wish.port), "127.0.0.1", ready));
-const address = `http://127.0.0.1:${server.address().port}/`;
+const isAddress = /^https?:/.test(folder);
+if (!isAddress) await new Promise((ready) => server.listen(Number(wish.port), "127.0.0.1", ready));
+const address = isAddress ? folder : `http://127.0.0.1:${server.address().port}/`;
 
 async function findBrowser() {
     if (process.env.BLOODBIT_BROWSER) return process.env.BLOODBIT_BROWSER;
@@ -98,7 +101,7 @@ async function look() {
         for (const area of ["Runtime", "Log", "Page"]) await send(`${area}.enable`);
         await send("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
         const variables = new URLSearchParams({ BLOODBIT_WINDOW: "1", BLOODBIT_PICTURE: "page" });
-        if (wish.hands && existsSync(wish.hands)) variables.set("BLOODBIT_HANDS", "hands.txt");
+        if (wish.hands) variables.set("BLOODBIT_HANDS", wish.hands);
         if (wish.frames) variables.set("BLOODBIT_FRAMES", wish.frames);
         const from = performance.now();
         await send("Page.navigate", { url: `${address}?${variables}` });
@@ -119,6 +122,11 @@ async function look() {
             await mouse("mouseReleased", middle.x + across, middle.y + down, 0);
         }
         await until("ended", "failed");
+        if (wish.sound) {
+            const { result } = await send("Runtime.evaluate", { expression: "document.documentElement.dataset.sound" });
+            console.log(`sound: ${result.value}`);
+            if (result.value !== "running") errors.push("the sound did not start after the click");
+        }
         console.log(`${await state()} after ${Math.round(performance.now() - from)} ms`);
         if ((await state()) === "failed") errors.push("the game failed");
         if (wish.picture && (await state()) === "ended") {

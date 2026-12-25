@@ -72,6 +72,99 @@ jobs:
           name: pictures-linux
           path: dist/pictures
 
+  web:
+    runs-on: ubuntu-24.04
+    concurrency: web-${{ github.ref }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the packages of the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends cmake ninja-build pkg-config mesa-vulkan-drivers libvulkan1 weston xvfb imagemagick \
+            libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: web-linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}-${{ hashFiles('tools/web.sh') }}
+          restore-keys: linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+      - run: sh tools/setup.sh
+      - name: Build the examples for the web
+        run: sh tools/web.sh $EXAMPLES
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: web-linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}-${{ hashFiles('tools/web.sh') }}
+      - name: Paint the pictures in a browser
+        run: |
+          mkdir -p dist/pictures
+          for name in $EXAMPLES; do
+              node tools/browser.mjs dist/$name-web --software --hands examples/$name/hands.txt --picture dist/pictures/$name.png
+          done
+      - name: Compare the pictures
+        run: python3 tools/compare.py dist/pictures
+      - name: Turn the camera with the mouse, and let the sound start
+        run: |
+          node tools/browser.mjs dist/cube-web --software --drag 300,0 --picture dist/pictures/cube-turned.png
+          node tools/browser.mjs dist/bells-web --software --drag 10,0 --sound
+      - run: node tools/site.mjs $EXAMPLES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-web
+          path: dist/pictures
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/site
+
+  publish:
+    needs: web
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_PAGES == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency: pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: deploy
+
+  published:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+      - name: Play the published examples
+        run: |
+          mkdir -p dist/pictures
+          for name in cube coins bells; do
+              node tools/browser.mjs https://maciej-rosiek.github.io/bloodbit/$name/ --software --hands examples/$name/hands.txt --picture dist/pictures/$name.png
+          done
+          python3 tools/compare.py dist/pictures cube coins bells
+
   macos:
     runs-on: macos-15
     concurrency: macos-${{ github.ref }}

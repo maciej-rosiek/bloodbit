@@ -22,13 +22,26 @@ function told(error, memory) {
     return new Error(`The game broke (trap ${kind} at ${place}${nameLength ? ` in ${memory.text(name, nameLength)}` : ""})\n${error.stack}`);
 }
 
-async function readFiles() {
-    const names = await (await fetch("files.json")).json();
-    return new Map(await Promise.all(names.map(async (name) => {
+async function readFiles(tell) {
+    const sizes = Object.entries(await (await fetch("files.json")).json());
+    const whole = sizes.reduce((sum, [, size]) => sum + size, 0);
+    let had = 0;
+    return new Map(await Promise.all(sizes.map(async ([name]) => {
         const answer = await fetch(name);
-        if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
-        return [name, new Uint8Array(await answer.arrayBuffer())];
+        if (!answer.ok) throw new Error(`The file ${name} did not come (${answer.status}). Load the page again.`);
+        const parts = [];
+        for await (const part of chunksOf(answer.body)) {
+            parts.push(part);
+            had += part.length;
+            tell(Math.min(Math.round((had / whole) * 100), 100));
+        }
+        return [name, new Uint8Array(await new Blob(parts).arrayBuffer())];
     })));
+}
+
+async function* chunksOf(stream) {
+    const reader = stream.getReader();
+    for (let part = await reader.read(); !part.done; part = await reader.read()) yield part.value;
 }
 
 function pageCalls(memory, files) {
@@ -47,10 +60,16 @@ function pageCalls(memory, files) {
     };
 }
 
+const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
+
 async function play() {
-    say("loading", "Loading ...");
-    const complain = (text) => console.error(text);
-    const [card, files, module] = await Promise.all([openCard(), readFiles(), WebAssembly.compileStreaming(fetch("game.wasm"))]);
+    say("loading", "Loading");
+    const card = await openCard();
+    const files = await readFiles((percent) => say("loading", `Loading ${percent} %`));
+    say("starting", "Starting");
+    await nextFrame();
+    const module = await WebAssembly.compile(files.get("game.wasm"));
+    const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
     const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files), ...windowCalls({ memory, canvas }), ...gpuCalls({ memory, card, canvas, complain }) };
@@ -61,6 +80,8 @@ async function play() {
     exports.__wasm_call_ctors();
     const game = exports.start();
     if (!game) throw new Error("The game did not start. The console says why.");
+    exports.step(game);
+    await card.device.queue.onSubmittedWorkDone();
     say("running");
     await new Promise((end, stop) => {
         const turn = () => {
@@ -74,7 +95,7 @@ async function play() {
         };
         requestAnimationFrame(turn);
     });
-    say("ended");
+    if (document.documentElement.dataset.state === "running") say("ended");
 }
 
 play().catch(fail);

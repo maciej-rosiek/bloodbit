@@ -24,6 +24,8 @@ const PIXELS_IN_A_NOTCH = 100;
 const LINES_IN_A_NOTCH = 3;
 const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
+const MOST_DENSITY = 2;
+const PIXELS_OF_A_PINCH = 24;
 
 function keyOf({ code, key }) {
     if (KEYS[code]) return KEYS[code];
@@ -39,14 +41,17 @@ export function windowCalls({ memory, canvas }) {
     let typed = "";
     let pasted = "";
     let caught = false;
-    const notches = { across: 0, down: 0 };
+    const notches = { across: 0, down: 0, pinch: 0 };
     let rate = 0;
     let sound = null;
     let soundEnd = 0;
 
+    const density = () => Math.min(devicePixelRatio, MOST_DENSITY);
+    const fingers = new Map();
+
     const place = ({ clientX, clientY }) => {
         const { left, top } = canvas.getBoundingClientRect();
-        return { x: (clientX - left) * devicePixelRatio, y: (clientY - top) * devicePixelRatio };
+        return { x: (clientX - left) * density(), y: (clientY - top) * density() };
     };
     const held = ({ buttons = 0, ctrlKey, metaKey, shiftKey }) => ({
         buttons: HELD_BUTTONS.reduce((all, [ours, theirs]) => (buttons & ours ? all | theirs : all), 0),
@@ -54,13 +59,14 @@ export function windowCalls({ memory, canvas }) {
         shift: Number(shiftKey),
     });
     const fit = () => {
-        canvas.width = Math.max(Math.round(canvas.clientWidth * devicePixelRatio), 1);
-        canvas.height = Math.max(Math.round(canvas.clientHeight * devicePixelRatio), 1);
+        canvas.width = Math.max(Math.round(canvas.clientWidth * density()), 1);
+        canvas.height = Math.max(Math.round(canvas.clientHeight * density()), 1);
         waiting.push({ kind: SIZE });
     };
     const startSound = () => {
         if (!rate || sound) return;
         sound = new AudioContext({ sampleRate: rate });
+        sound.addEventListener("statechange", () => { document.documentElement.dataset.sound = sound?.state ?? "closed"; });
         sound.resume();
     };
     const onKey = (event) => {
@@ -90,6 +96,34 @@ export function windowCalls({ memory, canvas }) {
         for (; notches.across <= -1; notches.across++) turnWheel(WHEEL.left, event);
     };
 
+    const spread = () => {
+        const [one, other] = [...fingers.values()];
+        return Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
+    };
+    const onFinger = (event) => {
+        if (event.pointerType === "mouse") return;
+        event.preventDefault();
+        startSound();
+        const before = fingers.get(event.pointerId);
+        const down = event.type === "pointerdown";
+        const wide = fingers.size === 2 ? spread() : 0;
+        if (down || event.type === "pointermove") fingers.set(event.pointerId, event);
+        else fingers.delete(event.pointerId);
+        if (event.type === "pointermove") {
+            if (fingers.size === 1 && before) {
+                const moved = { across: (event.clientX - before.clientX) * density(), down: (event.clientY - before.clientY) * density() };
+                waiting.push({ kind: MOTION, ...place(event), ...moved, buttons: 1 });
+            } else if (fingers.size === 2) {
+                notches.pinch += spread() - wide;
+                for (; notches.pinch >= PIXELS_OF_A_PINCH; notches.pinch -= PIXELS_OF_A_PINCH) turnWheel(WHEEL.up, event);
+                for (; notches.pinch <= -PIXELS_OF_A_PINCH; notches.pinch += PIXELS_OF_A_PINCH) turnWheel(WHEEL.down, event);
+            }
+        } else if (fingers.size === Number(down)) {
+            waiting.push({ kind: MOTION, ...place(event) }, { kind: BUTTON, button: 1, pressed: Number(down), clicks: 1, ...place(event), buttons: Number(down) });
+        }
+    };
+
+    for (const kind of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) canvas.addEventListener(kind, onFinger, { passive: false });
     addEventListener("keydown", onKey);
     addEventListener("keyup", onKey);
     addEventListener("mouseup", onButton);
@@ -98,7 +132,7 @@ export function windowCalls({ memory, canvas }) {
         if (caught && !document.pointerLockElement) canvas.requestPointerLock();
     });
     addEventListener("mousemove", (event) =>
-        waiting.push({ kind: MOTION, ...place(event), across: event.movementX * devicePixelRatio, down: event.movementY * devicePixelRatio, ...held(event) }),
+        waiting.push({ kind: MOTION, ...place(event), across: event.movementX * density(), down: event.movementY * density(), ...held(event) }),
     );
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
@@ -117,10 +151,10 @@ export function windowCalls({ memory, canvas }) {
         window_trouble: () => 0n,
         window_close() {},
         window_run_library: () => -1,
-        window_size(width, height, density) {
+        window_size(width, height, dense) {
             memory.put(width, "u32", canvas.width);
             memory.put(height, "u32", canvas.height);
-            memory.put(density, "f32", devicePixelRatio);
+            memory.put(dense, "f32", density());
         },
         window_next(to) {
             const next = waiting.shift();

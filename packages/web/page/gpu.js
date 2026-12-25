@@ -47,6 +47,7 @@ const SLOTS = {
     36: { texture: { sampleType: "unfilterable-float" } },
     37: { texture: { sampleType: "unfilterable-float", multisampled: true } },
 };
+const HELP = "Use a new version of Chrome, Edge, Safari or Firefox, and keep the drivers of the graphics card new. In Chrome on Linux you may have to switch on chrome://flags/#enable-unsafe-webgpu.";
 const WISHES = ["float32-filterable", "texture-compression-bc"];
 const VERTEX_BUFFER = 4;
 const INDEX_BUFFER = 8;
@@ -61,8 +62,9 @@ const VERTEX_STAGE = 2;
 const samplesOf = (count) => (count > 1 ? 4 : 1);
 
 export async function openCard() {
+    if (!isSecureContext) throw new Error("A browser lets a page draw only when its address starts with https:// or with http://localhost.");
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
-    if (!adapter) throw new Error("This browser gives no graphics card (WebGPU). Try the newest Chrome, Edge, Safari or Firefox.");
+    if (!adapter) throw new Error(`This browser ${navigator.gpu ? "gives this page no graphics card" : "has no WebGPU"}, and the game needs it to draw. ${HELP}`);
     const { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables } = adapter.limits;
     const device = await adapter.requestDevice({
         requiredFeatures: WISHES.filter((wish) => adapter.features.has(wish)),
