@@ -10,8 +10,8 @@
 #include <signal.h>
 #include <stdlib.h>
 #include <sys/time.h>
-#include <ucontext.h>
 #ifdef __linux__
+#include <ucontext.h>
 #include <elf.h>
 #include <fcntl.h>
 #include <sys/mman.h>
