@@ -67,7 +67,9 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
   that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
   `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
-  `examples/trek` has all four.
+- What a clip does: `scene.play(hero, "Dodge", once: true, travels: true)` keeps the figure over its node, and `scene.moved(hero)` is the way that the clip went in this turn, for
+  `scene.move_by` or a walker (it turns nothing). `scene.stepped(hero)` is true when a foot comes to the ground. `scene.mark(hero, "Slice", "hit", 0.4)` in `start` names a moment, and
+  `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.
 - Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
 - Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
   `Lines`. `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.

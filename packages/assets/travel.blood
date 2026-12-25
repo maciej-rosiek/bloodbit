@@ -1,0 +1,80 @@
+/// Clips that go somewhere: a figure that walks away from its place, or jumps forward when it strikes.
+namespace assets
+
+const NEAR: f32 = 0.05
+
+fn Model.posed(model: Model, clip: u64, time: f32) -> Vec<geo.Transform> {
+    let stands = model.rests()
+    model.clips[clip].pose(time, mut stands)
+    model.places(stands)
+}
+
+/// How many limbs hang on this one, with itself.
+fn Model.carried(model: Model, limb: u64) -> u64 {
+    let count: u64 = 0
+    for i in 0..model.limbs.len() {
+        let up: Option<u64> = .Some(i)
+        while up is .Some(at) { if at == limb { count += 1; break }; up = if model.limbs[at].parent is .Some(parent) { .Some(parent.to_u64()) } else { .None } }
+    }
+    count
+}
+
+/// The limb that carries the figure over the ground in this clip, mostly the hips. None when it stays where it is.
+/// When the root and the hips both go, it is the one that comes further.
+pub fn Model.mover(model: Model, clip: u64) -> Option<u32> {
+    let moments: Vec<Vec<geo.Transform>> = []
+    for k in 0..=16u32 { moments.push(model.posed(clip, model.clips[clip].length * k.to_f32() / 16.0)) }
+    let best: Option<u32> = .None
+    let far: f32 = 0.0
+    for i in 1..model.limbs.len() {
+        let tracked = false
+        for track in model.clips[clip].tracks { if track.limb.to_u64() == i && track.path == .Place { tracked = true } }
+        if !tracked || model.carried(i) * 2 < model.limbs.len() { continue }
+        let most: f32 = 0.0
+        for places in moments { most = std.f32.max(most, places[i].origin.sub(moments[0][i].origin).with_y(0.0).length()) }
+        let end = moments[16][i].origin.sub(moments[0][i].origin).with_y(0.0).length()
+        if most > NEAR && (best is .None || end > far * 1.1 + 0.01) { best = .Some(i.to_u32()); far = end }
+    }
+    best
+}
+
+/// How far the clip has gone over the ground at a time, seen from the model.
+pub fn Model.travel(model: Model, clip: u64, limb: u32, time: f32) -> geo.Vec3 {
+    let at = limb.to_u64()
+    model.posed(clip, time)[at].origin.sub(model.posed(clip, 0.0)[at].origin).with_y(0.0)
+}
+
+/// Takes this way out of the stands, so that the figure stays over its place.
+pub fn Model.hold_back(model: Model, limb: u32, way: geo.Vec3, mut stands: [Stand]) {
+    let above = geo.Transform {}
+    if model.limbs[limb.to_u64()].parent is .Some(parent) { above = model.places(stands)[parent.to_u64()] }
+    stands[limb.to_u64()].at = stands[limb.to_u64()].at.sub(above.basis.inverse().apply(way))
+}
+
+/// The moments at which a foot comes to the ground.
+pub fn Model.footfalls(model: Model, clip: u64) -> Vec<f32> {
+    let feet = model.feet()
+    let length = model.clips[clip].length
+    let falls: Vec<f32> = []
+    if length <= 0.0 || feet.len() == 0 { return falls }
+    let rows: Vec<Vec<f32>> = []
+    let tall: f32 = 0.0
+    for k in 0..=MOMENTS {
+        let places = model.posed(clip, length * k.to_f32() / MOMENTS.to_f32())
+        for place in places { tall = std.f32.max(tall, place.origin.y) }
+        let row: Vec<f32> = []
+        for foot in feet { row.push(places[foot].origin.y) }
+        rows.push(move row)
+    }
+    for f in 0..feet.len() {
+        let parent = model.limbs[feet[f]].parent
+        if parent is .Some(above) { if feet.contains(above.to_u64()) { continue } }
+        let (low, high): (f32, f32) = (1.0e9, -1.0e9)
+        for row in rows { low = std.f32.min(low, row[f]); high = std.f32.max(high, row[f]) }
+        if high - low < tall * 0.03 { continue }
+        let edge = low + (high - low) * 0.25
+        for k in 0..MOMENTS { if rows[k][f] > edge && rows[k + 1][f] <= edge { falls.push(length * (k + 1).to_f32() / MOMENTS.to_f32()) } }
+    }
+    falls.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+    falls
+}

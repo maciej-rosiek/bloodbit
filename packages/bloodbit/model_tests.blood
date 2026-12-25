@@ -123,9 +123,45 @@ fn still(name: str) -> assets.Clip { assets.Clip { name: name.clone(), length: 1
 
 fn a_walker() -> assets.Model {
     assets.Model {
-        limbs: [assets.Limb { name: "model" }, assets.Limb { name: "LeftFoot", parent: .Some(0) }, assets.Limb { name: "RightFoot", parent: .Some(0) }, assets.Limb { name: "Hips", parent: .Some(0) }]
+        limbs: [assets.Limb { name: "model" }, assets.Limb { name: "LeftFoot", parent: .Some(0) }, assets.Limb { name: "RightFoot", parent: .Some(0) }, assets.Limb { name: "Hips", parent: .Some(0) }, assets.Limb { name: "Spine", parent: .Some(3) }, assets.Limb { name: "Head", parent: .Some(4) }]
         clips: [still("Idle"), a_step("Walk", 1.0, 1.5), a_step("Run", 0.6, 5.0), still("Jump_Start"), still("Jump_Loop"), still("Jump_Land"), still("Walk_Back"), still("Wave")]
     }
+}
+
+/// A clip that goes 2 m ahead in a second, slow at first, and lifts a hand.
+fn a_lunge() -> assets.Clip { assets.Clip { name: "Lunge", length: 1.0, tracks: [assets.Track { limb: 3, path: .Place, times: [0.0, 0.5, 1.0], values: [0.0, 1.0, 0.0, 0.0, 0.8, -0.5, 0.0, 1.0, -2.0] }] } }
+
+test "a clip that goes over the ground moves its node, and the figure stays over it" {
+    let scene = Scene {}
+    let model = a_walker()
+    model.clips.push(a_lunge())
+    let one = scene.model(scene.keep_model(model), Stand { turn: .{ y: PI * 0.5 } })
+    let hips = scene.find(one, "Hips") ?? one
+    scene.play(one, "Lunge", Act { travels: true })
+    for _ in 0..20 { scene.advance(0.025); scene.move_by(one, scene.moved(one)) }
+    assert scene.position(one).distance_to(vec3(-0.5, 0.0, 0.0)) < 0.01
+    assert scene.world_position(hips).distance_to(vec3(-0.5, 0.8, 0.0)) < 0.01
+    for _ in 0..60 { scene.advance(0.025); scene.move_by(one, scene.moved(one)) }
+    assert scene.position(one).distance_to(vec3(-4.0, 0.0, 0.0)) < 0.02
+    scene.play(one, "Lunge", Act { fade: 0.0, once: true })
+    scene.advance(1.0)
+    assert scene.moved(one) == ZERO && scene.world_position(hips).distance_to(vec3(-6.0, 1.0, 0.0)) < 0.02
+}
+
+test "marks and steps come once in each round, forwards and backwards" {
+    let scene = Scene {}
+    let one = scene.model(scene.keep_model(a_walker()))
+    scene.mark(one, "Walk", "hit", 0.31)
+    for speed in [1.0f32, -1.0] {
+        scene.play(one, "Idle", Act { fade: 0.0 })
+        scene.play(one, "Walk", Act { speed, fade: 0.0 })
+        let (hits, steps): (u32, u32) = (0, 0)
+        for _ in 0..200 { scene.advance(0.02); if scene.marked(one, "hit") { hits += 1 }; if scene.stepped(one) { steps += 1 } }
+        assert hits == 4 && steps == 8
+    }
+    assert !scene.marked(one, "miss")
+    scene.mark(one, "Walk", "late", 3.0)
+    assert scene.troubles.len() == 1
 }
 
 fn main_clips(scene: Scene) -> str {

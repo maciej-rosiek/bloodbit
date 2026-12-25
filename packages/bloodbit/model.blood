@@ -18,15 +18,20 @@ pub struct Act {
     pub weight: f32 = 1.0
     /// Where it begins, in seconds.
     pub start: f32 = 0.0
+    /// The clip goes over the ground, and the node should go with it: `scene.moved(node)` is the way of this turn, and the figure stays over its node.
+    pub travels: bool = false
 }
 
-struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [] }
+struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new() }
 
 /// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
-struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false }
+struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None }
+
+/// The part of a clip that a turn played. With `rounds` it began again so many times.
+@derive(Copy) struct Passed { clip: u64, from_: f32, to: f32, rounds: f32, share: f32 }
 
 /// A node that shows a model, and the nodes of its limbs.
-struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glance: Option<Glance> = Option.None }
+struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glance: Option<Glance> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO }
 
 /// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
 @derive(Copy, std.Show) struct Strings { puppet: u32, skeleton: u32 }
@@ -177,7 +182,8 @@ pub fn Scene.play(mut me: Scene, node: Node, clip: str, act: Act = Act {}) {
             me.puppets[puppet].players[i].fade = act.fade
         }
     }
-    if !kept { me.puppets[puppet].players.push(Player { clip: number, time: act.start, share: if first && part is .None || act.fade <= 0.0 { act.weight } else { 0.0 }, goal: act.weight, fade: act.fade, speed: act.speed, once: act.once, then: act.then.clone(), part }) }
+    let mover: Option<u32> = if act.travels { me.mover_of(puppet, number) } else { .None }
+    if !kept { me.puppets[puppet].players.push(Player { clip: number, time: act.start, share: if first && part is .None || act.fade <= 0.0 { act.weight } else { 0.0 }, goal: act.weight, fade: act.fade, speed: act.speed, once: act.once, then: act.then.clone(), part, mover }) }
     me.pose(puppet)
 }
 
@@ -231,18 +237,30 @@ fn Scene.advance_models(mut me: Scene, seconds: f32) {
         if me.puppets[i].players.len() == 0 || me.puppet_of(me.puppets[i].node) is .None { continue }
         if me.puppets[i].paces is .Some(paces) { if paces.flies { me.puppets[i].paces = .Some(Paces { away: paces.away + seconds, ..paces.clone() }) } }
         let after: Vec<str> = []
+        me.puppets[i].passed.clear()
+        me.puppets[i].moved = geo.Vec3.ZERO
         for k in 0..me.puppets[i].players.len() {
             let player = me.puppets[i].players[k].clone()
             let length = me.length(i, player.clip)
+            let from_ = player.time
+            let rounds: f32 = 0.0
             player.time += seconds * player.speed
             if player.once {
                 if player.time >= length {
                     player.time = length
                     if player.goal > 0.0 && player.then != "" { after.push(player.then.clone()); player.then = "" } else if player.part is .Some(_) { player.goal = 0.0 }
                 }
-            } else if length > 0.0 { player.time -= std.f32.floor(player.time / length) * length }
+            } else if length > 0.0 { rounds = std.f32.floor(player.time / length); player.time -= rounds * length }
             let step = if player.fade <= 0.0 { 1.0 } else { seconds / player.fade }
             player.share = if player.share < player.goal { std.f32.min(player.share + step, player.goal) } else { std.f32.max(player.share - step, player.goal) }
+            if player.goal > 0.0 && player.time != from_ {
+                me.puppets[i].passed.push(Passed { clip: player.clip, from_, to: player.time, rounds, share: player.share })
+                if player.mover is .Some(limb) {
+                    let model = me.kits[me.puppets[i].model.index.to_u64()].model
+                    let way = model.travel(player.clip, limb, player.time).sub(model.travel(player.clip, limb, from_)).add(model.travel(player.clip, limb, length).scale(rounds))
+                    me.puppets[i].moved = me.puppets[i].moved.add(way.scale(player.share))
+                }
+            }
             me.puppets[i].players[k] = move player
         }
         me.puppets[i].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
@@ -263,6 +281,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         if player.part is .Some(_) || player.share <= 0.0 { continue }
         let own = rest.clone()
         kit.model.clips[player.clip].pose(player.time, mut own)
+        if player.mover is .Some(limb) { kit.model.hold_back(limb, kit.model.travel(player.clip, limb, player.time), mut own) }
         whole += player.share
         assets.mix_stands(mut stands, own, player.share / whole)
     }

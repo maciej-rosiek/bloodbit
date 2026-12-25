@@ -1,0 +1,57 @@
+/// What happens inside of a clip: the way that it goes, the steps of its feet, and moments with a name.
+namespace bloodbit
+
+/// How far a clip with `travels: true` went in this turn, in the world: `scene.move_by(hero, scene.moved(hero))`, or for a walker
+/// `me.walker.walk(me.space, scene.moved(hero).over(app.seconds), app.seconds)`.
+pub fn Scene.moved(me: Scene, node: Node) -> geo.Vec3 {
+    let puppet = me.puppet_of(node) ?? return ZERO
+    me.world(node).basis.apply(me.puppets[puppet].moved)
+}
+
+/// Gives a moment of a clip a name, for all nodes with this model: `scene.mark(hero, "Slice", "hit", 0.4)` in `start`, in seconds of the clip.
+pub fn Scene.mark(mut me: Scene, node: Node, clip: str, name: str, seconds: f32) {
+    let puppet = me.puppet_of(node) ?? return
+    let number = me.clip_of(puppet, clip) ?? return
+    let kit = me.puppets[puppet].model.index.to_u64()
+    if seconds < 0.0 || seconds > me.length(puppet, number) { me.trouble("the mark \"$name\" is at $seconds s, but \"$clip\" has only ${me.length(puppet, number)} s") }
+    for one in me.kits[kit].marks { if one == (number, name.clone(), seconds) { return } }
+    me.kits[kit].marks.push((number, name.clone(), seconds))
+}
+
+/// True in the turn in which a clip of the node comes to a mark with this name: `if scene.marked(hero, "hit") { ... }`.
+pub fn Scene.marked(me: Scene, node: Node, name: str) -> bool {
+    let puppet = me.puppet_of(node) ?? return false
+    for (clip, own, time) in me.kits[me.puppets[puppet].model.index.to_u64()].marks {
+        if own != name { continue }
+        for passed in me.puppets[puppet].passed { if passed.clip == clip && passed.has(time) { return true } }
+    }
+    false
+}
+
+/// True in the turn in which a foot comes to the ground, for the sound of steps. Of two clips that mix, the stronger one counts.
+pub fn Scene.stepped(mut me: Scene, node: Node) -> bool {
+    let puppet = me.puppet_of(node) ?? return false
+    let best: Option<Passed> = .None
+    for passed in me.puppets[puppet].passed { if best is .Some(old) { if old.share >= passed.share { continue } }; best = .Some(passed) }
+    let passed = best ?? return false
+    let kit = me.puppets[puppet].model.index.to_u64()
+    if me.kits[kit].falls.lookup(passed.clip) is .None { let falls = me.kits[kit].model.footfalls(passed.clip); me.kits[kit].falls.insert(passed.clip, falls) }
+    for time in me.kits[kit].falls.lookup(passed.clip) ?? [] { if passed.has(time) { return true } }
+    false
+}
+
+/// Whether the turn went over this moment, forwards or backwards.
+fn Passed.has(passed: Passed, time: f32) -> bool {
+    if passed.rounds > 0.0 { return time > passed.from_ || time <= passed.to }
+    if passed.rounds < 0.0 { return time < passed.from_ || time >= passed.to }
+    if passed.to > passed.from_ { time > passed.from_ && time <= passed.to } else { time < passed.from_ && time >= passed.to }
+}
+
+/// The limb that carries a clip over the ground. It is looked for once.
+fn Scene.mover_of(mut me: Scene, puppet: u64, clip: u64) -> Option<u32> {
+    let kit = me.puppets[puppet].model.index.to_u64()
+    if me.kits[kit].movers.lookup(clip) is .Some(known) { return known }
+    let mover = me.kits[kit].model.mover(clip)
+    me.kits[kit].movers.insert(clip, mover)
+    mover
+}
