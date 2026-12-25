@@ -2,7 +2,9 @@
 namespace agent
 
 /// More rows than these cost more to read than they tell.
-const ROWS: u64 = 40
+const ROWS: u64 = 30
+/// So many nodes of one list have a row, the others are only counted.
+const ALIKE: u64 = 6
 
 fn row_text(at: geo.Vec3, digits: u32) -> str { "${rounded(at.x.to_f64(), digits)} ${rounded(at.y.to_f64(), digits)} ${rounded(at.z.to_f64(), digits)}" }
 
@@ -137,8 +139,9 @@ pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec
     let rows: Vec<Vec<str>> = []
     let teams = if wanted == "" { teams_of(scene, sight) } else { std.Map.new<u32, Team>() }
     if order.len() > 0 { rows.push(["name", "place", "x,y in the picture", "seen"]) }
+    let alike: std.Map<str, u64> = std.Map.new()
+    let left: Vec<str> = []
     for i in order {
-        if rows.len() > ROWS { break }
         let seen = sight.all[i]
         let area = box_of(seen, size)
         let node = bloodbit.Node { index: seen.node, age: scene.entries[seen.node.to_u64()].age }
@@ -150,11 +153,15 @@ pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec
             rows.push([names.name(top.index), row_text(scene.world_position(top), 2), "${area.x},${area.y} ${area.width}x${area.height}", "${team.parts} parts, `see ${names.name(top.index)}` shows them"])
             continue
         }
+        let kind = without_numbers(names.name(seen.node))
+        let count = alike.lookup(kind) ?? 0
+        alike.insert(kind, count + 1)
+        if wanted == "" && count >= ALIKE && names.name(seen.node).contains("[") || rows.len() > ROWS { left.push(names.name(seen.node)); continue }
         let before = if seen.hidden_by.len() > 0 && seen.seen * 100 < seen.covered * 98 { ", behind ${hiders(seen, names)}" } else { "" }
         rows.push([names.name(seen.node), row_text(scene.world_position(node), 2), "${area.x},${area.y} ${area.width}x${area.height}", "${percent(seen.seen, seen.covered)}$before"])
     }
     if rows.len() > 0 { lines.push(table(rows)) }
-    if order.len() > ROWS { lines.push("and ${order.len() - ROWS} smaller ones: `see NAME` shows some") }
+    if left.len() > 0 { lines.push("and smaller ones: ${std.text.join(grouped(left), ", ")}; `see NAME` shows them") }
     let reasons: Vec<(str, Vec<str>)> = []
     for i in 0..scene.entries.len() {
         if !scene.entries[i].alive || !(scene.entries[i].what is .Mesh { .. }) { continue }
@@ -162,7 +169,7 @@ pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec
         if wanted != "" && !belongs(name, wanted) && !scene.holds(above, bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age }) { continue }
         let why = reason(scene, sight, names, bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age })
         if why == "" { continue }
-        why = without_numbers(why)
+        why = if wanted == "" && why.starts_with("behind ") { "behind others, `why NAME` says which" } else { without_numbers(why) }
         let known = false
         for k in 0..reasons.len() { if reasons[k].0 == why { reasons[k].1.push(name.clone()); known = true } }
         if !known { reasons.push((why, [name])) }

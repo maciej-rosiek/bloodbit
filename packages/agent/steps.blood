@@ -48,6 +48,29 @@ fn Run.step<G: bloodbit.Game>(mut me: Run<G>, step: str, mut words: Words, lines
         "press" => { for key in key_numbers(words.word("a key")?)? { me.act("key $key", 0) }; me.turns(1, lines, watch)? }
         "down" => for key in key_numbers(words.word("a key")?)? { me.act("press $key", 0) },
         "up" => for key in key_numbers(words.word("a key")?)? { me.act("release $key", 0) },
+        "pad" => {
+            let buttons = pad_numbers(words.word("a button of the gamepad, such as South")?)?
+            let (count, seat) = me.long_and_seat(mut words, 0.0)?
+            for button in buttons { me.act("did-pad $seat $button 1", 0); me.act("did-pad $seat $button 0", count) }
+            me.turns(count + 1, lines, watch)?
+        }
+        "stick" => {
+            let first = side_number(words.word("left or right")?)? * 2
+            let (x, y) = (words.number("x to the right, from -1 to 1")?, words.number("y away from the player, from -1 to 1")?)
+            let (count, seat) = me.long_and_seat(mut words, 1.0)?
+            me.act("did-stick $seat $first $x", 0)
+            me.act("did-stick $seat ${first + 1} ${0.0 - y}", 0)
+            for axis in [first, first + 1] { me.act("did-stick $seat $axis 0", count) }
+            me.turns(count + 1, lines, watch)?
+        }
+        "trigger" => {
+            let axis = side_number(words.word("left or right")?)? + 4
+            let much = words.number("how far, from 0 to 1")?
+            let (count, seat) = me.long_and_seat(mut words, 1.0)?
+            me.act("did-stick $seat $axis $much", 0)
+            me.act("did-stick $seat $axis 0", count)
+            me.turns(count + 1, lines, watch)?
+        }
         "mouse" => { let (x, y) = words.point()?; me.act("move $x $y", 0); me.turns(1, lines, watch)? }
         "click" => {
             let (x, y) = if words.counts() { words.point()? } else { me.button(words.word("x and y in the picture, or the words of a button")?)? }
@@ -114,6 +137,18 @@ fn Run.step<G: bloodbit.Game>(mut me: Run<G>, step: str, mut words: Words, lines
         }
         _ => fail Trouble { message: "`$step` does not work yet" }
     }
+}
+
+/// `[for SECONDS] [seat N]` of a gamepad, in turns. The gamepad is there from then on.
+fn Run.long_and_seat<G>(mut me: Run<G>, mut words: Words, usual: f64) -> (u64, u32) fails { Trouble } {
+    let (seconds, seat) = (usual, 0u32)
+    while true {
+        if words.takes("for") { seconds = words.number("seconds")? }
+        else if words.takes("seat") { seat = words.number("a seat from 0 to 3")?.to_u32() }
+        else { break }
+    }
+    if !me.play.app.input.pad_here(seat) { me.act("did-seat $seat 1", 0) }
+    (std.num.max(turns_of(seconds), 1), seat)
 }
 
 fn Words.paths(mut me: Words) -> Vec<str> fails { Trouble } {
