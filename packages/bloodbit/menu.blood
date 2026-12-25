@@ -1,0 +1,210 @@
+/// Labels, buttons and other controls on the window, for the player of a game.
+namespace bloodbit
+
+/// Something on the window. When it was removed the number means nothing.
+@derive(Copy, Eq, Hash) pub struct Control { number: u64 = 0 }
+
+@derive(Copy, Eq) pub enum Corner { TopLeft, Top, TopRight, Left, Middle, Right, BottomLeft, Bottom, BottomRight }
+
+pub struct Menu {
+    ui: engine.Engine
+    signals: Vec<u64> = []
+    /// Pictures that the loop still has to read.
+    wanted: Vec<(Control, str)> = []
+}
+
+/// Marks the signal that a field sends at the key Enter.
+const SENT: u64 = 9223372036854775808
+
+fn Menu.put(mut me: Menu, parent: Control, control: u64) -> Control {
+    me.ui.node_add_child(if me.lives(parent) { parent.number } else { engine.ROOT }, control, false, 0)
+    Control { number: control }
+}
+
+fn Menu.lives(me: Menu, control: Control) -> bool { control.number != 0 && me.ui.lives(control.number) }
+
+/// A box at an edge of the window, `away` points from it. What is put into it lies below each other.
+pub fn Menu.panel(mut me: Menu, at: Corner, away: f32 = 16.0) -> Control {
+    let box = me.ui.new_panel_container()
+    let look = me.ui.new_style_box_flat()
+    me.ui.style_box_flat_set_bg_color(look, geo.rgba(0.07, 0.08, 0.1, 0.82))
+    me.ui.style_box_flat_set_corner_radius_all(look, 8)
+    me.ui.style_box_set_content_margin_all(look, 14.0)
+    me.ui.control_add_theme_stylebox_override(box, "panel", look)
+    let _ = me.put(Control {}, box)
+    let preset: i64 = match at { .TopLeft => 0, .TopRight => 1, .BottomLeft => 2, .BottomRight => 3, .Left => 4, .Top => 5, .Right => 6, .Bottom => 7, .Middle => 8 }
+    me.ui.control_set_grow_horizontal(box, match at { .TopLeft | .Left | .BottomLeft => 1, .TopRight | .Right | .BottomRight => 0, _ => 2 })
+    me.ui.control_set_grow_vertical(box, match at { .TopLeft | .Top | .TopRight => 1, .BottomLeft | .Bottom | .BottomRight => 0, _ => 2 })
+    me.ui.control_set_anchors_and_offsets_preset(box, preset, 0, away.to_i32())
+    me.column(Control { number: box })
+}
+
+/// What is put into a column lies below each other, in a row beside each other, and in a grid in so many columns.
+pub fn Menu.column(mut me: Menu, parent: Control) -> Control {
+    let made = me.ui.new_v_box_container()
+    me.ui.control_add_theme_constant_override(made, "separation", 8)
+    me.put(parent, made)
+}
+pub fn Menu.row(mut me: Menu, parent: Control) -> Control {
+    let made = me.ui.new_h_box_container()
+    me.ui.control_add_theme_constant_override(made, "separation", 8)
+    me.put(parent, made)
+}
+pub fn Menu.grid(mut me: Menu, parent: Control, columns: u32) -> Control {
+    let made = me.ui.new_grid_container()
+    me.ui.grid_container_set_columns(made, columns.to_i32())
+    me.ui.control_add_theme_constant_override(made, "h_separation", 12)
+    me.ui.control_add_theme_constant_override(made, "v_separation", 6)
+    me.put(parent, made)
+}
+
+pub fn Menu.label(mut me: Menu, parent: Control, words: str) -> Control {
+    let made = me.ui.new_label()
+    me.ui.label_set_text(made, words)
+    me.put(parent, made)
+}
+
+pub fn Menu.button(mut me: Menu, parent: Control, words: str) -> Control {
+    let made = me.ui.new_button()
+    me.ui.button_set_text(made, words)
+    me.ui.base_button_on_pressed(made, made)
+    me.put(parent, made)
+}
+
+/// A box that is on or off.
+pub fn Menu.check(mut me: Menu, parent: Control, words: str, on: bool) -> Control {
+    let made = me.ui.new_check_box()
+    me.ui.button_set_text(made, words)
+    me.ui.base_button_set_pressed_no_signal(made, on)
+    me.ui.base_button_on_toggled(made, made)
+    me.put(parent, made)
+}
+
+pub fn Menu.slider(mut me: Menu, parent: Control, low: f32, high: f32, value: f32) -> Control {
+    let made = me.ui.new_h_slider()
+    me.ui.range_set_min_value(made, low.to_f64())
+    me.ui.range_set_max_value(made, high.to_f64())
+    me.ui.range_set_step(made, 0.0)
+    me.ui.range_set_value_no_signal(made, value.to_f64())
+    me.ui.control_set_custom_minimum_size(made, geo.vec2(160.0, 20.0))
+    me.ui.range_on_value_changed(made, made)
+    me.put(parent, made)
+}
+
+/// A bar that is full at 1.
+pub fn Menu.bar(mut me: Menu, parent: Control, value: f32) -> Control {
+    let made = me.ui.new_progress_bar()
+    me.ui.range_set_min_value(made, 0.0)
+    me.ui.range_set_max_value(made, 1.0)
+    me.ui.range_set_step(made, 0.0)
+    me.ui.range_set_value_no_signal(made, value.to_f64())
+    me.ui.progress_bar_set_show_percentage(made, false)
+    me.ui.control_set_custom_minimum_size(made, geo.vec2(160.0, 16.0))
+    me.put(parent, made)
+}
+
+/// A line that the player writes. `hint` stands there while it is empty.
+pub fn Menu.field(mut me: Menu, parent: Control, hint: str) -> Control {
+    let made = me.ui.new_line_edit()
+    me.ui.line_edit_set_placeholder_text(made, hint)
+    me.ui.control_set_custom_minimum_size(made, geo.vec2(200.0, 0.0))
+    me.ui.line_edit_on_text_changed(made, made)
+    me.ui.line_edit_on_text_submitted(made, made | SENT)
+    me.put(parent, made)
+}
+
+/// The picture of a file, read before the next frame.
+pub fn Menu.picture(mut me: Menu, parent: Control, path: str, width: f32, height: f32) -> Control {
+    let made = me.ui.new_texture_rect()
+    me.ui.texture_rect_set_expand_mode(made, 1)
+    me.ui.texture_rect_set_stretch_mode(made, 5)
+    me.ui.control_set_custom_minimum_size(made, geo.vec2(width, height))
+    me.wanted.push((Control { number: made }, path.clone()))
+    me.put(parent, made)
+}
+
+fn Menu.read_pictures(mut me: Menu, place: Place) needs { engine.Os } {
+    for (control, path) in std.mem.take(mut me.wanted) {
+        let image = me.ui.image_load_from_file(place.file(path))
+        if image == 0 { std.sys.Stdio.eprintln("no picture $path"); continue }
+        if me.lives(control) { let texture = me.ui.image_texture_create_from_image(image); me.ui.texture_rect_set_texture(control.number, texture) }
+        me.ui.godot_object_dispose(image)
+    }
+}
+
+/// Puts a control somewhere on the window, in points from the top left. Not for what is in a panel, a column, a row or a grid.
+pub fn Menu.move_to(mut me: Menu, control: Control, x: f32, y: f32) { if me.lives(control) { me.ui.control_set_position(control.number, geo.vec2(x, y)) } }
+
+/// At least so large, in points.
+pub fn Menu.size(mut me: Menu, control: Control, width: f32, height: f32) { if me.lives(control) { me.ui.control_set_custom_minimum_size(control.number, geo.vec2(width, height)) } }
+
+/// New words for a label, a button or a field.
+pub fn Menu.say(mut me: Menu, control: Control, words: str) {
+    if !me.lives(control) { return }
+    if me.ui.is_field(control.number) { me.ui.line_edit_set_text(control.number, words) } else if me.ui.is_button(control.number) { me.ui.button_set_text(control.number, words) } else if me.ui.is_label(control.number) { me.ui.label_set_text(control.number, words) }
+}
+
+/// What the player wrote in a field.
+pub fn Menu.words(me: Menu, field: Control) -> str { if me.lives(field) && me.ui.is_field(field.number) { me.ui.line_edit_text(field.number) } else { "" } }
+
+/// The value of a slider or a bar.
+pub fn Menu.value(me: Menu, control: Control) -> f32 { if me.lives(control) { me.ui.range_value(control.number).to_f32() } else { 0.0 } }
+pub fn Menu.set(mut me: Menu, control: Control, value: f32) { if me.lives(control) { me.ui.range_set_value_no_signal(control.number, value.to_f64()) } }
+
+pub fn Menu.on(me: Menu, check: Control) -> bool { me.lives(check) && me.ui.is_button(check.number) && me.ui.base_button_button_pressed(check.number) }
+pub fn Menu.turn(mut me: Menu, check: Control, on: bool) { if me.lives(check) && me.ui.is_button(check.number) { me.ui.base_button_set_pressed_no_signal(check.number, on) } }
+
+/// The player pressed the button since the last turn.
+pub fn Menu.clicked(me: Menu, button: Control) -> bool { me.signals.contains(button.number) }
+/// The player changed the slider, the check or the field since the last turn.
+pub fn Menu.changed(me: Menu, control: Control) -> bool { me.signals.contains(control.number) }
+/// The player pressed Enter in the field since the last turn.
+pub fn Menu.sent(me: Menu, field: Control) -> bool { me.signals.contains(field.number | SENT) }
+
+pub fn Menu.show(mut me: Menu, control: Control, shown: bool) { if me.lives(control) { me.ui.canvas_item_set_visible(me.whole(control), shown) } }
+/// A button that is not enabled is grey, and nobody can press it.
+pub fn Menu.enable(mut me: Menu, button: Control, yes: bool) { if me.lives(button) && me.ui.is_button(button.number) { me.ui.base_button_set_disabled(button.number, !yes) } }
+/// Words that come when the mouse rests on the control.
+pub fn Menu.hint(mut me: Menu, control: Control, words: str) { if me.lives(control) { me.ui.control_set_tooltip_text(control.number, words) } }
+/// The keys go to this control from now on.
+pub fn Menu.focus(mut me: Menu, control: Control) { if me.lives(control) { me.ui.control_grab_focus(control.number) } }
+/// Takes the control away with all that is in it.
+pub fn Menu.remove(mut me: Menu, control: Control) { if me.lives(control) { me.ui.node_queue_free(me.whole(control)) } }
+
+/// The size of the letters in points, and their colour.
+pub fn Menu.letters(mut me: Menu, control: Control, size: u32, colour: geo.Colour = geo.Colour.WHITE) {
+    if !me.lives(control) { return }
+    me.ui.control_add_theme_font_size_override(control.number, "font_size", size.to_i32())
+    me.ui.control_add_theme_color_override(control.number, "font_color", colour)
+}
+
+/// Makes all of the menus larger or smaller.
+pub fn Menu.scale(mut me: Menu, much: f32) { me.ui.window_set_content_scale_factor(engine.ROOT, much) }
+
+/// A panel is a box with a column in it: the game knows the column, and what happens to all of it happens to the box.
+fn Menu.whole(me: Menu, control: Control) -> u64 {
+    let above = me.ui.node_get_parent(control.number)
+    if above != 0 && me.ui.is_panel(above) { above } else { control.number }
+}
+
+/// Does what the menus have for the game: here only signals.
+fn Menu.run(mut me: Menu) { while me.ui.next_call(0) is .Some(call) { if call is .Signal(event) { me.signals.push(event.hook) } } }
+
+/// Words on the window, in points from the top left.
+pub fn App.label(mut app: App, words: str, x: f32, y: f32) -> Control {
+    let made = app.menu.label(Control {}, words)
+    app.menu.move_to(made, x, y)
+    made
+}
+
+pub fn App.button(mut app: App, words: str, x: f32, y: f32) -> Control {
+    let made = app.menu.button(Control {}, words)
+    app.menu.move_to(made, x, y)
+    made
+}
+
+/// New words for a label or a button.
+pub fn App.say(mut app: App, control: Control, words: str) { app.menu.say(control, words) }
+
+/// The player pressed the button since the last turn.
+pub fn App.clicked(app: App, button: Control) -> bool { app.menu.clicked(button) }

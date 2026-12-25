@@ -1,0 +1,66 @@
+namespace bloodbit
+
+fn a_menu() -> Menu needs { engine.Os } {
+    let ui = engine.Engine.new([], [], "test", ".cache/test", ".", "packages")
+    let menu = Menu { ui: move ui }
+    menu.ui.screen.size = geo.vec2(800.0, 600.0)
+    menu.ui.resized()
+    menu
+}
+
+fn Menu.pass(mut me: Menu) { me.signals.clear(); me.ui.begin_turn(0.02); me.run() }
+
+/// Presses and lets go in the middle of a control.
+fn Menu.press(mut me: Menu, control: Control) {
+    let at = me.ui.control_get_global_rect(control.number).middle()
+    for pressed in [true, false] {
+        me.ui.begin_event(engine.InputEvent { kind: .Button, pressed, button_index: 1, button_mask: if pressed { 1 } else { 0 }, position: at })
+        me.run()
+    }
+}
+
+test "a panel lies at its corner, and its controls tell what the player did" {
+    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
+    let panel = menu.panel(.BottomRight, 10.0)
+    let words = menu.label(panel, "Words")
+    let button = menu.button(panel, "Press")
+    let check = menu.check(panel, "On", false)
+    let slider = menu.slider(panel, 0.0, 10.0, 1.0)
+    menu.pass()
+    let box = menu.ui.control_get_global_rect(menu.whole(panel))
+    assert geo.nearly(box.end().x, 790.0) && geo.nearly(box.end().y, 590.0)
+    menu.press(button)
+    assert menu.clicked(button) && !menu.changed(check)
+    menu.pass()
+    assert !menu.clicked(button)
+    menu.press(check)
+    assert menu.changed(check) && menu.on(check)
+    menu.press(slider)
+    assert menu.changed(slider) && std.f32.abs(menu.value(slider) - 5.0) < 0.2
+    menu.set(slider, 20.0)
+    assert menu.value(slider) == 10.0
+    menu.enable(button, false)
+    menu.pass()
+    menu.press(button)
+    assert !menu.clicked(button)
+    menu.say(words, "Other")
+    menu.remove(panel)
+    menu.pass()
+    menu.ui.reap()
+    menu.say(words, "Nobody hears that")
+    assert !menu.on(check) && menu.value(slider) == 0.0
+}
+
+test "a field takes letters and the key Enter" {
+    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
+    let field = menu.field(menu.panel(.Middle), "Name")
+    menu.pass()
+    menu.focus(field)
+    menu.ui.begin_text("Ada")
+    menu.run()
+    assert menu.changed(field) && menu.words(field) == "Ada"
+    menu.pass()
+    menu.ui.begin_event(engine.InputEvent { kind: .Key, pressed: true, keycode: 4194309 })
+    menu.run()
+    assert menu.sent(field)
+}

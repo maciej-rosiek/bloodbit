@@ -32,6 +32,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
+| Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
 
@@ -41,7 +42,7 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
-| Fields, lists, scroll boxes, themes, 2D drawing | `engine` | an example for a menu; labels over 3D places |
+| Lists, scroll boxes, themes, 2D drawing | `engine` | a short API; labels over 3D places |
 | Softer edges (SMAA), upscaling (FSR 1) | `app.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
 | Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
@@ -141,6 +142,7 @@ An agent finds an asset online and brings it into a game with one command. This 
 18. **Lines, text in 3D, decals**, debug drawing.
 19. **Gamepads and touch.**
 20. Bodies with weight and joints (Shallot has them through box3d).
+21. **Voxels and destruction** as an optional package: worlds of voxels as plain data, hits that take them away, loose parts that fall ([#20](https://github.com/maciej-rosiek/bloodbit/issues/20)).
 
 ## Large goals
 
