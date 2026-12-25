@@ -1,0 +1,294 @@
+/// Reads a text file in the form of TOML, and remembers the line of each value. A line with a mistake is left out and told; the others count.
+namespace bloodbit
+
+/// Value stands at one place of a file. Lists and tables name other places by their number.
+enum Value { Nothing, Whole(i64), Broken(f64), Word(str), Truth(bool), List(Vec<u32>), Table(Vec<(str, u32)>) }
+
+struct Spot { line: u32, what: Value }
+
+/// A file of the game as its values, and what is wrong with it.
+pub struct Paper {
+    file: str
+    spots: Vec<Spot> = []
+    /// One text for each mistake, with the file and the line.
+    pub faults: Vec<str> = []
+    /// The names of entries in other files: their kind, the name and the line.
+    links: Vec<(str, str, u32)> = []
+    /// The names on the way to the value that is read now.
+    names: Vec<str> = []
+}
+
+struct Reader { text: Vec<u8>, at: u64 = 0, line: u32 = 1, paper: Paper
+    /// The tables that have a head of their own: a second one is a mistake.
+    heads: Vec<u32> = []
+}
+
+/// Lists in lists in lists: more than that nobody writes.
+const DEEPEST: u32 = 32
+
+fn Value.word(what: Value) -> str {
+    match what {
+        .Nothing => "nothing", .Whole(number) => "the number $number", .Broken(number) => "the number $number", .Word(word) => "the text \"$word\"", .Truth(yes) => "$yes",
+        .List(_) => "a list", .Table(_) => "a table",
+    }
+}
+
+fn Paper.fault(mut me: Paper, line: u32, words: str) { me.faults.push("${me.file}:$line: $words") }
+
+fn Paper.add(mut me: Paper, line: u32, move what: Value) -> u32 { me.spots.push(Spot { line, what }); me.spots.len().to_u32() - 1 }
+
+/// The place with a name in a table.
+fn Paper.under(me: Paper, table: u32, name: str) -> Option<u32> {
+    if me.spots[table.to_u64()].what is .Table(entries) { for one in entries { if one.0 == name { return .Some(one.1) } } }
+    .None
+}
+
+/// Gives a table a new entry; false when the name is there already.
+fn Paper.give(mut me: Paper, table: u32, name: str, spot: u32, line: u32) -> bool {
+    if me.under(table, name) is .Some(old) { me.fault(line, "`$name` is there twice, the first time in line ${me.spots[old.to_u64()].line}"); return false }
+    if me.spots[table.to_u64()].what is .Table(entries) {
+        let more = entries.clone()
+        more.push((name.clone(), spot))
+        me.spots[table.to_u64()].what = .Table(move more)
+    }
+    true
+}
+
+/// All values of a file, and its mistakes. A game calls `app.content`.
+pub fn read_paper(file: str, bytes: [u8]) -> Paper {
+    let reader = Reader { text: bytes.to_vec(), paper: Paper { file: file.clone() } }
+    let _ = reader.paper.add(1, .Table([]))
+    if !std.bytes.is_valid_utf8(bytes) { reader.paper.fault(1, "this is not a text"); return reader.paper }
+    if bytes.len >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { reader.at = 3 }
+    let table: u32 = 0
+    while true {
+        reader.blank(true)
+        if reader.at >= reader.text.len() { break }
+        let line = reader.line
+        if reader.here() == '[' { table = reader.head() ?? { reader.leave(line); reader.paper.add(line, .Table([])) } }
+        else if !reader.entry(table, 0) { reader.leave(line); continue }
+        reader.end_line()
+    }
+    reader.paper
+}
+
+fn Reader.here(me: Reader) -> u8 { if me.at < me.text.len() { me.text[me.at] } else { 0 } }
+fn Reader.after(me: Reader, count: u64) -> u8 { if me.at + count < me.text.len() { me.text[me.at + count] } else { 0 } }
+
+/// Goes over spaces and comments, and over ends of lines when `lines` says so.
+fn Reader.blank(mut me: Reader, lines: bool) {
+    while me.at < me.text.len() {
+        let letter = me.text[me.at]
+        if letter == '#' { while me.at < me.text.len() && me.text[me.at] != '\n' { me.at += 1 }; continue }
+        if letter == '\n' { if !lines { return }; me.line += 1 } else if letter != ' ' && letter != 9 && letter != 13 { return }
+        me.at += 1
+    }
+}
+
+/// After a mistake: goes to the end of the line where it was, or of the one where the reader is.
+fn Reader.leave(mut me: Reader, line: u32) {
+    if me.line > line && me.at > 0 && me.text[me.at - 1] == '\n' { return }
+    while me.at < me.text.len() && me.text[me.at] != '\n' { me.at += 1 }
+}
+
+fn Reader.end_line(mut me: Reader) {
+    me.blank(false)
+    if me.at >= me.text.len() || me.here() == '\n' { return }
+    me.paper.fault(me.line, "after the value comes `${me.rest()}`: each value needs a line of its own, and a text needs \"\"")
+    me.leave(me.line)
+}
+
+/// Some letters from here, to show them.
+fn Reader.rest(me: Reader) -> str {
+    let end = me.at
+    while end < me.text.len() && me.text[end] != '\n' && me.text[end] != 13 && end < me.at + 24 { end += 1 }
+    while end < me.text.len() && end > me.at && me.text[end] >= 128 && me.text[end] < 192 { end -= 1 }
+    std.text.from_utf8(me.text[me.at..end].to_vec()) ?? ""
+}
+
+fn in_name(letter: u8) -> bool { letter >= 'a' && letter <= 'z' || letter >= 'A' && letter <= 'Z' || letter >= '0' && letter <= '9' || letter == '_' || letter == '-' }
+
+/// One name, or a text as a name.
+fn Reader.name(mut me: Reader) -> Option<str> {
+    if me.here() == '"' || me.here() == 39 { return me.text_value() }
+    let from_ = me.at
+    while in_name(me.here()) { me.at += 1 }
+    if me.at == from_ { me.paper.fault(me.line, "here must be a name, not `${me.rest()}`"); return .None }
+    .Some(std.text.from_utf8(me.text[from_..me.at].to_vec()) ?? "")
+}
+
+/// Names with points between them.
+fn Reader.names(mut me: Reader) -> Option<Vec<str>> {
+    let names: Vec<str> = []
+    while true {
+        me.blank(false)
+        names.push(me.name() ?? return .None)
+        me.blank(false)
+        if me.here() != '.' { return .Some(names) }
+        me.at += 1
+    }
+    .None
+}
+
+/// The table under these names. It makes those that are not there, and in a list of tables it takes the last.
+fn Reader.table_of(mut me: Reader, from_: u32, names: [str], line: u32) -> Option<u32> {
+    let table = from_
+    for name in names {
+        let found = me.paper.under(table, name) ?? {
+            let new = me.paper.add(line, .Table([]))
+            let _ = me.paper.give(table, name, new, line)
+            new
+        }
+        table = match me.paper.spots[found.to_u64()].what {
+            .Table(_) => found,
+            .List(all) if all.len() > 0 && me.paper.spots[all[all.len() - 1].to_u64()].what is .Table(_) => all[all.len() - 1],
+            _ => { me.paper.fault(line, "`$name` has a value already in line ${me.paper.spots[found.to_u64()].line}, so it cannot be a table"); return .None }
+        }
+    }
+    .Some(table)
+}
+
+/// `[sword]`, `[sword.sound]`, or `[[wave]]` for one more of a list.
+fn Reader.head(mut me: Reader) -> Option<u32> {
+    let line = me.line
+    let many = me.after(1) == '['
+    me.at += if many { 2 } else { 1 }
+    let names = me.names() ?? return .None
+    let last = names[names.len() - 1].clone()
+    if me.here() != ']' || many && me.after(1) != ']' { me.paper.fault(line, "a head such as [$last] needs its ${if many { "]]" } else { "]" }}"); return .None }
+    me.at += if many { 2 } else { 1 }
+    let above = me.table_of(0, names[0..names.len() - 1], line) ?? return .None
+    let old = me.paper.under(above, last)
+    if many {
+        let new = me.paper.add(line, .Table([]))
+        let at = old ?? {
+            let list = me.paper.add(line, .List([new]))
+            let _ = me.paper.give(above, last, list, line)
+            return .Some(new)
+        }
+        if me.paper.spots[at.to_u64()].what is .List(all) { let more = all.clone(); more.push(new); me.paper.spots[at.to_u64()].what = .List(move more); return .Some(new) }
+        me.paper.fault(line, "`$last` is no list: it began in line ${me.paper.spots[at.to_u64()].line}")
+        return .None
+    }
+    if old is .Some(at) {
+        if me.paper.spots[at.to_u64()].what is .Table(_) && me.paper.spots[at.to_u64()].line < line && !me.heads.contains(at) { me.heads.push(at); return .Some(at) }
+        me.paper.fault(line, "[$last] is there twice, the first time in line ${me.paper.spots[at.to_u64()].line}")
+        return .None
+    }
+    let new = me.paper.add(line, .Table([]))
+    me.heads.push(new)
+    let _ = me.paper.give(above, last, new, line)
+    .Some(new)
+}
+
+/// `name = value`. False after a mistake.
+fn Reader.entry(mut me: Reader, table: u32, deep: u32) -> bool {
+    let line = me.line
+    let names = me.names() ?? return false
+    if me.here() != '=' { me.paper.fault(line, "after `${names[names.len() - 1]}` must come `=`"); return false }
+    me.at += 1
+    me.blank(false)
+    let value = me.value(deep) ?? return false
+    let to = me.table_of(table, names[0..names.len() - 1], line) ?? return false
+    let _ = me.paper.give(to, names[names.len() - 1], value, line)
+    true
+}
+
+fn Reader.value(mut me: Reader, deep: u32) -> Option<u32> {
+    let line = me.line
+    if deep > DEEPEST { me.paper.fault(line, "more than $DEEPEST lists in each other"); return .None }
+    let letter = me.here()
+    if letter == '"' || letter == 39 { let text = me.text_value() ?? return .None; return .Some(me.paper.add(line, .Word(text))) }
+    if letter == '[' { return me.list(deep) }
+    if letter == '{' { return me.table(deep) }
+    let from_ = me.at
+    while in_name(me.here()) || me.here() == '+' || me.here() == '.' { me.at += 1 }
+    let word = std.text.from_utf8(me.text[from_..me.at].to_vec()) ?? ""
+    if word == "" { me.paper.fault(line, if letter == '\n' || letter == 0 || letter == 13 || letter == '#' { "the value is missing" } else { "`${me.rest()}` is no value" }); return .None }
+    let what = simple(word) ?? { me.paper.fault(line, "`$word` is no value: a text needs \"\", as in \"$word\""); return .None }
+    .Some(me.paper.add(line, what))
+}
+
+/// A number, `true` or `false`.
+fn simple(word: str) -> Option<Value> {
+    if word == "true" || word == "false" { return .Some(.Truth(word == "true")) }
+    let first = word.byte(0)
+    if !(first >= '0' && first <= '9' || first == '-' || first == '+' || first == '.') { return .None }
+    let bare = word.replace("_", "")
+    if bare.starts_with("0x") { return .Some(.Whole((std.num.parse_u64_radix(bare[2..bare.len()], 16) ?? return .None).to_i64())) }
+    if bare.starts_with("+") { bare = bare[1..bare.len()].clone() }
+    let whole = true
+    for letter in std.bytes.of_str(bare) { whole = whole && (letter >= '0' && letter <= '9' || letter == '-') }
+    if whole { return .Some(.Whole(std.num.parse_i64(bare) ?? return .None)) }
+    let number = std.num.parse_f64(bare) ?? return .None
+    if number - number == 0.0 { .Some(.Broken(number)) } else { .None }
+}
+
+fn Reader.list(mut me: Reader, deep: u32) -> Option<u32> {
+    let line = me.line
+    let all: Vec<u32> = []
+    me.at += 1
+    while true {
+        me.blank(true)
+        if me.here() == ']' { me.at += 1; return .Some(me.paper.add(line, .List(move all))) }
+        if me.at >= me.text.len() { me.paper.fault(line, "the list has no `]`"); return .None }
+        all.push(me.value(deep + 1) ?? return .None)
+        me.blank(true)
+        if me.here() == ',' { me.at += 1 } else if me.here() != ']' { me.paper.fault(me.line, "in the list that began in line $line a `,` or `]` is missing before `${me.rest()}`"); return .None }
+    }
+    .None
+}
+
+fn Reader.table(mut me: Reader, deep: u32) -> Option<u32> {
+    let line = me.line
+    let table = me.paper.add(line, .Table([]))
+    me.at += 1
+    while true {
+        me.blank(true)
+        if me.here() == '}' { me.at += 1; return .Some(table) }
+        if me.at >= me.text.len() { me.paper.fault(line, "the table has no `}`"); return .None }
+        if !me.entry(table, deep + 1) { return .None }
+        me.blank(true)
+        if me.here() == ',' { me.at += 1 } else if me.here() != '}' { me.paper.fault(me.line, "in the table that began in line $line a `,` or `}` is missing before `${me.rest()}`"); return .None }
+    }
+    .None
+}
+
+/// A text between `"` with `\n` and the like, between `'` as it is, or over several lines between three of them.
+fn Reader.text_value(mut me: Reader) -> Option<str> {
+    let line = me.line
+    let mark = me.here()
+    let long = me.after(1) == mark && me.after(2) == mark
+    me.at += if long { 3 } else { 1 }
+    if long && me.here() == 13 { me.at += 1 }
+    if long && me.here() == '\n' { me.at += 1; me.line += 1 }
+    let made: Vec<u8> = []
+    while me.at < me.text.len() {
+        let letter = me.text[me.at]
+        if letter == mark && (!long || me.after(1) == mark && me.after(2) == mark) { me.at += if long { 3 } else { 1 }; return .Some(std.text.from_utf8(made) ?? "") }
+        if letter == '\n' { if !long { break }; me.line += 1 }
+        me.at += 1
+        if letter != 92 || mark == 39 { made.push(letter); continue }
+        let sign = me.here()
+        me.at += 1
+        match sign {
+            'n' => made.push('\n'), 't' => made.push(9), 'r' => made.push(13), '"' => made.push('"'), 92 => made.push(92),
+            'u' => {
+                let digits = std.text.from_utf8(me.text[me.at..std.num.min(me.at + 4, me.text.len())].to_vec()) ?? ""
+                let code = std.num.parse_u64_radix(digits, 16) ?? 0
+                if digits.len() != 4 || code == 0 || code >= 0xd800 && code < 0xe000 { me.paper.fault(me.line, "after \\u come four digits, as in \\u00e9"); return .None }
+                me.at += 4
+                push_letter(mut made, code.to_u32())
+            }
+            _ => { me.paper.fault(me.line, "after \\ comes n, t, r, u, \" or \\. A text between ' ' takes \\ as it is"); return .None }
+        }
+    }
+    me.paper.fault(line, "the text has no end: ${if long { "three marks are missing" } else { "the mark at its end is missing" }}")
+    .None
+}
+
+fn push_letter(mut to: Vec<u8>, code: u32) {
+    if code < 0x80 { to.push(code.to_u8()); return }
+    if code < 0x800 { to.push((0xc0 | code >> 6).to_u8()) } else { to.push((0xe0 | code >> 12).to_u8()); to.push((0x80 | code >> 6 & 63).to_u8()) }
+    to.push((0x80 | code & 63).to_u8())
+}

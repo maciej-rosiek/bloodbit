@@ -1,0 +1,114 @@
+namespace bloodbit
+
+@derive(Eq, Content, std.Show) enum Swing { Slow, Quick, Heavy }
+@derive(Eq, Content, std.Show) struct Clang { file: str, loud: f32 = 1.0 }
+@derive(Eq, Content, std.Show) struct Blade {
+    @bloodbit.Content(low: "1", high: "100") damage: i32
+    @bloodbit.Content(low: "0.1") reach: f32 = 1.5
+    swing: Swing = Swing.Slow
+    colour: u32 = 0xffffff
+    at: geo.Vec3 = geo.vec3(0.0, 1.0, 0.0)
+    marks: Vec<u8> = []
+    sound: Option<Clang> = Option.None
+}
+
+fn blade(text: str) -> (Blade, Vec<str>) {
+    let paper = read_paper("blade.toml", std.bytes.of_str(text))
+    let made = Content.read<Blade>(mut paper, 0)
+    (move made, paper.faults.clone())
+}
+
+test "a struct takes its fields from a file, and the others keep their first values" {
+    let (made, faults) = blade("# a blade\ndamage = 12\nreach = 2 # metres\nswing = \"Heavy\"\ncolour = 0xff_88_00\nat = [1, 2.5,\n  -3e0]\nmarks = [1, 2,]\n[sound]\nfile = 'a\\b.ogg'\n")
+    assert faults == []
+    assert made == Blade { damage: 12, reach: 2.0, swing: .Heavy, colour: 0xff8800, at: geo.vec3(1.0, 2.5, -3.0), marks: [1, 2], sound: .Some(Clang { file: "a\\b.ogg" }) }
+    let (small, none) = blade("damage = 3")
+    assert none == [] && small == Blade { damage: 3 }
+}
+
+test "all mistakes come at once, with file, line and the likely repair" {
+    let (made, faults) = blade("damge = 12\nreach = 0\nswing = \"Quik\"\ncolour = -1\nat = [1, 2]\nmarks = [1, 300, \"x\"]\nsound = { loud = true }\n")
+    assert std.text.join(faults, "\n") == "blade.toml:1: there is no `damge`: did you mean `damage`?
+blade.toml:1: `damage` is missing
+blade.toml:2: `reach` is 0, but it must be at least 0.1
+blade.toml:3: `swing` cannot be \"Quik\": did you mean \"Quick\"? It can be: Slow, Quick, Heavy
+blade.toml:4: `colour` is -1, but it can only be from 0 to 4294967295
+blade.toml:5: `at` must be three numbers such as [1, 2.5, 0]
+blade.toml:6: `marks.1` is 300, but it can only be from 0 to 255
+blade.toml:6: `marks.2` must be a whole number, not the text \"x\"
+blade.toml:7: `sound`: `file` is missing
+blade.toml:7: `sound.loud` must be a number, not true"
+    assert made.damage == 0
+}
+
+test "a mistake in the form of a line leaves the other lines alone" {
+    for (text, wanted) in [
+        ("damage = sharp\nreach = 3", "blade.toml:1: `sharp` is no value: a text needs \"\", as in \"sharp\""),
+        ("damage 5\nreach = 3", "blade.toml:1: after `damage` must come `=`"),
+        ("damage = 5 6\nreach = 3", "blade.toml:1: after the value comes `6`: each value needs a line of its own, and a text needs \"\""),
+        ("damage =\nreach = 3", "blade.toml:1: the value is missing"),
+        ("damage = 5\nreach = 3\ndamage = 6", "blade.toml:3: `damage` is there twice, the first time in line 1"),
+        ("reach = 3\ndamage = 5\nswing = \"Slow", "blade.toml:3: the text has no end: the mark at its end is missing"),
+        ("reach = 3\ndamage = 5\nmarks = [1, 2", "blade.toml:3: in the list that began in line 3 a `,` or `]` is missing before ``"),
+    ] {
+        let (made, faults) = blade(text)
+        assert faults[0] == wanted
+        assert made.reach == 3.0
+    }
+}
+
+@derive(Eq, Content, std.Show) struct Bow { @bloodbit.Content(of: "arrows") arrow: str, @bloodbit.Content(of: "arrows") others: Vec<str> = [] }
+@derive(Eq, Content, std.Show) struct Arrow { long: f32 = 0.7 }
+
+fn shelf() -> App needs { engine.Os, std.sys.Env } { new_app(Window {}, Place {}) }
+
+fn lay(mut app: App, name: str, text: str) { let _ = app.files.bytes.insert(asset(name, "toml"), std.bytes.of_str(text)) }
+
+test "a book keeps its entries, and a name must be an entry of the other file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = shelf()
+        lay(mut app, "bows", "[short]\narrow = \"iron\"\n[long]\narrow = \"irn\"\nothers = [\"iron\",\n\"gold\"]\n")
+        lay(mut app, "arrows", "[iron]\n[silver]\nlong = 0.9\n")
+        let bows: Book<Bow> = app.content("bows")
+        assert app.files.library.broken_links()[0] == "assets/bows.toml:2: \"iron\" is a name of assets/arrows.toml, but the game did not read that file"
+        let arrows: Book<Arrow> = app.content("arrows")
+        assert bows.names == ["short", "long"] && (arrows.get("silver") ?? Arrow {}).long == 0.9 && arrows.get("gold") is .None
+        assert app.files.library.broken_links() == ["assets/bows.toml:4: there is no \"irn\" in assets/arrows.toml: did you mean \"iron\"?", "assets/bows.toml:6: there is no \"gold\" in assets/arrows.toml. There are: iron, silver"]
+    }
+}
+
+test "new values come with a right file only" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = shelf()
+        lay(mut app, "arrows", "[iron]\nlong = 0.9\n")
+        let arrows: Book<Arrow> = app.content("arrows")
+        assert !app.renew("arrows", mut arrows)
+        let _ = app.files.library.changed.insert("assets/arrows.toml", std.bytes.of_str("[iron]\nlong = \"x\"\n"))
+        assert !app.renew("arrows", mut arrows) && arrows.all[0].long == 0.9 && app.faults == ["assets/arrows.toml:2: `iron.long` must be a number, not the text \"x\""]
+        let _ = app.files.library.changed.insert("assets/arrows.toml", std.bytes.of_str("[iron]\nlong = 1.5\n"))
+        assert app.renew("arrows", mut arrows) && arrows.all[0].long == 1.5 && !app.renew("arrows", mut arrows)
+    }
+}
+
+test "tables have heads in any order, and lists of tables grow" {
+    let paper = read_paper("a", std.bytes.of_str("[a.b]\nx = 1\n[a]\ny.z = 2\n[[wave]]\nn = 1\n[[wave]]\nn = 2\n[wave.boss]\nhard = true\n[a.b]\nx = 3\n[a]\n"))
+    assert paper.faults == ["a:11: [b] is there twice, the first time in line 1", "a:13: [a] is there twice, the first time in line 1"]
+    let wave = paper.under(0, "wave") ?? NOWHERE
+    assert if paper.value(wave) is .List(all) { all.len() == 2 && paper.under(all[1], "boss") is .Some(_) && paper.under(all[0], "boss") is .None } else { false }
+}
+
+test "10,000 broken files give mistakes, but no crash" {
+    let whole = std.bytes.of_str("# c\n[a.b]\nx = [1, 2.5e3, { y = \"\\u00e9\\n\", z = '''q\nr''' }]\n[[w]]\n\"k k\".v = 0xff\nt = true\ndamage = 5\nsound = { file = \"a\" }\n")
+    let chance = geo.Chance.new(5)
+    for _ in 0..10000 {
+        let bytes = whole.clone()
+        for _ in 0..1 + (chance.single() * 4.0).to_u32() {
+            let at = (chance.single() * bytes.len().to_f32()).to_u64() % bytes.len()
+            let kind = chance.single()
+            if kind < 0.4 { bytes[at] = (chance.single() * 255.0).to_u8() } else if kind < 0.7 { bytes[at] = whole[(chance.single() * 60.0).to_u64()] } else if kind < 0.9 { let _ = bytes.remove(at)? } else if at > 0 { bytes.truncate(at) }
+        }
+        let paper = read_paper("a", bytes)
+        let _ = Content.read<Blade>(mut paper, 0)
+        for one in paper.faults { assert one.starts_with("a:") }
+    }
+}

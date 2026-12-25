@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
+| Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
 ## In the lower packages, not yet in `bloodbit`
 
@@ -163,7 +164,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 - **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line. With them `check` can find keys that no button and no hint shows.
-- **Content files** ([#26](https://github.com/maciej-rosiek/bloodbit/issues/26)): text into a struct, errors with file and line, new values in an open game.
 - **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.

@@ -1,0 +1,180 @@
+/// Small golf. Pull the mouse back from the ball and let go. The holes are text: change holes.toml while the game runs.
+namespace golf
+
+const HOLES: str = "examples/golf/holes.toml"
+const RADIUS: f32 = 0.13
+const TICK: f32 = 1.0 / 120.0
+
+@derive(bloodbit.Content) struct Wall {
+    at: geo.Vec2
+    size: geo.Vec2
+    /// In degrees, and `spin` in degrees a second.
+    turn: f32 = 0.0
+    spin: f32 = 0.0
+    colour: u32 = 0xe6d3b0
+}
+
+@derive(bloodbit.Content) struct Hole {
+    title: str
+    size: geo.Vec2
+    start: geo.Vec2
+    cup: geo.Vec2
+    @bloodbit.Content(low: "1", high: "9") par: u32
+    grass: u32 = 0x6d9a4f
+    walls: Vec<Wall> = []
+    /// The speed of the first shot when nobody plays. The game finds the others by itself.
+    first: Option<geo.Vec2> = Option.None
+    @bloodbit.Content(of: "examples/golf/holes.toml") next: str
+}
+
+struct Bar { wall: Wall, body: bump.Body, node: bloodbit.Node }
+
+/// The game looks for a good shot, some in each turn: the best one so far, and how far from the cup it ends.
+struct Tries { count: u32 = 0, best: geo.Vec3 = geo.Vec3.ZERO, far: f32 = 1000.0 }
+
+struct Golf {
+    holes: bloodbit.Book<Hole>
+    hole: Hole
+    name: str = "meadow"
+    space: bump.Space = bump.Space {}
+    ground: bloodbit.Node
+    bars: Vec<Bar> = []
+    ball: bloodbit.Node
+    at: geo.Vec3 = geo.Vec3.ZERO
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    shots: u32 = 0
+    since: f32 = 0.0
+    time: f32 = 0.0
+    done: bool = false
+    alone: bool = true
+    tries: Tries = Tries {}
+    beat: bloodbit.Steady = bloodbit.Steady { each: TICK }
+    aims: bool = false
+    words: bloodbit.Control
+}
+
+fn lying(at: geo.Vec2, high: f32) -> geo.Vec3 { geo.vec3(at.x, high, at.y) }
+
+/// Builds the hole anew from its entry.
+fn Golf.lay(mut me: Golf, mut app: bloodbit.App, name: str) {
+    me.hole = me.holes.get(name) ?? return
+    me.name = name.clone()
+    app.scene.remove(me.ground)
+    me.space = bump.Space {}
+    me.bars = []
+    let (wide, long) = (me.hole.size.x, me.hole.size.y)
+    me.ground = app.scene.box(wide, 0.4, long, at: .{ y: -0.2 }, colour: me.hole.grass, roughness: 0.95)
+    let walls = me.hole.walls.clone()
+    for side in [-1.0f32, 1.0] {
+        walls.push(Wall { at: geo.vec2(side * (wide + 0.24) * 0.5, 0.0), size: geo.vec2(0.24, long + 0.48) })
+        walls.push(Wall { at: geo.vec2(0.0, side * (long + 0.24) * 0.5), size: geo.vec2(wide, 0.24) })
+    }
+    for wall in walls {
+        let node = app.scene.box(wall.size.x, 0.36, wall.size.y, at: lying(wall.at, 0.38), turn: .{ y: wall.turn * bloodbit.PI / 180.0 }, parent: me.ground, colour: wall.colour, roughness: 0.6)
+        let body = me.space.add(bump.Shape.Box { size: geo.vec3(wall.size.x, 1.0, wall.size.y) }, lying(wall.at, 0.0), turn: turned(wall, 0.0))
+        me.bars.push(Bar { wall: wall.clone(), body, node })
+    }
+    app.scene.cylinder(0.24, 0.02, at: lying(me.hole.cup, 0.2), parent: me.ground, colour: 0x14181c, roughness: 1.0)
+    app.scene.cylinder(0.02, 1.5, at: lying(me.hole.cup, 0.95), parent: me.ground, colour: 0xf4f1e8)
+    app.scene.box(0.5, 0.28, 0.02, at: lying(me.hole.cup, 1.55).add(.{ x: 0.26 }), parent: me.ground, colour: 0xe2483d)
+    app.scene.move_to(app.scene.eye, geo.vec3(long * 0.3, 3.0 + long * 0.65, long * 0.5 + 3.6))
+    app.scene.look_at(app.scene.eye, geo.vec3(0.0, 0.0, long * 0.06))
+    me.tee()
+}
+
+fn Golf.tee(mut me: Golf) {
+    me.at = lying(me.hole.start, RADIUS)
+    me.speed = geo.Vec3.ZERO
+    me.shots = 0
+    me.since = 0.0
+    me.done = false
+}
+
+fn turned(wall: Wall, time: f32) -> geo.Quat { geo.Quat.turned(geo.Vec3.UP, (wall.turn + wall.spin * time) * bloodbit.PI / 180.0) }
+
+/// One small step: the ball rolls, bounces off, and falls into the cup when it is slow.
+fn Golf.roll(mut me: Golf) {
+    me.time += TICK
+    let ball = bump.Shape.Ball { radius: RADIUS }
+    for bar in me.bars { if bar.wall.spin != 0.0 { me.space.put(bar.body, lying(bar.wall.at, 0.0), turned(bar.wall, me.time)) } }
+    let free = me.space.free(ball, me.at)
+    if free != me.at {
+        let out = geo.vec3(free.x - me.at.x, 0.0, free.z - me.at.z)
+        me.at = me.at.add(out)
+        let slow = 1.5 - me.speed.dot(out.normalized())
+        if slow > 0.0 { me.speed = me.speed.add(out.normalized().scale(slow)) }
+    }
+    let way = me.speed.scale(TICK)
+    if me.space.sweep(ball, me.at, way) is .Some(hit) {
+        let side = geo.vec3(hit.normal.x, 0.0, hit.normal.z).normalized()
+        me.speed = me.speed.sub(side.scale(1.8 * std.f32.min(me.speed.dot(side), 0.0)))
+    } else { me.at = me.at.add(way) }
+    let fast = me.speed.length()
+    me.speed = if fast < 0.03 { geo.Vec3.ZERO } else { me.speed.scale(1.0 - (0.35 + 0.4 / fast) * TICK) }
+    if me.at.distance_to(lying(me.hole.cup, RADIUS)) < 0.24 && fast < 3.2 { me.done = true; me.speed = geo.Vec3.ZERO; me.since = 0.0 }
+}
+
+fn Golf.hit(mut me: Golf, speed: geo.Vec3) {
+    me.speed = speed
+    me.shots += 1
+    me.tries = Tries {}
+    me.since = 0.0
+}
+
+/// Plays nine shots ahead without showing them. True when it saw enough.
+fn Golf.think(mut me: Golf) -> bool {
+    if me.shots == 0 && me.hole.first is .Some(first) { me.tries.best = lying(first, 0.0); return true }
+    for _ in 0..9 {
+        let way = geo.Quat.turned(geo.Vec3.UP, (me.tries.count / 3).to_f32() * 0.1309).apply(geo.vec3(0.0, 0.0, -1.0))
+        let speed = way.scale(2.4 + (me.tries.count % 3).to_f32() * 1.7)
+        me.tries.count += 1
+        let other = me.clone()
+        other.speed = speed
+        for _ in 0..700 { if other.speed != geo.Vec3.ZERO { other.roll() } }
+        let far = if other.done { 0.0 } else { other.at.distance_to(lying(me.hole.cup, RADIUS)) }
+        if far < me.tries.far { me.tries.far = far; me.tries.best = speed }
+    }
+    me.tries.far == 0.0 || me.tries.count >= 144
+}
+
+/// The mouse pulls a line from the ball: the longer, the faster.
+fn Golf.aim(mut me: Golf, mut app: bloodbit.App) {
+    let ray = app.ray()
+    let place = ray.from_.add(ray.way.scale((RADIUS - ray.from_.y) / std.f32.min(ray.way.y, -0.001)))
+    let pull = me.at.sub(place).scale(2.2)
+    let speed = if pull.length() > 7.0 { pull.normalized().scale(7.0) } else { pull }
+    if app.input.clicked(.Left) && place.distance_to(me.at) < 1.0 { me.aims = true; me.alone = false }
+    if !me.aims { return }
+    app.scene.sketch.arrow(me.at, me.at.add(speed.scale(0.4)), 0xffffff)
+    if app.input.button(.Left) { return }
+    me.aims = false
+    if speed.length() > 0.3 { me.hit(speed) }
+}
+
+impl bloodbit.Game for Golf {
+    fn start(mut app: bloodbit.App) -> Golf {
+        app.scene.camera(angle: 42.0)
+        app.scene.sun(at: .{ x: 5.0, y: 9.0, z: 3.0 }, reach: 12.0)
+        app.scene.plane(80.0, 80.0, at: .{ y: -0.4 }, colour: 0x35564c, roughness: 1.0)
+        let me = Golf { holes: app.content(HOLES), hole: Hole { title: "", size: geo.vec2(1.0, 1.0), start: geo.Vec2.ZERO, cup: geo.Vec2.ZERO, par: 1, next: "" }, ground: app.scene.group(), ball: app.scene.sphere(RADIUS, colour: 0xffffff, roughness: 0.3), words: app.label("") }
+        app.menu.letters(me.words, 24)
+        if me.holes.names.len() > 0 { let first = me.holes.names[0].clone(); me.lay(mut app, first) }
+        me
+    }
+
+    fn turn(mut me: Golf, mut app: bloodbit.App) {
+        if app.renew(HOLES, mut me.holes) { let name = me.name.clone(); me.lay(mut app, name) }
+        for _ in 0..me.beat.steps(app.seconds) { if !me.done { me.roll() } }
+        me.since += app.seconds
+        if me.done && me.since > 1.2 { let next = me.hole.next.clone(); me.lay(mut app, next) }
+        if me.speed == geo.Vec3.ZERO && !me.done {
+            me.aim(mut app)
+            if me.alone && me.since > 0.8 && me.think() { let speed = me.tries.best; me.hit(speed) }
+        }
+        for bar in me.bars { if bar.wall.spin != 0.0 { app.scene.set_turn(bar.node, turned(bar.wall, me.time)) } }
+        app.scene.move_to(me.ball, if me.done { me.at.add(.{ y: -me.since * 0.5 }) } else { me.at })
+        app.say(me.words, "${me.hole.title}. Par ${me.hole.par}, shots ${me.shots}${if me.done { ". In!" } else { "" }}")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Golf>() } }

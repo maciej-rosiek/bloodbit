@@ -1,0 +1,351 @@
+/// Content files: weapons, levels and prices as text, read into the structs of the game.
+namespace bloodbit
+
+/// What a content file can hold: `@derive(bloodbit.Content)` on a struct, or on an enum without values. A field with a first value can be left out in the file.
+/// `@bloodbit.Content(low: "0", high: "2.5")` before a field gives its limits, and `@bloodbit.Content(of: "weapons")` says that its texts are names in `weapons.toml`.
+@deriver(
+    bloodbit.derive_content,
+    attrs: bloodbit.ContentLimits,
+    uses: [bloodbit.known_names, bloodbit.needed, bloodbit.optional, bloodbit.limited, bloodbit.linked, bloodbit.choice],
+)
+pub trait Content {
+    /// The value at a place of the file. It always gives one: a mistake goes to `paper.faults`, and the value is 0 or empty.
+    fn read(mut paper: Paper, at: u32) -> Self
+}
+
+/// What can stand in `@bloodbit.Content(...)` before a field: the lowest and the highest number, each as a text, and the file whose names it takes.
+pub struct ContentLimits { low: str = "", high: str = "", of: str = "" }
+
+/// The place of a value that is missing, or whose mistake is told already.
+pub const NOWHERE: u32 = 0xffffffff
+
+fn Paper.value(me: Paper, at: u32) -> Value { if at == NOWHERE { .Nothing } else { me.spots[at.to_u64()].what.clone() } }
+fn Paper.line(me: Paper, at: u32) -> u32 { if at == NOWHERE { 1 } else { me.spots[at.to_u64()].line } }
+
+/// Tells what should be here in place of what is.
+fn Paper.wrong(mut me: Paper, at: u32, wanted: str) {
+    if at == NOWHERE { return }
+    me.fault(me.line(at), "`${me.name()}` must be $wanted, not ${me.value(at).word()}")
+}
+
+fn Paper.name(me: Paper) -> str { std.text.join(me.names, ".") }
+
+/// A whole number between two limits.
+fn Paper.whole(mut me: Paper, at: u32, low: i64, high: i64) -> i64 {
+    match me.value(at) {
+        .Whole(number) => { if number >= low && number <= high { return number }; me.fault(me.line(at), "`${me.name()}` is $number, but it can only be from $low to $high") }
+        _ => me.wrong(at, "a whole number"),
+    }
+    0
+}
+
+fn Paper.number(mut me: Paper, at: u32) -> f64 {
+    match me.value(at) { .Whole(number) => return number.to_f64(), .Broken(number) => return number, _ => me.wrong(at, "a number") }
+    0.0
+}
+
+/// The numbers of a list that must have so many.
+fn Paper.row(mut me: Paper, at: u32, count: u64, wanted: str) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    if me.value(at) is .List(all) {
+        if all.len() == count {
+            for one in all { match me.value(one) { .Whole(number) => numbers.push(number.to_f32()), .Broken(number) => numbers.push(number.to_f32()), _ => {} } }
+            if numbers.len() == count { return numbers }
+        }
+        me.fault(me.line(at), "`${me.name()}` must be $wanted")
+    } else { me.wrong(at, wanted) }
+    Vec.filled(count, 0.0f32)
+}
+
+impl Content for i32 { fn read(mut paper: Paper, at: u32) -> i32 { paper.whole(at, -2147483648, 2147483647).to_i32() } }
+impl Content for i64 { fn read(mut paper: Paper, at: u32) -> i64 { paper.whole(at, std.i64.MIN, std.i64.MAX) } }
+impl Content for u8 { fn read(mut paper: Paper, at: u32) -> u8 { paper.whole(at, 0, 255).to_u8() } }
+impl Content for u16 { fn read(mut paper: Paper, at: u32) -> u16 { paper.whole(at, 0, 65535).to_u16() } }
+impl Content for u32 { fn read(mut paper: Paper, at: u32) -> u32 { paper.whole(at, 0, 4294967295).to_u32() } }
+impl Content for u64 { fn read(mut paper: Paper, at: u32) -> u64 { paper.whole(at, 0, std.i64.MAX).to_u64() } }
+impl Content for f32 { fn read(mut paper: Paper, at: u32) -> f32 { paper.number(at).to_f32() } }
+impl Content for f64 { fn read(mut paper: Paper, at: u32) -> f64 { paper.number(at) } }
+impl Content for bool { fn read(mut paper: Paper, at: u32) -> bool { if paper.value(at) is .Truth(yes) { return yes }; paper.wrong(at, "true or false"); false } }
+impl Content for str { fn read(mut paper: Paper, at: u32) -> str { if paper.value(at) is .Word(word) { return word.clone() }; paper.wrong(at, "a text"); "" } }
+impl Content for geo.Vec2 { fn read(mut paper: Paper, at: u32) -> geo.Vec2 { let row = paper.row(at, 2, "two numbers such as [1, 2.5]"); geo.vec2(row[0], row[1]) } }
+impl Content for geo.Vec3 { fn read(mut paper: Paper, at: u32) -> geo.Vec3 { let row = paper.row(at, 3, "three numbers such as [1, 2.5, 0]"); geo.vec3(row[0], row[1], row[2]) } }
+impl<T: Content> Content for Option<T> { fn read(mut paper: Paper, at: u32) -> Option<T> { if at == NOWHERE { .None } else { .Some(Content.read<T>(mut paper, at)) } } }
+impl<T: Content> Content for Vec<T> {
+    fn read(mut paper: Paper, at: u32) -> Vec<T> {
+        let made: Vec<T> = []
+        let all = if paper.value(at) is .List(all) { all.clone() } else { paper.wrong(at, "a list such as [1, 2]"); return made }
+        for i in 0..all.len() {
+            paper.names.push("$i")
+            made.push(Content.read<T>(mut paper, all[i]))
+            let _ = paper.names.pop() ?? ""
+        }
+        made
+    }
+}
+
+/// Tells the names in a table that the struct does not have, and that the value must be a table at all.
+pub fn known_names(mut paper: Paper, at: u32, names: str) {
+    if at == NOWHERE { return }
+    let own = names.split(" ")
+    let entries = if paper.value(at) is .Table(entries) { entries.clone() } else { paper.wrong(at, "a table with $names"); return }
+    for entry in entries {
+        if own.contains(entry.0) { continue }
+        let best = near_name(entry.0, own)
+        paper.fault(paper.line(entry.1), "there is no `${entry.0}`${if best == "" { ". There are: ${std.text.join(own, ", ")}" } else { ": did you mean `$best`?" }}")
+    }
+}
+
+/// A field that the file must have.
+pub fn needed<T: Content>(mut paper: Paper, at: u32, name: str) -> T {
+    let found = if at == NOWHERE { NOWHERE } else { paper.under(at, name) ?? NOWHERE }
+    if at != NOWHERE && found == NOWHERE && paper.value(at) is .Table(_) {
+        let above = paper.name()
+        paper.fault(paper.line(at), "${if above == "" { "" } else { "`$above`: " }}`$name` is missing")
+    }
+    paper.names.push(name.clone())
+    let value = Content.read<T>(mut paper, found)
+    let _ = paper.names.pop() ?? ""
+    value
+}
+
+/// A field with a first value, which stays when the file does not have it.
+pub fn optional<T: Content>(mut paper: Paper, at: u32, name: str, mut to: T) {
+    if at == NOWHERE { return }
+    let found = paper.under(at, name) ?? return
+    paper.names.push(name.clone())
+    to = Content.read<T>(mut paper, found)
+    let _ = paper.names.pop() ?? ""
+}
+
+/// Tells a number outside of its limits; an empty limit is none.
+pub fn limited(mut paper: Paper, at: u32, name: str, low: str, high: str) {
+    if at == NOWHERE { return }
+    let found = paper.under(at, name) ?? return
+    let number = match paper.value(found) { .Whole(number) => number.to_f64(), .Broken(number) => number, _ => return }
+    if number >= (std.num.parse_f64(low) ?? number) && number <= (std.num.parse_f64(high) ?? number) { return }
+    let above = paper.name()
+    let range = if low == "" { "not more than $high" } else if high == "" { "at least $low" } else { "from $low to $high" }
+    paper.fault(paper.line(found), "`${if above == "" { "" } else { "$above." }}$name` is ${if std.f64.floor(number) == number && std.f64.abs(number) < 1e15 { "${number.to_i64()}" } else { "$number" }}, but it must be $range")
+}
+
+/// Keeps the texts of a field as names of another file, to look for them when all files are read.
+pub fn linked(mut paper: Paper, at: u32, name: str, file: str) {
+    if at == NOWHERE { return }
+    let found = paper.under(at, name) ?? return
+    let all: Vec<u32> = if paper.value(found) is .List(all) { all.clone() } else { [found] }
+    for one in all { if paper.value(one) is .Word(word) { if word != "" { paper.links.push((file.clone(), word.clone(), paper.line(one))) } } }
+}
+
+/// The place of a word among the names of an enum.
+pub fn choice(mut paper: Paper, at: u32, names: str) -> u64 {
+    let own = names.split(" ")
+    if !(paper.value(at) is .Word(_)) { paper.wrong(at, "one of the texts \"${std.text.join(own, "\", \"")}\""); return 0 }
+    let word = if paper.value(at) is .Word(word) { word.clone() } else { "" }
+    for i in 0..own.len() { if own[i] == word { return i } }
+    let best = near_name(word, own)
+    paper.fault(paper.line(at), "`${paper.name()}` cannot be \"$word\"${if best == "" { "" } else { ": did you mean \"$best\"?" }} It can be: ${std.text.join(own, ", ")}")
+    0
+}
+
+/// The name that differs by at most a third of its letters.
+fn near_name(name: str, names: [str]) -> str {
+    let best = ""
+    let least = name.len() / 3 + 2
+    for one in names {
+        let apart = apart_words(name, one)
+        if apart < least { least = apart; best = one.clone() }
+    }
+    best
+}
+
+/// The steps from one word to another: letters that are new, gone or different.
+fn apart_words(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for i in 0..b.len() + 1 { row.push(i) }
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let same = corner + (if a.byte(i) == b.byte(j) { 0u64 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = std.num.min(same, std.num.min(corner, row[j]) + 1)
+        }
+    }
+    row[b.len()]
+}
+
+@budget(max_steps: 4000000)
+pub fn derive_content(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { content_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+fn content_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let body = match std.meta.def_info(s, s.target).shape {
+        .Struct { linear: false, fields } => content_struct(mut b, s, fields)?,
+        .Enum { linear: false, variants } => content_enum(mut b, s, variants)?,
+        _ => fail std.meta.Refused { field: "", reason: "bloodbit.Content is for a struct or an enum" },
+    }
+    std.meta.emit_one(b, "read", .Default, body)
+}
+
+fn content_call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, move types: Vec<std.meta.Ty>, move more: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.param(mut b, 1))]
+    for one in more { args.push(one) }
+    let callee = std.meta.declared_use(s, name)?
+    std.meta.push_expr(mut b, .Call { callee, type_args: types, has_member: false, member: "", args })
+}
+
+fn content_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let names: Vec<str> = []
+    let must: Vec<std.meta.FieldInit> = []
+    let can: Vec<std.meta.Step> = []
+    for field in fields {
+        names.push(field.name.clone())
+        let word = std.meta.read_arg(std.meta.str_lit(mut b, field.name))
+        if field.default is .Required { must.push(std.meta.FieldInit { name: field.name.clone(), value: content_call(mut b, s, "bloodbit.needed", [field.ty], [word])? }) }
+        else {
+            let base = std.meta.local(mut b, "made")
+            let place = std.meta.push_expr(mut b, .Field { field: field.name.clone(), base })
+            can.push(.Do { expr: content_call(mut b, s, "bloodbit.optional", [field.ty], [word, std.meta.inout_arg(place)])? })
+        }
+        let (low, high) = (std.meta.attr_str(field.attrs, "low", "")?, std.meta.attr_str(field.attrs, "high", "")?)
+        let of = std.meta.attr_str(field.attrs, "of", "")?
+        if of != "" {
+            let words: Vec<std.meta.CallArg> = [std.meta.read_arg(std.meta.str_lit(mut b, field.name)), std.meta.read_arg(std.meta.str_lit(mut b, of))]
+            can.push(.Do { expr: content_call(mut b, s, "bloodbit.linked", [], words)? })
+        }
+        if low == "" && high == "" { continue }
+        let words: Vec<std.meta.CallArg> = [std.meta.read_arg(std.meta.str_lit(mut b, field.name)), std.meta.read_arg(std.meta.str_lit(mut b, low)), std.meta.read_arg(std.meta.str_lit(mut b, high))]
+        can.push(.Do { expr: content_call(mut b, s, "bloodbit.limited", [], words)? })
+    }
+    let all = std.meta.read_arg(std.meta.str_lit(mut b, std.text.join(names, " ")))
+    let ty = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let steps: Vec<std.meta.Step> = [.Do { expr: content_call(mut b, s, "bloodbit.known_names", [], [all])? }]
+    steps.push(.Let { name: "made", ty, value: std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields: must }) })
+    for step in can { steps.push(step.clone()) }
+    let made = std.meta.local(mut b, "made")
+    let given_back = std.meta.push_expr(mut b, .Move { value: made })
+    std.meta.seq(mut b, steps, given_back)
+}
+
+fn content_enum(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let names: Vec<str> = []
+    let arms: Vec<std.meta.MatchArm> = []
+    for i in 0..variants.len() {
+        let one = variants[i]
+        if one.fields.len() > 0 { fail std.meta.Refused { field: one.name.clone(), reason: "bloodbit.Content needs an enum without values: write a struct with an Option for each" } }
+        names.push(one.name.clone())
+        let unit = std.meta.enum_unit(mut b, s.target, one.name)
+        let pat = if i + 1 == variants.len() { std.meta.push_pat(mut b, .Wildcard) } else { std.meta.push_pat(mut b, .U64 { value: i }) }
+        arms.push(std.meta.arm(mut b, pat, unit))
+    }
+    let words = std.meta.read_arg(std.meta.str_lit(mut b, std.text.join(names, " ")))
+    let found = content_call(mut b, s, "bloodbit.choice", [], [words])?
+    std.meta.match_expr(mut b, found, arms)
+}
+
+/// The entries of a file, each under its name: `[sword]` in `weapons.toml`. They keep the order of the file.
+@derive(std.Show) pub struct Book<T> { pub names: Vec<str> = [], pub all: Vec<T> = [] }
+
+impl<T: Content> Content for Book<T> {
+    fn read(mut paper: Paper, at: u32) -> Book<T> {
+        let book = Book<T> {}
+        if at == NOWHERE { return book }
+        let entries = if paper.value(at) is .Table(entries) { entries.clone() } else { paper.wrong(at, "a table with entries"); return book }
+        for entry in entries {
+            paper.names.push(entry.0.clone())
+            book.names.push(entry.0.clone())
+            book.all.push(Content.read<T>(mut paper, entry.1))
+            let _ = paper.names.pop() ?? ""
+        }
+        book
+    }
+}
+
+pub fn Book.get<T: std.Clone>(me: Book<T>, name: str) -> Option<T> {
+    for i in 0..me.names.len() { if me.names[i] == name { return .Some(me.all[i].clone()) } }
+    .None
+}
+
+/// What the game knows of its content files.
+struct Library {
+    /// The names of the entries in each file that was read.
+    entries: std.Map<str, Vec<str>> = std.Map.new()
+    /// Names that must be an entry of a file: where they stand, the file and the name.
+    links: std.Map<str, Vec<(str, str, str)>> = std.Map.new()
+    /// When each file last changed.
+    stamps: std.Map<str, i64> = std.Map.new()
+    /// Files with new bytes, for `App.renew`.
+    changed: std.Map<str, Vec<u8>> = std.Map.new()
+    turns: u32 = 0
+}
+
+/// Reads a text file into a struct with `@derive(bloodbit.Content)`: `let level: Level = app.content("first")` reads `assets/first.toml`, and
+/// `let weapons: bloodbit.Book<Weapon> = app.content("weapons")` a file with many entries. For `start`: the values are there at once.
+/// The mistakes of all files come together, with file and line; the wrong values are 0 or empty.
+pub fn App.content<T: Content>(mut app: App, name: str) -> T {
+    let path = asset(name, "toml")
+    let paper = Paper { file: path.clone() }
+    let bytes = app.bytes(path) ?? return Content.read<T>(mut paper, NOWHERE)
+    if bytes.len() == 0 { app.fault("$path: the file is empty or not there"); return Content.read<T>(mut paper, NOWHERE) }
+    paper = read_paper(path, bytes)
+    let made = Content.read<T>(mut paper, 0)
+    app.shelve(path, paper)
+    for fault in paper.faults { app.fault(fault) }
+    move made
+}
+
+/// Takes new values while the game runs: true in the turn after the file was saved. A file with a mistake is told and changes nothing.
+/// `if app.renew("weapons", mut me.weapons) { ... }`
+pub fn App.renew<T: Content>(mut app: App, name: str, mut value: T) -> bool {
+    let path = asset(name, "toml")
+    let bytes = app.files.library.changed.remove(path) ?? return false
+    let paper = read_paper(path, bytes)
+    let made = Content.read<T>(mut paper, 0)
+    if paper.faults.len() == 0 {
+        app.shelve(path, paper)
+        paper.faults = app.files.library.broken_links()
+    }
+    for fault in paper.faults { app.fault(fault) }
+    if paper.faults.len() > 0 { return false }
+    value = move made
+    true
+}
+
+/// A mistake in the files of the game. `tools/bit` and the player's log show it, and a test can ask for `app.faults`.
+fn App.fault(mut app: App, words: str) { if !app.faults.contains(words) { app.faults.push(words.clone()) }; app.scene.troubles.push("error: $words") }
+
+fn App.shelve(mut app: App, path: str, paper: Paper) {
+    let names: Vec<str> = []
+    if paper.spots[0].what is .Table(entries) { for entry in entries { names.push(entry.0.clone()) } }
+    let _ = app.files.library.entries.insert(path.clone(), names)
+    let links: Vec<(str, str, str)> = []
+    for one in paper.links { links.push(("${paper.file}:${one.2}", asset(one.0, "toml"), one.1.clone())) }
+    let _ = app.files.library.links.insert(path.clone(), links)
+}
+
+/// Names that no entry has. It asks after `start`, when all files are read.
+fn Library.broken_links(me: Library) -> Vec<str> {
+    let faults: Vec<str> = []
+    for (_, links) in me.links.entries() { for one in links {
+        let names = me.entries.get(one.1) ?? { faults.push("${one.0}: \"${one.2}\" is a name of ${one.1}, but the game did not read that file"); continue }
+        if names.contains(one.2) { continue }
+        let best = near_name(one.2, names)
+        faults.push("${one.0}: there is no \"${one.2}\" in ${one.1}${if best == "" { ". There are: ${std.text.join(names, ", ")}" } else { ": did you mean \"$best\"?" }}")
+    } }
+    faults
+}
+
+/// Looks two times a second for files that somebody saved.
+fn App.watch(mut app: App) needs { std.sys.Fs } {
+    app.files.library.turns += 1
+    if app.files.library.turns % 30 != 0 { return }
+    for path in app.files.library.entries.keys() {
+        let whole = app.place.file(path)
+        let now = (std.sys.Fs.stat(whole) ?? continue).modified.ns
+        let before = app.files.library.stamps.get(path) ?? now
+        let _ = app.files.library.stamps.insert(path.clone(), now)
+        if before != now { let _ = app.files.library.changed.insert(path.clone(), std.sys.Fs.read(whole) ?? continue) }
+    }
+}

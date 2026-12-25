@@ -75,6 +75,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
   picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
 - `app.bytes(path)` gives the bytes of a file of your own, `.None` until the engine has read it. In `start` they are there at once: the engine runs `start` a second time.
+- Weapons, levels, prices: a text file and `app.content("weapons")`, no reader of your own. [`docs/content.md`](docs/content.md) has it on one page, `examples/golf` uses it.
 - Many large meshes of your own in one frame: `shapes` says how many, `shape(number)` makes one on any thread, and `shaped` gets them all, still before the picture.
 
 ## Models and other assets
