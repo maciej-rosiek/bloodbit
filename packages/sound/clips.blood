@@ -1,0 +1,59 @@
+namespace sound
+
+/// A sound that voices play. A short one is decoded once and kept; from a long one, or one that plays round and round, each voice reads
+/// for itself.
+struct Clip {
+    bytes: Vec<u8> = []
+    file: Option<Vorbis> = .None
+    reading: Reading = Reading {}
+    decoding: bool = false
+    loops: bool = false
+    kept: bool = false
+    channels: u64 = 1
+    rate: u32 = 44100
+    length: u64 = 0
+    numbers: Vec<f32> = []
+    /// The mixing step in which it was heard last.
+    heard: u64 = 0
+}
+
+const LONGEST_KEPT_SECONDS: u64 = 10
+
+fn Clip.new(move bytes: Vec<u8>, loops: bool) -> Clip { Clip { bytes: move bytes, loops } }
+
+/// Makes it ready to be read; false when the file cannot be read.
+fn Clip.open(mut clip: Clip) -> bool {
+    if clip.file is .Some(_) || clip.numbers.len() > 0 { return true }
+    let file = try { Vorbis.open(std.mem.take(mut clip.bytes))? } catch { Error { .. } => return false }
+    clip.channels = file.channels
+    clip.rate = file.rate
+    clip.length = file.length
+    clip.kept = !clip.loops && file.length <= LONGEST_KEPT_SECONDS * file.rate.to_u64()
+    if clip.kept {
+        clip.reading = file.read_from(0)
+        clip.decoding = true
+    }
+    clip.file = .Some(move file)
+    clip.length > 0
+}
+
+/// Decodes a kept clip up to a moment, and lets go of the decoder at its end.
+fn Clip.decode_to(mut clip: Clip, moment: u64) {
+    if !clip.decoding { return }
+    let ended = false
+    if clip.file is .Some(file) {
+        while !ended && clip.numbers.len() < moment * clip.channels { ended = !file.read(mut clip.reading, mut clip.numbers) }
+        if clip.reading.at >= clip.length { ended = true }
+    }
+    if ended {
+        clip.reading = Reading {}
+        clip.decoding = false
+        let .Some(file) = std.mem.replace(mut clip.file, Option.None) else { return }
+        clip.bytes = Vorbis.into_bytes(move file)
+    }
+}
+
+/// Forgets the decoded numbers.
+fn Clip.forget(mut clip: Clip) {
+    if !clip.decoding { clip.numbers = [] }
+}

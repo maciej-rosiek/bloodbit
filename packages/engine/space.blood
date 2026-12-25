@@ -1,0 +1,221 @@
+/// Nodes with a place in the world: things to see, the camera, the light.
+namespace engine
+
+/// The part of a node that stands in the world.
+pub struct Space {
+    pub local: geo.Transform = geo.Transform.IDENTITY
+    turn: geo.Vec3 = geo.Vec3.ZERO
+    turned: bool = false
+    pub mesh: u64 = 0
+    pub crowd: u64 = 0
+    material: u64 = 0
+    casts: i64 = 1
+    /// The things of the stage that show the node, one for each surface of its mesh, and what they were made from.
+    things: Vec<u32> = []
+    shown_mesh: u64 = 0
+    shown_version: u32 = 0
+    shown_crowd: u32 = 0
+    shown_copies: u64 = 0
+    shown_material: u64 = 0
+    shown_at: geo.Transform = geo.Transform.IDENTITY
+    shown_casts: i64 = 1
+    view: stage.Camera = stage.Camera {}
+    light: geo.Colour = geo.Colour.WHITE
+    energy: f32 = 1.0
+    shadow: bool = false
+    environment: u64 = 0
+    size: geo.Vec3 = geo.Vec3.ONE
+    picture: u64 = 0
+    mask: u32 = 1048575
+    layers: u32 = 1
+}
+
+pub fn Engine.global(e: Engine, node: u64) -> geo.Transform {
+    let whole = e.nodes[row(node)].space.local
+    let at = e.nodes[row(node)].parent
+    while at != 0 && e.class(at).spatial() {
+        whole = e.nodes[row(at)].space.local.mul(whole)
+        at = e.nodes[row(at)].parent
+    }
+    whole
+}
+
+/// The angles of a turn, first about y, then x, then z.
+fn angles_of(basis: geo.Basis) -> geo.Vec3 {
+    let x = basis.x.normalized()
+    let y = basis.y.normalized()
+    let z = basis.z.normalized()
+    let down = z.y
+    if down > 0.999999 { return geo.vec3(-geo.PI / 2.0, -std.f32.atan2(y.x, x.x), 0.0) }
+    if down < -0.999999 { return geo.vec3(geo.PI / 2.0, std.f32.atan2(y.x, x.x), 0.0) }
+    geo.vec3(std.f32.asin(-down), std.f32.atan2(z.x, z.z), std.f32.atan2(x.y, y.y))
+}
+
+pub fn Engine.node3_d_global_basis(e: Engine, node: u64) -> geo.Basis { e.global(node).basis }
+pub fn Engine.node3_d_global_position(e: Engine, node: u64) -> geo.Vec3 { e.global(node).origin }
+pub fn Engine.node3_d_hide(mut e: Engine, node: u64) { e.nodes[row(node)].visible = false }
+pub fn Engine.node3_d_show(mut e: Engine, node: u64) { e.nodes[row(node)].visible = true }
+pub fn Engine.node3_d_set_visible(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].visible = value }
+pub fn Engine.node3_d_visible(e: Engine, node: u64) -> bool { e.nodes[row(node)].visible }
+pub fn Engine.node3_d_position(e: Engine, node: u64) -> geo.Vec3 { e.nodes[row(node)].space.local.origin }
+pub fn Engine.node3_d_set_position(mut e: Engine, node: u64, value: geo.Vec3) { e.nodes[row(node)].space.local.origin = value }
+pub fn Engine.node3_d_transform(e: Engine, node: u64) -> geo.Transform { e.nodes[row(node)].space.local }
+pub fn Engine.node3_d_set_transform(mut e: Engine, node: u64, value: geo.Transform) {
+    e.nodes[row(node)].space.local = value
+    e.nodes[row(node)].space.turned = false
+}
+pub fn Engine.node3_d_rotation(e: Engine, node: u64) -> geo.Vec3 {
+    if e.nodes[row(node)].space.turned { e.nodes[row(node)].space.turn } else { angles_of(e.nodes[row(node)].space.local.basis) }
+}
+pub fn Engine.node3_d_set_rotation(mut e: Engine, node: u64, value: geo.Vec3) {
+    let old = e.nodes[row(node)].space.local.basis
+    e.nodes[row(node)].space.turn = value
+    e.nodes[row(node)].space.turned = true
+    e.nodes[row(node)].space.local.basis = geo.Basis.from_euler(value).scaled_local(geo.vec3(old.x.length(), old.y.length(), old.z.length()))
+}
+fn Engine.above(e: Engine, node: u64) -> geo.Transform {
+    let parent = e.nodes[row(node)].parent
+    if parent != 0 && e.class(parent).spatial() { e.global(parent) } else { geo.Transform.IDENTITY }
+}
+pub fn Engine.node3_d_set_global_position(mut e: Engine, node: u64, value: geo.Vec3) {
+    let above = e.above(node)
+    e.nodes[row(node)].space.local.origin = above.inverse().apply(value)
+}
+pub fn Engine.node3_d_set_global_transform(mut e: Engine, node: u64, value: geo.Transform) {
+    let above = e.above(node)
+    e.node3_d_set_transform(node, above.inverse().mul(value))
+}
+
+pub fn Engine.mesh_instance3_d_mesh(e: Engine, node: u64) -> u64 { e.nodes[row(node)].space.mesh }
+/// The node gets a mesh that nothing else keeps, so it goes when the node shows another one or is freed.
+pub fn Engine.mesh_instance3_d_give_mesh(mut e: Engine, node: u64, mesh: u64) { e.mesh_instance3_d_set_mesh(node, mesh); if mesh != 0 { e.godot_object_dispose(mesh) } }
+pub fn Engine.mesh_instance3_d_set_mesh(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].space.mesh = value }
+pub fn Engine.multi_mesh_instance3_d_multimesh(e: Engine, node: u64) -> u64 { e.nodes[row(node)].space.crowd }
+pub fn Engine.multi_mesh_instance3_d_set_multimesh(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].space.crowd = value }
+pub fn Engine.geometry_instance3_d_cast_shadow(e: Engine, node: u64) -> i64 { e.nodes[row(node)].space.casts }
+pub fn Engine.geometry_instance3_d_set_cast_shadow(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].space.casts = value }
+pub fn Engine.geometry_instance3_d_set_extra_cull_margin(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.geometry_instance3_d_set_material_override(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].space.material = value }
+pub fn Engine.visual_instance3_d_set_layers(mut e: Engine, node: u64, value: u32) { e.nodes[row(node)].space.layers = value }
+
+// The camera.
+
+fn Engine.aspect(e: Engine) -> f32 { e.screen.size.x / std.f32.max(e.screen.size.y, 1.0) }
+fn Engine.eye(e: Engine, node: u64) -> stage.Camera { stage.Camera { place: e.global(node), ..e.nodes[row(node)].space.view } }
+
+pub fn Engine.viewport_get_camera3_d(mut e: Engine, node: u64) -> u64 { e.camera }
+pub fn Engine.camera3_d_make_current(mut e: Engine, node: u64) { e.camera = node }
+pub fn Engine.camera3_d_far(e: Engine, node: u64) -> f32 { e.nodes[row(node)].space.view.far }
+pub fn Engine.camera3_d_fov(e: Engine, node: u64) -> f32 { e.nodes[row(node)].space.size.x }
+pub fn Engine.camera3_d_size(e: Engine, node: u64) -> f32 { e.nodes[row(node)].space.size.y }
+pub fn Engine.camera3_d_projection(e: Engine, node: u64) -> i64 { if e.nodes[row(node)].space.view.perspective { 0 } else { 1 } }
+fn Engine.aim(mut e: Engine, node: u64) {
+    let seen = e.nodes[row(node)].space
+    e.nodes[row(node)].space.view.size = if seen.view.perspective { seen.size.x } else { seen.size.y }
+}
+pub fn Engine.camera3_d_set_far(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].space.view.far = value }
+pub fn Engine.camera3_d_set_near(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].space.view.near = value }
+pub fn Engine.camera3_d_set_fov(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].space.size.x = value; e.aim(node) }
+pub fn Engine.camera3_d_set_size(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].space.size.y = value; e.aim(node) }
+pub fn Engine.camera3_d_set_projection(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].space.view.perspective = value == 0; e.aim(node) }
+pub fn Engine.camera3_d_get_camera_projection(mut e: Engine, node: u64) -> geo.Matrix { e.eye(node).projection(e.aspect()) }
+pub fn Engine.camera3_d_get_camera_transform(mut e: Engine, node: u64) -> geo.Transform { e.global(node) }
+
+/// The sides of what the camera sees, each with its front to the outside: near, far, left, top, right, bottom.
+pub fn Engine.camera3_d_get_frustum(mut e: Engine, node: u64) -> Vec<geo.Plane> {
+    let eye = e.eye(node)
+    let aspect = e.aspect()
+    let ahead = eye.place.basis.z.neg().normalized()
+    let near_point = eye.place.origin.add(ahead.scale(eye.near))
+    let far_point = eye.place.origin.add(ahead.scale(eye.far))
+    let sides: Vec<geo.Plane> = [
+        geo.Plane { normal: ahead.neg(), d: ahead.neg().dot(near_point) },
+        geo.Plane { normal: ahead, d: ahead.dot(far_point) },
+    ]
+    let ways: [geo.Vec2; 4] = [geo.vec2(0.0, 0.5), geo.vec2(0.5, 0.0), geo.vec2(1.0, 0.5), geo.vec2(0.5, 1.0)]
+    for i in 0..4u64 {
+        let ray = eye.ray(ways[i], aspect)
+        let across = if i % 2 == 0 { eye.place.basis.y } else { eye.place.basis.x }
+        let normal = ray.1.cross(across).normalized()
+        let out = eye.place.basis.apply(geo.vec3(ways[i].x - 0.5, 0.5 - ways[i].y, 0.0))
+        if normal.dot(out) < 0.0 { normal = normal.neg() }
+        sides.push(geo.Plane { normal, d: normal.dot(ray.0) })
+    }
+    sides
+}
+
+/// Where a point of the menus is on the view, from 0 to 1.
+fn Engine.on_view(e: Engine, point: geo.Vec2) -> geo.Vec2 { point.scale(e.screen.scale).div(e.screen.size) }
+
+pub fn Engine.camera3_d_project_ray_normal(mut e: Engine, node: u64, screen_point: geo.Vec2) -> geo.Vec3 { e.eye(node).ray(e.on_view(screen_point), e.aspect()).1 }
+pub fn Engine.camera3_d_project_ray_origin(mut e: Engine, node: u64, screen_point: geo.Vec2) -> geo.Vec3 {
+    let eye = e.eye(node)
+    let ray = eye.ray(e.on_view(screen_point), e.aspect())
+    if eye.perspective { ray.0 } else { ray.0.add(ray.1.scale(eye.near)) }
+}
+pub fn Engine.camera3_d_unproject_position(mut e: Engine, node: u64, world_point: geo.Vec3) -> geo.Vec2 {
+    let seen = e.eye(node).seen(world_point, e.aspect())
+    geo.vec2(seen.x, seen.y).mul(e.screen.size).over(e.screen.scale)
+}
+pub fn Engine.camera3_d_is_position_behind(mut e: Engine, node: u64, world_point: geo.Vec3) -> bool {
+    let eye = e.eye(node)
+    eye.place.basis.z.neg().dot(world_point.sub(eye.place.origin)) < eye.near
+}
+
+// Light.
+
+pub fn Engine.light3_d_light_color(e: Engine, node: u64) -> geo.Colour { e.nodes[row(node)].space.light }
+pub fn Engine.light3_d_set_light_color(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].space.light = value }
+pub fn Engine.light3_d_set_light_energy(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].space.energy = value }
+pub fn Engine.light3_d_set_shadow_enabled(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].space.shadow = value }
+pub fn Engine.light3_d_set_shadow_bias(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.light3_d_set_shadow_blur(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.light3_d_set_shadow_normal_bias(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.directional_light3_d_set_directional_shadow_max_distance(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.directional_light3_d_set_directional_shadow_mode(mut e: Engine, node: u64, value: i64) {}
+
+pub struct Environment {
+    background: geo.Colour = geo.Colour.BLACK
+    ambient: geo.Colour = geo.Colour.BLACK
+    energy: f32 = 1.0
+    grade: u64 = 0
+    graded: bool = false
+    brightness: f32 = 1.0
+}
+
+pub fn Engine.new_environment(mut e: Engine) -> u64 { e.environments.push(Environment {}); handle(ENVIRONMENTS, e.environments.len()) }
+pub fn Engine.world_environment_environment(e: Engine, node: u64) -> u64 { e.nodes[row(node)].space.environment }
+pub fn Engine.world_environment_set_environment(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].space.environment = value }
+pub fn Engine.environment_set_adjustment_color_correction(mut e: Engine, node: u64, value: u64) { e.environments[row(node)].grade = value }
+pub fn Engine.environment_set_adjustment_brightness(mut e: Engine, node: u64, value: f32) { e.environments[row(node)].brightness = value }
+pub fn Engine.environment_set_adjustment_enabled(mut e: Engine, node: u64, value: bool) { e.environments[row(node)].graded = value }
+pub fn Engine.environment_set_ambient_light_color(mut e: Engine, node: u64, value: geo.Colour) { e.environments[row(node)].ambient = value }
+pub fn Engine.environment_set_ambient_light_energy(mut e: Engine, node: u64, value: f32) { e.environments[row(node)].energy = value }
+pub fn Engine.environment_set_ambient_light_source(mut e: Engine, node: u64, value: i64) {}
+pub fn Engine.environment_set_background_color(mut e: Engine, node: u64, value: geo.Colour) { e.environments[row(node)].background = value }
+pub fn Engine.environment_set_background_mode(mut e: Engine, node: u64, value: i64) {}
+pub fn Engine.environment_set_tonemap_mode(mut e: Engine, node: u64, value: i64) {}
+
+// A picture laid over the ground.
+
+pub fn Engine.decal_cull_mask(e: Engine, node: u64) -> u32 { e.nodes[row(node)].space.mask }
+pub fn Engine.decal_set_cull_mask(mut e: Engine, node: u64, value: u32) { e.nodes[row(node)].space.mask = value }
+pub fn Engine.decal_set_lower_fade(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.decal_set_upper_fade(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.decal_set_size(mut e: Engine, node: u64, value: geo.Vec3) { e.nodes[row(node)].space.size = value }
+pub fn Engine.decal_size(e: Engine, node: u64) -> geo.Vec3 { e.nodes[row(node)].space.size }
+pub fn Engine.decal_set_texture_albedo(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].space.picture = value }
+
+// Words in the world.
+
+pub fn Engine.label3_d_set_billboard(mut e: Engine, node: u64, value: i64) {}
+pub fn Engine.label3_d_set_fixed_size(mut e: Engine, node: u64, value: bool) {}
+pub fn Engine.label3_d_set_font_size(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].words.font_size = value }
+pub fn Engine.label3_d_set_modulate(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].space.light = value }
+pub fn Engine.label3_d_set_no_depth_test(mut e: Engine, node: u64, value: bool) {}
+pub fn Engine.label3_d_set_outline_modulate(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].words.outline_colour = value }
+pub fn Engine.label3_d_set_outline_render_priority(mut e: Engine, node: u64, value: i32) {}
+pub fn Engine.label3_d_set_outline_size(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].words.outline = value }
+pub fn Engine.label3_d_set_pixel_size(mut e: Engine, node: u64, value: f32) {}
+pub fn Engine.label3_d_set_render_priority(mut e: Engine, node: u64, value: i32) {}
+pub fn Engine.label3_d_set_text(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].words.text = value.clone() }

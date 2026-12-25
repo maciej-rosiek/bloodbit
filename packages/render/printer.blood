@@ -1,0 +1,84 @@
+/// Draws the menus: a sheet of flat triangles over the finished picture.
+namespace render
+
+struct Printer {
+    layout: gpu.GroupLayout
+    pipeline: gpu.Pipeline
+    size: gpu.Buffer
+    ink: gpu.Buffer
+    room: u64
+    smooth: gpu.Sampler
+    sharp: gpu.Sampler
+    layered: gpu.Sampler
+    groups: std.Map<u32, gpu.Group> = std.Map.new()
+}
+
+fn flat_shape(layout: gpu.Layout, vertex: gpu.Shader, fragment: gpu.Shader) -> gpu.PipelineShape {
+    gpu.PipelineShape { layout, vertex, fragment: .Some(fragment), records: [gpu.Record { fields: [.Pair, .Pair, .Bytes] }], targets: [gpu.Format.Rgba8], blend: .Over, sides: .Both }
+}
+
+fn Printer.new(mut device: gpu.Device, text: str) -> Printer needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let layout = device.group_layout([.Uniform, .Texture, .Sampler])?
+    let vertex = device.shader(.Vertex, "paper", text)?
+    let fragment = device.shader(.Fragment, "paper", text)?
+    let pipeline = device.pipeline(flat_shape(device.layout([layout.slots()])?, vertex, fragment))?
+    let room: u64 = 1 << 20
+    let size = device.buffer(gpu.UNIFORM, 16)?
+    let ink = device.buffer(gpu.VERTICES, room)?
+    let smooth = device.sampler(gpu.SamplerShape {})?
+    let sharp = device.sampler(gpu.SamplerShape { linear: false })?
+    let layered = device.sampler(gpu.SamplerShape { mips: true })?
+    Printer { layout: move layout, pipeline, size, ink, room, smooth, sharp, layered }
+}
+
+/// Which picture and which sampler a sheet is painted with.
+fn key(sheet: stage.Sheet) -> u32 { (if sheet.picture is .Some(picture) { picture + 1 } else { 0 }) << 2 | (match sheet.filter { .Smooth => 0u32, .Sharp => 1, .Layered => 2 }) }
+
+/// Draws the paper over the picture that `render` returned, in the same frame.
+pub fn Renderer.print(mut me: Renderer, scene: stage.Stage, paper: stage.Paper, over: gpu.Picture) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if paper.sheets.len() == 0 { return }
+    let bytes = paper.ink.len() * 4
+    if bytes > me.printer.room {
+        me.device.free_buffer(me.printer.ink)
+        me.printer.room = bytes + bytes / 2
+        me.printer.ink = me.device.buffer(gpu.VERTICES, me.printer.room)?
+    }
+    me.device.write_floats(me.printer.ink, 0, paper.ink)
+    me.device.write_floats(me.printer.size, 0, [over.shape.width.to_f32(), over.shape.height.to_f32(), 0.0, 0.0])
+    for sheet in paper.sheets {
+        if me.printer.groups.contains(key(sheet)) { continue }
+        let view = me.blank.view
+        if sheet.picture is .Some(picture) { if me.pictures[picture.to_u64()] is .Some(shown) { view = shown.picture.view } }
+        let group = me.device.group(me.printer.layout, [.Uniform(me.printer.size, 16), .View(view), .Sampler(match sheet.filter { .Smooth => me.printer.smooth, .Sharp => me.printer.sharp, .Layered => me.printer.layered })])?
+        let _ = me.printer.groups.put(key(sheet), group)
+    }
+    let pass = me.device.pass([gpu.Paint { view: over.view }], .None)
+    pass.pipeline(me.printer.pipeline)
+    pass.vertices(0, me.printer.ink, 0)
+    let last: Option<u32> = Option.None
+    for sheet in paper.sheets {
+        let left = std.f32.max(sheet.clip.at.x, 0.0)
+        let top = std.f32.max(sheet.clip.at.y, 0.0)
+        let right = sheet.clip.at.x + sheet.clip.size.x
+        let bottom = sheet.clip.at.y + sheet.clip.size.y
+        if right <= left || bottom <= top { continue }
+        let x = std.f32.floor(left).to_u32()
+        let y = std.f32.floor(top).to_u32()
+        pass.clip(x, y, std.f32.ceil(right).to_u32() - x, std.f32.ceil(bottom).to_u32() - y)
+        let slot: u32 = 0
+        if sheet.look is .Some(material) {
+            if me.skins[material.to_u64()] is .Some(skin) {
+                if me.programs[scene.materials[material.to_u64()].look.to_u64()] is .Some(program) {
+                    pass.pipeline(program.solid)
+                    pass.group(0, me.camera.group)
+                    pass.group(1, skin.group)
+                    slot = 2
+                }
+            }
+        } else if last is .Some(_) { pass.pipeline(me.printer.pipeline) }
+        last = sheet.look
+        if me.printer.groups.lookup(key(sheet)) is .Some(group) { pass.group(slot, group) }
+        pass.draw(sheet.count, 1, sheet.first)
+    }
+    pass.end()
+}

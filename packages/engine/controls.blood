@@ -1,0 +1,524 @@
+/// Menus: what each control keeps, and the functions that set it.
+namespace engine
+
+/// Triangles of one picture: `ink` holds five numbers for each corner: place, place on the picture, colour.
+@derive(Copy) struct Mark { picture: Option<u32>, filter: stage.Filter, first: u32, count: u32 }
+
+/// The part of a node that is drawn on the screen.
+pub struct Canvas {
+    layer: i32 = 1
+    modulate: geo.Colour = geo.Colour.WHITE
+    own: geo.Colour = geo.Colour.WHITE
+    material: u64 = 0
+    filter: i64 = 0
+    behind: bool = false
+    /// It must be drawn again.
+    stale: bool = true
+    pub marks: Vec<Mark> = []
+    ink: Vec<f32> = []
+    pen: geo.Transform2 = geo.Transform2.IDENTITY
+    /// Its place on the screen in the last frame.
+    whole: geo.Vec2 = geo.Vec2.ZERO
+}
+
+/// The part of a control that says where it is and how it looks. Pairs and fours run left, top, right, bottom.
+pub struct Box {
+    at: geo.Vec2 = geo.Vec2.ZERO
+    size: geo.Vec2 = geo.Vec2.ZERO
+    anchors: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    offsets: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    grow: [i64; 2] = [1, 1]
+    least: geo.Vec2 = geo.Vec2.ZERO
+    flags: [i64; 2] = [1, 1]
+    ratio: f32 = 1.0
+    filter: i64 = 0
+    focus: i64 = 0
+    cursor: i64 = 0
+    tip: str = ""
+    clip: bool = false
+    lets_scroll: bool = true
+    deaf: bool = false
+    /// It takes the mouse only within its circle.
+    round: bool = false
+    theme: u64 = 0
+    kind: str = ""
+    colours: Vec<(u32, geo.Colour)> = []
+    numbers: Vec<(u32, i32)> = []
+    fonts: Vec<(u32, u64)> = []
+    sizes: Vec<(u32, i32)> = []
+    styles: Vec<(u32, u64)> = []
+    /// The smallest size that the content allows, while it is known.
+    measured: bool = false
+    flowed: f32 = 0.0
+    min: geo.Vec2 = geo.Vec2.ZERO
+    /// Something in it changed since it was laid out.
+    unlaid: bool = true
+}
+
+/// Words of a label, a button or a field.
+pub struct Words {
+    pub text: str = ""
+    across: i64 = 0
+    down: i64 = 0
+    wraps: i64 = 0
+    clip: bool = false
+    overrun: i64 = 0
+    most_lines: i32 = -1
+    font_size: i32 = 16
+    outline: i32 = 0
+    outline_colour: geo.Colour = geo.Colour.BLACK
+    hint: str = ""
+    longest: i32 = 0
+    clears: bool = false
+    /// The letter before which the pen stands, and where a choice of letters began.
+    pen: u64 = 0
+    mark: u64 = 0
+    lines: Vec<Line> = []
+    /// The width for which the lines were made.
+    broken_for: f32 = -1.0
+}
+
+/// One choice of an option button.
+struct Choice { text: str, icon: u64 = 0, id: i32 = 0, disabled: bool = false }
+
+pub struct Press {
+    down: bool = false
+    toggles: bool = false
+    disabled: bool = false
+    /// It acts when the mouse goes down.
+    at_once: bool = false
+    icon: u64 = 0
+    icon_across: i64 = 0
+    icon_down: i64 = 1
+    expands: bool = false
+    choices: Vec<Choice> = []
+    chosen: i32 = -1
+    fits_longest: bool = true
+    popup: u64 = 0
+    /// A picture control: how the picture fills it.
+    expand: i64 = 0
+    stretch: i64 = 0
+    flipped: bool = false
+    colour: geo.Colour = geo.Colour.WHITE
+    columns: i32 = 1
+    align: i64 = 0
+}
+
+pub struct Range {
+    low: f64 = 0.0
+    high: f64 = 100.0
+    step: f64 = 1.0
+    value: f64 = 0.0
+    page: f64 = 0.0
+    rounded: bool = false
+    editable: bool = true
+    percent: bool = true
+    field: u64 = 0
+    across: u64 = 0
+    down: u64 = 0
+    across_mode: i64 = 1
+    down_mode: i64 = 1
+}
+
+/// Gives a new control the habits of its class.
+fn Engine.dress(mut e: Engine, node: u64) {
+    let at = row(node)
+    match e.nodes[at].class {
+        .Label => { e.nodes[at].box.filter = 2; e.nodes[at].box.flags[1] = 4 }
+        .PanelBox => {}
+        .MarginBox | .CenterBox | .Row | .Column | .Flow | .Grid => { e.nodes[at].box.filter = 1 }
+        .TextureRect => { e.nodes[at].box.filter = 1 }
+        .Scroll => {
+            e.nodes[at].box.filter = 1
+            e.nodes[at].box.clip = true
+            let down = e.make(.BarDown)
+            let across = e.make(.BarAcross)
+            for bar in [down, across] { e.nodes[row(bar)].visible = false; e.nodes[row(bar)].parent = node }
+            e.nodes[at].range.down = down
+            e.nodes[at].range.across = across
+        }
+        .Button | .CheckBox | .CheckButton => { e.nodes[at].box.focus = 2; e.nodes[at].words.across = 1; if e.nodes[at].class != .Button { e.nodes[at].press.toggles = true; e.nodes[at].words.across = 0 } }
+        .OptionButton => {
+            e.nodes[at].box.focus = 2
+            let popup = e.make(.Popup)
+            e.nodes[row(popup)].parent = node
+            e.nodes[row(popup)].visible = false
+            e.nodes[at].press.popup = popup
+        }
+        .LineEdit => { e.nodes[at].box.focus = 2; e.nodes[at].box.cursor = 1 }
+        .Slider => { e.nodes[at].box.focus = 2; e.nodes[at].box.flags[1] = 0 }
+        .SpinBox => {
+            let field = e.make(.LineEdit)
+            e.nodes[row(field)].box.filter = 1
+            e.nodes[row(field)].words.text = "0"
+            e.nodes[at].range.field = field
+            e.nodes[row(field)].box.anchors = [0.0, 0.0, 1.0, 1.0]
+            e.nodes[row(field)].box.offsets = [0.0, 0.0, -18.0, 0.0]
+            e.adopt(node, field, 0)
+        }
+        .ProgressBar => { e.nodes[at].box.flags[1] = 0 }
+        _ => {}
+    }
+}
+
+// Showing and drawing.
+
+pub fn Engine.canvas_item_hide(mut e: Engine, node: u64) { e.show(node, false) }
+pub fn Engine.canvas_item_show(mut e: Engine, node: u64) { e.show(node, true) }
+pub fn Engine.canvas_item_set_visible(mut e: Engine, node: u64, value: bool) { e.show(node, value) }
+pub fn Engine.canvas_item_visible(e: Engine, node: u64) -> bool { e.nodes[row(node)].visible }
+pub fn Engine.canvas_item_is_visible_in_tree(mut e: Engine, node: u64) -> bool { e.seen(node) }
+pub fn Engine.canvas_item_queue_redraw(mut e: Engine, node: u64) { e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.canvas_item_on_draw(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Draw, hook); e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.canvas_item_on_visibility_changed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Visibility, hook) }
+pub fn Engine.canvas_item_get_canvas_item(mut e: Engine, node: u64) -> u64 { node }
+pub fn Engine.canvas_item_set_material(mut e: Engine, node: u64, value: u64) { e.nodes[row(node)].canvas.material = value }
+pub fn Engine.canvas_item_set_modulate(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].canvas.modulate = value }
+pub fn Engine.canvas_item_set_self_modulate(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].canvas.own = value }
+pub fn Engine.canvas_item_set_show_behind_parent(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].canvas.behind = value }
+pub fn Engine.canvas_item_set_texture_filter(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].canvas.filter = value }
+pub fn Engine.canvas_item_get_viewport_rect(mut e: Engine, node: u64) -> geo.Rect { geo.Rect { size: e.points() } }
+
+fn Engine.place(e: Engine, node: u64) -> geo.Vec2 {
+    let sum = geo.Vec2.ZERO
+    let at = node
+    while at != 0 && e.class(at).canvas_item() {
+        sum = sum.add(e.nodes[row(at)].box.at)
+        at = e.nodes[row(at)].parent
+    }
+    sum
+}
+pub fn Engine.canvas_item_get_global_transform(mut e: Engine, node: u64) -> geo.Transform2 { geo.Transform2 { x: geo.Vec2.RIGHT, y: geo.Vec2.DOWN, origin: e.place(node) } }
+pub fn Engine.canvas_item_get_global_mouse_position(mut e: Engine, node: u64) -> geo.Vec2 { e.hands.at }
+pub fn Engine.node2_d_set_global_position(mut e: Engine, node: u64, value: geo.Vec2) {
+    let parent = e.nodes[row(node)].parent
+    let above = if parent != 0 && e.class(parent).canvas_item() { e.place(parent) } else { geo.Vec2.ZERO }
+    e.nodes[row(node)].box.at = value.sub(above)
+}
+pub fn Engine.canvas_layer_set_layer_(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].canvas.layer = value }
+pub fn Engine.canvas_layer_set_visible(mut e: Engine, node: u64, value: bool) {
+    e.nodes[row(node)].visible = value
+    if value { for i in 0..e.nodes[row(node)].children.len() { e.touch(e.nodes[row(node)].children[i]) } }
+}
+pub fn Engine.canvas_layer_visible(e: Engine, node: u64) -> bool { e.nodes[row(node)].visible }
+
+// Where controls are.
+
+/// The size that the anchors of a control are parts of; nothing before the control is in the tree.
+fn Engine.room_above(e: Engine, node: u64) -> geo.Vec2 {
+    if !e.nodes[row(node)].inside { return geo.Vec2.ZERO }
+    let parent = e.nodes[row(node)].parent
+    if parent != 0 && e.class(parent).control() { e.nodes[row(parent)].box.size } else { e.points() }
+}
+
+/// Puts a control at a place with a size, and keeps its anchors.
+fn Engine.put_at(mut e: Engine, node: u64, at: geo.Vec2, size: geo.Vec2) {
+    let i = row(node)
+    let room = e.room_above(node)
+    let a = e.nodes[i].box.anchors
+    e.nodes[i].box.offsets = [at.x - a[0] * room.x, at.y - a[1] * room.y, at.x + size.x - a[2] * room.x, at.y + size.y - a[3] * room.y]
+    e.settle_box(node)
+}
+
+/// Works out the place and the size from the anchors, the offsets and the smallest size.
+fn Engine.settle_box(mut e: Engine, node: u64) {
+    let i = row(node)
+    let room = e.room_above(node)
+    let a = e.nodes[i].box.anchors
+    let o = e.nodes[i].box.offsets
+    let at = geo.vec2(o[0] + a[0] * room.x, o[1] + a[1] * room.y)
+    let size = geo.vec2(o[2] + a[2] * room.x, o[3] + a[3] * room.y).sub(at)
+    let min = e.least(node)
+    let grow = e.nodes[i].box.grow
+    if min.x > size.x {
+        if grow[0] == 0 { at.x += size.x - min.x } else if grow[0] == 2 { at.x += 0.5 * (size.x - min.x) }
+        size.x = min.x
+    }
+    if min.y > size.y {
+        if grow[1] == 0 { at.y += size.y - min.y } else if grow[1] == 2 { at.y += 0.5 * (size.y - min.y) }
+        size.y = min.y
+    }
+    e.set_box(node, at, size)
+}
+
+fn Engine.set_box(mut e: Engine, node: u64, at: geo.Vec2, size: geo.Vec2) {
+    let i = row(node)
+    e.nodes[i].box.at = at
+    if e.nodes[i].box.size == size { return }
+    e.nodes[i].box.size = size
+    if e.laying { e.nodes[i].box.unlaid = true; e.unlaid = true } else { e.relay(node) }
+    e.nodes[i].canvas.stale = true
+    e.emit(node, .Resized, Variant.None)
+    if e.nodes[i].class == .Label && e.nodes[i].words.wraps != 0 { e.touch(node) }
+    if e.nodes[i].class == .Flow { e.touch(node) }
+}
+
+pub fn Engine.control_position(e: Engine, node: u64) -> geo.Vec2 { e.nodes[row(node)].box.at }
+pub fn Engine.control_size(e: Engine, node: u64) -> geo.Vec2 { e.nodes[row(node)].box.size }
+pub fn Engine.control_set_position(mut e: Engine, node: u64, value: geo.Vec2) { let size = e.nodes[row(node)].box.size; e.put_at(node, value, size) }
+pub fn Engine.control_set_size(mut e: Engine, node: u64, value: geo.Vec2) { let at = e.nodes[row(node)].box.at; e.put_at(node, at, value.max(e.least(node))) }
+pub fn Engine.control_reset_size(mut e: Engine, node: u64) { e.control_set_size(node, geo.Vec2.ZERO) }
+pub fn Engine.control_get_rect(mut e: Engine, node: u64) -> geo.Rect { geo.Rect { at: e.nodes[row(node)].box.at, size: e.nodes[row(node)].box.size } }
+pub fn Engine.control_get_global_rect(mut e: Engine, node: u64) -> geo.Rect { geo.Rect { at: e.place(node), size: e.nodes[row(node)].box.size } }
+pub fn Engine.control_custom_minimum_size(e: Engine, node: u64) -> geo.Vec2 { e.nodes[row(node)].box.least }
+pub fn Engine.control_set_custom_minimum_size(mut e: Engine, node: u64, value: geo.Vec2) { if e.nodes[row(node)].box.least != value { e.nodes[row(node)].box.least = value; e.touch(node) } }
+pub fn Engine.control_get_combined_minimum_size(mut e: Engine, node: u64) -> geo.Vec2 { e.least(node) }
+pub fn Engine.control_update_minimum_size(mut e: Engine, node: u64) { e.touch(node) }
+fn Engine.set_offset(mut e: Engine, node: u64, side: u64, value: f32) { e.nodes[row(node)].box.offsets[side] = value; e.settle_box(node) }
+pub fn Engine.control_offset_left(e: Engine, node: u64) -> f32 { e.nodes[row(node)].box.offsets[0] }
+pub fn Engine.control_offset_top(e: Engine, node: u64) -> f32 { e.nodes[row(node)].box.offsets[1] }
+pub fn Engine.control_offset_right(e: Engine, node: u64) -> f32 { e.nodes[row(node)].box.offsets[2] }
+pub fn Engine.control_offset_bottom(e: Engine, node: u64) -> f32 { e.nodes[row(node)].box.offsets[3] }
+pub fn Engine.control_set_offset_left(mut e: Engine, node: u64, value: f32) { e.set_offset(node, 0, value) }
+pub fn Engine.control_set_offset_top(mut e: Engine, node: u64, value: f32) { e.set_offset(node, 1, value) }
+pub fn Engine.control_set_offset_right(mut e: Engine, node: u64, value: f32) { e.set_offset(node, 2, value) }
+pub fn Engine.control_set_offset_bottom(mut e: Engine, node: u64, value: f32) { e.set_offset(node, 3, value) }
+pub fn Engine.control_set_grow_horizontal(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.grow[0] = value; e.settle_box(node) }
+pub fn Engine.control_set_grow_vertical(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.grow[1] = value; e.settle_box(node) }
+pub fn Engine.control_size_flags_horizontal(e: Engine, node: u64) -> i64 { e.nodes[row(node)].box.flags[0] }
+pub fn Engine.control_size_flags_vertical(e: Engine, node: u64) -> i64 { e.nodes[row(node)].box.flags[1] }
+pub fn Engine.control_set_size_flags_horizontal(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.flags[0] = value; e.touch(node) }
+pub fn Engine.control_set_size_flags_vertical(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.flags[1] = value; e.touch(node) }
+pub fn Engine.control_set_size_flags_stretch_ratio(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].box.ratio = value; e.touch(node) }
+
+/// The anchors of Godot's sixteen presets.
+fn preset_anchors(preset: i64) -> [f32; 4] {
+    match preset {
+        0 => [0.0, 0.0, 0.0, 0.0],
+        1 => [1.0, 0.0, 1.0, 0.0],
+        2 => [0.0, 1.0, 0.0, 1.0],
+        3 => [1.0, 1.0, 1.0, 1.0],
+        4 => [0.0, 0.5, 0.0, 0.5],
+        5 => [0.5, 0.0, 0.5, 0.0],
+        6 => [1.0, 0.5, 1.0, 0.5],
+        7 => [0.5, 1.0, 0.5, 1.0],
+        8 => [0.5, 0.5, 0.5, 0.5],
+        9 => [0.0, 0.0, 0.0, 1.0],
+        10 => [0.0, 0.0, 1.0, 0.0],
+        11 => [1.0, 0.0, 1.0, 1.0],
+        12 => [0.0, 1.0, 1.0, 1.0],
+        13 => [0.5, 0.0, 0.5, 1.0],
+        14 => [0.0, 0.5, 1.0, 0.5],
+        _ => [0.0, 0.0, 1.0, 1.0],
+    }
+}
+
+pub fn Engine.control_set_anchors_preset(mut e: Engine, node: u64, preset: i64, keep_offsets: bool) {
+    let at = e.nodes[row(node)].box.at
+    let size = e.nodes[row(node)].box.size
+    e.nodes[row(node)].box.anchors = preset_anchors(preset)
+    if keep_offsets { e.settle_box(node) } else { e.put_at(node, at, size) }
+}
+pub fn Engine.control_set_anchors_and_offsets_preset(mut e: Engine, node: u64, preset: i64, resize_mode: i64, margin: i32) {
+    let i = row(node)
+    let a = preset_anchors(preset)
+    e.nodes[i].box.anchors = a
+    let min = e.least(node)
+    let size = e.nodes[i].box.size
+    if resize_mode == 0 || resize_mode == 1 { size.x = min.x }
+    if resize_mode == 0 || resize_mode == 2 { size.y = min.y }
+    let edge = margin.to_f32()
+    let o: [f32; 4] = [0.0, 0.0, 0.0, 0.0]
+    for k in 0..2u64 {
+        let long = if k == 0 { size.x } else { size.y }
+        if a[k] == a[k + 2] {
+            if a[k] == 0.0 { o[k] = edge; o[k + 2] = edge + long } else if a[k] == 1.0 { o[k] = -edge - long; o[k + 2] = -edge } else { o[k] = -long / 2.0; o[k + 2] = long / 2.0 }
+        } else { o[k] = edge; o[k + 2] = -edge }
+    }
+    e.nodes[i].box.offsets = o
+    e.settle_box(node)
+}
+
+pub fn Engine.control_mouse_filter(e: Engine, node: u64) -> i64 { e.nodes[row(node)].box.filter }
+pub fn Engine.control_set_mouse_filter(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.filter = value }
+pub fn Engine.control_set_mouse_behavior_recursive(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.deaf = value == 1 }
+pub fn Engine.control_set_mouse_default_cursor_shape(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.cursor = value }
+pub fn Engine.control_set_mouse_force_pass_scroll_events(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].box.lets_scroll = value }
+pub fn Engine.control_set_focus_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].box.focus = value; if value == 0 && e.hands.focus == node { e.hands.focus = 0 } }
+pub fn Engine.control_set_clip_contents(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].box.clip = value }
+pub fn Engine.control_set_tooltip_text(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].box.tip = value.clone() }
+pub fn Engine.control_tooltip_text(e: Engine, node: u64) -> str { e.nodes[row(node)].box.tip.clone() }
+pub fn Engine.control_grab_focus(mut e: Engine, node: u64) { e.focus(node) }
+pub fn Engine.control_has_focus(mut e: Engine, node: u64) -> bool { e.hands.focus == node }
+pub fn Engine.control_accept_event(mut e: Engine, node: u64) { e.hands.handled = true }
+pub fn Engine.control_on_gui_input(mut e: Engine, node: u64, hook: u64) { e.connect(node, .GuiInput, hook) }
+pub fn Engine.control_on_minimum_size_changed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MinimumSize, hook) }
+pub fn Engine.control_on_mouse_entered(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MouseEntered, hook) }
+pub fn Engine.control_on_mouse_exited(mut e: Engine, node: u64, hook: u64) { e.connect(node, .MouseExited, hook) }
+pub fn Engine.control_on_resized(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Resized, hook) }
+
+// Words.
+
+/// The words of a control changed.
+fn Engine.reword(mut e: Engine, node: u64) {
+    e.nodes[row(node)].words.broken_for = -1.0
+    e.nodes[row(node)].canvas.stale = true
+    e.touch(node)
+}
+fn Engine.write(mut e: Engine, node: u64, text: str) {
+    if e.nodes[row(node)].words.text == text { return }
+    e.nodes[row(node)].words.text = text.clone()
+    e.reword(node)
+}
+pub fn Engine.label_text(e: Engine, node: u64) -> str { e.nodes[row(node)].words.text.clone() }
+pub fn Engine.label_set_text(mut e: Engine, node: u64, value: str) { e.write(node, value) }
+pub fn Engine.label_autowrap_mode(e: Engine, node: u64) -> i64 { e.nodes[row(node)].words.wraps }
+pub fn Engine.label_set_autowrap_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].words.wraps = value; e.reword(node) }
+pub fn Engine.label_horizontal_alignment(e: Engine, node: u64) -> i64 { e.nodes[row(node)].words.across }
+pub fn Engine.label_set_horizontal_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].words.across = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.label_set_vertical_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].words.down = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.label_set_clip_text(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].words.clip = value; e.reword(node) }
+pub fn Engine.label_set_max_lines_visible(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].words.most_lines = value; e.reword(node) }
+pub fn Engine.label_set_text_overrun_behavior(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].words.overrun = value; e.reword(node) }
+
+pub fn Engine.line_edit_text(e: Engine, node: u64) -> str { e.nodes[row(node)].words.text.clone() }
+pub fn Engine.line_edit_set_text(mut e: Engine, node: u64, value: str) {
+    e.write(node, value)
+    let count = letters_of(value).len()
+    e.nodes[row(node)].words.pen = count
+    e.nodes[row(node)].words.mark = count
+}
+pub fn Engine.line_edit_set_placeholder_text(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].words.hint = value.clone(); e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.line_edit_set_max_length(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].words.longest = value }
+pub fn Engine.line_edit_set_clear_button_enabled(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].words.clears = value }
+pub fn Engine.line_edit_on_text_submitted(mut e: Engine, node: u64, hook: u64) { e.connect(node, .TextSubmitted, hook) }
+pub fn Engine.line_edit_on_text_changed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .TextChanged, hook) }
+
+// Buttons.
+
+pub fn Engine.new_button(mut e: Engine) -> u64 { e.make(.Button) }
+pub fn Engine.new_check_box(mut e: Engine) -> u64 { e.make(.CheckBox) }
+pub fn Engine.new_check_button(mut e: Engine) -> u64 { e.make(.CheckButton) }
+pub fn Engine.new_option_button(mut e: Engine) -> u64 { e.make(.OptionButton) }
+pub fn Engine.new_line_edit(mut e: Engine) -> u64 { e.make(.LineEdit) }
+pub fn Engine.new_scroll_container(mut e: Engine) -> u64 { e.make(.Scroll) }
+pub fn Engine.new_spin_box(mut e: Engine) -> u64 { e.make(.SpinBox) }
+
+fn Engine.press(mut e: Engine, node: u64, down: bool) { if e.nodes[row(node)].press.down != down { e.nodes[row(node)].press.down = down; e.nodes[row(node)].canvas.stale = true } }
+pub fn Engine.base_button_button_pressed(e: Engine, node: u64) -> bool { e.nodes[row(node)].press.down }
+pub fn Engine.base_button_set_button_pressed(mut e: Engine, node: u64, value: bool) {
+    if !e.nodes[row(node)].press.toggles || e.nodes[row(node)].press.down == value { return }
+    e.press(node, value)
+    e.emit(node, .Toggled, .Bool(value))
+}
+pub fn Engine.base_button_set_pressed_no_signal(mut e: Engine, node: u64, pressed: bool) { if e.nodes[row(node)].press.toggles { e.press(node, pressed) } }
+pub fn Engine.base_button_disabled(e: Engine, node: u64) -> bool { e.nodes[row(node)].press.disabled }
+pub fn Engine.base_button_set_disabled(mut e: Engine, node: u64, value: bool) { if e.nodes[row(node)].press.disabled != value { e.nodes[row(node)].press.disabled = value; e.nodes[row(node)].canvas.stale = true } }
+pub fn Engine.base_button_set_toggle_mode(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].press.toggles = value; if !value { e.press(node, false) } }
+pub fn Engine.base_button_set_action_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.at_once = value == 0 }
+pub fn Engine.base_button_on_button_down(mut e: Engine, node: u64, hook: u64) { e.connect(node, .ButtonDown, hook) }
+pub fn Engine.base_button_on_pressed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Pressed, hook) }
+pub fn Engine.base_button_on_toggled(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Toggled, hook) }
+pub fn Engine.button_text(e: Engine, node: u64) -> str { e.nodes[row(node)].words.text.clone() }
+pub fn Engine.button_set_text(mut e: Engine, node: u64, value: str) { e.write(node, value) }
+pub fn Engine.button_icon(e: Engine, node: u64) -> u64 { e.nodes[row(node)].press.icon }
+pub fn Engine.button_set_icon(mut e: Engine, node: u64, value: u64) { if e.nodes[row(node)].press.icon != value { e.nodes[row(node)].press.icon = value; e.reword(node) } }
+pub fn Engine.button_alignment(e: Engine, node: u64) -> i64 { e.nodes[row(node)].words.across }
+pub fn Engine.button_set_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].words.across = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.button_set_clip_text(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].words.clip = value; e.reword(node) }
+pub fn Engine.button_set_expand_icon(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].press.expands = value; e.reword(node) }
+pub fn Engine.button_set_icon_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.icon_across = value; e.reword(node) }
+pub fn Engine.button_set_vertical_icon_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.icon_down = value; e.reword(node) }
+
+pub fn Engine.option_button_add_item(mut e: Engine, node: u64, label: str, id: i32) { e.option_button_add_icon_item(node, 0, label, id) }
+pub fn Engine.option_button_add_icon_item(mut e: Engine, node: u64, texture: u64, label: str, id: i32) {
+    let at = row(node)
+    let count = e.nodes[at].press.choices.len().to_i32()
+    e.nodes[at].press.choices.push(Choice { text: label.clone(), icon: texture, id: if id == -1 { count } else { id } })
+    if count == 0 { e.option_button_select(node, 0) }
+    e.touch(node)
+}
+pub fn Engine.option_button_clear(mut e: Engine, node: u64) {
+    e.nodes[row(node)].press.choices.clear()
+    e.nodes[row(node)].press.chosen = -1
+    e.write(node, "")
+    e.touch(node)
+}
+pub fn Engine.option_button_get_item_id(mut e: Engine, node: u64, idx: i32) -> i32 { e.nodes[row(node)].press.choices[idx.to_u64()].id }
+pub fn Engine.option_button_get_item_index(mut e: Engine, node: u64, id: i32) -> i32 {
+    for i in 0..e.nodes[row(node)].press.choices.len() { if e.nodes[row(node)].press.choices[i].id == id { return i.to_i32() } }
+    -1
+}
+pub fn Engine.option_button_get_popup(mut e: Engine, node: u64) -> u64 { e.nodes[row(node)].press.popup }
+pub fn Engine.option_button_item_count(e: Engine, node: u64) -> i32 { e.nodes[row(node)].press.choices.len().to_i32() }
+pub fn Engine.option_button_on_item_selected(mut e: Engine, node: u64, hook: u64) { e.connect(node, .ItemSelected, hook) }
+pub fn Engine.option_button_selected(e: Engine, node: u64) -> i32 { e.nodes[row(node)].press.chosen }
+pub fn Engine.option_button_set_selected(mut e: Engine, node: u64, value: i32) { e.option_button_select(node, value) }
+pub fn Engine.option_button_select(mut e: Engine, node: u64, idx: i32) {
+    let at = row(node)
+    if idx < 0 || idx >= e.nodes[at].press.choices.len().to_i32() {
+        e.nodes[at].press.chosen = -1
+        e.nodes[at].press.icon = 0
+        e.write(node, "")
+        return
+    }
+    e.nodes[at].press.chosen = idx
+    let text = e.nodes[at].press.choices[idx.to_u64()].text.clone()
+    let icon = e.nodes[at].press.choices[idx.to_u64()].icon
+    e.button_set_icon(node, icon)
+    e.write(node, text)
+}
+pub fn Engine.option_button_set_fit_to_longest_item(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].press.fits_longest = value; e.touch(node) }
+pub fn Engine.option_button_set_item_disabled(mut e: Engine, node: u64, idx: i32, disabled: bool) { e.nodes[row(node)].press.choices[idx.to_u64()].disabled = disabled }
+
+// Numbers.
+
+pub fn Engine.range_value(e: Engine, node: u64) -> f64 { e.nodes[row(node)].range.value }
+fn Engine.range_put(mut e: Engine, node: u64, value: f64, tells: bool) {
+    let at = row(node)
+    let r = e.nodes[at].range
+    let made = value
+    if r.step > 0.0 { made = std.f64.round((value - r.low) / r.step) * r.step + r.low }
+    if r.rounded { made = std.f64.round(made) }
+    if made > r.high - r.page { made = r.high - r.page }
+    if made < r.low { made = r.low }
+    if made == r.value { return }
+    e.nodes[at].range.value = made
+    e.nodes[at].canvas.stale = true
+    if e.nodes[at].range.field != 0 { e.write_number(node) }
+    if tells { e.emit(node, .ValueChanged, .Number(made)) }
+}
+
+/// Shows the number of a number box in its field.
+fn Engine.write_number(mut e: Engine, node: u64) {
+    let value = e.nodes[row(node)].range.value
+    let step = e.nodes[row(node)].range.step
+    let field = e.nodes[row(node)].range.field
+    let text = if step == std.f64.round(step) && step > 0.0 { "${value.to_i64()}" } else { "$value" }
+    e.line_edit_set_text(field, text)
+}
+pub fn Engine.range_set_value(mut e: Engine, node: u64, value: f64) { e.range_put(node, value, true) }
+pub fn Engine.range_set_value_no_signal(mut e: Engine, node: u64, value: f64) { e.range_put(node, value, false) }
+pub fn Engine.range_set_max_value(mut e: Engine, node: u64, value: f64) { e.nodes[row(node)].range.high = value; e.range_put(node, e.nodes[row(node)].range.value, true); e.nodes[row(node)].canvas.stale = true; e.touch(node) }
+pub fn Engine.range_set_min_value(mut e: Engine, node: u64, value: f64) { e.nodes[row(node)].range.low = value; e.range_put(node, e.nodes[row(node)].range.value, true); e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.range_set_step(mut e: Engine, node: u64, value: f64) { e.nodes[row(node)].range.step = value }
+pub fn Engine.range_set_rounded(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].range.rounded = value }
+pub fn Engine.range_on_value_changed(mut e: Engine, node: u64, hook: u64) { e.connect(node, .ValueChanged, hook) }
+pub fn Engine.slider_set_editable(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].range.editable = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.progress_bar_set_show_percentage(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].range.percent = value; e.touch(node) }
+pub fn Engine.spin_box_get_line_edit(mut e: Engine, node: u64) -> u64 { e.nodes[row(node)].range.field }
+
+pub fn Engine.scroll_container_get_v_scroll_bar(mut e: Engine, node: u64) -> u64 { e.nodes[row(node)].range.down }
+pub fn Engine.scroll_container_scroll_vertical(e: Engine, node: u64) -> i32 { e.nodes[row(e.nodes[row(node)].range.down)].range.value.to_i32() }
+fn Engine.scroll_to(mut e: Engine, node: u64, bar: u64, value: f64) {
+    let old = e.nodes[row(bar)].range.value
+    e.range_put(bar, value, true)
+    if e.nodes[row(bar)].range.value != old { e.relay(node) }
+}
+pub fn Engine.scroll_container_set_scroll_vertical(mut e: Engine, node: u64, value: i32) { let bar = e.nodes[row(node)].range.down; e.scroll_to(node, bar, value.to_f64()) }
+pub fn Engine.scroll_container_set_scroll_horizontal(mut e: Engine, node: u64, value: i32) { let bar = e.nodes[row(node)].range.across; e.scroll_to(node, bar, value.to_f64()) }
+pub fn Engine.scroll_container_set_horizontal_scroll_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].range.across_mode = value; e.touch(node) }
+pub fn Engine.scroll_container_set_vertical_scroll_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].range.down_mode = value; e.touch(node) }
+
+// Boxes and pictures.
+
+pub fn Engine.box_container_set_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.align = value; e.touch(node) }
+pub fn Engine.flow_container_set_alignment(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.align = value; e.touch(node) }
+pub fn Engine.grid_container_columns(e: Engine, node: u64) -> i32 { e.nodes[row(node)].press.columns }
+pub fn Engine.grid_container_set_columns(mut e: Engine, node: u64, value: i32) { e.nodes[row(node)].press.columns = value; e.touch(node) }
+pub fn Engine.color_rect_set_color(mut e: Engine, node: u64, value: geo.Colour) { e.nodes[row(node)].press.colour = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.texture_rect_texture(e: Engine, node: u64) -> u64 { e.nodes[row(node)].press.icon }
+pub fn Engine.texture_rect_set_texture(mut e: Engine, node: u64, value: u64) { if e.nodes[row(node)].press.icon != value { e.nodes[row(node)].press.icon = value; e.reword(node) } }
+pub fn Engine.texture_rect_set_expand_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.expand = value; e.reword(node) }
+pub fn Engine.texture_rect_set_stretch_mode(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].press.stretch = value; e.nodes[row(node)].canvas.stale = true }
+pub fn Engine.texture_rect_set_flip_h(mut e: Engine, node: u64, value: bool) { e.nodes[row(node)].press.flipped = value; e.nodes[row(node)].canvas.stale = true }

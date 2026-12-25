@@ -1,0 +1,135 @@
+namespace window
+
+pub struct Error { pub message: str }
+
+@repr(C) @derive(Copy)
+struct Happening {
+    kind: u32 = 0
+    pressed: u32 = 0
+    echo: u32 = 0
+    button: u32 = 0
+    buttons: u32 = 0
+    clicks: u32 = 0
+    ctrl: u32 = 0
+    shift: u32 = 0
+    key: i64 = 0
+    x: f32 = 0.0
+    y: f32 = 0.0
+    across: f32 = 0.0
+    down: f32 = 0.0
+}
+
+pub shareable extern service Sdl {
+    fn open(title: [u8], width: u32, height: u32, mut wayland: u32, mut display: u64, mut surface: u64) -> i32 = "window_open"
+    fn trouble(mut text: [u8]) -> u64 = "window_trouble"
+    fn close() = "window_close"
+    fn run_library(path: [u8], mut state: u64) -> i32 = "window_run_library"
+    fn size(mut width: u32, mut height: u32, mut density: f32) = "window_size"
+    fn next(mut to: Happening) -> i32 = "window_next"
+    fn typed(mut text: [u8]) -> u64 = "window_typed"
+    fn copy(text: [u8]) = "window_copy"
+    fn paste(mut text: [u8]) -> u64 = "window_paste"
+    fn pointer(shape: u32) = "window_pointer"
+    fn speaker(rate: u32) -> i32 = "window_speaker"
+    fn silence() = "window_silence"
+    fn speaking() -> u32 = "window_speaking"
+    fn queued() -> u32 = "window_queued"
+    fn sound(sound: [f32]) = "window_sound"
+}
+
+/// The window of the system: what a graphics card needs to show pictures in it.
+@derive(Copy) pub struct Window { pub wayland: bool, pub display: u64, pub surface: u64 }
+
+/// What was held down while something happened. The buttons have the bits that Godot gives them.
+@derive(Copy) pub struct Held { pub buttons: u32 = 0, pub ctrl: bool = false, pub shift: bool = false }
+
+/// What the player did. Places are in pixels of the window; keys and buttons have Godot's numbers.
+pub enum Event {
+    Quit
+    Key { key: i64, pressed: bool, echo: bool, held: Held }
+    Button { button: u32, pressed: bool, twice: bool, x: f32, y: f32, held: Held }
+    Motion { x: f32, y: f32, across: f32, down: f32, held: Held }
+    Text(str)
+    /// The window has a new size or density.
+    Size
+    /// The keys go to another window now.
+    Away
+}
+
+fn text_of(bytes: [u8], length: u64) -> str {
+    let kept = bytes[0..std.num.min(length, bytes.len())].to_vec()
+    kept.into_str() ?? ""
+}
+
+pub fn Window.open(title: str, width: u32, height: u32) -> Window needs { Sdl } fails { Error } {
+    let wayland: u32 = 0
+    let display: u64 = 0
+    let surface: u64 = 0
+    if Sdl.open(std.bytes.of_str(title), width, height, mut wayland, mut display, mut surface) != 0 {
+        let said = Vec.filled(256, 0u8)
+        let length = Sdl.trouble(mut said)
+        fail Error { message: "no window: ${text_of(said, length)}" }
+    }
+    Window { wayland: wayland == 1, display, surface }
+}
+
+pub fn Window.close(window: Window) needs { Sdl } { Sdl.close() }
+
+/// Its pixels across and down, and how many pixels a point of the desktop has.
+pub fn Window.size(window: Window) -> (u32, u32, f32) needs { Sdl } {
+    let width: u32 = 0
+    let height: u32 = 0
+    let density: f32 = 1.0
+    Sdl.size(mut width, mut height, mut density)
+    (width, height, density)
+}
+
+/// The next thing that happened since the last call, if any.
+pub fn Window.next(window: Window) -> Option<Event> needs { Sdl } {
+    let one = Happening {}
+    if Sdl.next(mut one) == 0 { return .None }
+    let held = Held { buttons: one.buttons, ctrl: one.ctrl == 1, shift: one.shift == 1 }
+    .Some(match one.kind {
+        1 => Event.Quit,
+        2 => Event.Key { key: one.key, pressed: one.pressed == 1, echo: one.echo == 1, held },
+        3 => Event.Button { button: one.button, pressed: one.pressed == 1, twice: one.clicks == 2, x: one.x, y: one.y, held },
+        4 => Event.Motion { x: one.x, y: one.y, across: one.across, down: one.down, held },
+        5 => {
+            let text = Vec.filled(256, 0u8)
+            let length = Sdl.typed(mut text)
+            Event.Text(text_of(text, length))
+        }
+        6 => Event.Size,
+        _ => Event.Away,
+    })
+}
+
+pub fn copy(text: str) needs { Sdl } { Sdl.copy(std.bytes.of_str(text)) }
+
+pub fn paste() -> str needs { Sdl } {
+    let text = Vec.filled(65536, 0u8)
+    let length = Sdl.paste(mut text)
+    text_of(text, length)
+}
+
+pub enum Pointer { Arrow, Hand, Text, Move, Cross }
+
+pub fn point_with(pointer: Pointer) needs { Sdl } { Sdl.pointer(match pointer { .Arrow => 0, .Hand => 1, .Text => 2, .Move => 3, .Cross => 4 }) }
+
+/// Opens the loudspeaker: two numbers for each moment. False when there is none.
+pub fn new_mixer() -> sound.Mixer { sound.Mixer.new(RATE) }
+
+pub fn open_speaker() -> bool needs { Sdl } { Sdl.speaker(RATE) == 0 }
+
+/// Calls the function `play_on` of a library. Below zero when there is none. The library stays loaded, because the state may point into it.
+pub fn run_library(path: str, mut state: u64) -> i32 needs { Sdl } { Sdl.run_library(std.bytes.of_str(path), mut state) }
+
+/// To call when nobody plays sound any more.
+pub fn close_speaker() needs { Sdl } { Sdl.silence() }
+
+pub fn speaker_opened() -> bool needs { Sdl } { Sdl.speaking() != 0 }
+
+/// How many moments of sound wait to be heard.
+pub fn queued_sound() -> u64 needs { Sdl } { Sdl.queued().to_u64() }
+
+pub fn put_sound(sound: [f32]) needs { Sdl } { Sdl.sound(sound) }

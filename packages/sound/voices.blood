@@ -1,0 +1,168 @@
+/// One playing of a sound. After the resampled playback of the Godot Engine (MIT, see LICENSE-godot.txt).
+namespace sound
+
+/// How a voice is heard: on which bus, how loud, and at which speed. `bus` -1: not at all.
+@derive(Copy, Eq) pub struct Level { pub bus: i64 = 0, pub heard: Heard = Heard {}, pub pitch: f32 = 1.0 }
+
+@derive(Copy, Eq) enum State { Playing, Pausing, Paused, Stopping, Ended }
+
+/// Moments that a mixing step makes, and those that a voice is ahead, so that it can fade out when it ends.
+const STEP: u64 = 512
+const AHEAD: u64 = 64
+/// The cutoff below which a sound in space keeps its tones.
+const HIGH_TONES_HZ: f32 = 5000.0
+
+const PART: u64 = 128
+const HISTORY: u64 = 4
+const FINE_BITS: u32 = 16
+const FINE: u64 = 65536
+
+struct Voice {
+    number: u64 = 0
+    clip: u64 = 0
+    level: Level = Level {}
+    before: Level = Level { bus: -1 }
+    state: State = .Playing
+    /// The last moments that the clip gave, left and right in turns, and which of them comes next, in parts of `FINE`.
+    given: Vec<f32> = []
+    at: u64 = 0
+    /// The first moment of silence after the end.
+    silent: u64 = 18446744073709551615
+    ahead: Vec<f32> = []
+    filters: [Filter; 2] = [Filter {}, Filter {}]
+    /// Where the voice is in the clip, for a clip that is kept; the others have a reader and what it read.
+    moment: u64 = 0
+    reading: Reading = Reading {}
+    read: Vec<f32> = []
+    read_at: u64 = 0
+}
+
+fn Voice.start(mut voice: Voice, mut clip: Clip, from: f64) {
+    let start = (from * clip.rate.to_f64()).to_u64()
+    if start >= clip.length { start = 0 }
+    voice.moment = start
+    if !clip.kept && clip.file is .Some(file) { voice.reading = file.read_from(start) }
+    voice.given = Vec.filled((PART + HISTORY) * 2, 0.0f32)
+    voice.ahead = Vec.filled(AHEAD * 2, 0.0f32)
+    let _ = voice.take(mut clip)
+}
+
+/// Takes the next moments from the clip; tells how many there were.
+fn Voice.take(mut voice: Voice, mut clip: Clip) -> u64 {
+    for i in 0..HISTORY * 2 { voice.given[i] = voice.given[PART * 2 + i] }
+    let count: u64 = 0
+    let channels = clip.channels
+    if clip.kept {
+        clip.decode_to(voice.moment + PART)
+        count = std.num.min(PART, clip.numbers.len() / channels - std.num.min(voice.moment, clip.numbers.len() / channels))
+        voice.put(clip.numbers[voice.moment * channels..(voice.moment + count) * channels], channels, 0, count)
+        voice.moment += count
+    } else if clip.file is .Some(file) {
+        while count < PART {
+            if voice.read_at * channels == voice.read.len() {
+                voice.read.clear()
+                voice.read_at = 0
+                if file.read(mut voice.reading, mut voice.read) { continue }
+                if !clip.loops { break }
+                voice.reading = file.read_from(0)
+                continue
+            }
+            let many = std.num.min(PART - count, voice.read.len() / channels - voice.read_at)
+            let read = std.mem.take(mut voice.read)
+            voice.put(read[voice.read_at * channels..(voice.read_at + many) * channels], channels, count, many)
+            voice.read = move read
+            voice.read_at += many
+            count += many
+        }
+    }
+    for i in (HISTORY + count) * 2..(HISTORY + PART) * 2 { voice.given[i] = 0.0 }
+    count
+}
+
+fn Voice.put(mut voice: Voice, numbers: [f32], channels: u64, at: u64, count: u64) {
+    let second: u64 = if channels > 1 { 1 } else { 0 }
+    for i in 0..count {
+        voice.given[(HISTORY + at + i) * 2] = numbers[i * channels]
+        voice.given[(HISTORY + at + i) * 2 + 1] = numbers[i * channels + second]
+    }
+}
+
+/// Fills `into` with the sound at its speed, by a cubic curve through four moments; tells how many moments there were before the end.
+fn Voice.play(mut voice: Voice, mut clip: Clip, rate: f32, mut into: [f32]) -> u64 {
+    let count = into.len() / 2
+    let speed = ((clip.rate.to_f32() * voice.level.pitch).to_f64() / rate.to_f64() * FINE.to_f64()).to_u64()
+    let done: u64 = 0
+    let good = count
+    while done < count {
+        while voice.at >> FINE_BITS >= PART {
+            let got = voice.take(mut clip)
+            voice.silent = if got == PART { std.u64.MAX } else { got }
+            voice.at -= PART << FINE_BITS
+        }
+        let many = if speed == 0 { count - done } else { std.num.min(count - done, ((PART << FINE_BITS) - voice.at + speed - 1) / speed) }
+        if voice.silent != std.u64.MAX && good == count {
+            for i in 0..many { if HISTORY + (voice.at + i * speed >> FINE_BITS) >= voice.silent { good = done + i; break } }
+        }
+        curve(voice.given, voice.at, speed, mut into, done, many)
+        voice.at += speed * many
+        done += many
+    }
+    good
+}
+
+fn curve(given: [f32], at: u64, speed: u64, mut into: [f32], done: u64, many: u64) {
+    for i in 0..many {
+        let place = at + i * speed
+        let first = (place >> FINE_BITS) * 2 + 2
+        let mu = (place & FINE - 1).to_f32() / FINE.to_f32()
+        let mu2 = mu * mu
+        let h11 = mu2 * (mu - 1.0)
+        let z = mu2 - h11
+        let h01 = z - h11
+        let h10 = mu - z
+        for side in 0..2u64 {
+            let y0 = given[first + side]
+            let y1 = given[first + side + 2]
+            let y2 = given[first + side + 4]
+            let y3 = given[first + side + 6]
+            into[(done + i) * 2 + side] = y1 + (y2 - y1) * h01 + ((y2 - y0) * h10 + (y3 - y1) * h11) * 0.5
+        }
+    }
+}
+
+/// Adds the sound to a bus, while its loudness goes from the old to the new one.
+fn Voice.pour(mut voice: Voice, sound: [f32], old: Heard, new: Heard, rate: f32, mut bus: [f32]) {
+    let left = old.left
+    let right = old.right
+    let left_step = (new.left - old.left) / STEP.to_f32()
+    let right_step = (new.right - old.right) / STEP.to_f32()
+    if voice.level.heard.high == 0.0 {
+        for i in 0..STEP {
+            bus[i * 2] = bus[i * 2] + sound[i * 2] * left
+            bus[i * 2 + 1] = bus[i * 2 + 1] + sound[i * 2 + 1] * right
+            left += left_step
+            right += right_step
+        }
+        return
+    }
+    if old.left == 0.0 && old.right == 0.0 {
+        voice.filters[0] = Filter { shape: voice.filters[0].shape }
+        voice.filters[1] = Filter { shape: voice.filters[1].shape }
+    }
+    let shape = voice.filters[0].shape
+    let next = Shape.high_shelf(rate, HIGH_TONES_HZ, voice.level.heard.high)
+    let part = 1.0 / STEP.to_f64()
+    let step = Shape { b0: (next.b0 - shape.b0) * part, b1: (next.b1 - shape.b1) * part, b2: (next.b2 - shape.b2) * part, a1: (next.a1 - shape.a1) * part, a2: (next.a2 - shape.a2) * part }
+    let first = voice.filters[0]
+    let second = voice.filters[1]
+    for i in 0..STEP {
+        bus[i * 2] = bus[i * 2] + first.next(sound[i * 2] * left)
+        bus[i * 2 + 1] = bus[i * 2 + 1] + second.next(sound[i * 2 + 1] * right)
+        left += left_step
+        right += right_step
+        shape = Shape { b0: shape.b0 + step.b0, b1: shape.b1 + step.b1, b2: shape.b2 + step.b2, a1: shape.a1 + step.a1, a2: shape.a2 + step.a2 }
+        first.shape = shape
+        second.shape = shape
+    }
+    voice.filters = [first, second]
+}

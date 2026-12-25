@@ -1,0 +1,280 @@
+/// Pictures in memory, and pictures that the card can show.
+namespace engine
+
+/// The numbers of the pixel formats.
+const GREY8: i64 = 2
+const PAIR8: i64 = 3
+const RGB8: i64 = 4
+const RGBA8: i64 = 5
+const RGBA_FLOAT: i64 = 11
+const RGBA_HALF: i64 = 15
+
+pub struct Image { width: i32 = 0, height: i32 = 0, format: i64 = RGBA8, bytes: Vec<u8> = [], mips: bool = false, packed: bool = false, sheets: Vec<Vec<u8>> = [] }
+
+fn pixel_size(format: i64) -> u64 { match format { 0 | 2 => 1, 1 | 3 => 2, 4 => 3, 5 => 4, 11 => 16, 15 => 8, _ => stop<u64>("pictures of format $format are not supported") } }
+
+pub fn Engine.new_image(mut e: Engine) -> u64 { e.keep_image(Image {}) }
+fn Engine.keep_image(mut e: Engine, move image: Image) -> u64 { e.images.push(move image); handle(IMAGES, e.images.len()) }
+
+pub fn Engine.image_create_empty(mut e: Engine, width: i32, height: i32, use_mipmaps: bool, format: i64) -> u64 {
+    e.keep_image(Image { width, height, format, bytes: Vec.zeroed_u8(width.to_u64() * height.to_u64() * pixel_size(format)), mips: use_mipmaps })
+}
+pub fn Engine.image_create_from_data(mut e: Engine, width: i32, height: i32, use_mipmaps: bool, format: i64, data: [u8]) -> u64 {
+    if data.len() != width.to_u64() * height.to_u64() * pixel_size(format) { stop<()>("a picture of $width by $height in format $format has ${data.len()} bytes") }
+    e.keep_image(Image { width, height, format, bytes: data.to_vec(), mips: use_mipmaps })
+}
+pub fn Engine.image_get_data(mut e: Engine, node: u64) -> Vec<u8> { e.images[row(node)].bytes.clone() }
+pub fn Engine.image_get_format(mut e: Engine, node: u64) -> i64 { e.images[row(node)].format }
+pub fn Engine.image_get_height(mut e: Engine, node: u64) -> i32 { e.images[row(node)].height }
+pub fn Engine.image_get_width(mut e: Engine, node: u64) -> i32 { e.images[row(node)].width }
+pub fn Engine.image_get_size(mut e: Engine, node: u64) -> geo.Vec2i { geo.vec2i(e.images[row(node)].width, e.images[row(node)].height) }
+pub fn Engine.image_is_empty(mut e: Engine, node: u64) -> bool { e.images[row(node)].bytes.len() == 0 }
+pub fn Engine.image_generate_mipmaps(mut e: Engine, node: u64, renormalize: bool, preserve_alpha_test_coverage: bool, alpha_test_threshold: f32) -> i64 { e.images[row(node)].mips = true; 0 }
+pub fn Engine.image_compress(mut e: Engine, node: u64, mode: i64, source: i64, profile: i64) -> i64 {
+    if e.images[row(node)].format == RGBA8 { e.images[row(node)].packed = true }
+    0
+}
+
+fn Image.pixel(image: Image, at: u64) -> geo.Colour {
+    let b = image.bytes
+    let from_ = at * pixel_size(image.format)
+    match image.format {
+        2 => geo.rgb(b[from_].to_f32() / 255.0, 0.0, 0.0),
+        3 => geo.rgb(b[from_].to_f32() / 255.0, b[from_ + 1].to_f32() / 255.0, 0.0),
+        4 => geo.bytes(b[from_], b[from_ + 1], b[from_ + 2]),
+        _ => geo.Colour.color8(b[from_], b[from_ + 1], b[from_ + 2], b[from_ + 3]),
+    }
+}
+
+fn Image.paint(mut image: Image, at: u64, colour: geo.Colour) {
+    let size = pixel_size(image.format)
+    let from_ = at * size
+    image.bytes[from_] = geo.channel(colour.r).to_u8()
+    if size > 1 { image.bytes[from_ + 1] = geo.channel(colour.g).to_u8() }
+    if size > 2 { image.bytes[from_ + 2] = geo.channel(colour.b).to_u8() }
+    if size > 3 { image.bytes[from_ + 3] = geo.channel(colour.a).to_u8() }
+}
+
+pub fn Engine.image_convert(mut e: Engine, node: u64, format: i64) {
+    let at = row(node)
+    if e.images[at].format == format { return }
+    let count = e.images[at].width.to_u64() * e.images[at].height.to_u64()
+    let made = Image { width: e.images[at].width, height: e.images[at].height, format, bytes: Vec.zeroed_u8(count * pixel_size(format)), mips: e.images[at].mips }
+    for i in 0..count { made.paint(i, e.images[at].pixel(i)) }
+    e.images[at] = made
+}
+pub fn Engine.image_fill(mut e: Engine, node: u64, color: geo.Colour) {
+    let at = row(node)
+    for i in 0..e.images[at].width.to_u64() * e.images[at].height.to_u64() { e.images[at].paint(i, color) }
+}
+pub fn Engine.image_get_pixel(mut e: Engine, node: u64, x: i32, y: i32) -> geo.Colour { e.images[row(node)].pixel((y * e.images[row(node)].width + x).to_u64()) }
+pub fn Engine.image_set_pixel(mut e: Engine, node: u64, x: i32, y: i32, color: geo.Colour) {
+    let at = (y * e.images[row(node)].width + x).to_u64()
+    e.images[row(node)].paint(at, color)
+}
+pub fn Engine.image_blit_rect(mut e: Engine, node: u64, src: u64, src_rect: geo.Recti, dst: geo.Vec2i) {
+    let from_ = row(src)
+    let to = row(node)
+    let size = pixel_size(e.images[from_].format)
+    let area = src_rect.intersection(geo.Recti.of_x_y_width_height(0, 0, e.images[from_].width, e.images[from_].height))
+    let left = std.num.max(0, -dst.x)
+    let count = std.num.min(area.size.x, e.images[to].width - dst.x) - left
+    if count <= 0 { return }
+    for y in 0..area.size.y {
+        let below = dst.y + y
+        if below < 0 || below >= e.images[to].height { continue }
+        let a = ((area.at.y + y) * e.images[from_].width + area.at.x + left).to_u64() * size
+        let b = (below * e.images[to].width + dst.x + left).to_u64() * size
+        for k in 0..count.to_u64() * size { e.images[to].bytes[b + k] = e.images[from_].bytes[a + k] }
+    }
+}
+pub fn Engine.image_get_region(mut e: Engine, node: u64, region_: geo.Recti) -> u64 {
+    let format = e.images[row(node)].format
+    let made = e.image_create_empty(region_.size.x, region_.size.y, false, format)
+    e.image_blit_rect(made, node, region_, geo.Vec2i.ZERO)
+    made
+}
+
+/// Why there is no picture, in Godot's numbers.
+@derive(Copy) struct NoPicture { error: i64 }
+
+fn read_picture(path: str) -> Image needs { std.sys.Fs, std.sys.Stdio } fails { NoPicture } {
+    let bytes = std.sys.Fs.read(path) ?? fail NoPicture { error: 7 }
+    let read = image.decode(bytes, image.Caps { max_pixels: 268435456 }) ?? {
+        std.sys.Stdio.eprintln("cannot read the picture $path")
+        fail NoPicture { error: 1 }
+    }
+    Image { width: read.w.to_i32(), height: read.h.to_i32(), bytes: move read.pixels }
+}
+pub fn Engine.image_load(mut e: Engine, node: u64, path: str) -> i64 needs { std.sys.Fs, std.sys.Stdio } {
+    try { e.images[row(node)] = read_picture(path)?; 0 } catch { NoPicture { error } => error }
+}
+pub fn Engine.image_load_from_file(mut e: Engine, path: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
+    let made = e.new_image()
+    if e.image_load(made, path) == 0 { made } else { 0 }
+}
+/// Reads many pictures at the same time.
+pub fn Engine.images_load_from_files(mut e: Engine, paths: [str]) -> Vec<u64> needs { Os } {
+    let read = std.tasks.par_map_dynamic(paths, 1, |path| read_picture(path) ?? Image {})
+    let made: Vec<u64> = []
+    for one in move read { made.push(e.keep_image(move one)) }
+    made
+}
+pub fn Engine.image_load_svg_from_string(mut e: Engine, node: u64, svg_str: str, scale: f32) -> i64 {
+    let bytes = std.bytes.of_str(svg_str)
+    let own_size = svg.probe_svg_viewport(bytes, 0, 0) ?? return 1
+    let width = std.f32.round(own_size.width.to_f32() * scale).to_u64()
+    let height = std.f32.round(own_size.height.to_f32() * scale).to_u64()
+    let drawn = svg.render(bytes, width, height) ?? return 1
+    e.images[row(node)] = Image { width: drawn.width.to_i32(), height: drawn.height.to_i32(), bytes: move drawn.pixels }
+    0
+}
+pub fn Engine.image_save_png(mut e: Engine, node: u64, path: str) -> i64 needs { std.sys.Fs } {
+    let copy = e.new_image()
+    e.images[row(copy)] = e.images[row(node)].clone()
+    e.image_convert(copy, RGBA8)
+    let from_ = std.mem.replace(mut e.images[row(copy)], Image {})
+    let bytes = image.png_encode(image.Image { w: from_.width.to_u32(), h: from_.height.to_u32(), pixels: move from_.bytes }) ?? return 1
+    std.sys.Fs.write(path, bytes) ?? return 1
+    0
+}
+
+/// Writes the picture as JPEG; the quality goes from 0 to 1.
+pub fn Engine.image_save_jpg(mut e: Engine, node: u64, path: str, quality: f32) -> i64 needs { std.sys.Fs } {
+    let from_ = e.images[row(node)].clone()
+    let bytes = image.jpeg_encode_420(image.Image { w: from_.width.to_u32(), h: from_.height.to_u32(), pixels: move from_.bytes }, (quality * 100.0).to_u32()) ?? return 1
+    std.sys.Fs.write(path, bytes) ?? return 1
+    0
+}
+
+// Textures.
+
+@derive(Copy, Eq) enum Kind { Single, Many, Part, Blank, Cube }
+
+pub struct Texture {
+    kind: Kind = Kind.Single
+    width: i32 = 1
+    height: i32 = 1
+    /// The picture of the stage, once the texture has pixels.
+    picture: Option<u32> = Option.None
+    of: u64 = 0
+    part: geo.Rect = geo.Rect {}
+    image: u64 = 0
+    /// The pictures of the slices of a cube of colours.
+    slices: Vec<u64> = []
+}
+
+fn Engine.keep_texture(mut e: Engine, move texture: Texture) -> u64 { e.textures.push(move texture); handle(TEXTURES, e.textures.len()) }
+
+fn Engine.pixels_for_stage(mut e: Engine, image: u64) -> (stage.Pixels, Vec<u8>) {
+    let at = row(image)
+    match e.images[at].format {
+        2 => (stage.Pixels.R8, e.images[at].bytes.clone()),
+        3 => (stage.Pixels.Rg8, e.images[at].bytes.clone()),
+        5 => (stage.Pixels.Rgba8, e.images[at].bytes.clone()),
+        11 => (stage.Pixels.Rgba32, e.images[at].bytes.clone()),
+        15 => (stage.Pixels.Rgba16, e.images[at].bytes.clone()),
+        _ => {
+            let count = e.images[at].width.to_u64() * e.images[at].height.to_u64()
+            let wide: Vec<u8> = Vec.zeroed_u8(count * 4)
+            for i in 0..count {
+                for k in 0..3u64 { wide[i * 4 + k] = e.images[at].bytes[i * 3 + k] }
+                wide[i * 4 + 3] = 255
+            }
+            (stage.Pixels.Rgba8, wide)
+        }
+    }
+}
+
+fn Engine.stage_picture(mut e: Engine, images: [u64], flat: stage.Flat) -> u32 {
+    let first = row(images[0])
+    let layers: Vec<Vec<u8>> = []
+    let pixels = stage.Pixels.Rgba8
+    if e.images[first].sheets.len() > 0 {
+        let ready: Vec<Vec<Vec<u8>>> = []
+        for one in images { ready.push(std.mem.take(mut e.images[row(one)].sheets)); layers.push([]) }
+        return e.stage.picture(stage.Picture { width: e.images[first].width.to_u32(), height: e.images[first].height.to_u32(), flat, pixels, layers, ready, mips: e.images[first].mips, packed: true })
+    }
+    for one in images {
+        let (kind, bytes) = e.pixels_for_stage(one)
+        pixels = kind
+        layers.push(bytes)
+    }
+    e.stage.picture(stage.Picture { width: e.images[first].width.to_u32(), height: e.images[first].height.to_u32(), flat, pixels, layers, mips: e.images[first].mips, packed: e.images[first].packed })
+}
+
+pub fn Engine.new_placeholder_texture2_d(mut e: Engine) -> u64 { e.keep_texture(Texture { kind: .Blank }) }
+pub fn Engine.new_atlas_texture(mut e: Engine) -> u64 { e.keep_texture(Texture { kind: .Part }) }
+pub fn Engine.new_texture2_d_array(mut e: Engine) -> u64 { e.keep_texture(Texture { kind: .Many }) }
+pub fn Engine.new_image_texture3_d(mut e: Engine) -> u64 { e.keep_texture(Texture { kind: .Cube }) }
+pub fn Engine.image_texture_create_from_image(mut e: Engine, image: u64) -> u64 {
+    let made = e.keep_texture(Texture {})
+    e.image_texture_set_image(made, image)
+    made
+}
+/// A texture of a picture that nobody needs any more after this.
+pub fn Engine.image_texture_take_image(mut e: Engine, image: u64) -> u64 {
+    let made = e.image_texture_create_from_image(image)
+    e.godot_object_dispose(image)
+    made
+}
+pub fn Engine.image_texture_set_image(mut e: Engine, node: u64, image: u64) {
+    let at = row(node)
+    if e.textures[at].picture is .Some(_) && e.textures[at].width == e.images[row(image)].width && e.textures[at].height == e.images[row(image)].height { e.image_texture_update(node, image); return }
+    let picture = e.stage_picture([image], .Plain)
+    e.textures[at].width = e.images[row(image)].width
+    e.textures[at].height = e.images[row(image)].height
+    e.textures[at].image = image
+    e.textures[at].picture = .Some(picture)
+}
+pub fn Engine.image_texture_update(mut e: Engine, node: u64, image: u64) {
+    let at = row(node)
+    let old = e.textures[at].picture
+    if old is .Some(picture) {
+        let made = e.pixels_for_stage(image)
+        e.stage.repaint(picture, 0, made.1.clone())
+        e.textures[at].image = image
+    } else { e.image_texture_set_image(node, image) }
+}
+pub fn Engine.image_texture_layered_create_from_images(mut e: Engine, node: u64, images: Vec<u64>) -> i64 {
+    if images.len() == 0 { return 1 }
+    let picture = e.stage_picture(images, .Array)
+    e.textures[row(node)].width = e.images[row(images[0])].width
+    e.textures[row(node)].height = e.images[row(images[0])].height
+    e.textures[row(node)].picture = .Some(picture)
+    0
+}
+pub fn Engine.image_texture_layered_update_layer(mut e: Engine, node: u64, image: u64, layer_: i32) {
+    let old = e.textures[row(node)].picture
+    if old is .Some(picture) {
+        let made = e.pixels_for_stage(image)
+        e.stage.repaint(picture, layer_.to_u32(), made.1.clone())
+    }
+}
+pub fn Engine.image_texture3_d_create(mut e: Engine, node: u64, format: i64, width: i32, height: i32, depth: i32, use_mipmaps: bool, data: Vec<u64>) -> i64 {
+    e.textures[row(node)].width = width
+    e.textures[row(node)].slices = data.clone()
+    0
+}
+pub fn Engine.atlas_texture_set_atlas(mut e: Engine, node: u64, value: u64) { e.textures[row(node)].of = value }
+pub fn Engine.atlas_texture_set_filter_clip(mut e: Engine, node: u64, value: bool) {}
+pub fn Engine.atlas_texture_set_region_(mut e: Engine, node: u64, value: geo.Rect) { e.textures[row(node)].part = value }
+
+fn Engine.texture_size(e: Engine, texture: u64) -> geo.Vec2 {
+    if texture == 0 || list_of(texture) != TEXTURES { return geo.Vec2.ZERO }
+    let at = row(texture)
+    if e.textures[at].kind == .Part { return e.textures[at].part.size }
+    geo.vec2(e.textures[at].width.to_f32(), e.textures[at].height.to_f32())
+}
+pub fn Engine.texture2_d_get_size(mut e: Engine, node: u64) -> geo.Vec2 { e.texture_size(node) }
+pub fn Engine.texture2_d_get_width(mut e: Engine, node: u64) -> i32 { e.texture_size(node).x.to_i32() }
+pub fn Engine.texture2_d_get_height(mut e: Engine, node: u64) -> i32 { e.texture_size(node).y.to_i32() }
+pub fn Engine.texture2_d_get_image(mut e: Engine, node: u64) -> u64 {
+    if e.textures[row(node)].kind == .Part {
+        let part = e.textures[row(node)].part
+        let whole = e.textures[row(node)].of
+        let whole_image = e.texture2_d_get_image(whole)
+        return e.image_get_region(whole_image, geo.Recti { at: part.at.whole(), size: part.size.whole() })
+    }
+    e.textures[row(node)].image
+}

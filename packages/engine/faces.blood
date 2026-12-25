@@ -1,0 +1,372 @@
+/// How the controls themselves look: labels, buttons, fields, bars and lists.
+namespace engine
+
+/// Draws a control's own look. The game draws on top of it.
+pub fn Engine.draw_face(mut e: Engine, node: u64) {
+    let i = row(node)
+    e.nodes[i].canvas.marks.clear()
+    e.nodes[i].canvas.ink.clear()
+    e.nodes[i].canvas.pen = geo.Transform2.IDENTITY
+    e.nodes[i].canvas.stale = false
+    if !e.class(node).control() { return }
+    let whole = geo.Rect { size: e.nodes[i].box.size }
+    match e.class(node) {
+        .Panel | .PanelBox | .Scroll => e.draw_frame(node, "panel", whole),
+        .Label => e.draw_label(node),
+        .Button | .CheckBox | .CheckButton | .OptionButton => e.draw_button(node),
+        .ColourRect => { let colour = e.nodes[i].press.colour; e.canvas_item_draw_rect(node, whole, colour, true, -1.0) }
+        .TextureRect => e.draw_picture_box(node),
+        .LineAcross => { let high = e.style(node, "separator").least().y; e.draw_frame(node, "separator", geo.rect(0.0, std.f32.floor((whole.size.y - high) / 2.0), whole.size.x, high)) }
+        .LineDown => { let wide = e.style(node, "separator").least().x; e.draw_frame(node, "separator", geo.rect(std.f32.floor((whole.size.x - wide) / 2.0), 0.0, wide, whole.size.y)) }
+        .Slider => e.draw_slider(node),
+        .ProgressBar => {
+            e.draw_frame(node, "background", whole)
+            let least = e.style(node, "fill").least().x
+            let part = std.f32.round(e.nodes[i].range.part() * (whole.size.x - least))
+            if part > 0.0 { e.draw_frame(node, "fill", geo.rect(0.0, 0.0, part + least, whole.size.y)) }
+            if e.nodes[i].range.percent {
+                let font = e.font_of(node)
+                let size = e.font_size_of(node)
+                let base = std.f32.floor((whole.size.y - e.line_height(font, size)) / 2.0) + e.ascent(font, size)
+                e.draw_words(node, font, geo.vec2(0.0, base), "${geo.round_whole(e.nodes[i].range.part() * 100.0)}%", 1, whole.size.x, size, e.colour(node, "font_color"), 0.0)
+            }
+        }
+        .LineEdit => e.draw_field(node),
+        .SpinBox => {
+            let part = geo.vec2(16.0, 8.0)
+            let left = whole.size.x - 16.0
+            let middle = std.f32.floor(whole.size.y / 2.0)
+            let up = e.icon_of("SpinBox", "up")
+            let down = e.icon_of("SpinBox", "down")
+            let tint = e.colour(node, "up_icon_modulate")
+            e.draw_picture(node, up, geo.Rect { at: geo.vec2(left, std.f32.floor((middle - part.y) / 2.0)), size: part }, Option.None, tint)
+            e.draw_picture(node, down, geo.Rect { at: geo.vec2(left, middle + std.f32.floor((middle - part.y) / 2.0)), size: part }, Option.None, tint)
+        }
+        .BarDown | .BarAcross => {
+            e.draw_frame(node, "scroll", whole)
+            let grabber = e.grabber(node)
+            e.draw_frame(node, if e.hands.held == node { "grabber_pressed" } else if e.hands.hovered == node { "grabber_highlight" } else { "grabber" }, grabber)
+        }
+        _ => {}
+    }
+}
+
+/// How far the value of a range is between its ends, from 0 to 1.
+fn Range.part(range: Range) -> f32 { let span = range.high - range.page - range.low; if span <= 0.0 { 0.0 } else { ((range.value - range.low) / span).to_f32() } }
+
+/// The part of a scroll bar that the mouse can take.
+fn Engine.grabber(e: Engine, node: u64) -> geo.Rect {
+    let i = row(node)
+    let size = e.nodes[i].box.size
+    let range = e.nodes[i].range
+    let down = e.class(node) == .BarDown
+    let long = if down { size.y } else { size.x }
+    let span = std.f64.max(range.high - range.low, 0.001)
+    let least = e.style(node, "grabber").least()
+    let rail = e.style(node, "scroll")
+    let short = if down { least.y } else { least.x }
+    let room = long - short - (if down { rail.least().y } else { rail.least().x })
+    let grab = room * (range.page / span).to_f32() + short
+    let at = rail.margin(if down { 1 } else { 0 }) + room * ((range.value - range.low) / span).to_f32()
+    if down { geo.rect(0.0, at, size.x, grab) } else { geo.rect(at, 0.0, grab, size.y) }
+}
+
+fn Engine.draw_label(mut e: Engine, node: u64) {
+    let i = row(node)
+    let font = e.font_of(node)
+    if font == 0 { return }
+    let size = e.font_size_of(node)
+    let style = e.style(node, "normal")
+    e.draw_frame(node, "normal", geo.Rect { size: e.nodes[i].box.size })
+    let room = geo.Rect { at: geo.vec2(style.margin(0), style.margin(1)), size: e.nodes[i].box.size.sub(style.least()) }
+    e.break_label(node)
+    let letters = letters_of(e.nodes[i].words.text)
+    let lines = e.nodes[i].words.lines.clone()
+    let height = e.line_height(font, size)
+    let gap = e.number_of(node, "line_spacing").to_f32()
+    let most = lines.len()
+    if e.nodes[i].words.most_lines >= 0 { most = std.num.min(most, e.nodes[i].words.most_lines.to_u64()) }
+    let cut = e.nodes[i].words.clip || e.nodes[i].words.overrun != 0
+    if cut { while most > 1 && most.to_f32() * (height + gap) - gap > room.size.y + 0.5 { most -= 1 } }
+    let tall = most.to_f32() * (height + gap) - gap
+    let y = match e.nodes[i].words.down { 1 => std.f32.floor((room.size.y - tall) / 2.0), 2 => room.size.y - tall, _ => 0.0f32 }
+    let colour = e.colour(node, "font_color")
+    let shade = e.colour(node, "font_shadow_color")
+    let rim = e.number_of(node, "outline_size").to_f32() / 4.0
+    for k in 0..most {
+        let line = lines[k]
+        let words = letters[line.from_..line.to].to_vec()
+        let wide = line.width
+        let clipped: Option<geo.Rect> = if cut { .Some(room) } else { Option.None }
+        if e.nodes[i].words.overrun >= 3 && (wide > room.size.x + 0.5 || k == most - 1 && most < lines.len()) {
+            words = e.shortened(font, size, words, room.size.x)
+            wide = 0.0
+            for step in e.steps(font, size, words) { wide += step }
+            wide = std.f32.ceil(wide)
+        }
+        let x = match e.nodes[i].words.across { 1 => std.f32.floor((room.size.x - wide) / 2.0), 2 => room.size.x - wide, _ => 0.0f32 }
+        if cut && x < 0.0 { x = 0.0 }
+        let pen = room.at.add(geo.vec2(x, y + e.ascent(font, size)))
+        if shade.a > 0.0 {
+            let shift = geo.vec2(e.number_of(node, "shadow_offset_x").to_f32(), e.number_of(node, "shadow_offset_y").to_f32())
+            e.write_letters(node, font, size, pen.add(shift), words, shade, 0.0, clipped)
+        }
+        if rim > 0.0 { e.write_letters(node, font, size, pen, words, e.colour(node, "font_outline_color"), rim, clipped) }
+        e.write_letters(node, font, size, pen, words, colour, 0.0, clipped)
+        y += height + gap
+    }
+}
+
+/// As many letters as fit, with three points at the end.
+fn Engine.shortened(mut e: Engine, font: u64, size: i32, letters: [u32], width: f32) -> Vec<u32> {
+    let steps = e.steps(font, size, letters)
+    let points = if e.font_for(font, 8230) != font || e.fonts[row(font)].glyph(8230) == 0 { [46u32, 46, 46].to_vec() } else { [8230u32].to_vec() }
+    let room = width
+    for step in e.steps(font, size, points) { room -= step }
+    let made: Vec<u32> = []
+    let sum: f32 = 0.0
+    for i in 0..letters.len() {
+        if sum + steps[i] > room { break }
+        sum += steps[i]
+        made.push(letters[i])
+    }
+    for one in points { made.push(one) }
+    made
+}
+
+/// The state of a button in the words of themes.
+fn Engine.button_state(e: Engine, node: u64) -> str {
+    let press = e.nodes[row(node)].press
+    if press.disabled { return "disabled" }
+    let over = e.hands.hovered == node
+    let down = press.down || e.hands.opened == node
+    let tried = (e.hands.held == node || e.hands.keyed == node) && e.hands.opened != node
+    if !tried && over { return if down { "hover_pressed" } else { "hover" } }
+    if (tried && (over || e.hands.keyed == node)) != down { "pressed" } else { "normal" }
+}
+
+fn Engine.draw_button(mut e: Engine, node: u64) {
+    let i = row(node)
+    let class = e.class(node)
+    let state = e.button_state(node)
+    let size = e.nodes[i].box.size
+    let frame = if state == "hover_pressed" && e.style_of(node, state) == 0 { "pressed" } else { state }
+    e.draw_frame(node, frame, geo.Rect { size })
+    let focused = e.hands.focus == node && !e.hands.focus_hidden
+    if focused { e.draw_frame(node, "focus", geo.Rect { size }) }
+    let style = e.style(node, frame)
+    let room = geo.Rect { at: geo.vec2(style.margin(0), style.margin(1)), size: size.sub(style.least()) }
+    let gap = e.number_of(node, "h_separation").to_f32()
+    let ink_name = match state { "disabled" => "font_disabled_color", "pressed" => "font_pressed_color", "hover_pressed" => "font_hover_pressed_color", "hover" => "font_hover_color", _ => if focused { "font_focus_color" } else { "font_color" } }
+    let icon_name = match state { "disabled" => "icon_disabled_color", "pressed" => "icon_pressed_color", "hover_pressed" => "icon_hover_pressed_color", "hover" => "icon_hover_color", _ => if focused { "icon_focus_color" } else { "icon_normal_color" } }
+    let text = e.nodes[i].words.text.clone()
+    if class == .CheckBox {
+        let icon = e.icon_of("CheckBox", if e.nodes[i].press.down { "checked" } else { "unchecked" })
+        e.draw_picture(node, icon, geo.rect(room.at.x, std.f32.floor((size.y - 16.0) / 2.0), 16.0, 16.0), Option.None, if state == "disabled" { geo.Colour.WHITE.with_a(0.5) } else { geo.Colour.WHITE })
+        room.at.x += 16.0 + gap
+        room.size.x -= 16.0 + gap
+    }
+    if class == .CheckButton {
+        let icon = e.icon_of("CheckButton", if e.nodes[i].press.down { "checked" } else { "unchecked" })
+        e.draw_picture(node, icon, geo.rect(room.end().x - 32.0, std.f32.floor((size.y - 16.0) / 2.0), 32.0, 16.0), Option.None, if state == "disabled" { geo.Colour.WHITE.with_a(0.5) } else { geo.Colour.WHITE })
+        room.size.x -= 32.0 + gap
+    }
+    if class == .OptionButton {
+        let arrow = e.icon_of("OptionButton", "arrow")
+        e.draw_picture(node, arrow, geo.rect(size.x - 12.0 - e.number_of(node, "arrow_margin").to_f32(), std.f32.floor((size.y - 12.0) / 2.0), 12.0, 12.0), Option.None, geo.Colour.WHITE)
+        room.size.x -= 12.0 + gap
+    }
+    let icon = e.nodes[i].press.icon
+    if icon != 0 {
+        let shown = e.icon_size(node, icon)
+        if e.nodes[i].press.expands {
+            let by = std.f32.min(room.size.x / shown.x, room.size.y / shown.y)
+            shown = shown.scale(by)
+        }
+        let across = e.nodes[i].press.icon_across
+        let down = e.nodes[i].press.icon_down
+        let at = geo.vec2(match across { 0 => room.at.x, 1 => room.at.x + std.f32.floor((room.size.x - shown.x) / 2.0), _ => room.end().x - shown.x }, match down { 0 => room.at.y, 1 => room.at.y + std.f32.floor((room.size.y - shown.y) / 2.0), _ => room.end().y - shown.y })
+        e.draw_picture(node, icon, geo.Rect { at, size: shown }, Option.None, e.colour(node, icon_name))
+        if across == 0 { room.at.x += shown.x + gap; room.size.x -= shown.x + gap } else if across == 2 { room.size.x -= shown.x + gap } else if down == 0 { room.at.y += shown.y; room.size.y -= shown.y } else if down == 2 { room.size.y -= shown.y }
+    }
+    if text == "" { return }
+    let font = e.font_of(node)
+    if font == 0 { return }
+    let letter_size = e.font_size_of(node)
+    let letters = letters_of(text)
+    let wide = e.width_of(font, letter_size, text)
+    if wide > room.size.x + 0.5 && e.nodes[i].words.overrun >= 3 { letters = e.shortened(font, letter_size, letters, room.size.x); wide = room.size.x }
+    let x = match e.nodes[i].words.across { 1 => std.f32.floor((room.size.x - wide) / 2.0), 2 => room.size.x - wide, _ => 0.0f32 }
+    if e.nodes[i].words.clip && x < 0.0 { x = 0.0 }
+    let pen = room.at.add(geo.vec2(x, std.f32.floor((room.size.y - e.line_height(font, letter_size)) / 2.0) + e.ascent(font, letter_size)))
+    let clipped: Option<geo.Rect> = if e.nodes[i].words.clip { .Some(geo.Rect { at: geo.vec2(room.at.x, 0.0), size: geo.vec2(room.size.x, size.y) }) } else { Option.None }
+    let rim = e.number_of(node, "outline_size").to_f32() / 4.0
+    if rim > 0.0 { e.write_letters(node, font, letter_size, pen, letters, e.colour(node, "font_outline_color"), rim, clipped) }
+    e.write_letters(node, font, letter_size, pen, letters, e.colour(node, ink_name), 0.0, clipped)
+}
+
+fn Engine.draw_picture_box(mut e: Engine, node: u64) {
+    let i = row(node)
+    let icon = e.nodes[i].press.icon
+    if icon == 0 { return }
+    let size = e.nodes[i].box.size
+    let own_size = e.texture_size(icon)
+    if own_size.x <= 0.0 || own_size.y <= 0.0 { return }
+    let to = geo.Rect { size }
+    let part: Option<geo.Rect> = Option.None
+    match e.nodes[i].press.stretch {
+        2 => { to.size = own_size }
+        3 => { to = geo.Rect { at: size.sub(own_size).scale(0.5).floor(), size: own_size } }
+        4 => { to.size = own_size.scale(std.f32.min(size.x / own_size.x, size.y / own_size.y)) }
+        5 => { let shown = own_size.scale(std.f32.min(size.x / own_size.x, size.y / own_size.y)); to = geo.Rect { at: size.sub(shown).scale(0.5), size: shown } }
+        6 => { let by = std.f32.max(size.x / own_size.x, size.y / own_size.y); let seen = size.over(by); part = .Some(geo.Rect { at: own_size.sub(seen).scale(0.5), size: seen }) }
+        _ => {}
+    }
+    if e.nodes[i].press.flipped { to = geo.rect(to.at.x, to.at.y, -to.size.x, to.size.y) }
+    e.draw_picture(node, icon, to, part, geo.Colour.WHITE)
+}
+
+fn Engine.draw_slider(mut e: Engine, node: u64) {
+    let i = row(node)
+    let size = e.nodes[i].box.size
+    let high = e.style(node, "slider").least().y
+    let y = std.f32.floor((size.y - high) / 2.0)
+    e.draw_frame(node, "slider", geo.rect(0.0, y, size.x, high))
+    let part = e.nodes[i].range.part()
+    let room = size.x - 16.0
+    let bright = e.hands.held == node || e.hands.hovered == node
+    e.draw_frame(node, if bright { "grabber_area_highlight" } else { "grabber_area" }, geo.rect(0.0, y, std.f32.round(room * part + 8.0), high))
+    let icon = e.icon_of("HSlider", if !e.nodes[i].range.editable { "grabber_disabled" } else if bright { "grabber_highlight" } else { "grabber" })
+    e.draw_picture(node, icon, geo.rect(std.f32.round(room * part), std.f32.floor(size.y / 2.0 - 8.0), 16.0, 16.0), Option.None, geo.Colour.WHITE)
+}
+
+/// How far the words of a field are moved to the left so that the pen is seen.
+fn Engine.field_shift(mut e: Engine, node: u64, room: f32) -> f32 {
+    let i = row(node)
+    let letters = letters_of(e.nodes[i].words.text)
+    let steps = e.steps(e.font_of(node), e.font_size_of(node), letters)
+    let sum: f32 = 0.0
+    for k in 0..std.num.min(e.nodes[i].words.pen, steps.len()) { sum += steps[k] }
+    if e.hands.focus == node { std.f32.max(sum - room + 2.0, 0.0) } else { 0.0 }
+}
+
+fn Engine.draw_field(mut e: Engine, node: u64) {
+    let i = row(node)
+    let size = e.nodes[i].box.size
+    let whole = geo.Rect { size }
+    let focused = e.hands.focus == node
+    e.draw_frame(node, "normal", whole)
+    if focused { e.draw_frame(node, "focus", whole) }
+    let style = e.style(node, "normal")
+    let room = geo.Rect { at: geo.vec2(style.margin(0), 0.0), size: geo.vec2(size.x - style.margin(0) - style.margin(2), size.y) }
+    let font = e.font_of(node)
+    if font == 0 { return }
+    let letter_size = e.font_size_of(node)
+    let base = std.f32.floor(style.margin(1) + (size.y - style.least().y - e.line_height(font, letter_size)) / 2.0) + e.ascent(font, letter_size)
+    let text = e.nodes[i].words.text.clone()
+    if e.nodes[i].words.clears && text != "" {
+        let icon = e.icon_of("LineEdit", "clear")
+        e.draw_picture(node, icon, geo.rect(room.end().x - 16.0, std.f32.floor((size.y - 16.0) / 2.0), 16.0, 16.0), Option.None, e.colour(node, "clear_button_color"))
+        room.size.x -= 18.0
+    }
+    let shift = e.field_shift(node, room.size.x)
+    let start = room.at.x - shift
+    let letters = letters_of(text)
+    let steps = e.steps(font, letter_size, letters)
+    let pen = std.num.min(e.nodes[i].words.pen, letters.len())
+    let mark = std.num.min(e.nodes[i].words.mark, letters.len())
+    if focused && pen != mark {
+        let from_: f32 = 0.0
+        let to: f32 = 0.0
+        for k in 0..std.num.max(pen, mark) { if k < std.num.min(pen, mark) { from_ += steps[k] }; to += steps[k] }
+        let area = geo.rect(start + from_, base - e.ascent(font, letter_size), to - from_, e.line_height(font, letter_size)).shared(room)
+        e.canvas_item_draw_rect(node, area, e.colour(node, "selection_color"), true, -1.0)
+    }
+    if text == "" { e.write_letters(node, font, letter_size, geo.vec2(start, base), letters_of(e.nodes[i].words.hint), e.colour(node, "font_placeholder_color"), 0.0, .Some(room)) } else { e.write_letters(node, font, letter_size, geo.vec2(start, base), letters, e.colour(node, "font_color"), 0.0, .Some(room)) }
+    if focused {
+        let x = start
+        for k in 0..pen { x += steps[k] }
+        e.canvas_item_draw_rect(node, geo.rect(std.f32.round(x), base - e.ascent(font, letter_size), 1.0, e.line_height(font, letter_size)), e.colour(node, "caret_color"), true, -1.0)
+    }
+}
+
+// The list of an option button.
+
+/// The height of one line of the open list.
+/// The room before and after a choice, and the size of its round mark.
+const CHOICE_EDGE: f32 = 2.0
+const CHOICE_MARK: f32 = 16.0
+
+fn Engine.choice_height(e: Engine, node: u64) -> f32 {
+    let popup = e.nodes[row(node)].press.popup
+    let high = e.line_height(e.font_of(popup), e.font_size_of(popup))
+    for one in e.nodes[row(node)].press.choices { if one.icon != 0 { high = std.f32.max(high, e.icon_size(node, one.icon).y) } }
+    high + 4.0
+}
+
+/// The least width of the list of an option button.
+fn Engine.list_width(mut e: Engine, node: u64) -> f32 {
+    let popup = e.nodes[row(node)].press.popup
+    let gap = e.number_of(popup, "h_separation").to_f32()
+    let words: f32 = 0.0
+    let icons: f32 = 0.0
+    for i in 0..e.nodes[row(node)].press.choices.len() {
+        let text = e.nodes[row(node)].press.choices[i].text.clone()
+        let icon = e.nodes[row(node)].press.choices[i].icon
+        words = std.f32.max(words, e.width_of(e.font_of(popup), e.font_size_of(popup), text))
+        if icon != 0 { icons = std.f32.max(icons, e.icon_size(node, icon).x + gap) }
+    }
+    let bar = e.style_of(popup, "scroll", "VScrollBar")
+    words + icons + CHOICE_EDGE * 2.0 + CHOICE_MARK + gap + e.style(popup, "panel").least().x + (if bar == 0 { 0.0 } else { e.styles[row(bar)].least().x })
+}
+
+/// Where the open list is on the screen.
+fn Engine.list_room(mut e: Engine, node: u64) -> geo.Rect {
+    let style = e.style(e.nodes[row(node)].press.popup, "panel")
+    let count = e.nodes[row(node)].press.choices.len()
+    let size = geo.vec2(std.f32.max(e.nodes[row(node)].box.size.x, e.list_width(node)), 0.0)
+    size.y = count.to_f32() * e.choice_height(node) + style.least().y
+    let at = e.place(node).add(geo.vec2(0.0, e.nodes[row(node)].box.size.y))
+    let room = e.points()
+    if at.y + size.y > room.y { at.y = std.f32.max(e.place(node).y - size.y, 0.0); if size.y > room.y { size.y = room.y } }
+    if at.x + size.x > room.x { at.x = std.f32.max(room.x - size.x, 0.0) }
+    geo.Rect { at, size }
+}
+
+fn Engine.draw_list(mut e: Engine, node: u64) -> u64 {
+    let popup = e.nodes[row(node)].press.popup
+    let i = row(popup)
+    e.nodes[i].canvas.marks.clear()
+    e.nodes[i].canvas.ink.clear()
+    let area = e.list_room(node)
+    e.nodes[i].box.at = area.at
+    e.nodes[i].box.size = area.size
+    e.draw_frame(popup, "panel", geo.Rect { size: area.size })
+    let style = e.style(popup, "panel")
+    let high = e.choice_height(node)
+    let font = e.font_of(popup)
+    let size = e.font_size_of(popup)
+    let count = e.nodes[row(node)].press.choices.len()
+    let gap = e.number_of(popup, "h_separation").to_f32()
+    let y = style.margin(1) - e.hands.list_scroll
+    for k in 0..count {
+        let one = e.nodes[row(node)].press.choices[k].clone()
+        let line = geo.rect(style.margin(0), y, area.size.x - style.least().x, high)
+        y += high
+        if line.at.y < 0.0 || line.end().y > area.size.y + 0.5 { continue }
+        if e.hands.over == k.to_i32() && !one.disabled { e.draw_frame(popup, "hover", line) }
+        let x = line.at.x + CHOICE_EDGE
+        let mark = e.icon_of("PopupMenu", "radio_${if e.nodes[row(node)].press.chosen == k.to_i32() { "" } else { "un" }}checked${if one.disabled { "_disabled" } else { "" }}")
+        e.draw_picture(popup, mark, geo.rect(x, line.at.y + std.f32.floor((high - CHOICE_MARK) / 2.0), CHOICE_MARK, CHOICE_MARK), Option.None, geo.Colour.WHITE)
+        x += CHOICE_MARK + gap
+        if one.icon != 0 {
+            let shown = e.icon_size(node, one.icon)
+            e.draw_picture(popup, one.icon, geo.Rect { at: geo.vec2(x, line.at.y + std.f32.floor((high - shown.y) / 2.0)), size: shown }, Option.None, geo.Colour.WHITE)
+            x += shown.x + gap
+        }
+        let ink = e.colour(popup, if one.disabled { "font_disabled_color" } else if e.hands.over == k.to_i32() { "font_hover_color" } else { "font_color" })
+        let base = line.at.y + std.f32.floor((high - e.line_height(font, size)) / 2.0) + e.ascent(font, size)
+        e.write_letters(popup, font, size, geo.vec2(x, base), letters_of(one.text), ink, 0.0, Option.None)
+    }
+    popup
+}

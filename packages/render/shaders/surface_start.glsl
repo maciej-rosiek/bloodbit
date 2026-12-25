@@ -1,0 +1,17 @@
+// What a look reads and sets. The names are those of Godot's shading language.
+vec3 VERTEX, NORMAL, TANGENT = vec3(1.0, 0.0, 0.0), BINORMAL = vec3(0.0, 0.0, 1.0), VIEW;
+vec4 COLOR, CUSTOM0, INSTANCE_CUSTOM, POSITION, FRAGCOORD;
+vec2 UV, UV2, SCREEN_UV, POINT_COORD;
+mat4 MODEL_MATRIX, MODELVIEW_MATRIX;
+int INSTANCE_ID, VERTEX_ID;
+bool FRONT_FACING;
+vec3 ALBEDO = vec3(1.0), EMISSION = vec3(0.0), LIGHT, LIGHT_COLOR, DIFFUSE_LIGHT = vec3(0.0), SPECULAR_LIGHT = vec3(0.0);
+float ALPHA = 1.0, ROUGHNESS = 1.0, SPECULAR = 0.5, METALLIC = 0.0, ATTENUATION = 1.0, ALPHA_SCISSOR_THRESHOLD = 0.0;
+
+#ifdef IN_VERTEX
+#define fwidth(x) (x)
+#define dFdx(x) (x)
+#define dFdy(x) (x)
+#endif
+#define FIRST_VARYING 5
+

@@ -1,0 +1,119 @@
+namespace sound
+
+/// A mixer with the small file of the decoder's tests as clip 0, and as clip 1 round and round.
+fn small_mixer(rate: u32 = 8000) -> Mixer {
+    let mixer = Mixer.new(rate)
+    mixer.obey(.Load { clip: 0, bytes: small_file(), loops: false })
+    mixer.obey(.Load { clip: 1, bytes: small_file(), loops: true })
+    mixer
+}
+
+fn level(bus: i64, loud: f32) -> Level { Level { bus, heard: Heard { left: loud, right: loud } } }
+
+fn Mixer.some(mut mixer: Mixer, moments: u64) -> Vec<f32> {
+    let into = Vec.filled(moments * 2, 0.0f32)
+    mixer.mix(mut into)
+    into
+}
+
+fn loudest(sound: [f32]) -> f32 {
+    let peak: f32 = 0.0
+    for number in sound { peak = std.f32.max(peak, std.f32.abs(number)) }
+    peak
+}
+
+test "a voice plays its sound a little later and says once that it ended" {
+    let mixer = small_mixer()
+    mixer.obey(.Start { voice: 7, clip: 0, seconds: 0.0, level: level(0, 0.1) })
+    let mixed = mixer.some(STEP)
+    let numbers: Vec<f32> = []
+    let file = Vorbis.open(small_file())?
+    let reading = file.read_from(0)
+    while file.read(mut reading, mut numbers) {}
+    for i in 0..200u64 { assert std.f32.abs(mixed[(AHEAD + 2 + i) * 2] - numbers[i] * 0.1) < 0.000001 }
+    assert mixer.ended == [7]
+    mixer.ended.clear()
+    assert loudest(mixer.some(STEP * 3)) == 0.0
+    assert mixer.ended.len() == 0
+    assert mixer.voices.len() == 0
+}
+
+test "a sound that loops goes on until it is told to stop, and waits when it is paused" {
+    let mixer = small_mixer()
+    mixer.obey(.Start { voice: 1, clip: 1, seconds: 0.02, level: level(0, 0.1) })
+    for _ in 0..20u32 { assert loudest(mixer.some(STEP)) > 0.01 }
+    mixer.obey(.Pause { voice: 1, paused: true })
+    let _ = mixer.some(STEP)
+    assert loudest(mixer.some(STEP)) == 0.0
+    mixer.obey(.Pause { voice: 1, paused: false })
+    let _ = mixer.some(STEP)
+    assert loudest(mixer.some(STEP)) > 0.01
+    assert mixer.ended.len() == 0
+    mixer.obey(.Stop(1))
+    let _ = mixer.some(STEP)
+    assert mixer.ended == [1]
+    assert loudest(mixer.some(STEP)) == 0.0
+}
+
+test "the size of the pieces that are taken changes nothing" {
+    let whole = small_mixer(44100)
+    let parts = small_mixer(44100)
+    let order = Order.Start { voice: 1, clip: 1, seconds: 0.0, level: Level { bus: 0, heard: Heard { left: 0.1, right: 0.2, high: 0.5 }, pitch: 1.3 } }
+    whole.obey(order.clone())
+    parts.obey(order.clone())
+    let joined: Vec<f32> = []
+    for size in [1u64, 300, 700, 999] { for number in parts.some(size) { joined.push(number) } }
+    assert joined == whole.some(2000)
+}
+
+test "buses send their sound on with their volume, and a loud one is kept under the ceiling" {
+    let mixer = small_mixer()
+    mixer.obey(.Buses([Bus {}, Bus { volume: 0.5 }, Bus { send: 1, volume: 0.5 }]))
+    let plain = small_mixer()
+    mixer.obey(.Start { voice: 1, clip: 1, seconds: 0.0, level: level(2, 0.4) })
+    plain.obey(.Start { voice: 1, clip: 1, seconds: 0.0, level: level(0, 0.1) })
+    let quiet = mixer.some(1000)
+    let same = plain.some(1000)
+    for i in 0..quiet.len() { assert std.f32.abs(quiet[i] - same[i]) < 0.0000001 }
+    mixer.obey(.Buses([Bus { effects: [.Limiter { ceiling: -6.0 }] }, Bus {}, Bus { send: 1 }]))
+    mixer.obey(.Level { voice: 1, level: level(2, 10.0) })
+    assert loudest(mixer.some(4000)) <= from_decibels(-6.0) * 1.01
+    mixer.obey(.Buses([Bus {}, Bus { volume: 0.0 }, Bus { send: 1 }]))
+    let _ = mixer.some(STEP)
+    assert loudest(mixer.some(1000)) == 0.0
+}
+
+test "an echo stays after its sound" {
+    let mixer = small_mixer()
+    mixer.obey(.Buses([Bus { effects: [.LowPass { cutoff_hz: 2000.0 }, .Reverb { predelay_ms: 60.0, room: 0.5, damping: 0.5, wet: 0.3, dry: 0.7 }] }]))
+    mixer.obey(.Start { voice: 1, clip: 0, seconds: 0.0, level: level(0, 0.5) })
+    let _ = mixer.some(STEP * 2)
+    assert loudest(mixer.some(STEP * 2)) > 0.001
+}
+
+test "a clip that is not Ogg Vorbis ends at once" {
+    let mixer = Mixer.new(44100)
+    mixer.obey(.Load { clip: 3, bytes: [1, 2, 3], loops: false })
+    mixer.obey(.Start { voice: 9, clip: 3, seconds: 0.0, level: level(0, 1.0) })
+    mixer.obey(.Start { voice: 10, clip: 4, seconds: 0.0, level: level(0, 1.0) })
+    assert mixer.ended == [9, 10]
+}
+
+test "a sound in space is loud when it is near and on its own side" {
+    let ahead = Heard.in_space(0.0, 0.0, -10.0, 0.0, .InverseSquare, 10.0, 0.0) ?? Heard {}
+    assert std.f32.abs(ahead.left - std.f32.sqrt(0.5)) < 0.0001
+    assert ahead.left == ahead.right
+    let aside = Heard.in_space(20.0, 0.0, 0.0, 0.0, .InverseSquare, 10.0, 40.0) ?? Heard {}
+    assert std.f32.abs(aside.right - 0.25 * 0.5 * std.f32.sqrt(0.8)) < 0.0001
+    assert std.f32.abs(aside.left - 0.25 * 0.5 * std.f32.sqrt(0.2)) < 0.0001
+    assert aside.high < 0.15
+    assert Heard.in_space(0.0, 41.0, 0.0, 0.0, .InverseSquare, 10.0, 40.0).is_none()
+    let close = Heard.in_space(0.0, 0.0, -0.01, 0.0, .Inverse, 10.0, 0.0) ?? Heard {}
+    assert std.f32.abs(close.left - from_decibels(3.0) * std.f32.sqrt(0.5)) < 0.0001
+}
+
+test "a wave file has a head and the numbers" {
+    let bytes = wave_file([1.0, -1.0, 0.0, 0.5], 44100)
+    assert bytes.len() == 52
+    assert bytes[44..52].to_vec() == [255, 127, 1, 128, 0, 0, 0, 64]
+}

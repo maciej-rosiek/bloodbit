@@ -1,0 +1,39 @@
+namespace gpu
+
+/// Compiled code of one stage. It stays in memory for as long as the program runs.
+@derive(Copy) pub struct Shader { at: u64, size: u64 }
+
+@derive(Copy, Eq) pub enum Stage { Vertex, Fragment }
+
+fn Shader.keep(code: [u8]) -> Shader needs { Heap, std.Unsafe } {
+    let at = Heap.malloc(code.len())
+    for i in 0..code.len() { at.write_at(i, code[i]) }
+    Shader { at: at.raw(), size: code.len() }
+}
+
+/// Compiles GLSL to SPIR-V with `glslang`, or takes the result of an earlier run from the cache.
+/// The text sees `IN_VERTEX` or `IN_FRAGMENT` defined.
+pub fn Device.shader(device: Device, stage: Stage, name: str, code: str) -> Shader needs { Native, std.Unsafe } fails { Error } {
+    let (kind, define) = match stage { .Vertex => ("vert", "IN_VERTEX"), .Fragment => ("frag", "IN_FRAGMENT") }
+    let text = "#version 460\n#define $define 1\n$code"
+    let hash = std.hash.Xxh64.new(0)
+    hash.update(std.bytes.of_str(text))
+    let base = "${device.cache}/$name-${hash.finish()}"
+    try {
+        let made = "$base.spv"
+        if !std.sys.Fs.exists(made)? {
+            std.sys.Fs.make_dir_all(device.cache)?
+            let source = "$base.$kind"
+            std.sys.Fs.write(source, std.bytes.of_str(text))?
+            let command = std.sys.command("glslang")
+            for word in ["-V", "--target-env", "vulkan1.3", "-S", kind, "-o", "$base.part", source.clone()] { std.sys.arg(mut command, word) }
+            let output = std.sys.Process.run_status(command)?
+            if !(output.status is .Code { code: 0 }) { fail Error { message: "the shader $source does not compile:\n${output.stdout}${output.stderr}" } }
+            std.sys.Fs.rename("$base.part", made)?
+        }
+        Shader.keep(std.sys.Fs.read(made)?)
+    } catch {
+        std.sys.IoError { path, kind } => { fail Error { message: "the shader $name: $path: $kind" } }
+        _ => ?
+    }
+}

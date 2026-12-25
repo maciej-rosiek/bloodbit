@@ -1,0 +1,53 @@
+/// How loud a sound is from its place. After the players for 2D and 3D of the Godot Engine (MIT, see LICENSE-godot.txt).
+namespace sound
+
+/// How loud something is on the left and on the right, and how much is left of its high tones; 0 leaves them alone.
+@derive(Copy, Eq) pub struct Heard { pub left: f32 = 0.0, pub right: f32 = 0.0, pub high: f32 = 0.0 }
+
+/// How a sound becomes quieter with its distance.
+@derive(Copy, Eq) pub enum Fading { Inverse, InverseSquare, Logarithmic, None }
+
+const LOUDEST_DECIBELS: f32 = 3.0
+const HIGH_TONES_DECIBELS: f32 = -24.0
+const PANNING: f32 = 0.5
+const CLOSE: f32 = 0.00001
+
+/// A sound without a place.
+pub fn Heard.everywhere(decibels: f32) -> Heard {
+    let loud = from_decibels(decibels)
+    Heard { left: loud, right: loud }
+}
+
+/// A sound in space: `x`, `y` and `z` lead to it as the listener sees them, x to the right. None when it is too far; `farthest` 0 is no limit.
+pub fn Heard.in_space(x: f32, y: f32, z: f32, decibels: f32, fading: Fading, unit: f32, farthest: f32) -> Option<Heard> {
+    let distance = std.f32.sqrt(x * x + y * y + z * z)
+    if farthest > 0.0 && distance > farthest { return .None }
+    let far = distance / unit
+    let quieter = match fading {
+        .Inverse => to_decibels(1.0 / (far + CLOSE)),
+        .InverseSquare => to_decibels(1.0 / (far * far + CLOSE)),
+        .Logarithmic => -20.0 * std.f32.ln(far + CLOSE),
+        .None => 0.0,
+    }
+    let loud = from_decibels(std.f32.min(quieter + decibels, LOUDEST_DECIBELS))
+    if farthest > 0.0 { loud = loud * std.f32.max(0.0, 1.0 - distance / farthest) }
+    let flat = std.f32.sqrt(x * x + z * z)
+    let aside = if flat == 0.0 { 0.0 } else { std.f32.clamp(x / flat, -1.0, 1.0) }
+    let kept = (1.0 - PANNING) * (1.0 - PANNING)
+    let turned = aside * (1.0 - kept) / (1.0 + kept)
+    .Some(Heard {
+        left: std.f32.sqrt((1.0 - turned) / 2.0) * loud
+        right: std.f32.sqrt((1.0 + turned) / 2.0) * loud
+        high: from_decibels((1.0 - std.f32.min(1.0, loud)) * HIGH_TONES_DECIBELS)
+    })
+}
+
+/// A sound on a flat picture: `across` and `down` lead to it from the middle, `width` is that of the picture. `turning` is how much of it
+/// goes to one side at the edge.
+pub fn Heard.on_picture(across: f32, down: f32, width: f32, decibels: f32, curve: f32, farthest: f32, turning: f32) -> Heard {
+    let distance = std.f32.sqrt(across * across + down * down)
+    if distance > farthest { return Heard {} }
+    let loud = std.f32.pow(1.0 - distance / farthest, curve) * from_decibels(decibels)
+    let right = std.f32.clamp(std.f32.clamp(across / width, -1.0, 1.0) * turning * PANNING * 0.5 + 0.5, 0.0, 1.0)
+    Heard { left: (1.0 - right) * loud, right: right * loud }
+}

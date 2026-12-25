@@ -1,0 +1,43 @@
+/// What of the world counts for a picture.
+namespace render
+
+/// Rooms of this many metres belong to things that say nothing about where they are.
+const EVERYWHERE: f32 = 5000.0
+
+/// The four sides of what a camera sees; a point is inside where all four are at most zero. With a sun, points whose shadow falls
+/// inside count too: the shadow ends at the height of the ground.
+@derive(Copy) struct Sight { sides: [geo.Vec4; 4], sun: Option<geo.Vec3> = Option.None, ground: f32 = 0.0 }
+
+fn sides_of(view: geo.Matrix) -> [geo.Vec4; 4] {
+    let across = geo.vec4(view.x.x, view.y.x, view.z.x, view.w.x)
+    let up = geo.vec4(view.x.y, view.y.y, view.z.y, view.w.y)
+    let depth = geo.vec4(view.x.w, view.y.w, view.z.w, view.w.w)
+    [side(across, depth, 1.0), side(across, depth, -1.0), side(up, depth, 1.0), side(up, depth, -1.0)]
+}
+fn side(axis: geo.Vec4, depth: geo.Vec4, sign: f32) -> geo.Vec4 { geo.vec4(axis.x * sign - depth.x, axis.y * sign - depth.y, axis.z * sign - depth.z, axis.w * sign - depth.w) }
+
+/// The least value of a side in a box.
+fn least(side: geo.Vec4, room: geo.Aabb) -> f32 {
+    let end = room.end()
+    side.x * (if side.x > 0.0 { room.at.x } else { end.x }) + side.y * (if side.y > 0.0 { room.at.y } else { end.y }) + side.z * (if side.z > 0.0 { room.at.z } else { end.z }) + side.w
+}
+
+fn Sight.catches(sight: Sight, room: geo.Aabb) -> bool {
+    for side in sight.sides {
+        if least(side, room) <= 0.0 { continue }
+        if sight.sun is .Some(sun) && sun.y > 0.01 {
+            let slide = (side.x * sun.x + side.y * sun.y + side.z * sun.z) / sun.y
+            let on_ground = geo.vec4(side.x, side.y - slide, side.z, side.w + slide * sight.ground)
+            if slide > 0.0 && least(on_ground, room) <= 0.0 { continue }
+        }
+        return false
+    }
+    true
+}
+
+/// How fine the triangles must be: the metres that a pixel is wide, for each metre from the eye when there is one.
+@derive(Copy) struct Detail { metres: f32, eye: Option<geo.Vec3> = Option.None }
+
+fn Detail.at(detail: Detail, room: geo.Aabb) -> f32 {
+    if detail.eye is .Some(eye) { detail.metres * room.distance_to(eye) } else { detail.metres }
+}

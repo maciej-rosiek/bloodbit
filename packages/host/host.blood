@@ -1,0 +1,262 @@
+/// The window, the graphics card, the loudspeaker and the clock of a running game.
+namespace host
+
+/// How many frames given up meshes wait at most.
+const SWEEP_EVERY: u64 = 60
+
+/// The time that one turn takes when the sound goes to a file.
+const RECORDED_TURN: f64 = 1.0 / 60.0
+const RECORDED_SEED: u64 = 1
+
+pub struct Program {
+    pub title: str
+    pub width: u32 = 1600
+    pub height: u32 = 900
+    /// The first part of the names of the environment variables: `NAME_FRAMES=100` draws so many frames without a window,
+    /// `NAME_WINDOW` with one; `NAME_HANDS=file` plays a hand, `NAME_SOUND=file` writes the sound, `NAME_MEASURE` writes the
+    /// frames a second, `NAME_CHECKED` lets the graphics library look for mistakes. Without a window `NAME_SPARING` draws only
+    /// the frames that the game keeps.
+    pub name: str
+    pub shaders: str = "render/shaders"
+}
+
+pub struct Host {
+    pub renderer: render.Renderer
+    frame: Option<window.Window> = Option.None
+    screens: Vec<gpu.Screen> = []
+    /// There is no window.
+    pub hidden: bool = false
+    sparing: bool = false
+    /// The game does not keep this frame.
+    pub unseen: bool = false
+    /// The number of the last frame.
+    pub last: u64 = std.u64.MAX
+    measure: Option<str> = Option.None
+    hand: Hand = Hand {}
+    tape: Option<str> = Option.None
+    recorder: sound.Recorder = sound.Recorder.new()
+    notes: Vec<str> = []
+    /// The seconds of every turn, when they do not follow the clock.
+    even: Option<f64> = Option.None
+    pointer: i64 = 0
+    waited: bool = false
+    finished: Option<gpu.Picture> = Option.None
+    before: u64 = 0
+    second: u64 = 0
+    shown: u64 = 0
+    next_frame: u64 = 0
+    /// The paths of the pictures that the hand wants of this frame.
+    pub shots: Vec<str> = []
+}
+
+/// How long the last frame took, and how long the next turn is, in seconds.
+@derive(Copy) pub struct Turn { pub passed: f64, pub seconds: f64 }
+
+pub fn Host.open(program: Program) -> Host needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
+    let variable = program.name.clone()
+    let device = gpu.Device.open(std.sys.Env.var("${variable}_CHECKED") is .Some(_), ".cache/shaders")?
+    std.sys.Stdio.eprintln("card: ${device.name}")
+    let frames = std.sys.Env.var("${variable}_FRAMES")
+    let host = Host { renderer: render.Renderer.new(move device, render.Texts.read(program.shaders)?, render.Quality {})? }
+    host.hidden = frames is .Some(_) && std.sys.Env.var("${variable}_WINDOW") is .None
+    host.sparing = host.hidden && std.sys.Env.var("${variable}_SPARING") is .Some(_)
+    if frames is .Some(wanted) { host.last = std.num.parse_u64(wanted) ?? 0 }
+    host.measure = std.sys.Env.var("${variable}_MEASURE")
+    if std.sys.Env.var("${variable}_HANDS") is .Some(path) { host.hand = Hand.read(path) }
+    host.tape = std.sys.Env.var("${variable}_SOUND")
+    if host.tape is .Some(_) { host.even = .Some(RECORDED_TURN) }
+    if !host.hidden { host.frame = .Some(window.Window.open(program.title, program.width, program.height)?) }
+    host
+}
+
+/// Every turn takes so many seconds, however long the frame takes.
+pub fn Host.keep_time(mut host: Host, seconds: f64) { if host.tape is .None { host.even = .Some(seconds) } }
+
+/// Gives the engine its window and its loudspeaker, before the first scene.
+pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    e.screen.card = host.renderer.device.name.clone()
+    e.screen.hidden = host.hidden
+    if host.frame is .Some(frame) {
+        let _ = fit(frame, mut e)
+        let handle = if frame.wayland { gpu.WindowHandle.Wayland(frame.display, frame.surface) } else { gpu.WindowHandle.X11(frame.display, frame.surface) }
+        host.screens.push(host.renderer.device.screen(handle, e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), e.screen.wait)?)
+    }
+    if host.tape is .Some(_) { e.gd_seed(RECORDED_SEED) } else if !host.hidden { e.gd_seed(std.sys.Clock.now()) }
+    e.sound.mixed = host.tape is .Some(_) || host.frame is .Some(_) && window.open_speaker()
+    host.waited = e.screen.wait
+}
+
+/// Starts the clock, after the first scene.
+pub fn Host.start_clock(mut host: Host) needs { std.sys.Clock } {
+    host.before = std.sys.Clock.now()
+    host.second = host.before
+    host.next_frame = host.before
+}
+
+/// Begins a frame; waits when the player wants fewer of them.
+pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn needs { std.sys.Clock, std.sys.Stdio } {
+    if !host.hidden { host.next_frame = hold_back(e.screen.most_frames, host.next_frame) }
+    let now = std.sys.Clock.now()
+    let passed = std.f64.min((now - host.before).to_f64() / 1000000000.0, 0.1)
+    host.before = now
+    host.shown += 1
+    if now - host.second >= 1000000000 {
+        e.screen.frames_per_second = host.shown.to_f64() * 1000000000.0 / (now - host.second).to_f64()
+        if host.measure is .Some(_) { std.sys.Stdio.eprintln("${e.screen.frames_per_second} frames a second, ${host.renderer.drawn_calls} draws, ${host.renderer.drawn_triangles} triangles, sound ${lines.mixed.swap(0, .Relaxed) / 1000} us") }
+        host.second = now
+        host.shown = 0
+    }
+    Turn { passed, seconds: host.even ?? passed }
+}
+
+/// What the player did since the last frame, and `more`, which a script of the game did.
+pub fn Host.events(mut host: Host, more: [window.Event], e: engine.Engine) -> Vec<window.Event> needs { window.Sdl } {
+    let events: Vec<window.Event> = []
+    if host.frame is .Some(frame) { while frame.next() is .Some(event) { events.push(event) } }
+    let (moves, shots) = host.hand.play(e.screen.frames)
+    host.shots = move shots
+    for one in moves { events.push(one.clone()) }
+    for one in more { events.push(one.clone()) }
+    events
+}
+
+/// Wants an event to reach the game; then the game does its calls.
+pub fn Host.begin_event(mut host: Host, event: window.Event, mut e: engine.Engine) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if wants_picture(event) { host.look(mut e)? }
+    match event {
+        .Quit => e.begin_close(),
+        .Text(text) => e.begin_text(text),
+        .Size => {}
+        .Away => e.let_go(),
+        _ => e.begin_event(input_of(event, e.screen.scale)),
+    }
+}
+
+/// The game made its first scene again: what the card has of the old one goes.
+pub fn Host.forget(mut host: Host, lines: Lines) needs { gpu.Native, std.Unsafe } {
+    let old: Vec<engine.LevelJob> = []
+    let _ = lines.jobs.drain(mut old)
+    host.renderer.forget()
+}
+
+/// Gives the threads beside the game their work, and takes what they finished.
+pub fn Host.exchange(mut host: Host, lines: Lines, seconds: f64, mut e: engine.Engine) needs { engine.Os } {
+    let shapes = std.mem.take(mut e.level_jobs)
+    for job in move shapes { let _ = lines.jobs.try_send(move job) }
+    while lines.levels.try_recv() is .Ok(done) { e.take_levels(move done) }
+    if host.tape is .Some(_) {
+        for note in e.sound_notes() { host.notes.push(note.clone()) }
+        let mixing = std.sys.Clock.now()
+        e.voices_ended(host.recorder.record(e.sound_orders(), seconds))
+        let _ = lines.mixed.fetch_add(std.sys.Clock.now() - mixing, .Relaxed)
+    } else if e.sound.mixed {
+        let changes = e.sound_orders()
+        for order in move changes { let _ = lines.orders.try_send(move order) }
+        let over: Vec<u64> = []
+        let _ = lines.ended.drain(mut over)
+        e.voices_ended(over)
+    }
+}
+
+/// Gets the picture of this turn ready. The menus of it are for `draw`.
+pub fn Host.set_stage(mut host: Host, seconds: f64, mut e: engine.Engine) -> stage.Paper needs { engine.Os, gpu.Native, std.Unsafe } fails { gpu.Error } {
+    e.set_stage(seconds.to_f32())
+    if e.grade() is .Some(table) { host.renderer.grade(table.0, table.1)? }
+    let paper = e.paper()
+    if host.measure is .Some(much) && much == "all" { weigh(e.stage, seconds) }
+    paper
+}
+
+/// Draws the frame and shows it. False when the window changed its size and there is no picture.
+pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    if host.frame is .Some(frame) {
+        if fit(frame, mut e) || host.waited != e.screen.wait {
+            host.waited = e.screen.wait
+            host.renderer.device.resize(mut host.screens[0], e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), host.waited)?
+            return false
+        }
+        if e.pointer() != host.pointer { host.pointer = e.pointer(); window.point_with(shape_of(host.pointer)) }
+        if std.mem.take(mut e.screen.copied) is .Some(text) { window.copy(text) }
+    }
+    if host.sparing && host.unseen { return true }
+    host.renderer.device.start()?
+    host.renderer.take_quality(quality_of(e.screen))?
+    host.renderer.brighten(e.brightness())
+    let picture = host.renderer.render(e.stage, e.screen.size.x.to_u32(), e.screen.size.y.to_u32())?
+    host.renderer.print(e.stage, paper, picture)?
+    e.stage.unload()
+    host.finished = .Some(picture)
+    if host.screens.len() > 0 { let _ = host.renderer.show(mut host.screens[0])? } else { host.renderer.device.send()? }
+    e.screen.on_card = host.renderer.device.filled
+    true
+}
+
+/// Puts the pixels of the last frame into `screen.shot`.
+pub fn Host.look(mut host: Host, mut e: engine.Engine) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if host.finished is .Some(picture) { e.screen.shot = host.renderer.device.read_back(picture)? }
+}
+
+/// Takes away what the game gave up; then the game does its calls.
+pub fn Host.tidy(host: Host, mut e: engine.Engine) {
+    e.reap()
+    let _ = e.settles()
+    if e.screen.frames % SWEEP_EVERY == 0 { e.sweep() }
+}
+
+pub fn Host.close(mut host: Host) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } {
+    if host.tape is .Some(path) {
+        std.sys.Fs.write(path, sound.wave_file(host.recorder.taped, host.recorder.mixer.rate)) ?? {}
+        std.sys.Fs.write("$path.txt", std.bytes.of_str(std.text.join(host.notes, "\n"))) ?? {}
+    }
+    host.renderer.device.settle()
+    for screen in host.screens { host.renderer.device.close_screen(screen) }
+    if host.frame is .Some(frame) { frame.close() }
+}
+
+/// Writes `screen.shot` to a PNG file.
+pub fn save_shot(path: str, mut e: engine.Engine) needs { engine.Os } {
+    let picture = e.image_create_from_data(e.screen.size.x.to_i32(), e.screen.size.y.to_i32(), false, 5, e.screen.shot)
+    let _ = e.image_save_png(picture, path)
+    e.godot_object_dispose(picture)
+}
+
+/// Keeps the menus as large as the window.
+fn fit(window: window.Window, mut e: engine.Engine) -> bool needs { window.Sdl } {
+    let (width, height, density) = window.size()
+    let size = geo.vec2(std.num.max(width, 1).to_f32(), std.num.max(height, 1).to_f32())
+    if size == e.screen.size && density * 96.0 == e.screen.density { return false }
+    e.screen.size = size
+    e.screen.density = density * 96.0
+    e.resized()
+    true
+}
+
+fn shape_of(number: i64) -> window.Pointer { match number { 1 => .Text, 2 => .Hand, 3 => .Cross, 6 | 13 => .Move, _ => .Arrow } }
+
+fn quality_of(screen: engine.Screen) -> render.Quality { render.Quality { samples: screen.samples, smooth: screen.smooth, scale: screen.sharpness, shadow_size: screen.shadow_size, soft_shadow: screen.soft_shadow } }
+
+/// Waits when the player wants fewer frames a second. Gives when the next frame may start.
+fn hold_back(most: i32, next: u64) -> u64 needs { std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    if most <= 0 { return now }
+    if next > now { std.sys.Clock.sleep(std.time.nanos(next - now)) }
+    std.num.max(next, now) + 1000000000 / most.to_u64()
+}
+
+/// Whether the game can ask for the picture of the window after this event, for a screenshot.
+fn wants_picture(event: window.Event) -> bool {
+    match event { .Key { pressed, echo, .. } => pressed && !echo, .Button { button, pressed, .. } => button == 1 && !pressed, _ => false }
+}
+
+fn input_of(event: window.Event, scale: f32) -> engine.InputEvent {
+    match event {
+        .Key { key, pressed, echo, held } => engine.InputEvent { kind: .Key, pressed, echo, keycode: key, button_mask: held.buttons.to_i64(), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
+        .Button { button, pressed, twice, x, y, held } => {
+            let bit = if button <= 3 { [1i64, 2, 4][button.to_u64() - 1] } else { 0 }
+            let others = held.buttons.to_i64() & ~bit
+            engine.InputEvent { kind: .Button, pressed, button_index: button.to_i64(), button_mask: if pressed { others | bit } else { others }, position: geo.vec2(x / scale, y / scale), double_click: twice && pressed, ctrl_pressed: held.ctrl, shift_pressed: held.shift }
+        }
+        .Motion { x, y, across, down, held } => engine.InputEvent { kind: .Motion, button_mask: held.buttons.to_i64(), position: geo.vec2(x / scale, y / scale), relative: geo.vec2(across / scale, down / scale), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
+        _ => engine.InputEvent {},
+    }
+}

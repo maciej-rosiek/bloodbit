@@ -1,0 +1,387 @@
+namespace engine
+
+@derive(Copy, Eq) pub enum Class {
+    Node, Root, Tree, CanvasLayer, World, Listener, Player, Player2, Player3,
+    Space, MeshThing, CrowdThing, Camera, Light, Decal, Words3,
+    Flat, Control, Panel, PanelBox, MarginBox, CenterBox, Row, Column, Flow, Grid, Scroll,
+    Label, Button, CheckBox, CheckButton, OptionButton, ColourRect, TextureRect, LineAcross, LineDown,
+    Slider, SpinBox, ProgressBar, LineEdit, BarAcross, BarDown, Popup,
+}
+
+@derive(Copy, Eq) pub enum Signal {
+    Pressed, Toggled, ButtonDown, GuiInput, MouseEntered, MouseExited, Resized, MinimumSize, Visibility, Draw,
+    TextChanged, TextSubmitted, ItemSelected, ValueChanged, TreeExiting, Finished, SizeChanged, NodeAdded,
+}
+
+@derive(Copy) pub struct Hooked { pub signal: Signal, pub hook: u64 }
+
+/// A node of the tree. The parts that its class does not use keep their first values.
+pub struct Node {
+    pub class: Class = Class.Node
+    pub name: str = ""
+    pub parent: u64 = 0
+    pub children: Vec<u64> = []
+    alive: bool = true
+    generation: u64 = 1
+    pub inside: bool = false
+    ready: bool = false
+    doomed: bool = false
+    pub script: u64 = 0
+    pub script_kind: i32 = 0
+    hooks: Vec<Hooked> = []
+    pub visible: bool = true
+    space: Space = Space {}
+    canvas: Canvas = Canvas {}
+    box: Box = Box {}
+    words: Words = Words {}
+    press: Press = Press {}
+    range: Range = Range {}
+    player: Player = Player {}
+}
+
+fn Class.canvas_item(class: Class) -> bool { class is .Flat | .Player2 || class.control() }
+fn Class.control(class: Class) -> bool {
+    match class { .Node | .Root | .Tree | .CanvasLayer | .World | .Listener | .Player | .Player2 | .Player3 | .Space | .MeshThing | .CrowdThing | .Camera | .Light | .Decal | .Words3 | .Flat | .Popup => false, _ => true }
+}
+fn Class.spatial(class: Class) -> bool { class is .Space | .MeshThing | .CrowdThing | .Camera | .Light | .Decal | .Words3 | .Listener | .Player3 }
+fn Class.button(class: Class) -> bool { class is .Button | .CheckBox | .CheckButton | .OptionButton }
+/// Whether a control lays out its children itself.
+fn Class.container(class: Class) -> bool { class is .PanelBox | .MarginBox | .CenterBox | .Row | .Column | .Flow | .Grid | .Scroll }
+fn Class.ranged(class: Class) -> bool { class is .Slider | .SpinBox | .ProgressBar | .BarAcross | .BarDown }
+
+/// The number of a node: its place in the list, and how often the place was used.
+fn Engine.number(e: Engine, at: u64) -> u64 { e.nodes[at].generation << 40 | (at + 1) }
+
+fn Engine.make(mut e: Engine, class: Class) -> u64 {
+    if e.nodes.len() == 0 { e.nodes.push(Node { class: .Root, name: "root", inside: true, ready: true }) ; e.nodes.push(Node { class: .Tree, inside: true, ready: true }) }
+    let at = e.free_nodes.pop() ?? e.nodes.len()
+    if at == e.nodes.len() { e.nodes.push(Node { class }) } else {
+        let generation = e.nodes[at].generation + 1
+        e.nodes[at] = Node { class, generation }
+    }
+    let made = e.number(at)
+    if class.control() { e.dress(made) }
+    made
+}
+
+/// The window, above all other nodes.
+pub const ROOT: u64 = 1 << 40 | 1
+const TREE: u64 = 1 << 40 | 2
+
+pub fn Engine.lives(e: Engine, node: u64) -> bool {
+    let at = node & 4294967295
+    at > 0 && at <= e.nodes.len() && e.nodes[at - 1].alive && e.nodes[at - 1].generation == node >> 40
+}
+
+fn Engine.class(e: Engine, node: u64) -> Class { e.nodes[row(node)].class }
+
+/// Ties a node to the thing of the game that acts in its name: the kind of that thing and its row.
+pub fn Engine.attach(mut e: Engine, node: u64, kind: i32, me: u64) {
+    e.nodes[row(node)].script_kind = kind
+    e.nodes[row(node)].script = me
+}
+pub fn Engine.script(e: Engine, node: u64) -> u64 { if node == 0 { 0 } else { e.nodes[row(node)].script } }
+pub fn Engine.script_kind(e: Engine, node: u64) -> i32 { if node == 0 { 0 } else { e.nodes[row(node)].script_kind } }
+
+fn Engine.a_node(e: Engine, node: u64) -> bool { node != 0 && list_of(node) == 0 && e.lives(node) }
+pub fn Engine.is_base_button(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node).button() }
+pub fn Engine.is_control(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node).control() }
+pub fn Engine.is_button(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node).button() }
+pub fn Engine.is_option_button(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node) == .OptionButton }
+pub fn Engine.is_label(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node) == .Label }
+pub fn Engine.is_v_box_container(e: Engine, node: u64) -> bool { e.a_node(node) && e.class(node) == .Column }
+pub fn Engine.is_style_box(e: Engine, thing: u64) -> bool { list_of(thing) == STYLES }
+pub fn Engine.is_audio_stream(e: Engine, thing: u64) -> bool { list_of(thing) == STREAMS }
+
+/// The node and all nodes below it, each before its children.
+pub fn Engine.family(e: Engine, node: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    let waits: Vec<u64> = [node]
+    while waits.len() > 0 {
+        let at = waits.pop() ?? 0
+        all.push(at)
+        let count = e.nodes[row(at)].children.len()
+        for i in 0..count { waits.push(e.nodes[row(at)].children[count - 1 - i]) }
+    }
+    all
+}
+
+/// The newest node that came into the tree and that the game must greet.
+pub fn Engine.next_arrival(mut e: Engine) -> Option<u64> {
+    if e.next_arrived >= e.arrived.len() {
+        if e.arrived.len() > 0 { e.arrived.clear(); e.next_arrived = 0 }
+        return .None
+    }
+    e.next_arrived += 1
+    .Some(e.arrived[e.next_arrived - 1])
+}
+
+/// Notes that a node is in the tree; false when it was there already or is gone.
+pub fn Engine.enters(mut e: Engine, node: u64) -> bool {
+    if !e.lives(node) || e.nodes[row(node)].inside { return false }
+    e.nodes[row(node)].inside = true
+    if e.class(node) == .Label { e.nodes[row(node)].words.broken_for = -1.0 }
+    if e.class(node).control() { e.touch(node) }
+    if e.class(node) == .Camera && e.camera == 0 { e.camera = node }
+    e.growth += 1
+    true
+}
+
+/// Notes that the children of a node are ready; false when the node was ready before.
+pub fn Engine.readies(mut e: Engine, node: u64) -> bool {
+    if !e.lives(node) || e.nodes[row(node)].ready { return false }
+    e.nodes[row(node)].ready = true
+    true
+}
+
+pub fn Engine.next_signal(mut e: Engine) -> Option<Event> {
+    if e.next_event >= e.events.len() {
+        if e.events.len() > 0 { e.events.clear(); e.next_event = 0 }
+        return .None
+    }
+    e.next_event += 1
+    .Some(e.events[e.next_event - 1].clone())
+}
+
+pub fn Engine.hooks_of(e: Engine, node: u64, signal: Signal) -> Vec<u64> {
+    let found: Vec<u64> = []
+    for one in e.nodes[row(node)].hooks { if one.signal == signal { found.push(one.hook) } }
+    found
+}
+
+fn Engine.connect(mut e: Engine, node: u64, signal: Signal, hook: u64) { e.nodes[row(node)].hooks.push(Hooked { signal, hook }) }
+fn Engine.unhook(mut e: Engine, node: u64, signal: Signal) { e.nodes[row(node)].hooks.retain({ (one: Hooked) -> bool => one.signal != signal }) }
+
+fn Engine.emit(mut e: Engine, node: u64, signal: Signal, first: Variant) {
+    for hook in e.hooks_of(node, signal) { e.events.push(Event { hook, first: first.clone() }) }
+}
+
+pub fn Engine.emit_input(mut e: Engine, node: u64, signal: Signal, input: InputEvent) {
+    for hook in e.hooks_of(node, signal) { e.events.push(Event { hook, input }) }
+}
+
+// The tree.
+
+pub fn Engine.node_add_child(mut e: Engine, node: u64, child: u64, force_readable_name: bool, internal: i64) {
+    e.adopt(node, child, e.nodes[row(node)].children.len())
+}
+
+fn Engine.adopt(mut e: Engine, node: u64, child: u64, at: u64) {
+    if e.nodes[row(child)].parent != 0 { stop<()>("the node ${e.nodes[row(child)].name} has a parent already") }
+    e.nodes[row(child)].parent = node
+    e.nodes[row(node)].children.insert(at, child) ?? {}
+    e.growth += 1
+    if e.nodes[row(node)].inside { e.arrived.push(child) }
+    e.touch(node)
+}
+
+pub fn Engine.node_remove_child(mut e: Engine, node: u64, child: u64) { e.part(node, child, true) }
+
+fn Engine.part(mut e: Engine, node: u64, child: u64, leaves: bool) {
+    let siblings = e.nodes[row(node)].children.len()
+    e.nodes[row(node)].children.retain({ (one: u64) -> bool => one != child })
+    if e.nodes[row(node)].children.len() == siblings { return }
+    e.nodes[row(child)].parent = 0
+    e.growth += 1
+    e.touch(node)
+    if !leaves || !e.nodes[row(child)].inside { return }
+    let gone = e.family(child)
+    for i in 0..gone.len() {
+        let one = gone[gone.len() - 1 - i]
+        e.emit(one, .TreeExiting, Variant.None)
+        if e.nodes[row(one)].script_kind != 0 { e.left.push((e.nodes[row(one)].script_kind, e.nodes[row(one)].script)) }
+        e.nodes[row(one)].inside = false
+        e.forget_things(one)
+        if e.camera == one { e.camera = 0 }
+        if e.hands.hovered == one { e.hands.hovered = 0 }
+        if e.hands.focus == one { e.hands.focus = 0 }
+        if e.hands.held == one { e.hands.held = 0 }
+        if e.hands.opened == one { e.hands.opened = 0 }
+    }
+}
+
+pub fn Engine.node_reparent(mut e: Engine, node: u64, new_parent: u64, keep_global_transform: bool) {
+    let old = e.nodes[row(node)].parent
+    let inside = e.nodes[row(new_parent)].inside
+    if old != 0 { e.part(old, node, !inside) }
+    e.nodes[row(node)].parent = new_parent
+    e.nodes[row(new_parent)].children.push(node)
+    if inside && !e.nodes[row(node)].inside { e.arrived.push(node) }
+    e.touch(node)
+}
+
+pub fn Engine.node_queue_free(mut e: Engine, node: u64) {
+    if !e.lives(node) || e.nodes[row(node)].doomed { return }
+    e.nodes[row(node)].doomed = true
+    e.doomed.push(node)
+}
+
+/// Takes the doomed nodes out of the tree.
+pub fn Engine.reap(mut e: Engine) {
+    if e.doomed.len() == 0 { return }
+    let all = core_take(mut e.doomed)
+    for node in all { e.free_now(node) }
+}
+
+/// The meshes and crowds that a node has.
+fn Engine.shown_things(e: Engine) -> std.Set<u64> {
+    let used = std.Set.new<u64>()
+    for node in e.nodes { if node.alive { let _ = used.insert(node.space.mesh); let _ = used.insert(node.space.crowd) } }
+    for i in 0..e.crowds.len() { if used.contains(handle(CROWDS, i + 1)) { let _ = used.insert(e.crowds[i].mesh) } }
+    used
+}
+
+/// Lets the loose meshes and crowds go that no node shows.
+pub fn Engine.sweep(mut e: Engine) {
+    if e.loose.len() == 0 { return }
+    let used = e.shown_things()
+    let kept: Vec<u64> = []
+    for thing in std.mem.take(mut e.loose) {
+        if used.contains(thing) { kept.push(thing); continue }
+        if list_of(thing) == CROWDS { e.crowds[row(thing)] = Crowd {}; continue }
+        for surface in e.meshes[row(thing)].surfaces { e.stage.drop_mesh(surface.mesh) }
+        e.meshes[row(thing)] = MeshData {}
+    }
+    e.loose = move kept
+}
+
+fn core_take(mut list: Vec<u64>) -> Vec<u64> { let all = list.clone(); list.clear(); all }
+
+fn Engine.free_now(mut e: Engine, node: u64) {
+    if !e.lives(node) { return }
+    let parent = e.nodes[row(node)].parent
+    if parent != 0 { e.part(parent, node, true) }
+    for one in e.family(node) {
+        let at = row(one)
+        e.nodes[at].alive = false
+        e.nodes[at].children.clear()
+        e.nodes[at].hooks.clear()
+        e.nodes[at].canvas.marks.clear()
+        e.free_nodes.push(at)
+    }
+}
+
+pub fn Engine.node_find_children(mut e: Engine, node: u64, pattern: str, type_: str, recursive: bool, owned: bool) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let all = e.family(node)
+    for i in 1..all.len() {
+        let wanted = match type_ { "Control" => e.class(all[i]).control(), "CanvasLayer" => e.class(all[i]) == .CanvasLayer, _ => true }
+        if wanted { found.push(all[i]) }
+    }
+    found
+}
+pub fn Engine.node_get_child(mut e: Engine, node: u64, idx: i32, include_internal: bool) -> u64 {
+    let count = e.nodes[row(node)].children.len().to_i32()
+    e.nodes[row(node)].children[(if idx < 0 { count + idx } else { idx }).to_u64()]
+}
+pub fn Engine.node_get_child_count(mut e: Engine, node: u64, include_internal: bool) -> i32 { e.nodes[row(node)].children.len().to_i32() }
+pub fn Engine.children(e: Engine, node: u64) -> Vec<u64> { e.nodes[row(node)].children.clone() }
+pub fn Engine.node_get_children(mut e: Engine, node: u64, include_internal: bool) -> Vec<u64> { e.nodes[row(node)].children.clone() }
+pub fn Engine.node_get_index(mut e: Engine, node: u64, include_internal: bool) -> i32 {
+    let parent = e.nodes[row(node)].parent
+    if parent == 0 { return 0 }
+    for i in 0..e.nodes[row(parent)].children.len() { if e.nodes[row(parent)].children[i] == node { return i.to_i32() } }
+    0
+}
+pub fn Engine.node_get_parent(e: Engine, node: u64) -> u64 { e.nodes[row(node)].parent }
+pub fn Engine.node_get_parent_(mut e: Engine, node: u64) -> u64 { e.nodes[row(node)].parent }
+pub fn Engine.node_get_tree(mut e: Engine, node: u64) -> u64 { TREE }
+pub fn Engine.node_get_viewport(mut e: Engine, node: u64) -> u64 { ROOT }
+pub fn Engine.node_is_ancestor_of(mut e: Engine, node: u64, child: u64) -> bool {
+    let at = e.nodes[row(child)].parent
+    while at != 0 { if at == node { return true }; at = e.nodes[row(at)].parent }
+    false
+}
+pub fn Engine.node_is_inside_tree(mut e: Engine, node: u64) -> bool { e.nodes[row(node)].inside }
+pub fn Engine.node_move_child(mut e: Engine, node: u64, child_node: u64, to_index: i32) {
+    e.nodes[row(node)].children.retain({ (one: u64) -> bool => one != child_node })
+    let count = e.nodes[row(node)].children.len()
+    e.nodes[row(node)].children.insert(if to_index < 0 { count } else { std.num.min(to_index.to_u64(), count) }, child_node) ?? {}
+    e.growth += 1
+    e.touch(node)
+}
+pub fn Engine.node_on_tree_exiting(mut e: Engine, node: u64, hook: u64) { e.connect(node, .TreeExiting, hook) }
+pub fn Engine.node_set_name(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].name = value.clone() }
+
+pub fn Engine.scene_tree_on_node_added(mut e: Engine, node: u64, hook: u64) { e.connect(TREE, .NodeAdded, hook) }
+pub fn Engine.scene_tree_on_node_added_end(mut e: Engine, node: u64) { e.unhook(TREE, .NodeAdded) }
+pub fn Engine.scene_tree_root(e: Engine, node: u64) -> u64 { ROOT }
+pub fn Engine.scene_tree_quit(mut e: Engine, node: u64, exit_code: i32) { e.closing = .Some(exit_code) }
+pub fn Engine.scene_tree_reload_current_scene(mut e: Engine, node: u64) -> i64 { e.again = true; 0 }
+pub fn Engine.scene_tree_set_auto_accept_quit(mut e: Engine, node: u64, value: bool) { e.screen.quits_at_once = value }
+pub fn Engine.engine_get_main_loop(mut e: Engine) -> u64 { TREE }
+pub fn Engine.greets(e: Engine) -> Vec<u64> { e.hooks_of(TREE, .NodeAdded) }
+
+/// The game does not hold the thing any more. Pictures, meshes and crowds are large, so they go; the rest waits for the next start scene.
+pub fn Engine.godot_object_dispose(mut e: Engine, node: u64) {
+    match list_of(node) {
+        IMAGES => { e.images[row(node)] = Image {} }
+        MESHES | CROWDS => e.loose.push(node),
+        _ => {}
+    }
+}
+pub fn Engine.godot_object_get_instance_id(mut e: Engine, node: u64) -> u64 { node }
+pub fn Engine.godot_object_is_instance_valid(mut e: Engine, instance: u64) -> bool { instance != 0 && (list_of(instance) != 0 && instance >> 40 == 0 || e.lives(instance)) }
+
+/// Whether the node and all nodes above it are shown.
+pub fn Engine.seen(e: Engine, node: u64) -> bool {
+    let at = node
+    while at != 0 {
+        if !e.nodes[row(at)].visible { return false }
+        at = e.nodes[row(at)].parent
+    }
+    e.nodes[row(node)].inside
+}
+
+fn Engine.show(mut e: Engine, node: u64, shown: bool) {
+    if e.nodes[row(node)].visible == shown { return }
+    e.nodes[row(node)].visible = shown
+    e.growth += 1
+    if e.class(node).canvas_item() {
+        if shown { e.nodes[row(node)].canvas.stale = true }
+        e.touch(node)
+        e.emit(node, .Visibility, Variant.None)
+        if !shown && e.hands.focus != 0 && !e.seen(e.hands.focus) { e.focus(0) }
+    }
+}
+
+pub fn Engine.new_node(mut e: Engine) -> u64 { e.make(.Node) }
+pub fn Engine.new_control(mut e: Engine) -> u64 { e.make(.Control) }
+pub fn Engine.new_canvas_layer(mut e: Engine) -> u64 { e.make(.CanvasLayer) }
+pub fn Engine.new_world_environment(mut e: Engine) -> u64 { e.make(.World) }
+pub fn Engine.new_audio_listener3_d(mut e: Engine) -> u64 { e.make(.Listener) }
+pub fn Engine.new_audio_stream_player(mut e: Engine) -> u64 { e.make(.Player) }
+pub fn Engine.new_audio_stream_player2_d(mut e: Engine) -> u64 {
+    let player = e.make(.Player2)
+    e.audio_stream_player2_d_set_max_distance(player, 2000.0)
+    player
+}
+pub fn Engine.new_audio_stream_player3_d(mut e: Engine) -> u64 { e.make(.Player3) }
+pub fn Engine.new_node3_d(mut e: Engine) -> u64 { e.make(.Space) }
+pub fn Engine.new_mesh_instance3_d(mut e: Engine) -> u64 { e.make(.MeshThing) }
+pub fn Engine.new_multi_mesh_instance3_d(mut e: Engine) -> u64 { e.make(.CrowdThing) }
+pub fn Engine.new_camera3_d(mut e: Engine) -> u64 {
+    let camera = e.make(.Camera)
+    e.camera3_d_set_fov(camera, 75.0)
+    e.camera3_d_set_projection(camera, 0)
+    camera
+}
+pub fn Engine.new_directional_light3_d(mut e: Engine) -> u64 { e.make(.Light) }
+pub fn Engine.new_decal(mut e: Engine) -> u64 { e.make(.Decal) }
+pub fn Engine.new_label3_d(mut e: Engine) -> u64 { e.make(.Words3) }
+pub fn Engine.new_node2_d(mut e: Engine) -> u64 { e.make(.Flat) }
+pub fn Engine.new_panel(mut e: Engine) -> u64 { e.make(.Panel) }
+pub fn Engine.new_panel_container(mut e: Engine) -> u64 { e.make(.PanelBox) }
+pub fn Engine.new_margin_container(mut e: Engine) -> u64 { e.make(.MarginBox) }
+pub fn Engine.new_center_container(mut e: Engine) -> u64 { e.make(.CenterBox) }
+pub fn Engine.new_h_box_container(mut e: Engine) -> u64 { e.make(.Row) }
+pub fn Engine.new_v_box_container(mut e: Engine) -> u64 { e.make(.Column) }
+pub fn Engine.new_h_flow_container(mut e: Engine) -> u64 { e.make(.Flow) }
+pub fn Engine.new_grid_container(mut e: Engine) -> u64 { e.make(.Grid) }
+pub fn Engine.new_label(mut e: Engine) -> u64 { e.make(.Label) }
+pub fn Engine.new_color_rect(mut e: Engine) -> u64 { e.make(.ColourRect) }
+pub fn Engine.new_texture_rect(mut e: Engine) -> u64 { e.make(.TextureRect) }
+pub fn Engine.new_h_separator(mut e: Engine) -> u64 { e.make(.LineAcross) }
+pub fn Engine.new_v_separator(mut e: Engine) -> u64 { e.make(.LineDown) }
+pub fn Engine.new_h_slider(mut e: Engine) -> u64 { e.make(.Slider) }
+pub fn Engine.new_progress_bar(mut e: Engine) -> u64 { e.make(.ProgressBar) }

@@ -1,0 +1,248 @@
+namespace stage
+
+@derive(Copy, Eq) pub enum Blend { Solid, Over, Add, Multiply }
+
+@derive(Copy, Eq) pub enum Flat { Plain, Array }
+
+@derive(Copy, Eq) pub enum Pixels { R8, Rg8, Rgba8, Rgba16, Rgba32 }
+
+pub fn Pixels.size(pixels: Pixels) -> u32 { match pixels { .R8 => 1, .Rg8 => 2, .Rgba8 => 4, .Rgba16 => 8, .Rgba32 => 16 } }
+
+/// Where a texture of a look comes from: a picture of the material, or what the solid things left on the screen.
+@derive(Copy, Eq) pub enum Source { Given, Depth, Normal, Light }
+
+/// `colour`: the picture holds colours of the screen, and the shader reads light.
+pub struct TextureSlot {
+    pub name: str
+    pub flat: Flat = Flat.Plain
+    pub linear: bool = true
+    pub mips: bool = false
+    pub anisotropic: bool = false
+    pub wrap: bool = true
+    pub colour: bool = false
+    pub source: Source = Source.Given
+}
+
+/// How a surface is painted, from a text in Godot's shading language: `vertex`, `fragment` and `light`.
+pub struct Look {
+    /// The functions and constants of the text as GLSL, without its uniforms.
+    pub code: str = ""
+    pub canvas: bool = false
+    pub numbers: Block = Block {}
+    pub globals: Vec<str> = []
+    /// The global numbers that this look reads as three, whatever they are kept as.
+    pub triples: Vec<str> = []
+    pub textures: Vec<TextureSlot> = []
+    pub modes: Vec<str> = []
+    /// What the corners hand to the pixels.
+    pub kept: Vec<str> = []
+    pub has_vertex: bool = false
+    pub has_fragment: bool = false
+    pub has_light: bool = false
+    pub blend: Blend = Blend.Solid
+    pub both_sides: bool = false
+    /// Drawn whether something stands before it or not.
+    pub through: bool = false
+    pub depth_kept: bool = true
+    pub shadow: bool = true
+}
+
+pub fn Look.mode(look: Look, name: str) -> bool {
+    for mode in look.modes { if mode == name { return true } }
+    false
+}
+
+fn wordy(byte: u8) -> bool { byte >= 97 && byte <= 122 || byte >= 65 && byte <= 90 || byte >= 48 && byte <= 57 || byte == 95 }
+
+/// The words, numbers and signs of one statement.
+fn pieces(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len {
+        let byte = text.byte(at)
+        let end = at + 1
+        if wordy(byte) || byte == 46 || (byte == 45 && end < text.len && text.byte(end) >= 48 && text.byte(end) <= 57) {
+            while end < text.len && (wordy(text.byte(end)) || text.byte(end) == 46) { end += 1 }
+        }
+        if byte > 32 { found.push(text[at..end].clone()) }
+        at = end
+    }
+    found
+}
+
+/// The numbers after `=` in a statement: `vec3(1.0)` fills all three.
+fn given_numbers(parts: [str], from_: u64, kind: Kind) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    for i in from_..parts.len() {
+        if parts[i] == "true" { numbers.push(1.0) }
+        if parts[i] == "false" { numbers.push(0.0) }
+        try { numbers.push(std.num.parse_f32(parts[i])?) } catch { std.Malformed { .. } => {} }
+    }
+    if numbers.len() == 1 { while numbers.len() < kind.size() { numbers.push(numbers[0]) } }
+    numbers
+}
+
+fn Look.uniform(mut look: Look, parts: [str], global: bool) {
+    let kind = parts[1]
+    let name = parts[2]
+    if global {
+        look.globals.push(name.clone())
+        if kind == "vec3" { look.triples.push(name.clone()) }
+        return
+    }
+    let equals = parts.len()
+    for i in 3..parts.len() { if parts[i] == "=" { equals = i; break } }
+    let hinted = false
+    if kind == "sampler2D" || kind == "sampler2DArray" {
+        let slot = TextureSlot { name: name.clone(), flat: if kind == "sampler2D" { .Plain } else { .Array } }
+        for i in 3..parts.len() {
+            match parts[i] {
+                "source_color" => { slot.colour = true }
+                "filter_nearest" => { slot.linear = false }
+                "filter_linear_mipmap" => { slot.mips = true }
+                "filter_linear_mipmap_anisotropic" => { slot.mips = true; slot.anisotropic = true }
+                "repeat_disable" => { slot.wrap = false }
+                "hint_depth_texture" => { slot.source = .Depth }
+                "hint_normal_roughness_texture" => { slot.source = .Normal }
+                "hint_screen_texture" => { slot.source = .Light }
+                _ => {}
+            }
+        }
+        look.textures.push(move slot)
+        return
+    }
+    for i in 3..equals { if parts[i] == "source_color" { hinted = true } }
+    if Kind.named(kind) is .Some(kind) {
+        let field = look.numbers.add(name, kind, hinted && !look.canvas)
+        if equals < parts.len() { let _ = look.numbers.set(field, given_numbers(parts, equals + 1, kind)) }
+    }
+}
+
+/// Reads a text in Godot's shading language.
+pub fn Look.read(text: str) -> Look {
+    let look = Look {}
+    let code = ""
+    let defined: Vec<str> = []
+    // For each open `#ifdef`: whether its lines count.
+    let active: Vec<bool> = []
+    let place = "FIRST_VARYING"
+    let at: u64 = 0
+    while at < text.len {
+        let byte = text.byte(at)
+        if byte <= 32 {
+            code.push(text[at..at + 1])
+            at += 1
+            continue
+        }
+        if byte == 35 || byte == 47 {
+            let end = at
+            if text.matches_at(at, "/*") { end = (text.find_from("*/", at) ?? (text.len - 2)) + 2 } else { while end < text.len && text.byte(end) != 10 { end += 1 } }
+            if byte == 35 {
+                let parts = pieces(text[at..end])
+                if parts.len() > 2 && parts[1] == "define" { defined.push(parts[2].clone()) }
+                if parts.len() > 2 && (parts[1] == "ifdef" || parts[1] == "ifndef") {
+                    let known = false
+                    for name in defined { if name == parts[2] { known = true } }
+                    active.push(known == (parts[1] == "ifdef"))
+                }
+                if parts.len() > 1 && parts[1] == "else" && active.len() > 0 { active[active.len() - 1] = !active[active.len() - 1] }
+                if parts.len() > 1 && parts[1] == "endif" && active.len() > 0 { active.truncate(active.len() - 1) }
+            }
+            code.push(text[at..end])
+            at = end
+            continue
+        }
+        // A statement up to its semicolon, or a function up to its last bracket.
+        let end = at
+        let depth: u64 = 0
+        while end < text.len {
+            let here = text.byte(end)
+            if text.matches_at(end, "//") { while end < text.len && text.byte(end) != 10 { end += 1 }; continue }
+            end += 1
+            if here == 123 { depth += 1 }
+            if here == 125 { depth -= 1; if depth == 0 && !text.matches_at(at, "const") { break } }
+            if here == 59 && depth == 0 { break }
+        }
+        let statement = text[at..end].clone()
+        at = end
+        let counts = true
+        for one in active { if !one { counts = false } }
+        if !counts {
+            code.push(statement)
+            continue
+        }
+        let first_end: u64 = 0
+        while first_end < statement.len && wordy(statement.byte(first_end)) { first_end += 1 }
+        match statement[0..first_end] {
+            "shader_type" => { look.canvas = statement.contains("canvas_item") }
+            "render_mode" => { for part in pieces(statement) { if part != "render_mode" && part != "," && part != ";" { look.modes.push(part.clone()) } } }
+            "uniform" => look.uniform(pieces(statement), false),
+            "global" => { let parts = pieces(statement); look.uniform(parts[1..parts.len()], true) }
+            "varying" => {
+                let parts = pieces(statement)
+                let flat = parts[1] == "flat"
+                let kind = if flat { 2u64 } else { 1 }
+                let name = parts[kind + 1]
+                let count = if parts.len() > kind + 3 && parts[kind + 2] == "[" { "[${parts[kind + 3]}]" } else { "" }
+                let way = if flat { "flat " } else { "" }
+                code.push("#ifdef IN_VERTEX\nlayout(location = $place) ${way}out ${parts[kind]} $name$count;\n#else\nlayout(location = $place) ${way}in ${parts[kind]} ${name}_seen$count; ${parts[kind]} $name$count;\n#endif\n")
+                place = if count == "" { "$place + 1" } else { "$place + ${parts[kind + 3]}" }
+                look.kept.push(name.clone())
+            }
+            "void" => {
+                let named = statement.clone()
+                if statement.contains("void vertex()") { look.has_vertex = true; named = "#ifdef IN_VERTEX\n${statement.replace("void vertex()", "void look_vertex()")}\n#endif\n" }
+                if statement.contains("void fragment()") { look.has_fragment = true; named = "#ifdef IN_FRAGMENT\n${statement.replace("void fragment()", "void look_fragment()")}\n#endif\n" }
+                if statement.contains("void light()") { look.has_light = true; named = "#ifdef IN_FRAGMENT\n${statement.replace("void light()", "void look_light()")}\n#endif\n" }
+                code.push(named)
+            }
+            _ => code.push(statement),
+        }
+    }
+    look.code = move code
+    look.settle()
+    look
+}
+
+/// Such a look comes after the solid things, because it reads what they left on the screen.
+fn Look.reads_light(look: Look) -> bool {
+    for slot in look.textures { if slot.source == .Light { return true } }
+    false
+}
+
+fn Look.settle(mut look: Look) {
+    if look.mode("blend_add") { look.blend = .Add } else if look.mode("blend_mul") { look.blend = .Multiply } else if look.reads_light() || look.code.contains("ALPHA =") || look.code.contains("ALPHA *=") { look.blend = .Over }
+    look.both_sides = look.mode("cull_disabled")
+    look.through = look.mode("depth_test_disabled")
+    look.depth_kept = !look.mode("depth_draw_never")
+    look.shadow = !look.mode("shadows_disabled")
+}
+
+pub struct Picture {
+    pub width: u32
+    pub height: u32
+    pub flat: Flat = Flat.Plain
+    pub pixels: Pixels = Pixels.Rgba8
+    /// For each layer its bytes.
+    pub layers: Vec<Vec<u8>> = []
+    /// For each layer the sheets that `sheets` made before; then `layers` has no bytes.
+    pub ready: Vec<Vec<Vec<u8>>> = []
+    pub mips: bool = false
+    /// Needs a quarter of the room on the card and is a little less exact.
+    pub packed: bool = false
+    /// The layers with new bytes, and the version of the picture that has them.
+    pub changed: Vec<(u32, u32)> = []
+    pub version: u32 = 1
+}
+
+pub struct Material {
+    pub look: u32
+    pub numbers: Block = Block {}
+    /// For each texture of the look its picture.
+    pub pictures: Vec<Option<u32>> = []
+    pub version: u32 = 1
+    /// Blended things are drawn from low to high.
+    pub order: i32 = 0
+    /// Among things of the same order, those with a higher rank are drawn later: they win where two surfaces lie in one plane.
+    pub rank: u64 = 0
+}

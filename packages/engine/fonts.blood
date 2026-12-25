@@ -1,0 +1,593 @@
+/// Letters: reads TrueType fonts, measures words, and paints the shapes of letters.
+namespace engine
+
+/// A TrueType font. Places are offsets into the bytes of the file.
+pub struct Font {
+    bytes: Vec<u8> = []
+    units: f32 = 1000.0
+    ascent: f32 = 0.8
+    descent: f32 = 0.2
+    long_places: bool = false
+    glyph_places: u64 = 0
+    glyphs: u64 = 0
+    widths: u64 = 0
+    width_count: u32 = 1
+    letters: std.Map<u32, u32> = std.Map.new()
+    /// Offsets of the pair tables, and the pairs met so far.
+    pairs: Vec<u64> = []
+    known_pairs: std.Map<u64, f32> = std.Map.new()
+    fallback: u64 = 0
+    /// Its letters stand on whole pixels.
+    whole: bool = false
+}
+
+fn Font.u16(font: Font, at: u64) -> u32 { font.bytes[at].to_u32() << 8 | font.bytes[at + 1].to_u32() }
+fn Font.i16(font: Font, at: u64) -> i32 { let v = font.u16(at).to_i32(); if v > 32767 { v - 65536 } else { v } }
+fn Font.u32(font: Font, at: u64) -> u32 { font.u16(at) << 16 | font.u16(at + 2) }
+
+fn Font.table(font: Font, name: str) -> u64 {
+    for i in 0..font.u16(4).to_u64() {
+        let at = 12 + i * 16
+        let same = true
+        for k in 0..4u64 { if font.bytes[at + k] != name.byte(k) { same = false } }
+        if same { return font.u32(at + 8).to_u64() }
+    }
+    0
+}
+
+fn Font.read(move bytes: Vec<u8>) -> Font {
+    let font = Font { bytes: move bytes }
+    let head = font.table("head")
+    let hhea = font.table("hhea")
+    font.units = font.u16(head + 18).to_f32()
+    font.long_places = font.u16(head + 50) == 1
+    font.ascent = font.i16(hhea + 4).to_f32() / font.units
+    font.descent = -font.i16(hhea + 6).to_f32() / font.units
+    font.width_count = font.u16(hhea + 34)
+    font.glyph_places = font.table("loca")
+    font.glyphs = font.table("glyf")
+    font.widths = font.table("hmtx")
+    font.read_letters(font.table("cmap"))
+    let gpos = font.table("GPOS")
+    if gpos != 0 { font.read_pairs(gpos) }
+    font
+}
+
+fn Font.read_letters(mut font: Font, cmap: u64) {
+    for i in 0..font.u16(cmap + 2).to_u64() {
+        let table = cmap + font.u32(cmap + 4 + i * 8 + 4).to_u64()
+        if font.u16(table) == 12 {
+            for k in 0..font.u32(table + 12).to_u64() {
+                let at = table + 16 + k * 12
+                let first = font.u32(at)
+                for letter in first..font.u32(at + 4) + 1 { let _ = font.letters.put(letter, font.u32(at + 8) + letter - first) }
+            }
+        }
+        if font.u16(table) == 4 {
+            let count = font.u16(table + 6).to_u64() / 2
+            for k in 0..count {
+                let last = font.u16(table + 14 + k * 2)
+                let first = font.u16(table + 16 + (count + k) * 2)
+                let delta = font.u16(table + 16 + (count * 2 + k) * 2)
+                let at = table + 16 + (count * 3 + k) * 2
+                let range = font.u16(at)
+                for letter in first..last + 1 {
+                    if letter == 65535 { continue }
+                    let glyph = if range == 0 { (letter + delta) & 65535 } else {
+                        let found = font.u16(at + range.to_u64() + (letter - first).to_u64() * 2)
+                        if found == 0 { 0 } else { (found + delta) & 65535 }
+                    }
+                    if glyph != 0 { let _ = font.letters.put(letter, glyph) }
+                }
+            }
+        }
+    }
+}
+
+/// Finds the pair tables of the kerning feature.
+fn Font.read_pairs(mut font: Font, gpos: u64) {
+    let features = gpos + font.u16(gpos + 6).to_u64()
+    let lookups = gpos + font.u16(gpos + 8).to_u64()
+    let wanted: Vec<u32> = []
+    for i in 0..font.u16(features).to_u64() {
+        let at = features + 2 + i * 6
+        if font.u32(at) != 1801810542 { continue }
+        let feature = features + font.u16(at + 4).to_u64()
+        for k in 0..font.u16(feature + 2).to_u64() {
+            let index = font.u16(feature + 4 + k * 2)
+            if !wanted.contains(index) { wanted.push(index) }
+        }
+    }
+    for index in wanted {
+        let lookup = lookups + font.u16(lookups + 2 + index.to_u64() * 2).to_u64()
+        let kind = font.u16(lookup)
+        for k in 0..font.u16(lookup + 4).to_u64() {
+            let part = lookup + font.u16(lookup + 6 + k * 2).to_u64()
+            if kind == 2 { font.pairs.push(part) }
+            if kind == 9 && font.u16(part + 2) == 2 { font.pairs.push(part + font.u32(part + 4).to_u64()) }
+        }
+    }
+}
+
+/// The place of a glyph in a list of covered glyphs.
+fn Font.covered(font: Font, table: u64, glyph: u32) -> Option<u32> {
+    let count = font.u16(table + 2)
+    let low: u32 = 0
+    let high = count
+    if font.u16(table) == 1 {
+        while low < high {
+            let middle = (low + high) / 2
+            let here = font.u16(table + 4 + middle.to_u64() * 2)
+            if here == glyph { return .Some(middle) }
+            if here < glyph { low = middle + 1 } else { high = middle }
+        }
+        return .None
+    }
+    while low < high {
+        let middle = (low + high) / 2
+        let at = table + 4 + middle.to_u64() * 6
+        if glyph < font.u16(at) { high = middle } else if glyph > font.u16(at + 2) { low = middle + 1 } else { return .Some(font.u16(at + 4) + glyph - font.u16(at)) }
+    }
+    .None
+}
+
+fn Font.group(font: Font, table: u64, glyph: u32) -> u32 {
+    if font.u16(table) == 1 {
+        let first = font.u16(table + 2)
+        if glyph < first || glyph >= first + font.u16(table + 4) { return 0 }
+        return font.u16(table + 6 + (glyph - first).to_u64() * 2)
+    }
+    for i in 0..font.u16(table + 2).to_u64() {
+        let at = table + 4 + i * 6
+        if glyph >= font.u16(at) && glyph <= font.u16(at + 2) { return font.u16(at + 4) }
+    }
+    0
+}
+
+fn numbers_in(format: u32) -> u64 {
+    let count: u64 = 0
+    for bit in 0..8u32 { if format >> bit & 1 == 1 { count += 1 } }
+    count
+}
+
+/// How much nearer two letters stand, in units of the font.
+fn Font.find_pair(font: Font, left: u32, right: u32) -> f32 {
+    for table in font.pairs {
+        let at = font.covered(table + font.u16(table + 2).to_u64(), left)
+        if at is .Some(index) {
+            let first = font.u16(table + 4)
+            let step = (numbers_in(first) + numbers_in(font.u16(table + 6))) * 2
+            // The step along the line is the number after the shifts to the side and up.
+            let skip = numbers_in(first & 3) * 2
+            if font.u16(table) == 1 {
+                let set = table + font.u16(table + 10 + index.to_u64() * 2).to_u64()
+                for i in 0..font.u16(set).to_u64() {
+                    let pair = set + 2 + i * (2 + step)
+                    if font.u16(pair) == right { return if first & 4 == 0 { 0.0 } else { font.i16(pair + 2 + skip).to_f32() } }
+                }
+            } else {
+                let a = font.group(table + font.u16(table + 8).to_u64(), left).to_u64()
+                let b = font.group(table + font.u16(table + 10).to_u64(), right).to_u64()
+                let value = table + 16 + (a * font.u16(table + 14).to_u64() + b) * step + skip
+                return if first & 4 == 0 { 0.0 } else { font.i16(value).to_f32() }
+            }
+        }
+    }
+    0.0
+}
+
+fn Font.pair(mut font: Font, left: u32, right: u32) -> f32 {
+    if font.pairs.len() == 0 { return 0.0 }
+    let key = left.to_u64() << 32 | right.to_u64()
+    if font.known_pairs.lookup(key) is .Some(known) { return known }
+    let found = font.find_pair(left, right)
+    let _ = font.known_pairs.put(key, found)
+    found
+}
+
+fn Font.glyph(font: Font, letter: u32) -> u32 { if font.letters.lookup(letter) is .Some(found) { found } else { 0 } }
+fn Font.advance(font: Font, glyph: u32) -> f32 { font.u16(font.widths + std.num.min(glyph, font.width_count - 1).to_u64() * 4).to_f32() }
+
+// Shapes of glyphs.
+
+@derive(Copy) struct Bend { at: geo.Vec2, on: bool, last: bool }
+
+fn Font.outline(font: Font, glyph: u32, depth: u32, mut to: Vec<Bend>) {
+    let at = font.glyph_places + glyph.to_u64() * (if font.long_places { 4u64 } else { 2 })
+    let start = if font.long_places { font.u32(at).to_u64() } else { font.u16(at).to_u64() * 2 }
+    let end = if font.long_places { font.u32(at + 4).to_u64() } else { font.u16(at + 2).to_u64() * 2 }
+    if end <= start || depth > 5 { return }
+    let shape = font.glyphs + start
+    let contours = font.i16(shape)
+    if contours < 0 { font.outline_of_parts(shape + 10, depth, mut to); return }
+    let ends = shape + 10
+    let count = if contours == 0 { 0u64 } else { font.u16(ends + (contours - 1).to_u64() * 2).to_u64() + 1 }
+    let read = ends + contours.to_u64() * 2
+    read += 2 + font.u16(read).to_u64()
+    let flags: Vec<u8> = []
+    while flags.len() < count {
+        let flag = font.bytes[read]
+        read += 1
+        flags.push(flag)
+        if flag & 8 != 0 {
+            for i in 0..font.bytes[read] { flags.push(flag) }
+            read += 1
+        }
+    }
+    let first = to.len()
+    let x: i32 = 0
+    for i in 0..count {
+        if flags[i] & 2 != 0 { let step = font.bytes[read].to_i32(); read += 1; x += if flags[i] & 16 != 0 { step } else { -step } } else if flags[i] & 16 == 0 { x += font.i16(read); read += 2 }
+        to.push(Bend { at: geo.vec2(x.to_f32(), 0.0), on: flags[i] & 1 != 0, last: false })
+    }
+    let y: i32 = 0
+    for i in 0..count {
+        if flags[i] & 4 != 0 { let step = font.bytes[read].to_i32(); read += 1; y += if flags[i] & 32 != 0 { step } else { -step } } else if flags[i] & 32 == 0 { y += font.i16(read); read += 2 }
+        to[first + i].at.y = y.to_f32()
+    }
+    for i in 0..contours.to_u64() { to[first + font.u16(ends + i * 2).to_u64()].last = true }
+}
+
+fn Font.outline_of_parts(font: Font, from_: u64, depth: u32, mut to: Vec<Bend>) {
+    let at = from_
+    while true {
+        let flags = font.u16(at)
+        let glyph = font.u16(at + 2)
+        at += 4
+        let dx: f32 = 0.0
+        let dy: f32 = 0.0
+        if flags & 1 != 0 { dx = font.i16(at).to_f32(); dy = font.i16(at + 2).to_f32(); at += 4 } else {
+            let a = font.bytes[at].to_i32()
+            let b = font.bytes[at + 1].to_i32()
+            dx = (if a > 127 { a - 256 } else { a }).to_f32()
+            dy = (if b > 127 { b - 256 } else { b }).to_f32()
+            at += 2
+        }
+        let m: [f32; 4] = [1.0, 0.0, 0.0, 1.0]
+        if flags & 8 != 0 { m[0] = font.i16(at).to_f32() / 16384.0; m[3] = m[0]; at += 2 }
+        if flags & 64 != 0 { m[0] = font.i16(at).to_f32() / 16384.0; m[3] = font.i16(at + 2).to_f32() / 16384.0; at += 4 }
+        if flags & 128 != 0 {
+            m = [font.i16(at).to_f32() / 16384.0, font.i16(at + 2).to_f32() / 16384.0, font.i16(at + 4).to_f32() / 16384.0, font.i16(at + 6).to_f32() / 16384.0]
+            at += 8
+        }
+        let first = to.len()
+        font.outline(glyph, depth + 1, mut to)
+        for i in first..to.len() {
+            let p = to[i].at
+            to[i].at = geo.vec2(p.x * m[0] + p.y * m[2] + dx, p.x * m[1] + p.y * m[3] + dy)
+        }
+        if flags & 32 == 0 { return }
+    }
+}
+
+/// How much of each pixel a shape covers, by the area that its sides leave to their right.
+struct Cover { width: u64, height: u64, sums: Vec<f32>, keeps: bool = false, edges: Vec<(geo.Vec2, geo.Vec2)> = [] }
+
+fn Cover.line(mut cover: Cover, a: geo.Vec2, b: geo.Vec2) {
+    if cover.keeps { cover.edges.push((a, b)) }
+    if a.y == b.y { return }
+    let way: f32 = if a.y < b.y { 1.0 } else { -1.0 }
+    let top = if a.y < b.y { a } else { b }
+    let low = if a.y < b.y { b } else { a }
+    let slope = (low.x - top.x) / (low.y - top.y)
+    let x = top.x
+    if top.y < 0.0 { x -= top.y * slope }
+    let first = std.f32.max(top.y, 0.0).to_u64()
+    let after = std.num.min(std.f32.ceil(std.f32.max(low.y, 0.0)).to_u64(), cover.height)
+    for y in first..after {
+        let row_start = y * cover.width
+        let dy = std.f32.min((y + 1).to_f32(), low.y) - std.f32.max(y.to_f32(), top.y)
+        let next = x + slope * dy
+        let d = dy * way
+        let x0 = if x < next { x } else { next }
+        let x1 = if x < next { next } else { x }
+        let left = std.f32.floor(x0)
+        let i = std.f32.max(left, 0.0).to_u64()
+        let right = std.f32.ceil(x1)
+        if right <= left + 1.0 {
+            let middle = 0.5 * (x + next) - left
+            cover.sums[row_start + i] += d - d * middle
+            cover.sums[row_start + i + 1] += d * middle
+        } else {
+            let s = 1.0 / (x1 - x0)
+            let part = x0 - left
+            let a0 = 0.5 * s * (1.0 - part) * (1.0 - part)
+            let end = x1 - right + 1.0
+            let am = 0.5 * s * end * end
+            let count = (right - left).to_u64()
+            cover.sums[row_start + i] += d * a0
+            if count == 2 { cover.sums[row_start + i + 1] += d * (1.0 - a0 - am) } else {
+                let a1 = s * (1.5 - part)
+                cover.sums[row_start + i + 1] += d * (a1 - a0)
+                for k in 2..count - 1 { cover.sums[row_start + i + k] += d * s }
+                let a2 = a1 + (count - 3).to_f32() * s
+                cover.sums[row_start + i + count - 1] += d * (1.0 - a2 - am)
+            }
+            cover.sums[row_start + i + count] += d * am
+        }
+        x = next
+    }
+}
+
+fn Cover.curve(mut cover: Cover, a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) {
+    let bent = a.sub(b.scale(2.0)).add(c).length()
+    let steps = std.num.min(std.f32.ceil(std.f32.sqrt(bent * 3.0)).to_u64() + 1, 24)
+    let from_ = a
+    for i in 1..steps + 1 {
+        let t = i.to_f32() / steps.to_f32()
+        let next = a.lerp(b, t).lerp(b.lerp(c, t), t)
+        cover.line(from_, next)
+        from_ = next
+    }
+}
+
+/// A painted glyph on the sheet of letters: where it is there, and where it stands beside the pen.
+@derive(Copy) struct Glyph { at: geo.Vec2 = geo.Vec2.ZERO, size: geo.Vec2 = geo.Vec2.ZERO, from_pen: geo.Vec2 = geo.Vec2.ZERO }
+
+/// The sheet with all letters that were painted so far, white with their cover. Its first pixels are full white.
+pub struct Glyphs {
+    known: std.Map<(u64, u32, u32, u32), Glyph> = std.Map.new()
+    pixels: Vec<u8> = []
+    pen: geo.Vec2 = geo.Vec2 { x: 8.0, y: 1.0 }
+    line: f32 = 8.0
+    changed: bool = true
+    picture: Option<u32> = Option.None
+}
+
+const SHEET: u64 = 2048
+
+fn paint_glyph(font: Font, glyph: u32, size: f32, shift: f32, grow: f32) -> (geo.Vec2, u64, u64, Vec<f32>) {
+    let bends: Vec<Bend> = []
+    font.outline(glyph, 0, mut bends)
+    let none: Vec<f32> = []
+    if bends.len() == 0 { return (geo.Vec2.ZERO, 0, 0, none) }
+    let by = size / font.units
+    let low = geo.vec2(std.f32.INFINITY, std.f32.INFINITY)
+    let high = low.neg()
+    for i in 0..bends.len() {
+        let p = geo.vec2(bends[i].at.x * by + shift, -bends[i].at.y * by)
+        bends[i].at = p
+        low = low.min(p)
+        high = high.max(p)
+    }
+    let from_ = low.sub(geo.vec2(grow, grow)).floor()
+    let to = high.add(geo.vec2(grow, grow)).ceil()
+    let cover = Cover { width: (to.x - from_.x).to_u64() + 2, height: (to.y - from_.y).to_u64() + 1, sums: [], keeps: grow > 0.0 }
+    cover.sums = Vec.filled(cover.width * cover.height + 2, 0.0f32)
+    let first: u64 = 0
+    for i in 0..bends.len() {
+        bends[i].at = bends[i].at.sub(from_)
+        if !bends[i].last { continue }
+        let count = i + 1 - first
+        // The start is a corner on the line, or lies between two that are off it.
+        let start = if bends[first].on { bends[first].at } else if bends[i].on { bends[i].at } else { bends[first].at.lerp(bends[i].at, 0.5) }
+        let pen = start
+        let off: Option<geo.Vec2> = Option.None
+        for k in 0..count {
+            let bend = bends[first + k]
+            if bend.on {
+                if off is .Some(middle) { cover.curve(pen, middle, bend.at) } else { cover.line(pen, bend.at) }
+                off = Option.None
+                pen = bend.at
+            } else {
+                if off is .Some(middle) {
+                    let between = middle.lerp(bend.at, 0.5)
+                    cover.curve(pen, middle, between)
+                    pen = between
+                }
+                off = .Some(bend.at)
+            }
+        }
+        if off is .Some(middle) { cover.curve(pen, middle, start) } else { cover.line(pen, start) }
+        first = i + 1
+    }
+    let filled: Vec<f32> = Vec.filled(cover.width * cover.height, 0.0f32)
+    for y in 0..cover.height {
+        let sum: f32 = 0.0
+        for x in 0..cover.width {
+            sum += cover.sums[y * cover.width + x]
+            filled[y * cover.width + x] = std.f32.min(std.f32.abs(sum), 1.0)
+        }
+    }
+    if grow > 0.0 { filled = cover.grown(filled, grow) }
+    (from_, cover.width, cover.height, filled)
+}
+
+/// The shape with a round rim: a pixel has as much of it as it is near to an edge.
+fn Cover.grown(cover: Cover, filled: [f32], by: f32) -> Vec<f32> {
+    let made: Vec<f32> = Vec.with_capacity(filled.len())
+    for i in 0..filled.len() {
+        let middle = geo.vec2((i % cover.width).to_f32() + 0.5, (i / cover.width).to_f32() + 0.5)
+        let nearest = std.f32.INFINITY
+        for edge in cover.edges { nearest = std.f32.min(nearest, away_from(middle, edge.0, edge.1)) }
+        made.push(std.f32.max(filled[i], geo.clamp(by + 0.5 - nearest, 0.0, 1.0)))
+    }
+    made
+}
+
+/// How far a point is from a line between two points.
+fn away_from(point: geo.Vec2, a: geo.Vec2, b: geo.Vec2) -> f32 {
+    let way = b.sub(a)
+    let long = way.dot(way)
+    let along = if long > 0.0 { geo.clamp(point.sub(a).dot(way) / long, 0.0, 1.0) } else { 0.0 }
+    point.sub(a.add(way.scale(along))).length()
+}
+
+/// The glyph on the sheet, painted when it is needed for the first time. `shift` counts quarters of a pixel.
+fn Engine.painted(mut e: Engine, font: u64, glyph: u32, size: f32, shift: u32, rim: f32) -> Glyph {
+    let key = (font, glyph, (size * 8.0).to_u32() << 8 | (rim * 8.0).to_u32(), shift)
+    if e.glyphs.known.get_cloned(key) is .Some(known) { return known }
+    if e.glyphs.pixels.len() == 0 {
+        e.glyphs.pixels = Vec.zeroed_u8(SHEET * SHEET * 4)
+        for y in 0..4u64 { for x in 0..4u64 { for k in 0..4u64 { e.glyphs.pixels[(y * SHEET + x) * 4 + k] = 255 } } }
+    }
+    let shape = paint_glyph(e.fonts[row(font)], glyph, size, shift.to_f32() / 4.0, rim)
+    let made = Glyph { from_pen: shape.0, size: geo.vec2(shape.1.to_f32(), shape.2.to_f32()) }
+    if shape.1 > 0 {
+        if e.glyphs.pen.x + made.size.x + 1.0 > SHEET.to_f32() { e.glyphs.pen = geo.vec2(1.0, e.glyphs.pen.y + e.glyphs.line + 1.0); e.glyphs.line = 0.0 }
+        if e.glyphs.pen.y + made.size.y + 1.0 > SHEET.to_f32() {
+            // The sheet is full: start again. Everything that shows words must be drawn again.
+            e.glyphs.known.clear()
+            e.glyphs.pixels.clear()
+            e.glyphs.pen = geo.vec2(8.0, 1.0)
+            e.glyphs.line = 8.0
+            e.redraw_all()
+            return e.painted(font, glyph, size, shift, rim)
+        }
+        made.at = e.glyphs.pen
+        for y in 0..shape.2 {
+            for x in 0..shape.1 {
+                let to = ((made.at.y.to_u64() + y) * SHEET + made.at.x.to_u64() + x) * 4
+                for k in 0..3u64 { e.glyphs.pixels[to + k] = 255 }
+                e.glyphs.pixels[to + 3] = (shape.3[y * shape.1 + x] * 255.0 + 0.5).to_u8()
+            }
+        }
+        e.glyphs.pen.x += made.size.x + 1.0
+        e.glyphs.line = std.f32.max(e.glyphs.line, made.size.y)
+        e.glyphs.changed = true
+    }
+    let _ = e.glyphs.known.put(key, made)
+    made
+}
+
+// Words.
+
+/// The letters of a text as numbers.
+fn letters_of(text: str) -> Vec<u32> {
+    let all: Vec<u32> = []
+    let at: u64 = 0
+    while at < text.len {
+        let b = text.byte(at).to_u32()
+        let more: u64 = if b < 128 { 0 } else if b < 224 { 1 } else if b < 240 { 2 } else { 3 }
+        let letter = if more == 0 { b } else if more == 1 { b & 31 } else if more == 2 { b & 15 } else { b & 7 }
+        for k in 0..more { letter = letter << 6 | (text.byte(at + 1 + k).to_u32() & 63) }
+        all.push(letter)
+        at += more + 1
+    }
+    all
+}
+
+/// The font that has the letter: the given one or the one behind it.
+fn Engine.font_for(e: Engine, font: u64, letter: u32) -> u64 {
+    let at = font
+    while at != 0 {
+        if e.fonts[row(at)].glyph(letter) != 0 { return at }
+        at = e.fonts[row(at)].fallback
+    }
+    at = e.theme_db_fallback_font()
+    while at != 0 {
+        if e.fonts[row(at)].glyph(letter) != 0 { return at }
+        at = e.fonts[row(at)].fallback
+    }
+    font
+}
+
+/// How far the pen goes for each letter. Fonts from files, and big letters, take whole steps, and what is lost by that is
+/// made good within a word.
+fn Engine.steps(mut e: Engine, font: u64, size: i32, letters: [u32]) -> Vec<f32> {
+    let all: Vec<f32> = []
+    let before: u32 = 0
+    let before_font: u64 = 0
+    for letter in letters {
+        let from_ = e.font_for(font, letter)
+        let at = row(from_)
+        let by = size.to_f32() / e.fonts[at].units
+        let glyph = e.fonts[at].glyph(letter)
+        if before != 0 && before_font == from_ {
+            let nearer = e.fonts[at].pair(before, glyph)
+            if nearer != 0.0 { let last = all.len() - 1; all[last] += fine_step(nearer * by) }
+        }
+        all.push(if letter < 32 { 0.0 } else { fine_step(e.fonts[at].advance(glyph) * by) })
+        before = glyph
+        before_font = from_
+    }
+    let rest: f32 = 0.0
+    let of: u64 = 0
+    for i in 0..letters.len() {
+        let from_ = e.font_for(font, letters[i])
+        if from_ != of || letters[i] <= 32 || letters[i] == 160 { rest = 0.0 }
+        of = from_
+        if !e.whole_steps(from_, size) { continue }
+        let wished = rest + all[i]
+        all[i] = std.f32.round(wished)
+        rest = wished - all[i]
+    }
+    all
+}
+
+/// Steps are kept in 64 parts of a pixel.
+fn fine_step(step: f32) -> f32 { std.f32.round(step * 64.0) / 64.0 }
+fn Engine.whole_steps(e: Engine, font: u64, size: i32) -> bool { size > 20 || e.fonts[row(font)].whole }
+
+fn Engine.width_of(mut e: Engine, font: u64, size: i32, text: str) -> f32 {
+    let sum: f32 = 0.0
+    for step in e.steps(font, size, letters_of(text)) { sum += step }
+    std.f32.ceil(sum)
+}
+
+fn Engine.ascent(e: Engine, font: u64, size: i32) -> f32 { std.f32.ceil(e.fonts[row(font)].ascent * size.to_f32()) }
+fn Engine.line_height(e: Engine, font: u64, size: i32) -> f32 { e.ascent(font, size) + std.f32.ceil(e.fonts[row(font)].descent * size.to_f32()) }
+
+pub fn Engine.new_font_file(mut e: Engine) -> u64 { e.fonts.push(Font {}); handle(FONTS, e.fonts.len()) }
+pub fn Engine.font_file_load_dynamic_font(mut e: Engine, node: u64, path: str) -> i64 needs { Os } {
+    let bytes = std.sys.Fs.read(e.path(path)) ?? return 7
+    e.fonts[row(node)] = Font.read(move bytes)
+    e.fonts[row(node)].whole = true
+    0
+}
+pub fn Engine.font_get_ascent(mut e: Engine, node: u64, font_size: i32) -> f32 { e.ascent(node, font_size) }
+pub fn Engine.font_get_string_size(mut e: Engine, node: u64, text: str, alignment: i64, width: f32, font_size: i32, justification_flags: i64, direction: i64, orientation: i64) -> geo.Vec2 {
+    geo.vec2(e.width_of(node, font_size, text), e.line_height(node, font_size))
+}
+
+/// A line of words: the letters from `from_` up to `to`.
+@derive(Copy) struct Line { from_: u64, to: u64, width: f32 }
+
+/// Breaks a text into lines, at its own line ends and between words where a line would be too wide.
+fn Engine.break_lines(mut e: Engine, font: u64, size: i32, text: str, width: f32, wraps: bool) -> Vec<Line> {
+    let letters = letters_of(text)
+    let steps = e.steps(font, size, letters)
+    let lines: Vec<Line> = []
+    let start: u64 = 0
+    let sum: f32 = 0.0
+    // Where the line can end: after a space, with the width up to the space.
+    let last_end: u64 = 0
+    let last_width: f32 = 0.0
+    let next_start: u64 = 0
+    let next_sum: f32 = 0.0
+    let i: u64 = 0
+    while i < letters.len() {
+        if letters[i] == 10 {
+            lines.push(Line { from_: start, to: i, width: std.f32.ceil(sum) })
+            i += 1
+            start = i
+            sum = 0.0
+            next_start = i
+            continue
+        }
+        // A space that does not fit takes the word before it to the next line, as in Godot.
+        if wraps && sum + steps[i] > width + 0.01 && i > start {
+            if next_start > start && last_end > start {
+                lines.push(Line { from_: start, to: last_end, width: std.f32.ceil(last_width) })
+                sum -= next_sum
+                start = next_start
+            } else if letters[i] != 32 {
+                lines.push(Line { from_: start, to: i, width: std.f32.ceil(sum) })
+                start = i
+                next_start = i
+                sum = 0.0
+            }
+        }
+        if letters[i] == 32 && i > start {
+            last_end = i
+            last_width = sum
+            next_start = i + 1
+            next_sum = sum + steps[i]
+        }
+        sum += steps[i]
+        if (letters[i] == 45 || letters[i] == 8211) && i + 1 < letters.len() { last_end = i + 1; last_width = sum; next_start = i + 1; next_sum = sum }
+        i += 1
+    }
+    lines.push(Line { from_: start, to: letters.len(), width: std.f32.ceil(sum) })
+    lines
+}

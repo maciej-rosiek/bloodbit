@@ -1,0 +1,57 @@
+/// The sine and the cosine with the same bits as the C library gives. Noise made from a sine grows an error in the last
+/// bit to another number, so what is made from such noise only looks the same with the same bits.
+/// The method and its numbers: ARM optimized routines, sincosf, Copyright (c) 2018 Arm Limited, MIT licence.
+namespace geo
+
+const QUARTER_COUNT: f64 = 10680707.430881744
+const QUARTER: f64 = 1.5707963267948966
+const TINY_QUARTER: f64 = 3.4061215800865545e-19
+
+const TURN_DIGITS: [u32; 24] = [0xa2, 0xa2f9, 0xa2f983, 0xa2f9836e, 0xf9836e4e, 0x836e4e44, 0x6e4e4415, 0x4e441529, 0x441529fc, 0x1529fc27, 0x29fc2757, 0xfc2757d1, 0x2757d1f5, 0x57d1f534, 0xd1f534dd, 0xf534ddc0, 0x34ddc0db, 0xddc0db62, 0xc0db6295, 0xdb629599, 0x6295993c, 0x95993c43, 0x993c4390, 0x3c439041]
+
+fn near_sine(x: f64, square: f64) -> f64 {
+    let cube = x * square
+    x + cube * -0.16666654943701084 + cube * square * (0.008332178146138854 + square * -0.00019517298981385725)
+}
+
+fn near_cosine(square: f64) -> f64 {
+    let fourth = square * square
+    1.0 + square * -0.49999999725108224 + fourth * 0.041666623324344516 + fourth * square * (-0.001388676379437604 + square * 0.000024390450703564542)
+}
+
+/// How many quarter turns the angle holds, and what is left of it.
+@overflow(wrap)
+fn quarters(angle: f32) -> (i32, f64) {
+    let bits = std.f32.to_bits(angle)
+    let size = bits >> 20 & 0x7ff
+    if size < 0x3f4 { return (0, angle.to_f64()) }
+    if size < 0x42f {
+        let x = angle.to_f64()
+        let count = ((x * QUARTER_COUNT).to_i32() + 0x800000) >> 24
+        return (count, x - count.to_f64() * QUARTER)
+    }
+    let first = (bits >> 26 & 15).to_u64()
+    let digits = ((bits & 0xffffff) | 0x800000) << (bits >> 23 & 7)
+    let high = (digits * TURN_DIGITS[first]).to_u64()
+    let middle = digits.to_u64() * TURN_DIGITS[first + 4].to_u64()
+    let low = digits.to_u64() * TURN_DIGITS[first + 8].to_u64()
+    let sum = (low >> 32 | high << 32) + middle
+    let count = (sum + (1u64 << 61)) >> 62
+    let rest = (sum - (count << 62)).to_i64().to_f64() * TINY_QUARTER
+    if bits >> 31 == 0 { (count.to_i32(), rest) } else { (-count.to_i32(), -rest) }
+}
+
+pub fn sin(angle: f32) -> f32 {
+    let (count, rest) = quarters(angle)
+    if std.f32.abs(angle) < 0.000244140625 { return angle }
+    let square = rest * rest
+    let value = if count & 1 == 0 { near_sine(rest, square) } else { near_cosine(square) }
+    (if count & 2 == 0 { value } else { -value }).to_f32()
+}
+
+pub fn cos(angle: f32) -> f32 {
+    let (count, rest) = quarters(angle)
+    let square = rest * rest
+    let value = if count & 1 == 0 { near_cosine(square) } else { -near_sine(rest, square) }
+    (if count & 2 == 0 { value } else { -value }).to_f32()
+}

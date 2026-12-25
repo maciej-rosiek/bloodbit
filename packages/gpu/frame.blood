@@ -1,0 +1,216 @@
+namespace gpu
+
+/// A picture that a pass paints. Without `clear` the pass paints over what is there.
+@derive(Copy) pub struct Paint {
+    pub view: View
+    pub resolve: Option<View> = Option.None
+    pub clear: Option<[f32; 4]> = Option.None
+    pub keep: bool = true
+}
+
+@derive(Copy) pub struct DepthPaint { pub view: View, pub clear: bool = false, pub fixed: bool = false, pub keep: bool = true }
+
+
+/// One pass over some pictures of the same size.
+pub struct Pass {
+    commands: u64
+    after: Vec<TextureSync>
+    layout: Layout = Layout { raw: 0 }
+    groups: [u64; 4] = [0, 0, 0, 0]
+    bound: [u64; 4] = [0, 0, 0, 0]
+    strides: [u32; 4] = [0, 0, 0, 0]
+    width: u32
+    height: u32
+}
+
+fn sync(commands: u64, textures: [TextureSync], syncs: [Sync]) needs { Native, std.Unsafe } {
+    if textures.len() + syncs.len() == 0 { return }
+    let loan = Loan {}
+    defer loan.give_back()
+    Nri.barrier(commands, BarrierDesc { textures: loan.put_all(textures), texture_count: textures.len().to_u32(), syncs: loan.put_all(syncs), sync_count: syncs.len().to_u32() })
+}
+
+/// Starts the commands of a frame; waits when the card is too far behind.
+pub fn Device.start(mut device: Device) needs { Nri } fails { Error } {
+    let done = device.frame.saturating_sub(FRAMES)
+    check(Nri.wait(device.fence, done), "waiting for the graphics card")?
+    device.bury(done)
+    let turn = device.turn()
+    Nri.restart(turn.allocator)
+    check(Nri.begin(turn.draws), "the start of a frame")?
+}
+
+fn Device.turn(device: Device) -> Turn { device.turns[device.frame % FRAMES] }
+
+pub fn Device.pass(device: Device, paints: [Paint], depth: Option<DepthPaint>) -> Pass needs { Native, std.Unsafe } {
+    let commands = device.turn().draws
+    let loan = Loan {}
+    defer loan.give_back()
+    let before: Vec<TextureSync> = []
+    let after: Vec<TextureSync> = []
+    let colours: Vec<AttachmentDesc> = []
+    let width: u32 = 0
+    let height: u32 = 0
+    for paint in paints {
+        width = paint.view.width
+        height = paint.view.height
+        let colour = AttachmentDesc { view: paint.view.painted, store: if paint.keep { 0 } else { 1 } }
+        let use = Use { access: 0x60, layout: COLOUR_PAINT, stages: 0x200 }
+        if paint.clear is .Some(clear) {
+            colour.load = 1
+            colour.clear = clear
+        }
+        if paint.resolve is .Some(view) {
+            colour.resolve = view.painted
+            use = Use { access: 0x400060, layout: COLOUR_PAINT, stages: 0x200200 }
+            let into = Use { access: 0x800000, layout: COLOUR_PAINT, stages: 0x200000 }
+            before.push(TextureSync { texture: view.texture, before: Use { access: 0, layout: UNDEFINED, stages: EVERYTHING }, after: into })
+            after.push(TextureSync { texture: view.texture, before: into, after: view.rest() })
+        }
+        let from_ = if paint.clear is .Some(_) || paint.view.screen { Use { access: 0, layout: UNDEFINED, stages: if paint.view.screen { 0x200 } else { EVERYTHING } } } else { paint.view.rest() }
+        before.push(TextureSync { texture: paint.view.texture, before: from_, after: use })
+        after.push(TextureSync { texture: paint.view.texture, before: use, after: paint.view.rest() })
+        colours.push(colour)
+    }
+    let desc = PassDesc { colours: loan.put_all(colours), colour_count: colours.len().to_u32() }
+    if depth is .Some(depth) {
+        width = depth.view.width
+        height = depth.view.height
+        let use = if depth.fixed { Use { access: 0x80, layout: DEPTH_FIXED, stages: 0x100 } } else { Use { access: 0x180, layout: DEPTH_WRITE, stages: 0x100 } }
+        let from_ = if depth.clear { Use { access: 0, layout: UNDEFINED, stages: EVERYTHING } } else { depth.view.rest() }
+        before.push(TextureSync { texture: depth.view.texture, before: from_, after: use })
+        after.push(TextureSync { texture: depth.view.texture, before: use, after: depth.view.rest() })
+        desc.depth = AttachmentDesc { view: if depth.fixed { depth.view.fixed } else { depth.view.painted }, load: if depth.clear { 1 } else { 0 }, store: if depth.fixed { 2 } else if depth.keep { 0 } else { 1 } }
+    }
+    sync(commands, before, [])
+    Nri.begin_pass(commands, desc)
+    Nri.set_view(commands, width.to_f32(), height.to_f32())
+    Nri.set_clip(commands, 0, 0, width, height)
+    Pass { commands, after, width, height }
+}
+
+/// Puts the groups in place that the next draw needs.
+fn Pass.ready(mut pass: Pass) needs { Nri } {
+    for i in 0..pass.layout.groups {
+        if pass.groups[i] != 0 && pass.groups[i] != pass.bound[i] {
+            Nri.set_group(pass.commands, i.to_u32(), pass.groups[i])
+            pass.bound[i] = pass.groups[i]
+        }
+    }
+}
+
+pub fn Pass.pipeline(mut pass: Pass, pipeline: Pipeline) needs { Nri } {
+    if pass.layout != pipeline.layout {
+        Nri.set_layout(pass.commands, pipeline.layout.raw)
+        pass.layout = pipeline.layout
+        pass.bound = [0, 0, 0, 0]
+    }
+    pass.strides = pipeline.strides
+    Nri.set_pipeline(pass.commands, pipeline.raw)
+}
+
+pub fn Pass.group(mut pass: Pass, index: u32, group: Group) { pass.groups[index.to_u64()] = group.set }
+
+pub fn Pass.vertices(pass: Pass, slot: u32, buffer: Buffer, offset: u64) needs { Nri } { Nri.set_vertices(pass.commands, slot, buffer.raw, offset, pass.strides[slot.to_u64()]) }
+
+pub fn Pass.indices(pass: Pass, buffer: Buffer) needs { Nri } { Nri.set_indices(pass.commands, buffer.raw, 0) }
+
+pub fn Pass.draw(mut pass: Pass, vertices: u32, instances: u32, first_vertex: u32) needs { Nri } {
+    pass.ready()
+    Nri.draw(pass.commands, vertices, instances, first_vertex, 0)
+}
+
+pub fn Pass.draw_indexed(mut pass: Pass, indices: u32, instances: u32, first_index: u32) needs { Nri } {
+    pass.ready()
+    Nri.draw_indexed(pass.commands, indices, instances, first_index, 0, 0)
+}
+
+/// Only the pixels in this rectangle are painted from now on.
+pub fn Pass.clip(pass: Pass, x: u32, y: u32, width: u32, height: u32) needs { Nri } {
+    let left = std.num.min(x, pass.width)
+    let top = std.num.min(y, pass.height)
+    Nri.set_clip(pass.commands, left, top, std.num.min(width, pass.width - left), std.num.min(height, pass.height - top))
+}
+
+pub fn Pass.end(pass: Pass) needs { Native, std.Unsafe } {
+    Nri.end_pass(pass.commands)
+    sync(pass.commands, pass.after, [])
+}
+
+/// Records the copies of everything that was written since the last frame.
+fn Device.record_writes(mut device: Device, commands: u64) needs { Native, std.Unsafe } {
+    let born: Vec<TextureSync> = []
+    for texture in device.fresh { born.push(TextureSync { texture, before: Use { access: 0, layout: UNDEFINED, stages: EVERYTHING }, after: Use { access: SHADER_READS, layout: READABLE, stages: EVERYTHING } }) }
+    device.fresh.clear()
+    sync(commands, born, [])
+    for i in 0..device.batches.len() {
+        let before: Vec<TextureSync> = []
+        let after: Vec<TextureSync> = []
+        let reading = Use { access: SHADER_READS, layout: READABLE, stages: EVERYTHING }
+        let writing = Use { access: COPY_WRITES, layout: COPY_TO, stages: COPYING }
+        for texture in device.batches[i].textures {
+            before.push(TextureSync { texture, before: reading, after: writing })
+            after.push(TextureSync { texture, before: writing, after: reading })
+        }
+        let reads: u32 = 0x7
+        sync(commands, before, [Sync { access_before: reads | COPY_WRITES, stages_before: EVERYTHING, access_after: COPY_WRITES, stages_after: COPYING }])
+        Nri.copy_batch(commands, device.streamer, device.batches[i].id)
+        sync(commands, after, [Sync { access_before: COPY_WRITES, stages_before: COPYING, access_after: reads, stages_after: EVERYTHING }])
+    }
+    device.batches.clear()
+    device.written = 0
+}
+
+/// Between two passes: when much was written already, the card gets it now, and the frame goes on as a new one.
+pub fn Device.unload(mut device: Device) needs { Native, std.Unsafe } fails { Error } {
+    if device.written < LOAD { return }
+    device.send()?
+    device.start()?
+}
+
+/// Sends the frame that `start` began. Before it, the card gets everything that was written meanwhile.
+pub fn Device.send(mut device: Device) needs { Native, std.Unsafe } fails { Error } { device.send_with([], [])? }
+
+fn Device.send_with(mut device: Device, waits: [FenceUse], signals: [FenceUse]) needs { Native, std.Unsafe } fails { Error } {
+    let turn = device.turn()
+    check(Nri.finish(turn.draws), "the end of a frame")?
+    check(Nri.begin(turn.writes), "the start of the copies")?
+    device.record_writes(turn.writes)
+    check(Nri.finish(turn.writes), "the end of the copies")?
+    Nri.end_frame(device.streamer)
+    let loan = Loan {}
+    defer loan.give_back()
+    let done = signals.to_vec()
+    done.push(FenceUse { fence: device.fence, value: device.frame })
+    check(Nri.submit(device.queue, SubmitDesc {
+        waits: loan.put_all(waits)
+        wait_count: waits.len().to_u32()
+        commands: loan.put_all([turn.writes, turn.draws])
+        command_count: 2
+        signals: loan.put_all(done)
+        signal_count: done.len().to_u32()
+    }), "sending a frame")?
+    device.frame += 1
+}
+
+/// The pixels of a painted picture, four bytes each, top row first.
+pub fn Device.read_back(mut device: Device, picture: Picture) -> Vec<u8> needs { Native, std.Unsafe } fails { Error } {
+    let width = picture.shape.width
+    let height = picture.shape.height
+    let row = (width * 4 + 255) / 256 * 256
+    let raw: u64 = 0
+    check(Nri.buffer(device.raw, READ_BACK, BufferDesc { usage: 0, size: row.to_u64() * height.to_u64() }, mut raw), "a buffer to read back")?
+    device.start()?
+    let commands = device.turn().draws
+    let texture = picture.view.texture
+    let reading = Use { access: COPY_READS, layout: COPY_FROM, stages: COPYING }
+    sync(commands, [TextureSync { texture, before: picture.view.rest(), after: reading }], [])
+    Nri.copy_out(commands, raw, row, row * height, texture)
+    sync(commands, [TextureSync { texture, before: reading, after: picture.view.rest() }], [])
+    device.send()?
+    device.settle()
+    let pixels: Vec<u8> = Vec.zeroed_u8((width * height * 4).to_u64())
+    Nri.read_rows(raw, mut pixels, width * 4, row, height)
+    Nri.free_buffer(raw)
+    pixels
+}

@@ -1,0 +1,143 @@
+/// A small set of GPU operations: open, make things, draw passes, read a picture back.
+///
+/// Between passes every texture rests where shaders read it, so nobody else has to think about barriers: a pass takes
+/// what it paints out of that state and puts it back. What is written to buffers and textures reaches the card before
+/// the frame it is sent with. What is freed lives until the card has drawn the frames that use it.
+namespace gpu
+
+/// Everything a function that draws needs, beside `std.Unsafe`. Only `main` and tests provide them.
+pub bundle Native = { Nri, Heap, std.sys.Fs, std.sys.Process }
+
+pub struct Error { pub message: str }
+
+const FRAMES: u64 = 2
+
+/// So many written bytes go to the card at once.
+const LOAD: u64 = 25165824
+
+/// The command lists of one frame on its way.
+@derive(Copy) struct Turn { allocator: u64, writes: u64, draws: u64 }
+
+@derive(Copy) enum Dead { Buffer(u64), Texture(u64), View(u64), Set(u64, u64), Pipeline(u64) }
+
+@derive(Copy) struct Grave { after: u64, dead: Dead }
+
+/// A part of a buffer or of a texture (then `from_` and `to` count its pictures) that a batch writes.
+@derive(Copy) struct Written { raw: u64, from_: u64, to: u64, x: u32 = 0, y: u32 = 0, width: u32 = 1, height: u32 = 1 }
+
+struct Batch { id: u64, written: Vec<Written> = [], textures: Vec<u64> = [] }
+
+struct Pool { raw: u64, left: u32 }
+
+pub struct Device {
+    raw: u64
+    queue: u64
+    streamer: u64
+    fence: u64
+    turns: Vec<Turn>
+    /// The frame that is made now, from 1.
+    frame: u64 = 1
+    batches: Vec<Batch> = []
+    fresh: Vec<u64> = []
+    /// The bytes that were written since the last frame was sent.
+    written: u64 = 0
+    graves: Vec<Grave> = []
+    pools: Vec<Pool> = []
+    /// Sets that nobody uses any more, by the layout they were made for.
+    spare: std.Map<u64, Vec<u64>> = std.Map.new()
+    /// How many bytes each buffer and each texture takes.
+    sizes: std.Map<u64, u64> = std.Map.new()
+    /// How many bytes all of them take.
+    pub filled: u64 = 0
+    pub name: str
+    /// Where compiled shaders are kept.
+    pub cache: str
+}
+
+fn check(result: i32, what: str) fails { Error } {
+    if result != 0 { fail Error { message: "$what failed ($result)" } }
+}
+
+/// Opens the best graphics card there is. `checked` turns on the validation of NRI and of Vulkan.
+pub fn Device.open(checked: bool, cache: str) -> Device needs { Native, std.Unsafe } fails { Error } {
+    let name = Vec.filled(256, 0u8)
+    let raw: u64 = 0
+    let queue: u64 = 0
+    check(Nri.open(if checked { 1 } else { 0 }, mut name, mut raw, mut queue), "opening the graphics card")?
+    let length: u64 = 0
+    while length < 256 && name[length] != 0 { length += 1 }
+    let streamer: u64 = 0
+    check(Nri.streamer(raw, FRAMES.to_u32(), mut streamer), "the upload buffer")?
+    let fence: u64 = 0
+    check(Nri.fence(raw, 0, mut fence), "the fence of the frames")?
+    let turns: Vec<Turn> = []
+    for _ in 0..FRAMES {
+        let allocator: u64 = 0
+        let writes: u64 = 0
+        let draws: u64 = 0
+        check(Nri.allocator(queue, mut allocator), "the memory for commands")?
+        check(Nri.commands(allocator, mut writes), "a command list")?
+        check(Nri.commands(allocator, mut draws), "a command list")?
+        turns.push(Turn { allocator, writes, draws })
+    }
+    let known = std.bytes.of_str("")
+    for i in 0..length { known.push_byte(name[i]) }
+    Device { raw, queue, streamer, fence, turns, name: known.to_str() ?? "", cache: cache.clone() }
+}
+
+/// How many mistakes the validation found.
+pub fn complaints() -> u32 needs { Nri } { Nri.complaints() }
+
+/// Waits until the card has drawn everything.
+pub fn Device.settle(mut device: Device) needs { Nri } {
+    let _ = Nri.wait_all(device.raw)
+    device.bury(device.frame)
+}
+
+fn Device.batch(mut device: Device) -> u64 needs { Nri } {
+    if device.batches.len() == 0 { device.batches.push(Batch { id: Nri.batch(device.streamer) }) }
+    device.batches.len() - 1
+}
+
+/// The batch to write a part with: a new one when the last batch already writes there.
+fn Device.batch_for(mut device: Device, part: Written) -> u64 needs { Nri } {
+    let last = device.batch()
+    let again = false
+    for old in device.batches[last].written {
+        if old.raw == part.raw && old.from_ < part.to && part.from_ < old.to && old.x < part.x + part.width && part.x < old.x + old.width && old.y < part.y + part.height && part.y < old.y + old.height { again = true }
+    }
+    if again {
+        device.batches.push(Batch { id: Nri.batch(device.streamer) })
+        last += 1
+    }
+    device.batches[last].written.push(part)
+    device.batches[last].id
+}
+
+fn Device.takes(mut device: Device, raw: u64, bytes: u64) {
+    let _ = device.sizes.put(raw, bytes)
+    device.filled += bytes
+}
+
+fn Device.gives_back(mut device: Device, raw: u64) { device.filled -= device.sizes.remove(raw) ?? 0 }
+
+fn Device.dig(mut device: Device, dead: Dead) { device.graves.push(Grave { after: device.frame, dead }) }
+
+fn Device.bury(mut device: Device, done: u64) needs { Nri } {
+    let kept: Vec<Grave> = []
+    for i in 0..device.graves.len() {
+        let grave = device.graves[i]
+        if grave.after > done {
+            kept.push(grave)
+            continue
+        }
+        match grave.dead {
+            .Buffer(raw) => { device.gives_back(raw); Nri.free_buffer(raw) }
+            .Texture(raw) => { device.gives_back(raw); Nri.free_texture(raw) }
+            .View(raw) => Nri.free_view(raw),
+            .Pipeline(raw) => Nri.free_pipeline(raw),
+            .Set(layout, set) => { device.spare.push_entry(layout, set) }
+        }
+    }
+    device.graves = move kept
+}

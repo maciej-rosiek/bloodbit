@@ -1,0 +1,123 @@
+/// Puts all drawings of the menus on one sheet, in the order in which they lie on each other.
+namespace engine
+
+/// The nodes that the game must draw again: everything that is seen and changed.
+pub fn Engine.stale_ones(mut e: Engine) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for top in e.layers() { e.gather_stale(top, mut all) }
+    all
+}
+
+fn Engine.gather_stale(e: Engine, node: u64, mut to: Vec<u64>) {
+    let i = row(node)
+    if !e.nodes[i].visible { return }
+    if e.nodes[i].class.canvas_item() && e.nodes[i].canvas.stale { to.push(node) }
+    for child in e.nodes[i].children { e.gather_stale(child, mut to) }
+    if e.nodes[i].class == .Scroll { for bar in [e.nodes[i].range.down, e.nodes[i].range.across] { if e.nodes[row(bar)].visible && e.nodes[row(bar)].canvas.stale { to.push(bar) } } }
+}
+
+/// The window and the layers below it, the lowest first. Drawings directly in the window lie at 0.
+fn Engine.layers(e: Engine) -> Vec<u64> {
+    let found: Vec<(i32, u64)> = [(0, ROOT)]
+    let waits: Vec<u64> = [ROOT]
+    let next: u64 = 0
+    while next < waits.len() {
+        let at = waits[next]
+        next += 1
+        for child in e.nodes[row(at)].children {
+            let class = e.class(child)
+            if class == .CanvasLayer { found.push((e.nodes[row(child)].canvas.layer, child)) }
+            if !class.canvas_item() { waits.push(child) }
+        }
+    }
+    let order: Vec<u64> = []
+    for i in 1..found.len() {
+        let k = i
+        while k > 0 && found[k - 1].0 > found[k].0 { let held = found[k]; found[k] = found[k - 1]; found[k - 1] = held; k -= 1 }
+    }
+    for one in found { order.push(one.1) }
+    order
+}
+
+/// Everything that lies on the screen, ready for the card.
+pub fn Engine.paper(mut e: Engine) -> stage.Paper {
+    let paper = stage.Paper {}
+    let screen = geo.Rect { size: e.screen.size }
+    for top in e.layers() {
+        if !e.nodes[row(top)].visible { continue }
+        let count = e.nodes[row(top)].children.len()
+        for k in 0..count { e.lay_down(e.nodes[row(top)].children[k], geo.Vec2.ZERO, geo.Colour.WHITE, screen, top, mut paper) }
+    }
+    if e.hands.opened != 0 {
+        let popup = e.draw_list(e.hands.opened)
+        e.put_ink(popup, e.nodes[row(popup)].box.at, geo.Colour.WHITE, screen, mut paper)
+    }
+    if e.glyphs.changed && e.glyphs.pixels.len() > 0 {
+        e.glyphs.changed = false
+        let picture = e.sheet()
+        e.stage.repaint(picture, 0, e.glyphs.pixels.clone())
+    }
+    paper
+}
+
+/// Nodes that are neither drawn nor layers can still hold drawings.
+fn Engine.lay_down(mut e: Engine, node: u64, above: geo.Vec2, tint: geo.Colour, clip: geo.Rect, layer: u64, mut paper: stage.Paper) {
+    let i = row(node)
+    if !e.nodes[i].visible || !e.nodes[i].inside { return }
+    let class = e.nodes[i].class
+    if class == .CanvasLayer { return }
+    let count = e.nodes[i].children.len()
+    if !class.canvas_item() {
+        if class.spatial() || class == .Node { for k in 0..count { e.lay_down(e.nodes[i].children[k], geo.Vec2.ZERO, geo.Colour.WHITE, clip, layer, mut paper) } }
+        return
+    }
+    let at = above.add(e.nodes[i].box.at)
+    e.nodes[i].canvas.whole = at
+    let colour = tint.mul(e.nodes[i].canvas.modulate)
+    if colour.a <= 0.0 { return }
+    let inner = clip
+    if e.nodes[i].box.clip { inner = clip.shared(geo.Rect { at: at.scale(e.screen.scale), size: e.nodes[i].box.size.scale(e.screen.scale) }) }
+    if inner.size.x <= 0.0 || inner.size.y <= 0.0 { return }
+    for k in 0..count { let child = e.nodes[i].children[k]; if e.nodes[row(child)].canvas.behind { e.lay_down(child, at, colour, inner, layer, mut paper) } }
+    e.put_ink(node, at, colour.mul(e.nodes[i].canvas.own), inner, mut paper)
+    for k in 0..count { let child = e.nodes[i].children[k]; if !e.nodes[row(child)].canvas.behind { e.lay_down(child, at, colour, inner, layer, mut paper) } }
+    if class == .Scroll {
+        for bar in [e.nodes[i].range.down, e.nodes[i].range.across] {
+            if e.nodes[row(bar)].visible { e.put_ink(bar, at.add(e.nodes[row(bar)].box.at), colour, inner, mut paper) }
+        }
+    }
+}
+
+fn Engine.put_ink(mut e: Engine, node: u64, at: geo.Vec2, tint: geo.Colour, clip: geo.Rect, mut paper: stage.Paper) {
+    let i = row(node)
+    let scale = e.screen.scale
+    let origin = at.scale(scale).round()
+    let plain = tint == geo.Colour.WHITE
+    let look: Option<u32> = if e.nodes[i].canvas.material != 0 { let material = e.nodes[i].canvas.material; .Some(e.stage_material(material)) } else { Option.None }
+    let tone: [f32; 4] = [tint.r, tint.g, tint.b, tint.a]
+    for mark in e.nodes[i].canvas.marks {
+        if mark.count == 0 { continue }
+        let first = (paper.ink.len() / 5).to_u32()
+        paper.sheet(stage.Sheet { picture: mark.picture, filter: mark.filter, look, clip, first, count: mark.count })
+        let from_ = mark.first.to_u64() * 5
+        for k in 0..mark.count.to_u64() {
+            let n = from_ + k * 5
+            let ink = e.nodes[i].canvas.ink
+            paper.ink.push(origin.x + ink[n] * scale)
+            paper.ink.push(origin.y + ink[n + 1] * scale)
+            paper.ink.push(ink[n + 2])
+            paper.ink.push(ink[n + 3])
+            paper.ink.push(if plain { ink[n + 4] } else { toned(ink[n + 4], tone) })
+        }
+    }
+}
+
+fn toned(paint: f32, by: [f32; 4]) -> f32 {
+    let bits = paint.to_bits()
+    let made: u32 = 0
+    for k in 0..4u64 {
+        let shift = (k * 8).to_u32()
+        made = made | std.num.min(((bits >> shift & 255).to_f32() * by[k] + 0.5).to_u32(), 255) << shift
+    }
+    std.f32.from_bits(made)
+}

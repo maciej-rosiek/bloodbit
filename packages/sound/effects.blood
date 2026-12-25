@@ -1,0 +1,242 @@
+/// What a bus can do to its sound. After the audio effects of the Godot Engine (MIT, see LICENSE-godot.txt).
+namespace sound
+
+/// How an effect is set. Loudness is in decibels, times are in the unit that the name tells.
+@derive(Copy, Eq) pub enum Setting {
+    Compressor { threshold: f32, ratio: f32, attack_us: f32, release_ms: f32, gain: f32 }
+    Limiter { ceiling: f32 }
+    LowPass { cutoff_hz: f32 }
+    Reverb { predelay_ms: f32, room: f32, damping: f32, wet: f32, dry: f32 }
+}
+
+pub fn from_decibels(decibels: f32) -> f32 { std.f32.exp(decibels * 0.115129255) }
+pub fn to_decibels(linear: f32) -> f32 { std.f32.ln(linear) * 8.685889 }
+
+/// An effect at work. The sound is changed where it lies: left and right in turns.
+struct Effect {
+    setting: Setting
+    compressor: Compressor = Compressor {}
+    limiter: Limiter = Limiter {}
+    low_pass: [Filter; 2] = [Filter {}, Filter {}]
+    reverbs: Vec<Reverb> = []
+}
+
+fn Effect.new(setting: Setting, rate: f32) -> Effect {
+    let effect = Effect { setting }
+    match setting {
+        .Limiter { .. } => { effect.limiter = Limiter.new(rate) }
+        .Reverb { .. } => { effect.reverbs = [Reverb.new(rate, 0.0), Reverb.new(rate, 0.000521)] }
+        _ => {}
+    }
+    move effect
+}
+
+fn Setting.same_kind(a: Setting, b: Setting) -> bool {
+    match a {
+        .Compressor { .. } => b is .Compressor { .. },
+        .Limiter { .. } => b is .Limiter { .. },
+        .LowPass { .. } => b is .LowPass { .. },
+        .Reverb { .. } => b is .Reverb { .. },
+    }
+}
+
+fn Effect.change(mut effect: Effect, rate: f32, mut sound: [f32]) {
+    match effect.setting {
+        .Compressor { threshold, ratio, attack_us, release_ms, gain } => { effect.compressor.press(rate, from_decibels(threshold), ratio, attack_us / 1000000.0, release_ms / 1000.0, from_decibels(gain), mut sound) }
+        .Limiter { ceiling } => { effect.limiter.limit(rate, from_decibels(ceiling), mut sound) }
+        .LowPass { cutoff_hz } => {
+            let shape = Shape.low_pass(rate, cutoff_hz, 0.5)
+            for side in 0..2u64 {
+                effect.low_pass[side].shape = shape
+                let at = side
+                while at < sound.len() { sound[at] = effect.low_pass[side].next(sound[at]); at += 2 }
+            }
+        }
+        .Reverb { predelay_ms, room, damping, wet, dry } => {
+            for side in 0..2u64 { effect.reverbs[side].echo(rate, predelay_ms, room, damping, wet, dry, side, mut sound) }
+        }
+    }
+}
+
+/// The numbers of a filter with two steps of memory.
+@derive(Copy) struct Shape { b0: f64 = 0.0, b1: f64 = 0.0, b2: f64 = 0.0, a1: f64 = 0.0, a2: f64 = 0.0 }
+
+fn angle_of(rate: f32, cutoff: f32) -> f64 {
+    let highest = std.f32.floor(rate / 2.0) + 512.0
+    std.f64.TAU * std.f32.max(std.f32.min(cutoff, highest), 1.0).to_f64() / rate.to_f64()
+}
+
+fn Shape.low_pass(rate: f32, cutoff: f32, resonance: f64) -> Shape {
+    let (sin, cos) = std.f64.sin_cos(angle_of(rate, cutoff))
+    let alpha = sin / (2.0 * resonance)
+    let whole = 1.0 + alpha
+    Shape { b0: (1.0 - cos) / 2.0 / whole, b1: (1.0 - cos) / whole, b2: (1.0 - cos) / 2.0 / whole, a1: 2.0 * cos / whole, a2: (alpha - 1.0) / whole }
+}
+
+/// What is above the cutoff becomes `gain` times as loud.
+fn Shape.high_shelf(rate: f32, cutoff: f32, gain: f32) -> Shape {
+    let (sin, cos) = std.f64.sin_cos(angle_of(rate, cutoff))
+    let g = std.f64.max(gain.to_f64(), 0.001)
+    let beta = std.f64.sqrt(g)
+    let whole = (g + 1.0) - (g - 1.0) * cos + beta * sin
+    Shape {
+        b0: g * ((g + 1.0) + (g - 1.0) * cos + beta * sin) / whole
+        b1: -2.0 * g * ((g - 1.0) + (g + 1.0) * cos) / whole
+        b2: g * ((g + 1.0) + (g - 1.0) * cos - beta * sin) / whole
+        a1: -2.0 * ((g - 1.0) - (g + 1.0) * cos) / whole
+        a2: -((g + 1.0) - (g - 1.0) * cos - beta * sin) / whole
+    }
+}
+
+@derive(Copy) struct Filter { shape: Shape = Shape {}, out1: f32 = 0.0, out2: f32 = 0.0, in1: f32 = 0.0, in2: f32 = 0.0 }
+
+@inline(always) fn Filter.next(mut filter: Filter, number: f32) -> f32 {
+    let shape = filter.shape
+    let out = (number.to_f64() * shape.b0 + filter.in1.to_f64() * shape.b1 + filter.in2.to_f64() * shape.b2 + filter.out1.to_f64() * shape.a1 + filter.out2.to_f64() * shape.a2).to_f32()
+    filter.out2 = filter.out1
+    filter.in2 = filter.in1
+    filter.in1 = number
+    filter.out1 = out
+    out
+}
+
+/// Makes loud sound quieter, so that all of it can be louder.
+@derive(Copy) struct Compressor { over: f32 = 0.0 }
+
+fn Compressor.press(mut compressor: Compressor, rate: f32, threshold: f32, ratio: f32, attack: f32, release: f32, gain: f32, mut sound: [f32]) {
+    let rise = std.f32.exp(-1.0 / (attack * rate))
+    let fall = std.f32.exp(-1.0 / (release * rate))
+    let over = compressor.over
+    for i in 0..sound.len() / 2 {
+        let peak = std.f32.max(std.f32.abs(sound[i * 2]), std.f32.abs(sound[i * 2 + 1]))
+        let above: f32 = if peak > threshold { 2.081369 * to_decibels(peak / threshold) } else { 0.0 }
+        over = above + (if above > over { rise } else { fall }) * (over - above)
+        let factor = from_decibels(-over * (ratio - 1.0) / ratio) * gain
+        sound[i * 2] = sound[i * 2] * factor
+        sound[i * 2 + 1] = sound[i * 2 + 1] * factor
+    }
+    compressor.over = over
+}
+
+const LIMITER_ATTACK: f32 = 0.002
+const LIMITER_SUSTAIN: f32 = 0.02
+const LIMITER_RELEASE: f32 = 0.1
+
+/// Keeps every number under a ceiling. The sound waits two thousandths of a second, so that it is quieter before the peak comes.
+struct Limiter {
+    waiting: Vec<f32> = []
+    at: u64 = 0
+    releasing: f32 = 0.0
+    attacking: f32 = 0.0
+    gain: f32 = 1.0
+    target: f32 = 1.0
+    /// The lowest gains of the last moments, one for each part of them.
+    lowest: Vec<f32> = []
+    part: u64 = 1
+    moments: u64 = 1
+    moment: u64 = 0
+}
+
+fn Limiter.new(rate: f32) -> Limiter {
+    let part = (rate * LIMITER_ATTACK).to_u64()
+    let moments = std.f32.ceil(rate * (LIMITER_ATTACK + LIMITER_SUSTAIN) + 1.0).to_u64()
+    Limiter {
+        waiting: Vec.filled((std.f32.ceil(rate * LIMITER_ATTACK).to_u64() + 1) * 2, 0.0f32)
+        lowest: Vec.filled((moments + part - 1) / part, 1.0f32)
+        part
+        moments
+    }
+}
+
+fn Limiter.limit(mut limiter: Limiter, rate: f32, ceiling: f32, mut sound: [f32]) {
+    let step = 1.0 / rate
+    for i in 0..sound.len() / 2 {
+        let left = sound[i * 2]
+        let right = sound[i * 2 + 1]
+        let peak = std.f32.max(std.f32.abs(left), std.f32.abs(right))
+        limiter.releasing = std.f32.max(0.0, limiter.releasing - step)
+        if limiter.releasing > 0.0 { limiter.gain = limiter.target + (1.0 - limiter.target) * (1.0 - limiter.releasing / LIMITER_RELEASE) }
+        if peak * limiter.gain > ceiling {
+            limiter.target = ceiling / peak
+            limiter.releasing = LIMITER_RELEASE
+            limiter.attacking = LIMITER_ATTACK
+        }
+        limiter.attacking = std.f32.max(0.0, limiter.attacking - step)
+        if limiter.attacking > 0.0 { limiter.gain = limiter.target + (limiter.gain - limiter.target) * (1.0 - limiter.attacking / LIMITER_ATTACK) }
+        let part = limiter.moment / limiter.part
+        if limiter.moment % limiter.part == 0 { limiter.lowest[part] = 1.0 }
+        limiter.lowest[part] = std.f32.min(limiter.lowest[part], limiter.gain)
+        limiter.moment = (limiter.moment + 1) % limiter.moments
+        for low in limiter.lowest { limiter.gain = std.f32.min(limiter.gain, low) }
+        sound[i * 2] = limiter.waiting[limiter.at] * limiter.gain
+        sound[i * 2 + 1] = limiter.waiting[limiter.at + 1] * limiter.gain
+        limiter.waiting[limiter.at] = left
+        limiter.waiting[limiter.at + 1] = right
+        limiter.at += 2
+        if limiter.at == limiter.waiting.len() { limiter.at = 0 }
+    }
+}
+
+const COMBS: [f32; 8] = [0.025306122, 0.026938776, 0.028956916, 0.0307483, 0.0322449, 0.033809524, 0.035306122, 0.036666667]
+const ALL_PASSES: [f32; 4] = [0.0051020408, 0.0077324263, 0.01, 0.01260771]
+const LONGEST_ECHO_SECONDS: f32 = 0.5
+const ECHO_AGAIN: f32 = 0.4
+const ALL_PASS_AGAIN: f32 = 0.7
+const WET_SCALE: f32 = 0.6
+
+struct Loop { numbers: Vec<f32> = [], at: u64 = 0, memory: f32 = 0.0 }
+
+/// The echo of a room for one side (Freeverb).
+struct Reverb { echo: Vec<f32> = [], at: u64 = 0, combs: Vec<Loop> = [], passes: Vec<Loop> = [] }
+
+fn moments_of(seconds: f32, rate: f32) -> u64 { std.f32.round_ties_even(seconds * rate).to_u64() }
+
+fn Reverb.new(rate: f32, spread: f32) -> Reverb {
+    let reverb = Reverb { echo: Vec.filled((LONGEST_ECHO_SECONDS * rate + 1.0).to_u64(), 0.0f32) }
+    let more = moments_of(spread, rate)
+    for seconds in COMBS { reverb.combs.push(Loop { numbers: Vec.filled(moments_of(seconds, rate) + more, 0.0f32) }) }
+    for seconds in ALL_PASSES { reverb.passes.push(Loop { numbers: Vec.filled(moments_of(seconds, rate) + more, 0.0f32) }) }
+    move reverb
+}
+
+fn Reverb.echo(mut reverb: Reverb, rate: f32, predelay_ms: f32, room: f32, damping: f32, wet: f32, dry: f32, side: u64, mut sound: [f32]) {
+    let delay = std.num.clamp(moments_of(predelay_ms / 1000.0, rate), 10, reverb.echo.len() - 1)
+    let feedback = std.f32.clamp(0.7 + room * 0.28, 0.7, 0.98)
+    let dull = std.f32.exp(-std.f32.TAU * (damping / 2.0 + 0.5) * (damping / 2.0 + 0.5) * 10000.0 / rate)
+    for i in 0..sound.len() / 2 {
+        let given = sound[i * 2 + side]
+        if reverb.at == reverb.echo.len() { reverb.at = 0 }
+        let from = if reverb.at >= delay { reverb.at - delay } else { reverb.at + reverb.echo.len() - delay }
+        let come = reverb.echo[from] * ECHO_AGAIN + given
+        reverb.echo[reverb.at] = come
+        reverb.at += 1
+        let sum: f32 = 0.0
+        for k in 0..COMBS.len() { sum += reverb.combs[k].comb(come, feedback, dull) }
+        for k in 0..ALL_PASSES.len() { sum = reverb.passes[k].pass(sum) }
+        sound[i * 2 + side] = sum * wet * WET_SCALE + given * dry
+    }
+}
+
+@inline(always) fn Loop.step(mut loop_: Loop) {
+    loop_.at += 1
+    if loop_.at == loop_.numbers.len() { loop_.at = 0 }
+}
+
+/// Numbers so small that they cost the processor much time count as nothing.
+@inline(always) fn worth(number: f32) -> f32 { if std.f32.abs(number) < 1.0e-15 { 0.0 } else { number } }
+
+@inline(always) fn Loop.comb(mut loop_: Loop, come: f32, feedback: f32, dull: f32) -> f32 {
+    let out = worth(loop_.numbers[loop_.at] * feedback) * (1.0 - dull) + loop_.memory * dull
+    loop_.memory = out
+    loop_.numbers[loop_.at] = come + out
+    loop_.step()
+    out
+}
+
+@inline(always) fn Loop.pass(mut loop_: Loop, come: f32) -> f32 {
+    let old = loop_.numbers[loop_.at]
+    let kept = worth(ALL_PASS_AGAIN * old + come)
+    loop_.numbers[loop_.at] = kept
+    loop_.step()
+    old - ALL_PASS_AGAIN * kept
+}

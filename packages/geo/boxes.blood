@@ -1,0 +1,135 @@
+namespace geo
+
+@derive(Copy, Eq, Hash) pub struct Rect { pub at: Vec2 = Vec2 {}, pub size: Vec2 = Vec2 {} }
+
+pub fn rect(x: f32, y: f32, width: f32, height: f32) -> Rect { Rect { at: Vec2 { x, y }, size: Vec2 { x: width, y: height } } }
+pub fn Rect.end(a: Rect) -> Vec2 { a.at.add(a.size) }
+pub fn Rect.middle(a: Rect) -> Vec2 { a.at.add(a.size.scale(0.5)) }
+pub fn Rect.grow(a: Rect, by: f32) -> Rect { Rect { at: Vec2 { x: a.at.x - by, y: a.at.y - by }, size: Vec2 { x: a.size.x + by * 2.0, y: a.size.y + by * 2.0 } } }
+pub fn Rect.has(a: Rect, point: Vec2) -> bool { point.x >= a.at.x && point.y >= a.at.y && point.x < a.at.x + a.size.x && point.y < a.at.y + a.size.y }
+pub fn Rect.meets(a: Rect, b: Rect) -> bool { a.at.x < b.at.x + b.size.x && b.at.x < a.at.x + a.size.x && a.at.y < b.at.y + b.size.y && b.at.y < a.at.y + a.size.y }
+pub fn Rect.shared(a: Rect, b: Rect) -> Rect {
+    let at = a.at.max(b.at)
+    Rect { at, size: a.end().min(b.end()).sub(at).max(Vec2.ZERO) }
+}
+pub fn Rect.merge(a: Rect, b: Rect) -> Rect {
+    let at = a.at.min(b.at)
+    Rect { at, size: a.end().max(b.end()).sub(at) }
+}
+
+@derive(Copy, Eq, Hash) pub struct Aabb { pub at: Vec3 = Vec3 {}, pub size: Vec3 = Vec3 {} }
+
+pub fn Aabb.end(a: Aabb) -> Vec3 { a.at.add(a.size) }
+pub fn Aabb.middle(a: Aabb) -> Vec3 { a.at.add(a.size.scale(0.5)) }
+pub fn Aabb.merge(a: Aabb, b: Aabb) -> Aabb {
+    let at = a.at.min(b.at)
+    Aabb { at, size: a.end().max(b.end()).sub(at) }
+}
+pub fn Aabb.grow(a: Aabb, by: f32) -> Aabb { Aabb { at: a.at.sub(Vec3 { x: by, y: by, z: by }), size: a.size.add(Vec3 { x: by * 2.0, y: by * 2.0, z: by * 2.0 }) } }
+pub fn Aabb.expand(a: Aabb, point: Vec3) -> Aabb { a.merge(Aabb { at: point }) }
+
+pub fn closest_on_segment(point: Vec2, a: Vec2, b: Vec2) -> Vec2 {
+    let way = b.sub(a)
+    let length = way.length_squared()
+    if length < 0.00000000000001 { return a }
+    let t = point.sub(a).dot(way) / length
+    if t <= 0.0 { a } else if t >= 1.0 { b } else { a.add(way.scale(t)) }
+}
+
+/// Where two segments cross.
+pub fn segments_cross(a: Vec2, b: Vec2, c: Vec2, d: Vec2) -> Option<Vec2> {
+    let first = b.sub(a)
+    let second = d.sub(c)
+    let turn = first.cross(second)
+    if nearly_zero(turn) { return .None }
+    let t = c.sub(a).cross(second) / turn
+    let u = c.sub(a).cross(first) / turn
+    if t < 0.0 || t > 1.0 || u < 0.0 || u > 1.0 { return .None }
+    Option.Some(a.add(first.scale(t)))
+}
+
+/// Where two endless lines cross, each given by a point and a direction.
+pub fn lines_cross(a: Vec2, along: Vec2, b: Vec2, other: Vec2) -> Option<Vec2> {
+    let turn = other.y * along.x - other.x * along.y
+    if nearly_zero(turn) { return .None }
+    let way = a.sub(b)
+    Option.Some(a.add(along.scale((other.x * way.y - other.y * way.x) / turn)))
+}
+
+pub fn polygon_clockwise(points: [Vec2]) -> bool {
+    if points.len() < 3 { return false }
+    let sum: f32 = 0.0
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        sum += (b.x - a.x) * (b.y + a.y)
+    }
+    sum > 0.0
+}
+
+pub fn in_polygon(point: Vec2, points: [Vec2]) -> bool {
+    let inside = false
+    for i in 0..points.len() {
+        let a = points[i]
+        let b = points[(i + 1) % points.len()]
+        if (a.y > point.y) != (b.y > point.y) && point.x < (b.x - a.x) * (point.y - a.y) / (b.y - a.y) + a.x { inside = !inside }
+    }
+    inside
+}
+
+pub fn Rect.has_point(a: Rect, point: Vec2) -> bool { a.has(point) }
+pub fn Rect.get_center(a: Rect) -> Vec2 { a.middle() }
+pub fn Rect.expand(a: Rect, to: Vec2) -> Rect {
+    let low = a.at.min(to)
+    Rect { at: low, size: a.end().max(to).sub(low) }
+}
+pub fn Rect.grow_individual(a: Rect, left: f32, top: f32, right: f32, bottom: f32) -> Rect { Rect { at: Vec2 { x: a.at.x - left, y: a.at.y - top }, size: Vec2 { x: a.size.x + left + right, y: a.size.y + top + bottom } } }
+pub fn Rect.intersects(a: Rect, b: Rect, borders: bool) -> bool {
+    if !borders { return a.meets(b) }
+    a.at.x <= b.at.x + b.size.x && b.at.x <= a.at.x + a.size.x && a.at.y <= b.at.y + b.size.y && b.at.y <= a.at.y + a.size.y
+}
+pub fn Rect.of_position_size(at: Vec2, size: Vec2) -> Rect { Rect { at, size } }
+pub fn Rect.of_position_width_height(at: Vec2, width: f32, height: f32) -> Rect { Rect { at, size: Vec2 { x: width, y: height } } }
+pub fn Rect.of_x_y_size(x: f32, y: f32, size: Vec2) -> Rect { Rect { at: Vec2 { x, y }, size } }
+
+/// A box of whole tiles or pixels.
+@derive(Copy, Eq, Hash) pub struct Recti { pub at: Vec2i = Vec2i {}, pub size: Vec2i = Vec2i {} }
+
+pub fn Recti.of_position_size(at: Vec2i, size: Vec2i) -> Recti { Recti { at, size } }
+pub fn Recti.of_position_width_height(at: Vec2i, width: i32, height: i32) -> Recti { Recti { at, size: Vec2i { x: width, y: height } } }
+pub fn Recti.of_x_y_width_height(x: i32, y: i32, width: i32, height: i32) -> Recti { Recti { at: Vec2i { x, y }, size: Vec2i { x: width, y: height } } }
+pub fn Recti.end(a: Recti) -> Vec2i { a.at.add(a.size) }
+pub fn Recti.area(a: Recti) -> i32 { a.size.x * a.size.y }
+pub fn Recti.real(a: Recti) -> Rect { Rect { at: a.at.real(), size: a.size.real() } }
+pub fn Recti.grow(a: Recti, by: i32) -> Recti { Recti { at: Vec2i { x: a.at.x - by, y: a.at.y - by }, size: Vec2i { x: a.size.x + 2 * by, y: a.size.y + 2 * by } } }
+pub fn Recti.has_point(a: Recti, point: Vec2i) -> bool { point.x >= a.at.x && point.y >= a.at.y && point.x < a.at.x + a.size.x && point.y < a.at.y + a.size.y }
+pub fn Recti.intersects(a: Recti, b: Recti) -> bool { a.at.x < b.at.x + b.size.x && b.at.x < a.at.x + a.size.x && a.at.y < b.at.y + b.size.y && b.at.y < a.at.y + a.size.y }
+pub fn Recti.intersection(a: Recti, b: Recti) -> Recti {
+    if !a.intersects(b) { return Recti {} }
+    let low = a.at.max(b.at)
+    Recti { at: low, size: a.end().min(b.end()).sub(low) }
+}
+
+/// The box round a box that moved to another place.
+pub fn Aabb.moved(a: Aabb, by: Transform) -> Aabb {
+    let made = Aabb { at: by.apply(a.at) }
+    let end = a.end()
+    for x in [a.at.x, end.x] { for y in [a.at.y, end.y] { for z in [a.at.z, end.z] { made = made.expand(by.apply(Vec3 { x, y, z })) } } }
+    made
+}
+pub fn Aabb.distance_to(a: Aabb, point: Vec3) -> f32 { point.sub(point.max(a.at).min(a.end())).length() }
+pub fn Aabb.get_center(a: Aabb) -> Vec3 { a.middle() }
+pub fn Aabb.of_position_size(at: Vec3, size: Vec3) -> Aabb { Aabb { at, size } }
+pub fn Aabb.of_x_y_z_width_height_depth(x: f32, y: f32, z: f32, width: f32, height: f32, depth: f32) -> Aabb { Aabb { at: Vec3 { x, y, z }, size: Vec3 { x: width, y: height, z: depth } } }
+
+/// A flat face in space: the points whose dot product with the normal is d.
+@derive(Copy, Eq, Hash) pub struct Plane { pub normal: Vec3 = Vec3 {}, pub d: f32 = 0.0 }
+
+pub fn Plane.of_v1_v2_v3(a: Vec3, b: Vec3, c: Vec3) -> Plane {
+    let normal = a.sub(c).cross(a.sub(b)).normalized()
+    Plane { normal, d: normal.dot(a) }
+}
+pub fn Plane.distance_to(a: Plane, point: Vec3) -> f32 { a.normal.dot(point) - a.d }
+
+pub fn get_closest_point_to_segment(point: Vec2, a: Vec2, b: Vec2) -> Vec2 { closest_on_segment(point, a, b) }
+pub fn is_polygon_clockwise(points: [Vec2]) -> bool { polygon_clockwise(points) }

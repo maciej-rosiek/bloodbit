@@ -1,0 +1,67 @@
+namespace sound
+
+/// A run of bytes of the file.
+@derive(Copy) struct Piece { at: u64, size: u64 }
+
+/// A packet: its pieces, and how many moments of sound the file says there are at its end, -1 when it does not say.
+@derive(Copy) struct Packet { first: u64 = 0, pieces: u64 = 0, granule: i64 = -1 }
+
+/// The packets of an Ogg file with one stream.
+struct Ogg { bytes: Vec<u8> = [], pieces: Vec<Piece> = [], packets: Vec<Packet> = [] }
+
+fn little(bytes: [u8], at: u64, count: u64) -> u64 {
+    let sum: u64 = 0
+    for i in 0..count { sum = sum | bytes[at + i].to_u64() << (i * 8).to_u32() }
+    sum
+}
+
+const PAGE_HEAD: u64 = 27
+
+fn Ogg.open(move bytes: Vec<u8>) -> Ogg fails { Error } {
+    let ogg = Ogg { bytes: move bytes }
+    let size = ogg.bytes.len()
+    let at: u64 = 0
+    let stream: u64 = 0
+    let open = Packet {}
+    while at < size {
+        if at + PAGE_HEAD > size { break }
+        if little(ogg.bytes, at, 4) != 0x5367674f || ogg.bytes[at + 4] != 0 { fail Error { message: "there is no Ogg page at byte $at" } }
+        let kind = ogg.bytes[at + 5]
+        let owner = little(ogg.bytes, at + 14, 4)
+        if at == 0 { stream = owner } else if owner != stream || kind & 2 != 0 { fail Error { message: "Ogg files with more than one stream are not supported" } }
+        let granule = little(ogg.bytes, at + 6, 8).to_i64()
+        let segments = ogg.bytes[at + 26].to_u64()
+        let table = at + PAGE_HEAD
+        let body = table + segments
+        if body > size { break }
+        if kind & 1 == 0 { open = Packet { first: ogg.pieces.len() } }
+        let piece = Piece { at: body, size: 0 }
+        let ended = false
+        for i in 0..segments {
+            let segment = ogg.bytes[table + i].to_u64()
+            piece.size += segment
+            if segment == 255 { continue }
+            if piece.at + piece.size > size { break }
+            ogg.pieces.push(piece)
+            ogg.packets.push(Packet { first: open.first, pieces: open.pieces + 1 })
+            ended = true
+            open = Packet { first: ogg.pieces.len() }
+            piece = Piece { at: piece.at + piece.size, size: 0 }
+        }
+        if ended && granule >= 0 { let last = ogg.packets.len() - 1; ogg.packets[last].granule = granule }
+        if piece.at + piece.size > size { break }
+        if piece.size > 0 {
+            ogg.pieces.push(piece)
+            open.pieces += 1
+        }
+        at = piece.at + piece.size
+    }
+    move ogg
+}
+
+/// Puts the bytes of a packet where they can be read.
+fn Ogg.gather(ogg: Ogg, packet: u64, mut into: Vec<u8>) {
+    into.clear()
+    let one = ogg.packets[packet]
+    for i in one.first..one.first + one.pieces { for byte in ogg.bytes[ogg.pieces[i].at..ogg.pieces[i].at + ogg.pieces[i].size] { into.push(byte) } }
+}

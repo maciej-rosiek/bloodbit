@@ -1,0 +1,27 @@
+namespace gpu
+
+/// Memory lent to C for one call: descriptions point at each other, so they need fixed addresses.
+struct Loan { blocks: Vec<std.ffi.MutPtr<u8>> = [] }
+
+fn Loan.room<T: std.Copy>(mut loan: Loan, count: u64) -> std.ffi.MutPtr<T> needs { Heap, std.Unsafe } {
+    let block = Heap.malloc(std.num.max(count * std.mem.size_of<T>(), 1))
+    loan.blocks.push(block)
+    std.ffi.MutPtr.from_raw(block.raw())
+}
+
+fn Loan.put<T: std.Copy>(mut loan: Loan, move value: T) -> std.ffi.Ptr<T> needs { Heap, std.Unsafe } {
+    let at: std.ffi.MutPtr<T> = loan.room(1)
+    at.write(move value)
+    std.ffi.Ptr.as_const(at)
+}
+
+fn Loan.put_all<T: std.Copy>(mut loan: Loan, values: [T]) -> std.ffi.Ptr<T> needs { Heap, std.Unsafe } {
+    let at: std.ffi.MutPtr<T> = loan.room(values.len())
+    for i in 0..values.len() { at.write_at(i, values[i].clone()) }
+    std.ffi.Ptr.as_const(at)
+}
+
+fn Loan.give_back(mut loan: Loan) needs { Heap } {
+    for block in loan.blocks { Heap.free(block) }
+    loan.blocks.clear()
+}

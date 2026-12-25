@@ -1,0 +1,260 @@
+// Passes calls on to SDL, and turns its events into one flat record. Keys get the numbers that Godot gives them.
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <string.h>
+
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY };
+
+typedef struct {
+    uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
+    int64_t key;
+    float x, y, across, down;
+} Happening;
+
+static SDL_Window* window;
+static char typed[256];
+static float wheel_x, wheel_y;
+static Happening waiting[8];
+static int waiting_count;
+
+int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* wayland, void** display, void** surface) {
+    char name[128] = {0};
+    memcpy(name, title, length < 127 ? length : 127);
+    SDL_SetAppMetadata(name, NULL, NULL);
+    if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
+    SDL_PropertiesID wish = SDL_CreateProperties();
+    SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, name);
+    SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);
+    SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
+    SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
+    SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
+    SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, true);
+    window = SDL_CreateWindowWithProperties(wish);
+    SDL_DestroyProperties(wish);
+    if (!window) return 2;
+    SDL_PropertiesID held = SDL_GetWindowProperties(window);
+    *surface = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL);
+    *wayland = *surface != NULL;
+    if (*wayland) {
+        *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
+    } else {
+        *display = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
+        *surface = (void*)(uintptr_t)SDL_GetNumberProperty(held, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    }
+    if (!*display) return 3;
+    SDL_StartTextInput(window);
+    return 0;
+}
+
+uint64_t window_trouble(uint8_t* text, uint64_t room) {
+    const char* said = SDL_GetError();
+    uint64_t length = strlen(said);
+    if (length > room) length = room;
+    memcpy(text, said, length);
+    return length;
+}
+
+int32_t window_run_library(const uint8_t* path, uint64_t length, uint64_t* state) {
+    char name[4096] = {0};
+    if (length >= sizeof(name)) return -1;
+    memcpy(name, path, length);
+    SDL_SharedObject* library = SDL_LoadObject(name);
+    int32_t (*play_on)(uint64_t*) = library ? (int32_t (*)(uint64_t*))SDL_LoadFunction(library, "play_on") : NULL;
+    if (!play_on) SDL_Log("%s", SDL_GetError());
+    return play_on ? play_on(state) : -1;
+}
+
+void window_close(void) { SDL_QuitSubSystem(SDL_INIT_VIDEO); }
+
+void window_size(uint32_t* width, uint32_t* height, float* density) {
+    int w = 0, h = 0;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    *width = (uint32_t)w, *height = (uint32_t)h;
+    *density = SDL_GetWindowDisplayScale(window);
+}
+
+static int64_t key_of(SDL_Keycode key) {
+    if (key >= SDLK_F1 && key <= SDLK_F12) return 4194332 + (key - SDLK_F1);
+    if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return 4194439 + (key - SDLK_KP_1);
+    switch (key) {
+        case SDLK_ESCAPE: return 4194305;
+        case SDLK_TAB: return 4194306;
+        case SDLK_BACKSPACE: return 4194308;
+        case SDLK_RETURN: return 4194309;
+        case SDLK_KP_ENTER: return 4194310;
+        case SDLK_INSERT: return 4194311;
+        case SDLK_DELETE: return 4194312;
+        case SDLK_PAUSE: return 4194313;
+        case SDLK_PRINTSCREEN: return 4194314;
+        case SDLK_HOME: return 4194317;
+        case SDLK_END: return 4194318;
+        case SDLK_LEFT: return 4194319;
+        case SDLK_UP: return 4194320;
+        case SDLK_RIGHT: return 4194321;
+        case SDLK_DOWN: return 4194322;
+        case SDLK_PAGEUP: return 4194323;
+        case SDLK_PAGEDOWN: return 4194324;
+        case SDLK_LSHIFT: case SDLK_RSHIFT: return 4194325;
+        case SDLK_LCTRL: case SDLK_RCTRL: return 4194326;
+        case SDLK_LGUI: case SDLK_RGUI: return 4194327;
+        case SDLK_LALT: case SDLK_RALT: return 4194328;
+        case SDLK_CAPSLOCK: return 4194329;
+        case SDLK_KP_MULTIPLY: return 4194433;
+        case SDLK_KP_DIVIDE: return 4194434;
+        case SDLK_KP_MINUS: return 4194435;
+        case SDLK_KP_PERIOD: return 4194436;
+        case SDLK_KP_PLUS: return 4194437;
+        case SDLK_KP_0: return 4194438;
+        default: break;
+    }
+    if (key >= 'a' && key <= 'z') return key - 32;
+    return key < 0x40000000 ? (int64_t)key : 0;
+}
+
+static uint32_t button_of(uint8_t button) { return button == SDL_BUTTON_MIDDLE ? 3 : button == SDL_BUTTON_RIGHT ? 2 : button >= 4 ? button + 4u : button; }
+
+static uint32_t buttons_of(SDL_MouseButtonFlags held) {
+    uint32_t all = 0;
+    if (held & SDL_BUTTON_LMASK) all |= 1;
+    if (held & SDL_BUTTON_RMASK) all |= 2;
+    if (held & SDL_BUTTON_MMASK) all |= 4;
+    if (held & SDL_BUTTON_X1MASK) all |= 128;
+    if (held & SDL_BUTTON_X2MASK) all |= 256;
+    return all;
+}
+
+static void turn(uint32_t button, Happening like) {
+    if (waiting_count > 6) return;
+    like.kind = BUTTON, like.button = button, like.pressed = 1;
+    waiting[waiting_count++] = like;
+    like.pressed = 0;
+    waiting[waiting_count++] = like;
+}
+
+int32_t window_next(Happening* to) {
+    for (;;) {
+        if (waiting_count > 0) {
+            *to = waiting[0];
+            waiting_count--;
+            memmove(waiting, waiting + 1, sizeof(Happening) * (size_t)waiting_count);
+            return 1;
+        }
+        SDL_Event event;
+        if (!SDL_PollEvent(&event)) return 0;
+        Happening made;
+        memset(&made, 0, sizeof(made));
+        float density = SDL_GetWindowPixelDensity(window);
+        SDL_Keymod held = SDL_GetModState();
+        made.ctrl = (held & SDL_KMOD_CTRL) != 0;
+        made.shift = (held & SDL_KMOD_SHIFT) != 0;
+        made.buttons = buttons_of(SDL_GetMouseState(&made.x, &made.y));
+        switch (event.type) {
+            case SDL_EVENT_QUIT:
+                made.kind = QUIT;
+                break;
+            case SDL_EVENT_KEY_DOWN:
+            case SDL_EVENT_KEY_UP:
+                made.kind = KEY;
+                made.pressed = event.key.down;
+                made.echo = event.key.repeat;
+                made.key = key_of(event.key.key);
+                break;
+            case SDL_EVENT_TEXT_INPUT:
+                made.kind = TEXT;
+                SDL_strlcpy(typed, event.text.text, sizeof(typed));
+                break;
+            case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            case SDL_EVENT_MOUSE_BUTTON_UP:
+                made.kind = BUTTON;
+                made.pressed = event.button.down;
+                made.button = button_of(event.button.button);
+                made.clicks = event.button.clicks;
+                made.x = event.button.x, made.y = event.button.y;
+                break;
+            case SDL_EVENT_MOUSE_MOTION:
+                made.kind = MOTION;
+                made.x = event.motion.x, made.y = event.motion.y;
+                made.across = event.motion.xrel, made.down = event.motion.yrel;
+                made.buttons = buttons_of(event.motion.state);
+                break;
+            case SDL_EVENT_MOUSE_WHEEL:
+                made.x = event.wheel.mouse_x * density, made.y = event.wheel.mouse_y * density;
+                wheel_x += event.wheel.x, wheel_y += event.wheel.y;
+                while (wheel_y >= 1) turn(4, made), wheel_y -= 1;
+                while (wheel_y <= -1) turn(5, made), wheel_y += 1;
+                while (wheel_x <= -1) turn(6, made), wheel_x += 1;
+                while (wheel_x >= 1) turn(7, made), wheel_x -= 1;
+                continue;
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            case SDL_EVENT_WINDOW_DISPLAY_SCALE_CHANGED:
+                made.kind = SIZE;
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                made.kind = AWAY;
+                break;
+            default:
+                continue;
+        }
+        made.x *= density, made.y *= density, made.across *= density, made.down *= density;
+        *to = made;
+        return 1;
+    }
+}
+
+uint64_t window_typed(uint8_t* text, uint64_t room) {
+    uint64_t length = strlen(typed);
+    if (length > room) length = room;
+    memcpy(text, typed, length);
+    return length;
+}
+
+void window_copy(const uint8_t* text, uint64_t length) {
+    char* whole = SDL_malloc(length + 1);
+    memcpy(whole, text, length);
+    whole[length] = 0;
+    SDL_SetClipboardText(whole);
+    SDL_free(whole);
+}
+
+uint64_t window_paste(uint8_t* text, uint64_t room) {
+    char* held = SDL_GetClipboardText();
+    uint64_t length = strlen(held);
+    if (length > room) length = room;
+    memcpy(text, held, length);
+    SDL_free(held);
+    return length;
+}
+
+void window_pointer(uint32_t shape) {
+    static SDL_Cursor* shapes[5];
+    static const SDL_SystemCursor kinds[5] = {SDL_SYSTEM_CURSOR_DEFAULT, SDL_SYSTEM_CURSOR_POINTER, SDL_SYSTEM_CURSOR_TEXT, SDL_SYSTEM_CURSOR_MOVE, SDL_SYSTEM_CURSOR_CROSSHAIR};
+    if (shape > 4) shape = 0;
+    if (!shapes[shape]) shapes[shape] = SDL_CreateSystemCursor(kinds[shape]);
+    SDL_SetCursor(shapes[shape]);
+}
+
+static _Atomic(SDL_AudioStream*) speaker;
+
+// Two numbers for each moment, left and right, `rate` moments in a second.
+int32_t window_speaker(uint32_t rate) {
+    if (!SDL_InitSubSystem(SDL_INIT_AUDIO)) return 1;
+    SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, (int)rate};
+    speaker = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    if (!speaker) return 2;
+    SDL_ResumeAudioStreamDevice(speaker);
+    return 0;
+}
+
+uint32_t window_speaking(void) { return speaker != NULL; }
+
+uint32_t window_queued(void) { return speaker ? (uint32_t)(SDL_GetAudioStreamQueued(speaker) / 8) : 0; }
+
+void window_sound(const float* sound, uint64_t count) {
+    if (speaker) SDL_PutAudioStreamData(speaker, sound, (int)(count * sizeof(float)));
+}
+
+void window_silence(void) {
+    if (speaker) SDL_DestroyAudioStream(speaker);
+    speaker = NULL;
+    SDL_Quit();
+}

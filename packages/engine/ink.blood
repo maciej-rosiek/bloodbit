@@ -1,0 +1,453 @@
+/// Drawing in two dimensions: lines, shapes, pictures and words as triangles.
+namespace engine
+
+/// Adds triangles to the drawing of a node: three corners for each, with a place on the picture and a colour.
+fn Canvas.begin(mut c: Canvas, picture: Option<u32>, filter: stage.Filter) {
+    let count = c.marks.len()
+    let first = (c.ink.len() / 5).to_u32()
+    if count > 0 {
+        let last = c.marks[count - 1]
+        if last.picture == picture && last.filter == filter { return }
+    }
+    c.marks.push(Mark { picture, filter, first, count: 0 })
+}
+
+fn Canvas.corner(mut c: Canvas, at: geo.Vec2, on: geo.Vec2, colour: f32) {
+    let place = c.pen.apply(at)
+    c.ink.push(place.x)
+    c.ink.push(place.y)
+    c.ink.push(on.x)
+    c.ink.push(on.y)
+    c.ink.push(colour)
+    let last = c.marks.len() - 1
+    c.marks[last].count += 1
+}
+
+/// The middle of the white pixels at the start of the sheet of letters: plain shapes are drawn with it.
+const PLAIN: geo.Vec2 = geo.Vec2 { x: 0.0009765625, y: 0.0009765625 }
+
+fn paint_of(colour: geo.Colour) -> f32 { std.f32.from_bits(colour.packed()) }
+
+fn Canvas.three(mut c: Canvas, a: geo.Vec2, b: geo.Vec2, d: geo.Vec2, colour: f32) {
+    c.corner(a, PLAIN, colour)
+    c.corner(b, PLAIN, colour)
+    c.corner(d, PLAIN, colour)
+}
+
+/// Four corners round a face, each with its colour.
+fn Canvas.four(mut c: Canvas, a: geo.Vec2, b: geo.Vec2, d: geo.Vec2, f: geo.Vec2, near: f32, far: f32) {
+    c.corner(a, PLAIN, near)
+    c.corner(b, PLAIN, near)
+    c.corner(d, PLAIN, far)
+    c.corner(a, PLAIN, near)
+    c.corner(d, PLAIN, far)
+    c.corner(f, PLAIN, far)
+}
+
+fn Canvas.face(mut c: Canvas, to: geo.Rect, on: geo.Rect, colour: f32) {
+    let a = to.at
+    let b = to.end()
+    let u = on.at
+    let v = on.end()
+    c.corner(a, u, colour)
+    c.corner(geo.vec2(b.x, a.y), geo.vec2(v.x, u.y), colour)
+    c.corner(b, v, colour)
+    c.corner(a, u, colour)
+    c.corner(b, v, colour)
+    c.corner(geo.vec2(a.x, b.y), geo.vec2(u.x, v.y), colour)
+}
+
+const WHITE_SPOT: geo.Rect = geo.Rect { at: PLAIN, size: geo.Vec2.ZERO }
+
+fn Canvas.block(mut c: Canvas, r: geo.Rect, colour: geo.Colour) {
+    if c.material == 0 { c.face(r, WHITE_SPOT, paint_of(colour)); return }
+    c.begin(Option.None, .Smooth)
+    c.face(r, geo.rect(0.0, 0.0, 1.0, 1.0), paint_of(colour))
+}
+
+/// A band along points; `soft` adds a rim that fades out over one point.
+fn Canvas.band(mut c: Canvas, points: [geo.Vec2], colours: [geo.Colour], width: f32, soft: bool) {
+    let count = points.len()
+    if count < 2 { return }
+    let closed = count > 2 && points[0].nearly(points[count - 1])
+    let half = std.f32.max(width, 1.0) / 2.0
+    let edges: Vec<geo.Vec2> = []
+    for i in 0..count {
+        let before = if i > 0 { points[i].sub(points[i - 1]).normalized() } else if closed { points[i].sub(points[count - 2]).normalized() } else { geo.Vec2.ZERO }
+        let after = if i + 1 < count { points[i + 1].sub(points[i]).normalized() } else if closed { points[1].sub(points[0]).normalized() } else { geo.Vec2.ZERO }
+        let way = before.add(after)
+        let side = if way.length_squared() < 0.0001 { (if before == geo.Vec2.ZERO { after } else { before }).orthogonal() } else { way.normalized().orthogonal() }
+        let other = if before == geo.Vec2.ZERO { after } else { before }
+        let close = std.f32.max(side.dot(other.orthogonal()), 0.35)
+        edges.push(side.scale(1.0 / close))
+    }
+    for i in 0..count - 1 {
+        let near = if i < colours.len() { colours[i] } else { colours[colours.len() - 1] }
+        let far = if i + 1 < colours.len() { colours[i + 1] } else { colours[colours.len() - 1] }
+        let a = points[i]
+        let b = points[i + 1]
+        c.four(a.add(edges[i].scale(half)), a.sub(edges[i].scale(half)), b.sub(edges[i + 1].scale(half)), b.add(edges[i + 1].scale(half)), paint_of(near), paint_of(far))
+        if soft {
+            for way in [half, -half] {
+                let out = way + geo.sign(way)
+                let a0 = a.add(edges[i].scale(way))
+                let b0 = b.add(edges[i + 1].scale(way))
+                let a1 = a.add(edges[i].scale(out))
+                let b1 = b.add(edges[i + 1].scale(out))
+                c.corner(a0, PLAIN, paint_of(near)); c.corner(b0, PLAIN, paint_of(far)); c.corner(b1, PLAIN, paint_of(far.with_a(0.0)))
+                c.corner(a0, PLAIN, paint_of(near)); c.corner(b1, PLAIN, paint_of(far.with_a(0.0))); c.corner(a1, PLAIN, paint_of(near.with_a(0.0)))
+            }
+        }
+    }
+}
+
+fn round_points(middle: geo.Vec2, radius: f32, start: f32, end: f32, count: u64) -> Vec<geo.Vec2> {
+    let all: Vec<geo.Vec2> = []
+    for i in 0..count { all.push(middle.add(geo.Vec2.from_angle(start + (end - start) * i.to_f32() / (count - 1).to_f32()).scale(radius))) }
+    all
+}
+
+fn Canvas.disc(mut c: Canvas, middle: geo.Vec2, radius: f32, colour: geo.Colour, soft: bool) {
+    let count = std.num.min(std.f32.ceil(std.f32.sqrt(std.f32.max(radius, 1.0)) * 8.0).to_u64() + 8, 64)
+    let rim = round_points(middle, radius, 0.0, geo.TAU, count + 1)
+    let paint = paint_of(colour)
+    for i in 0..count {
+        c.three(middle, rim[i], rim[i + 1], paint)
+        if soft {
+            let a = rim[i].add(rim[i].sub(middle).normalized())
+            let b = rim[i + 1].add(rim[i + 1].sub(middle).normalized())
+            c.four(rim[i], rim[i + 1], b, a, paint, paint_of(colour.with_a(0.0)))
+        }
+    }
+}
+
+/// The triangles of a simple shape, by cutting off its ears.
+pub fn triangles_of(points: [geo.Vec2]) -> Vec<u32> {
+    let left: Vec<u32> = []
+    let made: Vec<u32> = []
+    let area: f32 = 0.0
+    for i in 0..points.len() {
+        left.push(i.to_u32())
+        area += points[i].cross(points[(i + 1) % points.len()])
+    }
+    let way: f32 = if area < 0.0 { -1.0 } else { 1.0 }
+    let misses: u64 = 0
+    let i: u64 = 0
+    while left.len() > 3 && misses <= left.len() {
+        let count = left.len()
+        let ia = left[(i + count - 1) % count]
+        let ib = left[i % count]
+        let ic = left[(i + 1) % count]
+        let a = points[ia.to_u64()]
+        let b = points[ib.to_u64()]
+        let d = points[ic.to_u64()]
+        let ear = b.sub(a).cross(d.sub(b)) * way > 0.0
+        if ear {
+            for index in left {
+                if index == ia || index == ib || index == ic { continue }
+                let p = points[index.to_u64()]
+                if b.sub(a).cross(p.sub(a)) * way >= 0.0 && d.sub(b).cross(p.sub(b)) * way >= 0.0 && a.sub(d).cross(p.sub(d)) * way >= 0.0 && p != a && p != b && p != d { ear = false; break }
+            }
+        }
+        if ear {
+            made.push(ia)
+            made.push(ib)
+            made.push(ic)
+            let _ = left.remove(i % count) ?? 0
+            misses = 0
+            i = (i % count + count - 1) % count
+        } else {
+            misses += 1
+            i += 1
+        }
+    }
+    if left.len() == 3 { for index in left { made.push(index) } }
+    made
+}
+
+// What games draw.
+
+fn Engine.brush(mut e: Engine, node: u64) -> u64 {
+    let at = row(node)
+    let sheet = e.sheet()
+    e.nodes[at].canvas.begin(.Some(sheet), .Smooth)
+    at
+}
+fn Engine.filter(e: Engine, node: u64) -> stage.Filter {
+    match e.nodes[row(node)].canvas.filter {
+        1 | 3 | 5 => .Sharp,
+        4 | 6 => .Layered,
+        _ => .Smooth,
+    }
+}
+
+/// The picture of the stage with all letters.
+fn Engine.sheet(mut e: Engine) -> u32 {
+    let known = e.glyphs.picture
+    if known is .Some(picture) { return picture }
+    let made = e.stage.picture(stage.Picture { width: SHEET.to_u32(), height: SHEET.to_u32(), layers: [Vec.zeroed_u8(SHEET * SHEET * 4)] })
+    e.glyphs.picture = .Some(made)
+    made
+}
+
+pub fn Engine.canvas_item_draw_set_transform(mut e: Engine, node: u64, position: geo.Vec2, rotation: f32, scale: Option<geo.Vec2>) {
+    let by = if scale is .Some(given) { given } else { geo.Vec2.ONE }
+    e.nodes[row(node)].canvas.pen = geo.Transform2.of_rotation_scale_skew_origin(rotation, by, 0.0, position)
+}
+pub fn Engine.canvas_item_draw_set_transform_matrix(mut e: Engine, node: u64, xform: geo.Transform2) { e.nodes[row(node)].canvas.pen = xform }
+pub fn Engine.canvas_item_draw_line(mut e: Engine, node: u64, from_: geo.Vec2, to: geo.Vec2, color: geo.Colour, width: f32, antialiased: bool) { let at = e.brush(node); e.nodes[at].canvas.band([from_, to], [color], width, antialiased) }
+pub fn Engine.canvas_item_draw_polyline(mut e: Engine, node: u64, points: [geo.Vec2], color: geo.Colour, width: f32, antialiased: bool) { let at = e.brush(node); e.nodes[at].canvas.band(points, [color], width, antialiased) }
+pub fn Engine.canvas_item_draw_polyline_points(mut e: Engine, node: u64, points: [geo.Vec2], color: geo.Colour, width: f32, antialiased: bool) { e.canvas_item_draw_polyline(node, points, color, width, antialiased) }
+pub fn Engine.canvas_item_draw_arc(mut e: Engine, node: u64, center: geo.Vec2, radius: f32, start_angle: f32, end_angle: f32, point_count: i32, color: geo.Colour, width: f32, antialiased: bool) {
+    let at = e.brush(node)
+    e.nodes[at].canvas.band(round_points(center, radius, start_angle, end_angle, std.num.max(point_count, 2).to_u64()), [color], width, antialiased)
+}
+pub fn Engine.canvas_item_draw_circle(mut e: Engine, node: u64, position: geo.Vec2, radius: f32, color: geo.Colour) { let at = e.brush(node); e.nodes[at].canvas.disc(position, radius, color, false) }
+pub fn Engine.canvas_item_draw_circle_filled_width(mut e: Engine, node: u64, position: geo.Vec2, radius: f32, color: geo.Colour, filled: bool, width: f32, antialiased: bool) {
+    let at = e.brush(node)
+    if filled { e.nodes[at].canvas.disc(position, radius, color, antialiased) } else { e.nodes[at].canvas.band(round_points(position, radius, 0.0, geo.TAU, 65), [color], width, antialiased) }
+}
+pub fn Engine.canvas_item_draw_rect(mut e: Engine, node: u64, rect: geo.Rect, color: geo.Colour, filled: bool, width: f32) {
+    let at = e.brush(node)
+    if filled { e.nodes[at].canvas.block(rect, color); return }
+    let wide = std.f32.max(width, 1.0)
+    let out = rect.grow(wide / 2.0)
+    e.nodes[at].canvas.block(geo.rect(out.at.x, out.at.y, out.size.x, wide), color)
+    e.nodes[at].canvas.block(geo.rect(out.at.x, out.end().y - wide, out.size.x, wide), color)
+    e.nodes[at].canvas.block(geo.rect(out.at.x, out.at.y + wide, wide, out.size.y - wide * 2.0), color)
+    e.nodes[at].canvas.block(geo.rect(out.end().x - wide, out.at.y + wide, wide, out.size.y - wide * 2.0), color)
+}
+pub fn Engine.canvas_item_draw_rect_antialiased(mut e: Engine, node: u64, rect: geo.Rect, color: geo.Colour, filled: bool, width: f32, antialiased: bool) { e.canvas_item_draw_rect(node, rect, color, filled, width) }
+
+/// The picture of a texture and the part of it that a rectangle of the texture covers, from 0 to 1.
+fn Engine.part_of(e: Engine, texture: u64, part: Option<geo.Rect>) -> (Option<u32>, geo.Rect) {
+    if texture == 0 || list_of(texture) != TEXTURES { return (Option.None, geo.Rect {}) }
+    let at = row(texture)
+    let area = if part is .Some(given) { given } else { geo.Rect { size: e.texture_size(texture) } }
+    if e.textures[at].kind == .Part { return e.part_of(e.textures[at].of, .Some(geo.Rect { at: area.at.add(e.textures[at].part.at), size: area.size })) }
+    let size = geo.vec2(e.textures[at].width.to_f32(), e.textures[at].height.to_f32())
+    (e.textures[at].picture, geo.Rect { at: area.at.div(size), size: area.size.div(size) })
+}
+
+fn Engine.polygon(mut e: Engine, node: u64, points: [geo.Vec2], colours: [geo.Colour], uvs: [geo.Vec2], texture: u64) {
+    let shown = e.part_of(texture, Option.None)
+    let at = e.brush(node)
+    let filter = e.filter(node)
+    let painted = shown.0.is_some()
+    if painted { e.nodes[at].canvas.begin(shown.0, filter) }
+    for index in triangles_of(points) {
+        let i = index.to_u64()
+        let on = if painted && i < uvs.len() { shown.1.at.add(uvs[i].mul(shown.1.size)) } else { PLAIN }
+        e.nodes[at].canvas.corner(points[i], on, paint_of(if i < colours.len() { colours[i] } else { colours[0] }))
+    }
+}
+pub fn Engine.canvas_item_draw_colored_polygon(mut e: Engine, node: u64, points: [geo.Vec2], color: geo.Colour, uvs: [geo.Vec2], texture: u64) { e.polygon(node, points, [color], uvs, texture) }
+pub fn Engine.canvas_item_draw_polygon(mut e: Engine, node: u64, points: [geo.Vec2], colors: [geo.Colour], uvs: [geo.Vec2], texture: u64) { e.polygon(node, points, colors, uvs, texture) }
+pub fn Engine.rendering_server_canvas_item_add_triangle_array(mut e: Engine, item: u64, indices: [i32], points: [geo.Vec2], colors: [geo.Colour], uvs: [geo.Vec2], bones: [i32], weights: [f32], texture: u64, count: i32) {
+    let shown = e.part_of(texture, Option.None)
+    let at = e.brush(item)
+    let filter = e.filter(item)
+    if shown.0.is_some() { e.nodes[at].canvas.begin(shown.0, filter) }
+    for index in indices {
+        let i = index.to_u64()
+        e.nodes[at].canvas.corner(points[i], if shown.0.is_some() && i < uvs.len() { uvs[i] } else { PLAIN }, paint_of(if i < colors.len() { colors[i] } else { colors[0] }))
+    }
+}
+
+pub fn Engine.canvas_item_draw_texture_rect(mut e: Engine, node: u64, texture: u64, rect: geo.Rect, tile: bool, modulate: Option<geo.Colour>, transpose: bool) {
+    e.draw_picture(node, texture, rect, Option.None, if modulate is .Some(given) { given } else { geo.Colour.WHITE })
+}
+pub fn Engine.canvas_item_draw_texture_rect_region(mut e: Engine, node: u64, texture: u64, rect: geo.Rect, src_rect: geo.Rect, modulate: Option<geo.Colour>, transpose: bool, clip_uv: bool) {
+    e.draw_picture(node, texture, rect, .Some(src_rect), if modulate is .Some(given) { given } else { geo.Colour.WHITE })
+}
+/// Like Godot, a rectangle of a size below zero stays in its place and turns the picture round.
+fn Engine.draw_picture(mut e: Engine, node: u64, texture: u64, rect: geo.Rect, part: Option<geo.Rect>, colour: geo.Colour) {
+    let shown = e.part_of(texture, part)
+    if shown.0.is_none() { return }
+    let filter = e.filter(node)
+    let at = row(node)
+    let (place, on) = (rect, shown.1)
+    if rect.size.x < 0.0 { place.size.x = -rect.size.x; on.at.x += on.size.x; on.size.x = -on.size.x }
+    if rect.size.y < 0.0 { place.size.y = -rect.size.y; on.at.y += on.size.y; on.size.y = -on.size.y }
+    e.nodes[at].canvas.begin(shown.0, filter)
+    e.nodes[at].canvas.face(place, on, paint_of(colour))
+}
+
+/// Draws a mesh of flat triangles once for each copy.
+pub fn Engine.canvas_item_draw_multimesh(mut e: Engine, node: u64, multimesh: u64, texture: u64) {
+    let crowd = row(multimesh)
+    let mesh = e.crowds[crowd].mesh
+    if mesh == 0 { return }
+    e.shape(mesh)
+    if e.meshes[row(mesh)].surfaces.len() == 0 { return }
+    let held = e.meshes[row(mesh)].surfaces[0].mesh.to_u64()
+    let shown = e.part_of(texture, Option.None)
+    let at = e.brush(node)
+    let filter = e.filter(node)
+    if shown.0.is_some() { e.nodes[at].canvas.begin(shown.0, filter) }
+    let step = e.crowds[crowd].step()
+    let colours = e.crowds[crowd].colours
+    let count = if e.crowds[crowd].visible >= 0 { e.crowds[crowd].visible } else { e.crowds[crowd].count }
+    for i in 0..std.num.min(count.to_u64(), e.crowds[crowd].numbers.len() / step) {
+        let from_ = i * step
+        let n = e.crowds[crowd].numbers[from_..from_ + step].to_vec()
+        let place = geo.Transform2 { x: geo.vec2(n[0], n[4]), y: geo.vec2(n[1], n[5]), origin: geo.vec2(n[3], n[7]) }
+        let tint = if colours { geo.rgba(n[8], n[9], n[10], n[11]) } else { geo.Colour.WHITE }
+        for k in 0..e.stage.meshes[held].indices.len() {
+            let index = e.stage.meshes[held].indices[k].to_u64() * stage.CORNER
+            let p = geo.vec2(e.stage.meshes[held].numbers[index], e.stage.meshes[held].numbers[index + 1])
+            let uv = geo.vec2(e.stage.meshes[held].numbers[index + 7], e.stage.meshes[held].numbers[index + 8])
+            let own_colour = unpacked(e.stage.meshes[held].numbers[index + 6])
+            e.nodes[at].canvas.corner(place.apply(p), if shown.0.is_some() { shown.1.at.add(uv.mul(shown.1.size)) } else { PLAIN }, paint_of(own_colour.mul(tint)))
+        }
+    }
+}
+
+fn unpacked(paint: f32) -> geo.Colour {
+    let bits = paint.to_bits()
+    geo.rgba((bits & 255).to_f32() / 255.0, (bits >> 8 & 255).to_f32() / 255.0, (bits >> 16 & 255).to_f32() / 255.0, (bits >> 24).to_f32() / 255.0)
+}
+
+// Frames.
+
+/// The rim of a box with round corners, a little inside (`by` > 0) or outside of it; six points for each corner.
+fn rim_of(r: geo.Rect, corners: [i32; 4], by: [f32; 4]) -> Vec<geo.Vec2> {
+    let all: Vec<geo.Vec2> = []
+    let inner = geo.rect(r.at.x + by[0], r.at.y + by[1], r.size.x - by[0] - by[2], r.size.y - by[1] - by[3])
+    let most = std.f32.min(r.size.x, r.size.y) / 2.0
+    for k in 0..4u64 {
+        let radius = std.f32.min(corners[k].to_f32(), most)
+        let left = k == 0 || k == 3
+        let top = k == 0 || k == 1
+        let rx = std.f32.max(radius - (if left { by[0] } else { by[2] }), 0.0)
+        let ry = std.f32.max(radius - (if top { by[1] } else { by[3] }), 0.0)
+        if radius == 0.0 { rx = 0.0; ry = 0.0 }
+        let middle = geo.vec2(if left { inner.at.x + rx } else { inner.end().x - rx }, if top { inner.at.y + ry } else { inner.end().y - ry })
+        for i in 0..6u64 {
+            let angle = geo.PI + k.to_f32() * geo.PI / 2.0 + i.to_f32() / 5.0 * geo.PI / 2.0
+            all.push(middle.add(geo.vec2(geo.cos(angle) * rx, geo.sin(angle) * ry)))
+        }
+    }
+    all
+}
+
+fn Canvas.ring(mut c: Canvas, outer: [geo.Vec2], inner: [geo.Vec2], near: geo.Colour, far: geo.Colour) {
+    let count = outer.len()
+    for i in 0..count {
+        let next = (i + 1) % count
+        c.corner(outer[i], PLAIN, paint_of(near)); c.corner(outer[next], PLAIN, paint_of(near)); c.corner(inner[next], PLAIN, paint_of(far))
+        c.corner(outer[i], PLAIN, paint_of(near)); c.corner(inner[next], PLAIN, paint_of(far)); c.corner(inner[i], PLAIN, paint_of(far))
+    }
+}
+fn Canvas.fill(mut c: Canvas, rim: [geo.Vec2], colour: geo.Colour) { for i in 1..rim.len() - 1 { c.three(rim[0], rim[i], rim[i + 1], paint_of(colour)) } }
+
+fn even(by: f32) -> [f32; 4] { [by, by, by, by] }
+fn added(a: [f32; 4], b: [f32; 4], times: f32) -> [f32; 4] { [a[0] + b[0] * times, a[1] + b[1] * times, a[2] + b[2] * times, a[3] + b[3] * times] }
+
+fn Canvas.frame(mut c: Canvas, style: Style, rect: geo.Rect) {
+    match style.frame {
+        .Empty => {}
+        .Line => {
+            let thick = style.thick.to_f32()
+            if style.upright { c.block(geo.rect(rect.at.x, rect.at.y - style.before, thick, rect.size.y + style.before + style.after), style.fill) } else { c.block(geo.rect(rect.at.x - style.before, rect.at.y, rect.size.x + style.before + style.after, thick), style.fill) }
+        }
+        .Flat => {
+            let r = geo.rect(rect.at.x - style.expand[0], rect.at.y - style.expand[1], rect.size.x + style.expand[0] + style.expand[2], rect.size.y + style.expand[1] + style.expand[3])
+            if r.size.x <= 0.0 || r.size.y <= 0.0 { return }
+            let round = false
+            let rims = false
+            for i in 0..4u64 { if style.corners[i] > 0 { round = true }; if style.rims[i] > 0 { rims = true } }
+            if style.shade_size > 0 {
+                let under = geo.Rect { at: r.at.add(style.shade_at), size: r.size }
+                let far = rim_of(under.grow(style.shade_size.to_f32()), [style.corners[0] + style.shade_size, style.corners[1] + style.shade_size, style.corners[2] + style.shade_size, style.corners[3] + style.shade_size], even(0.0))
+                let near = rim_of(under, style.corners, even(0.0))
+                c.ring(far, near, style.shade.with_a(0.0), style.shade)
+                c.fill(near, style.shade)
+            }
+            let soft: f32 = if round { 0.5 } else { 0.0 }
+            let widths: [f32; 4] = [style.rims[0].to_f32(), style.rims[1].to_f32(), style.rims[2].to_f32(), style.rims[3].to_f32()]
+            if rims {
+                let framed = even(0.0)
+                let open = even(0.0)
+                for i in 0..4u64 { if style.rims[i] > 0 { framed[i] = soft } else { open[i] = soft } }
+                if style.filled {
+                    let middle = rim_of(r, style.corners, added(widths, open, 1.0))
+                    c.fill(middle, style.fill)
+                    if round { c.ring(rim_of(r, style.corners, added(widths, open, -1.0)), middle, style.fill.with_a(0.0), style.fill) }
+                }
+                let inner = rim_of(r, style.corners, widths)
+                let outer = rim_of(r, style.corners, framed)
+                c.ring(outer, inner, style.rim, style.rim)
+                if round {
+                    c.ring(rim_of(r, style.corners, added(even(0.0), framed, -1.0)), outer, style.rim.with_a(0.0), style.rim)
+                    c.ring(inner, rim_of(r, style.corners, added(widths, framed, 1.0)), style.rim, style.rim.with_a(0.0))
+                }
+            } else if style.filled {
+                if !round { c.block(r, style.fill); return }
+                let outer = rim_of(r, style.corners, even(soft))
+                c.fill(outer, style.fill)
+                c.ring(rim_of(r, style.corners, even(-soft)), outer, style.fill.with_a(0.0), style.fill)
+            }
+        }
+    }
+}
+
+pub fn Engine.canvas_item_draw_style_box(mut e: Engine, node: u64, style_box: u64, rect: geo.Rect) {
+    if style_box == 0 { return }
+    let at = e.brush(node)
+    let style = e.styles[row(style_box)]
+    e.nodes[at].canvas.frame(style, rect)
+}
+fn Engine.draw_frame(mut e: Engine, node: u64, name: str, rect: geo.Rect) { e.canvas_item_draw_style_box(node, e.style_of(node, name), rect) }
+
+// Words.
+
+/// Writes letters from a pen on the base line. What lies outside of `inside` is cut off.
+fn Engine.write_letters(mut e: Engine, node: u64, font: u64, size: i32, pen: geo.Vec2, letters: [u32], colour: geo.Colour, rim: f32, inside: Option<geo.Rect>) {
+    let at = e.brush(node)
+    let scale = e.screen.scale
+    let steps = e.steps(font, size, letters)
+    let paint = paint_of(colour)
+    let x = pen.x
+    for i in 0..letters.len() {
+        let letter = letters[i]
+        if letter > 32 {
+            let from_ = e.font_for(font, letter)
+            let glyph = e.fonts[row(from_)].glyph(letter)
+            let across = x * scale
+            let whole = e.whole_steps(from_, size)
+            let left = if whole { std.f32.round(across) } else { std.f32.floor(across + 0.125) }
+            let shift = if !whole { std.f32.max((across - left) * 4.0 + 0.5, 0.0).to_u32() & 3 } else { 0 }
+            let shown = e.painted(from_, glyph, size.to_f32() * scale, shift, rim * scale)
+            if shown.size.x > 0.0 {
+                let to = geo.Rect { at: geo.vec2(left, std.f32.round(pen.y * scale)).add(shown.from_pen).over(scale), size: shown.size.over(scale) }
+                let on = geo.Rect { at: shown.at.over(SHEET.to_f32()), size: shown.size.over(SHEET.to_f32()) }
+                if inside is .Some(area) {
+                    let kept = to.shared(area)
+                    if kept.size.x > 0.0 && kept.size.y > 0.0 {
+                        let part = geo.Rect { at: on.at.add(kept.at.sub(to.at).div(to.size).mul(on.size)), size: kept.size.div(to.size).mul(on.size) }
+                        e.nodes[at].canvas.face(kept, part, paint)
+                    }
+                } else { e.nodes[at].canvas.face(to, on, paint) }
+            }
+        }
+        x += steps[i]
+    }
+}
+
+fn Engine.draw_words(mut e: Engine, node: u64, font: u64, at: geo.Vec2, text: str, alignment: i64, width: f32, size: i32, colour: geo.Colour, rim: f32) {
+    if font == 0 { return }
+    let pen = at
+    if width > 0.0 && alignment != 0 {
+        let wide = e.width_of(font, size, text)
+        if alignment == 1 { pen.x += std.f32.floor((width - wide) / 2.0) } else if alignment == 2 { pen.x += width - wide }
+    }
+    e.write_letters(node, font, size, pen, letters_of(text), colour, rim, Option.None)
+}
+
+pub fn Engine.canvas_item_draw_string(mut e: Engine, node: u64, font: u64, pos: geo.Vec2, text: str, alignment: i64, width: f32, font_size: i32, modulate: Option<geo.Colour>, justification_flags: i64, direction: i64, orientation: i64, oversampling: f32) {
+    e.draw_words(node, font, pos, text, alignment, width, font_size, if modulate is .Some(given) { given } else { geo.Colour.WHITE }, 0.0)
+}
+pub fn Engine.canvas_item_draw_string_outline(mut e: Engine, node: u64, font: u64, pos: geo.Vec2, text: str, alignment: i64, width: f32, font_size: i32, size: i32, modulate: Option<geo.Colour>, justification_flags: i64, direction: i64, orientation: i64, oversampling: f32) {
+    e.draw_words(node, font, pos, text, alignment, width, font_size, if modulate is .Some(given) { given } else { geo.Colour.WHITE }, size.to_f32() / 4.0)
+}

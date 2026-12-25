@@ -1,0 +1,98 @@
+namespace stage
+
+/// The numbers of one corner in `Mesh.numbers`: place 3, normal 3, colour 1 (four bytes), uv 2, second uv 2, custom 4.
+pub const CORNER: u64 = 15
+
+@derive(Copy) pub struct Corner {
+    pub place: geo.Vec3 = geo.Vec3 {}
+    pub normal: geo.Vec3 = geo.Vec3.UP
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub uv: geo.Vec2 = geo.Vec2 {}
+    pub uv2: geo.Vec2 = geo.Vec2 {}
+    pub custom: geo.Vec4 = geo.Vec4 {}
+}
+
+/// Triangles, clockwise when seen from their front.
+pub struct Mesh {
+    pub numbers: Vec<f32> = []
+    pub indices: Vec<u32> = []
+    pub low: geo.Vec3 = geo.Vec3.INF
+    pub high: geo.Vec3 = geo.Vec3.LOWEST
+    /// Fewer triangles over the same corners for small pictures: the length of their edges in metres, the first index and the count.
+    /// They lie in `indices` after the full ones.
+    pub levels: Vec<(f32, u32, u32)> = []
+    /// Changes when the mesh does.
+    pub version: u32 = 0
+}
+
+/// The indices of all triangles, without those of the levels.
+pub fn Mesh.full(mesh: Mesh) -> u32 { if mesh.levels.len() == 0 { mesh.indices.len().to_u32() } else { mesh.levels[0].1 } }
+
+/// Adds triangles for small pictures; the levels must come from fine to coarse.
+pub fn Mesh.level(mut mesh: Mesh, edge: f32, triangles: [i32]) {
+    let first = mesh.indices.len().to_u32()
+    for index in triangles { mesh.indices.push(index.to_u32()) }
+    mesh.levels.push((edge, first, triangles.len().to_u32()))
+}
+
+pub fn Mesh.corners(mesh: Mesh) -> u32 { (mesh.numbers.len() / CORNER).to_u32() }
+
+pub fn Mesh.corner(mut mesh: Mesh, corner: Corner) -> u32 {
+    let index = mesh.corners()
+    let place = corner.place
+    let normal = corner.normal
+    for number in [place.x, place.y, place.z, normal.x, normal.y, normal.z, std.f32.from_bits(corner.colour.packed()), corner.uv.x, corner.uv.y, corner.uv2.x, corner.uv2.y, corner.custom.x, corner.custom.y, corner.custom.z, corner.custom.w] { mesh.numbers.push(number) }
+    mesh.low = mesh.low.min(place)
+    mesh.high = mesh.high.max(place)
+    index
+}
+
+pub fn Mesh.triangle(mut mesh: Mesh, a: u32, b: u32, c: u32) {
+    mesh.indices.push(a)
+    mesh.indices.push(b)
+    mesh.indices.push(c)
+}
+
+/// A flat triangle with its own corners.
+pub fn Mesh.facet(mut mesh: Mesh, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, colour: geo.Colour) {
+    let normal = c.sub(a).cross(b.sub(a)).normalized()
+    let first = mesh.corner(Corner { place: a, normal, colour })
+    let second = mesh.corner(Corner { place: b, normal, colour })
+    let third = mesh.corner(Corner { place: c, normal, colour })
+    mesh.triangle(first, second, third)
+}
+
+pub fn Mesh.quad(mut mesh: Mesh, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3, colour: geo.Colour) {
+    mesh.facet(a, b, c, colour)
+    mesh.facet(a, c, d, colour)
+}
+
+pub fn Mesh.place(mesh: Mesh, corner: u32) -> geo.Vec3 {
+    let at = corner.to_u64() * CORNER
+    geo.vec3(mesh.numbers[at], mesh.numbers[at + 1], mesh.numbers[at + 2])
+}
+
+/// Adds another mesh, moved.
+pub fn Mesh.join(mut mesh: Mesh, other: Mesh, to: geo.Transform) {
+    let first = mesh.corners()
+    for i in 0..other.corners().to_u64() {
+        let at = i * CORNER
+        let n = other.numbers
+        let place = to.apply(geo.vec3(n[at], n[at + 1], n[at + 2]))
+        let normal = to.basis.apply(geo.vec3(n[at + 3], n[at + 4], n[at + 5])).normalized()
+        for number in [place.x, place.y, place.z, normal.x, normal.y, normal.z] { mesh.numbers.push(number) }
+        for k in 6..CORNER { mesh.numbers.push(n[at + k]) }
+        mesh.low = mesh.low.min(place)
+        mesh.high = mesh.high.max(place)
+    }
+    for index in other.indices { mesh.indices.push(index + first) }
+}
+
+pub fn Mesh.empty(mesh: Mesh) -> bool { mesh.indices.len() == 0 }
+
+/// The levels in words, for measurements.
+pub fn Mesh.told_levels(mesh: Mesh) -> str {
+    let told = ""
+    for level in mesh.levels { told = "$told ${level.2 / 3} for ${level.0} m" }
+    told
+}

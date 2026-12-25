@@ -1,0 +1,231 @@
+namespace sound
+
+test "bits come lowest first and end with zeros" {
+    let bits = Bits.of([0xb5, 0x01])
+    assert bits.take(3) == 5
+    assert bits.take(6) == 54
+    assert !bits.over
+    assert bits.take(8) == 0
+    assert bits.over
+}
+
+test "a codebook hands out the words of the specification" {
+    let book = Codebook { width: 1, entries: 8 }
+    book.grow([2, 4, 4, 4, 4, 2, 3, 3])?
+    let bits = Bits.of([0x88, 0x66, 0x07])
+    let entries: Vec<i64> = []
+    for _ in 0..6u32 { entries.push(book.next(mut bits)) }
+    assert entries == [0, 1, 2, 5, 3, 7]
+}
+
+test "a transform gives a sum of cosines" {
+    let waves = Waves.of_block(64)
+    let numbers: Vec<f32> = []
+    for i in 0..32u32 { numbers.push(((i * 37 + 11) % 19).to_f32() - 9.0) }
+    let given = numbers.clone()
+    let points = Points.of(32)
+    waves.transform(mut numbers, mut points)
+    for n in 0..32u64 {
+        let sum: f64 = 0.0
+        for k in 0..32u64 { sum += given[k].to_f64() * std.f64.cos(std.f64.PI / 32.0 * (n.to_f64() + 0.5) * (k.to_f64() + 0.5)) }
+        assert std.f64.abs(sum - numbers[n].to_f64()) < 0.0001
+    }
+}
+
+test "the steps of loudness are those of the specification" {
+    let steps = loudness_steps()
+    assert steps[255] == 1.0
+    assert std.f32.abs(steps[0] / 0.00000010649863 - 1.0) < 0.000001
+    assert std.f32.abs(steps[128] / 0.00033677814 - 1.0) < 0.00001
+}
+
+test "what is not Ogg Vorbis is refused" {
+    let refused = try { let _ = Vorbis.open([1, 2, 3])?; "" } catch { Error { message } => message }
+    assert refused == "the file ends before its heads"
+}
+
+/// Writes numbers as bits, the lowest first, to make a file for the tests.
+struct Ink { bytes: Vec<u8> = [], bits: u64 = 0 }
+
+fn Ink.put(mut ink: Ink, number: u32, width: u32) {
+    for i in 0..width {
+        if ink.bits % 8 == 0 { ink.bytes.push(0) }
+        let last = ink.bytes.len() - 1
+        ink.bytes[last] = ink.bytes[last] | ((number >> i & 1) << (ink.bits % 8).to_u32()).to_u8()
+        ink.bits += 1
+    }
+}
+
+fn Ink.head(kind: u32) -> Ink {
+    let ink = Ink {}
+    ink.put(kind, 8)
+    for letter in VORBIS { ink.put(letter.to_u32(), 8) }
+    ink
+}
+
+fn page(mut to: Vec<u8>, kind: u8, granule: i64, packets: [Vec<u8>]) {
+    for byte in [79u8, 103, 103, 83, 0, kind] { to.push(byte) }
+    for i in 0..8u32 { to.push((granule.to_u64() >> (i * 8) & 255).to_u8()) }
+    for _ in 0..12u32 { to.push(0) }
+    let table: Vec<u8> = []
+    for packet in packets {
+        for _ in 0..packet.len() / 255 { table.push(255) }
+        table.push((packet.len() % 255).to_u8())
+    }
+    to.push(table.len().to_u8())
+    for size in table { to.push(size) }
+    for packet in packets { for byte in packet { to.push(byte) } }
+}
+
+fn setup() -> Vec<u8> {
+    let ink = Ink.head(5)
+    ink.put(1, 8)
+    for lookup in 0..2u32 {
+        ink.put(0x564342, 24)
+        ink.put(1, 16)
+        ink.put(2, 24)
+        ink.put(0, 2)
+        ink.put(0, 10)
+        ink.put(lookup, 4)
+        if lookup == 1 {
+            ink.put(0, 32)
+            ink.put(788 << 21 | 1, 32)
+            ink.put(0, 5)
+            ink.put(2, 2)
+        }
+    }
+    ink.put(0, 6)
+    ink.put(0, 16)
+    ink.put(0, 6)
+    ink.put(1, 16)
+    ink.put(0, 5)
+    ink.put(0, 2)
+    ink.put(6, 4)
+    ink.put(0, 6)
+    ink.put(1, 16)
+    ink.put(0, 24)
+    ink.put(128, 24)
+    ink.put(7, 24)
+    ink.put(0, 6)
+    ink.put(0, 8)
+    ink.put(1, 4)
+    ink.put(1, 8)
+    ink.put(0, 6)
+    ink.put(0, 16)
+    ink.put(0, 4)
+    ink.put(0, 24)
+    ink.put(1, 6)
+    for long in 0..2u32 { ink.put(long, 1); ink.put(0, 32); ink.put(0, 8) }
+    ink.put(1, 1)
+    ink.bytes
+}
+
+/// A block of which one line of the spectrum is 1.
+fn block(long: bool, line: u64) -> Vec<u8> {
+    let ink = Ink {}
+    ink.put(0, 1)
+    ink.put(if long { 7 } else { 0 }, if long { 3 } else { 1 })
+    ink.put(1, 1)
+    ink.put(0xffff, 16)
+    let half: u64 = if long { 128 } else { 32 }
+    for i in 0..half {
+        if i % 8 == 0 { ink.put(0, 1) }
+        ink.put(if i == line { 1 } else { 0 }, 1)
+    }
+    ink.bytes
+}
+
+const LONGS: [bool; 7] = [true, true, false, false, true, false, true]
+
+fn line_of(i: u64) -> u64 { 3 + i * 4 }
+
+/// One side of the window of a block, by the length of the block next to it.
+fn side(size: u64, long: bool, at: u64) -> f64 {
+    let slope: u64 = if long { size } else { 64 }
+    let flat = (size - slope) / 4
+    if at < flat { return 0.0 }
+    if at >= flat + slope / 2 { return 1.0 }
+    let part = std.f64.sin(((at - flat).to_f64() + 0.5) / slope.to_f64() * std.f64.PI)
+    std.f64.sin(std.f64.PI / 2.0 * part * part)
+}
+
+/// What the specification says that the blocks give, without any shortcut.
+fn expected() -> Vec<f64> {
+    let sum = Vec.filled(2000, 0.0f64)
+    let middle: u64 = 128
+    for i in 0..LONGS.len() {
+        let size: u64 = if LONGS[i] { 256 } else { 64 }
+        if i > 0 { middle += (if LONGS[i - 1] { 64 } else { 16 }) + size / 4 }
+        for n in 0..size {
+            let wave = std.f64.cos(std.f64.TAU / size.to_f64() * (n.to_f64() + 0.5 + size.to_f64() / 4.0) * (line_of(i).to_f64() + 0.5))
+            let window = if n < size / 2 { side(size, i > 0 && LONGS[i - 1], n) } else { side(size, i + 1 < LONGS.len() && LONGS[i + 1], size - 1 - n) }
+            sum[middle + n - size / 2] = sum[middle + n - size / 2] + wave * window
+        }
+    }
+    sum[128..middle].to_vec()
+}
+
+/// Seven blocks on two pages, without the first and the last ten moments.
+fn small_file() -> Vec<u8> {
+    let first = Ink.head(1)
+    first.put(0, 32)
+    first.put(1, 8)
+    first.put(8000, 32)
+    for _ in 0..3u32 { first.put(0, 32) }
+    first.put(6, 4)
+    first.put(8, 4)
+    first.put(1, 1)
+    let blocks: Vec<Vec<u8>> = []
+    for i in 0..LONGS.len() { blocks.push(block(LONGS[i], line_of(i))) }
+    let bytes: Vec<u8> = []
+    let made = expected().len().to_i64()
+    page(mut bytes, 2, 0, [first.bytes.clone()])
+    page(mut bytes, 0, 0, [Ink.head(3).bytes, setup()])
+    page(mut bytes, 0, 128 + 80 - 10, blocks[0..3])
+    page(mut bytes, 4, made - 20, blocks[3..7])
+    bytes
+}
+
+test "blocks of both lengths join, and the ends that the file leaves out are left out" {
+    let file = Vorbis.open(small_file())?
+    let wanted = expected()
+    assert file.channels == 1
+    assert file.rate == 8000
+    assert file.length == wanted.len() - 20
+    let numbers: Vec<f32> = []
+    let reading = file.read_from(0)
+    while file.read(mut reading, mut numbers) {}
+    assert numbers.len() == file.length
+    for i in 0..numbers.len() { assert std.f64.abs(numbers[i].to_f64() - wanted[i + 10]) < 0.00001 }
+}
+
+test "a reader can start at any moment" {
+    let file = Vorbis.open(small_file())?
+    let all: Vec<f32> = []
+    let whole = file.read_from(0)
+    while file.read(mut whole, mut all) {}
+    for start in 0..file.length + 1 {
+        let numbers: Vec<f32> = []
+        let reading = file.read_from(start)
+        while file.read(mut reading, mut numbers) {}
+        assert numbers == all[start..all.len()]
+    }
+}
+
+test "a file that is cut off gives what is there" {
+    let whole = small_file()
+    let file = Vorbis.open(whole[0..whole.len() - 40].to_vec())?
+    let numbers: Vec<f32> = []
+    let reading = file.read_from(0)
+    while file.read(mut reading, mut numbers) {}
+    assert numbers.len() > 0
+    assert numbers.len() == file.length
+}
+
+test "a floor of type 0 is refused" {
+    let bits = Ink {}
+    bits.put(0, 16)
+    let reader = Bits.of(bits.bytes.clone())
+    let refused = try { let _ = Floor.read(mut reader, 1)?; "" } catch { Error { message } => message }
+    assert refused == "floors of type 0 are not supported, only type 1"
+}

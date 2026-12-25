@@ -1,0 +1,73 @@
+# Work of others
+
+A program that you make with bloodbit contains all of this, so give this file with it.
+
+| Work | Licence | How it is used | Where |
+| --- | --- | --- | --- |
+| [Godot Engine](https://github.com/godotengine/godot) | MIT | ported to Blood | `packages/engine`, `packages/sound`, `packages/engine/theme` (signs, `theme.txt`), names of the shading language |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) | MIT | ported to Blood | `packages/stage/simplify.blood` |
+| [ARM optimized routines](https://github.com/ARM-software/optimized-routines) | MIT | ported to Blood | `packages/geo/sincos.blood` |
+| [.NET runtime](https://github.com/dotnet/runtime) | MIT | ported to Blood | `packages/geo/chance.blood` |
+| [SMAA](https://github.com/iryoku/smaa) | MIT | changed copy | `packages/render/shaders/smaa_*` |
+| [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | MIT | copy | `packages/render/shaders/ffx_*` |
+| [stb_dxt](https://github.com/nothings/stb) | public domain | its method | `packages/stage/packing.blood` |
+| [Open Sans](https://github.com/googlefonts/opensans) | SIL OFL 1.1 | copy | `packages/engine/theme/OpenSans_SemiBold.ttf` |
+| [DejaVu Sans](https://dejavu-fonts.github.io) | Bitstream Vera and Arev licences | copy | `packages/engine/theme/DejaVuSans.ttf` |
+| [NRI](https://github.com/NVIDIA-RTX/NRI) | MIT | fetched and linked by `tools/setup.sh` | not in this repository |
+| [SDL](https://github.com/libsdl-org/SDL) | zlib | fetched and linked by `tools/setup.sh` | not in this repository |
+| [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
+
+The full texts for the two fonts are in `packages/engine/theme/LICENSES.txt`.
+
+## MIT licence
+
+It applies to these works:
+
+- Godot Engine: Copyright (c) 2014-present Godot Engine contributors (see AUTHORS.md).
+  Copyright (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+- meshoptimizer: Copyright (c) 2016-2025 Arseny Kapoulkine
+- ARM optimized routines: Copyright (c) 2018 Arm Limited
+- .NET runtime: Copyright (c) .NET Foundation and Contributors
+- SMAA: Copyright (C) 2013 Jorge Jimenez, Jose I. Echevarria, Belen Masia, Fernando Navarro, Diego Gutierrez
+- AMD FidelityFX Super Resolution 1: Copyright (c) 2021 Advanced Micro Devices, Inc. All rights reserved.
+- NRI: Copyright (c) 2021, NVIDIA CORPORATION. All rights reserved.
+- Blood packages `image`, `svg`, `xml`, `color`: Copyright (c) 2026 Anomaly
+
+```
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation the
+rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit
+persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of the
+Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## zlib licence
+
+It applies to SDL:
+
+```
+Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+
+This software is provided 'as-is', without any express or implied
+warranty.  In no event will the authors be held liable for any damages
+arising from the use of this software.
+
+Permission is granted to anyone to use this software for any purpose,
+including commercial applications, and to alter it and redistribute it
+freely, subject to the following restrictions:
+
+1. The origin of this software must not be misrepresented; you must not
+   claim that you wrote the original software. If you use this software
+   in a product, an acknowledgment in the product documentation would be
+   appreciated but is not required.
+2. Altered source versions must be plainly marked as such, and must not be
+   misrepresented as being the original software.
+3. This notice may not be removed or altered from any source distribution.
+```

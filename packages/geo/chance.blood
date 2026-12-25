@@ -1,0 +1,67 @@
+namespace geo
+
+const BIG: i32 = 2147483647
+
+/// The numbers that `new Random(seed)` gives in .NET, so models grown from a seed look the same.
+pub struct Chance { priv seeds: Vec<i32>, priv next: u64 = 0, priv nextp: u64 = 21 }
+
+@overflow(wrap)
+pub fn Chance.new(seed: i32) -> Chance {
+    let seeds: Vec<i32> = Vec.filled(56, 0i32)
+    let subtraction = if seed == std.i32.MIN { BIG } else { seed.abs() }
+    let mj = 161803398 - subtraction
+    seeds[55] = mj
+    let mk: i32 = 1
+    let ii: u64 = 0
+    for _ in 1..55u64 {
+        ii += 21
+        if ii >= 55 { ii -= 55 }
+        seeds[ii] = mk
+        mk = mj - mk
+        if mk < 0 { mk += BIG }
+        mj = seeds[ii]
+    }
+    for _ in 1..5u64 {
+        for i in 1..56u64 {
+            let n = i + 30
+            if n >= 55 { n -= 55 }
+            seeds[i] -= seeds[1 + n]
+            if seeds[i] < 0 { seeds[i] += BIG }
+        }
+    }
+    Chance { seeds }
+}
+
+@overflow(wrap)
+priv fn Chance.sample(mut me: Chance) -> i32 {
+    me.next += 1
+    if me.next >= 56 { me.next = 1 }
+    me.nextp += 1
+    if me.nextp >= 56 { me.nextp = 1 }
+    let value = me.seeds[me.next] - me.seeds[me.nextp]
+    if value == BIG { value -= 1 }
+    if value < 0 { value += BIG }
+    me.seeds[me.next] = value
+    value
+}
+
+pub fn Chance.real(mut me: Chance) -> f64 { me.sample().to_f64() * (1.0 / BIG.to_f64()) }
+pub fn Chance.single(mut me: Chance) -> f32 {
+    while true {
+        let value = me.real().to_f32()
+        if value < 1.0 { return value }
+    }
+    0.0
+}
+pub fn Chance.below(mut me: Chance, most: i32) -> i32 { (me.real() * most.to_f64()).to_i32() }
+pub fn Chance.within(mut me: Chance, least: i32, most: i32) -> i32 { (me.real() * (most.to_i64() - least.to_i64()).to_f64()).to_i32() + least }
+
+/// The list in another order, as .NET's `Random.Shuffle` does it.
+pub fn Chance.shuffle<T: std.Clone>(mut me: Chance, mut list: Vec<T>) {
+    for i in 0..list.len() {
+        let j = me.within(i.to_i32(), list.len().to_i32()).to_u64()
+        let held = list[i].clone()
+        list[i] = list[j].clone()
+        list[j] = held
+    }
+}

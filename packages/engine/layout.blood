@@ -1,0 +1,522 @@
+/// Works out how big controls are and where they stand.
+namespace engine
+
+/// Something changed that can change the size of a control: it and everything above it is measured and laid out again.
+fn Engine.touch(mut e: Engine, node: u64) {
+    e.unlaid = true
+    let at = node
+    while at != 0 && e.class(at).control() {
+        let i = row(at)
+        if !e.nodes[i].box.measured && e.nodes[i].box.unlaid && at != node { return }
+        e.nodes[i].box.measured = false
+        e.nodes[i].box.unlaid = true
+        at = e.nodes[i].parent
+    }
+}
+
+/// Between two layouts a row that wraps keeps the height it had: how it wraps is only known when it is laid out.
+fn Engine.measure_again(mut e: Engine, node: u64) {
+    e.unlaid = true
+    let at = node
+    while at != 0 && e.class(at).control() {
+        e.nodes[row(at)].box.measured = false
+        e.nodes[row(at)].box.unlaid = true
+        at = e.nodes[row(at)].parent
+    }
+}
+
+/// Lays out the children of a control again, without measuring it.
+fn Engine.relay(mut e: Engine, node: u64) {
+    e.unlaid = true
+    let at = node
+    while at != 0 && e.class(at).control() {
+        e.nodes[row(at)].box.unlaid = true
+        at = e.nodes[row(at)].parent
+    }
+}
+
+fn Engine.relay_all(mut e: Engine) {
+    e.unlaid = true
+    for i in 0..e.nodes.len() { e.nodes[i].box.unlaid = true; e.nodes[i].canvas.stale = true }
+}
+fn Engine.redraw_all(mut e: Engine) { for i in 0..e.nodes.len() { e.nodes[i].canvas.stale = true } }
+
+/// The children that take part in the layout of a container.
+fn Engine.guests(e: Engine, node: u64) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for child in e.nodes[row(node)].children { if e.nodes[row(child)].visible && !e.nodes[row(child)].doomed && e.class(child).control() { all.push(child) } }
+    all
+}
+
+/// The smallest size of a control.
+fn Engine.least(mut e: Engine, node: u64) -> geo.Vec2 {
+    let i = row(node)
+    if e.nodes[i].box.measured { return e.nodes[i].box.min }
+    let made = e.measure(node).max(e.nodes[i].box.least)
+    let old = e.nodes[i].box.min
+    e.nodes[i].box.min = made
+    e.nodes[i].box.measured = true
+    if old != made { e.emit(node, .MinimumSize, Variant.None) }
+    made
+}
+
+fn Engine.measure(mut e: Engine, node: u64) -> geo.Vec2 {
+    match e.class(node) {
+        .PanelBox => { let inner = e.widest(node); inner.add(e.style(node, "panel").least()) }
+        .MarginBox => {
+            let inner = e.widest(node)
+            inner.add(geo.vec2((e.number_of(node, "margin_left") + e.number_of(node, "margin_right")).to_f32(), (e.number_of(node, "margin_top") + e.number_of(node, "margin_bottom")).to_f32()))
+        }
+        .CenterBox => e.widest(node),
+        .Row | .Column => e.measure_line(node),
+        .Flow => e.measure_flow(node),
+        .Grid => e.measure_grid(node),
+        .Scroll => e.measure_scroll(node),
+        .Label => e.measure_label(node),
+        .Button | .CheckBox | .CheckButton | .OptionButton => e.measure_button(node),
+        .TextureRect => {
+            if e.nodes[row(node)].press.icon == 0 { return geo.Vec2.ZERO }
+            let size = e.texture_size(e.nodes[row(node)].press.icon)
+            let shown = e.nodes[row(node)].box.size
+            match e.nodes[row(node)].press.expand {
+                0 => size,
+                2 => geo.vec2(shown.y, 0.0),
+                3 => geo.vec2(shown.y * size.x / size.y, 0.0),
+                4 => geo.vec2(0.0, shown.x),
+                5 => geo.vec2(0.0, shown.x * size.y / size.x),
+                _ => geo.Vec2.ZERO,
+            }
+        }
+        .LineAcross => geo.vec2(1.0, std.f32.max(e.style(node, "separator").least().y, e.number_of(node, "separation").to_f32())),
+        .LineDown => geo.vec2(std.f32.max(e.style(node, "separator").least().x, e.number_of(node, "separation").to_f32()), 1.0),
+        .Slider => geo.vec2(e.style(node, "slider").least().x, std.f32.max(e.style(node, "slider").least().y, 16.0)),
+        .ProgressBar => {
+            let size = e.style(node, "background").least().max(e.style(node, "fill").least())
+            if e.nodes[row(node)].range.percent { let height = e.line_height(e.font_of(node), e.font_size_of(node)); size.y = std.f32.max(size.y, e.style(node, "background").least().y + height) } else { size = size.max(geo.Vec2.ONE) }
+            size
+        }
+        .LineEdit => {
+            let font = e.font_of(node)
+            let size = e.font_size_of(node)
+            let letter = e.width_of(font, size, "W")
+            let inner = geo.vec2(letter * e.number_of(node, "minimum_character_width").to_f32(), e.line_height(font, size))
+            if e.nodes[row(node)].words.clears { inner.x += 16.0; inner.y = std.f32.max(inner.y, 16.0) }
+            inner.add(e.style(node, "normal").least().max(e.style(node, "read_only").least()))
+        }
+        .SpinBox => {
+            let field = e.nodes[row(node)].range.field
+            e.least(field).add(geo.vec2(18.0, 0.0))
+        }
+        .BarDown => geo.vec2(e.style(node, "scroll").least().x, e.style(node, "scroll").least().y + e.style(node, "grabber").least().y),
+        .BarAcross => geo.vec2(e.style(node, "scroll").least().x + e.style(node, "grabber").least().x, e.style(node, "scroll").least().y),
+        _ => geo.Vec2.ZERO,
+    }
+}
+
+fn Engine.widest(mut e: Engine, node: u64) -> geo.Vec2 {
+    let most = geo.Vec2.ZERO
+    for child in e.guests(node) { most = most.max(e.least(child)) }
+    most
+}
+
+fn Engine.measure_line(mut e: Engine, node: u64) -> geo.Vec2 {
+    let down = e.class(node) == .Column
+    let gap = e.number_of(node, "separation").to_f32()
+    let size = geo.Vec2.ZERO
+    let first = true
+    for child in e.guests(node) {
+        let min = e.least(child)
+        if down { size.x = std.f32.max(size.x, min.x); size.y += min.y + (if first { 0.0 } else { gap }) } else { size.y = std.f32.max(size.y, min.y); size.x += min.x + (if first { 0.0 } else { gap }) }
+        first = false
+    }
+    size
+}
+
+/// The font, the size of its letters and the room between lines of a label.
+fn Engine.measure_label(mut e: Engine, node: u64) -> geo.Vec2 {
+    let i = row(node)
+    let font = e.font_of(node)
+    let size = e.font_size_of(node)
+    let height = e.line_height(font, size)
+    let wraps = e.nodes[i].words.wraps != 0
+    e.break_label(node)
+    let count = e.nodes[i].words.lines.len().to_i32()
+    if e.nodes[i].words.most_lines >= 0 { count = std.num.min(count, e.nodes[i].words.most_lines) }
+    let gap = e.number_of(node, "line_spacing").to_f32()
+    let min = geo.vec2(0.0, std.f32.max(count.to_f32() * (height + gap) - gap, height))
+    let cut = e.nodes[i].words.clip || e.nodes[i].words.overrun != 0
+    if wraps { min.x = 1.0; if cut { min.y = 1.0 } } else if cut { min.x = 1.0 } else { for line in e.nodes[i].words.lines { min.x = std.f32.max(min.x, line.width) } }
+    min.add(e.style(node, "normal").least())
+}
+
+/// Breaks the text of a label for its width, when it was not done yet.
+fn Engine.break_label(mut e: Engine, node: u64) {
+    let i = row(node)
+    let wraps = e.nodes[i].words.wraps != 0
+    let width: f32 = 0.0
+    if wraps {
+        width = e.nodes[i].box.size.x - e.style(node, "normal").least().x
+        if width <= 1.0 { width = e.nodes[i].box.least.x }
+        if width <= 1.0 { width = 100000.0 }
+    }
+    if e.nodes[i].words.broken_for == width { return }
+    let text = e.nodes[i].words.text.clone()
+    let font = e.font_of(node)
+    let size = e.font_size_of(node)
+    let lines = if font == 0 { let none: Vec<Line> = []; none } else { e.break_lines(font, size, text, width, wraps) }
+    e.nodes[i].words.lines = move lines
+    e.nodes[i].words.broken_for = width
+}
+
+/// The biggest frame of the states of a button.
+fn Engine.button_frame(e: Engine, node: u64) -> geo.Vec2 { e.style(node, "normal").least() }
+
+/// The size of the icon of a button in the room that it has.
+fn Engine.icon_size(e: Engine, node: u64, texture: u64) -> geo.Vec2 {
+    let size = e.texture_size(texture)
+    let most = e.number_of(node, "icon_max_width").to_f32()
+    if most > 0.0 && size.x > most { size = geo.vec2(most, size.y * most / size.x) }
+    size
+}
+
+fn Engine.measure_button(mut e: Engine, node: u64) -> geo.Vec2 {
+    let i = row(node)
+    let font = e.font_of(node)
+    let size = e.font_size_of(node)
+    let gap = e.number_of(node, "h_separation").to_f32()
+    let text = e.nodes[i].words.text.clone()
+    let class = e.class(node)
+    let words = if text == "" { geo.Vec2.ZERO } else { geo.vec2(if e.nodes[i].words.clip || e.nodes[i].words.overrun != 0 { 0.0 } else { e.width_of(font, size, text) }, e.line_height(font, size)) }
+    let icon = e.nodes[i].press.icon
+    let choices = e.nodes[i].press.choices.len()
+    if class == .OptionButton && e.nodes[i].press.fits_longest {
+        let widest: f32 = 0.0
+        for k in 0..choices {
+            let one = e.nodes[i].press.choices[k].text.clone()
+            let picture = e.nodes[i].press.choices[k].icon
+            let wide = e.width_of(font, size, one)
+            if picture != 0 { let shown = e.icon_size(node, picture); wide += shown.x + gap; words.y = std.f32.max(words.y, shown.y) }
+            widest = std.f32.max(widest, wide)
+            words.y = std.f32.max(words.y, e.line_height(font, size))
+        }
+        words.x = widest
+        icon = 0
+    }
+    if icon != 0 && !e.nodes[i].press.expands {
+        let shown = e.icon_size(node, icon)
+        if e.nodes[i].press.icon_across == 1 && e.nodes[i].press.icon_down != 1 { words = geo.vec2(std.f32.max(words.x, shown.x), words.y + shown.y) } else if e.nodes[i].press.icon_across == 1 { words = words.max(shown) } else { words = geo.vec2(words.x + shown.x + (if text != "" { gap } else { 0.0 }), std.f32.max(words.y, shown.y)) }
+    }
+    if text != "" && e.nodes[i].press.icon_down != 1 { words.y += e.line_height(font, size) }
+    if class == .CheckBox || class == .CheckButton {
+        let box = if class == .CheckBox { geo.vec2(16.0, 16.0) } else { geo.vec2(32.0, 16.0) }
+        words = geo.vec2(words.x + box.x + (if text != "" { gap } else { 0.0 }), std.f32.max(words.y, box.y))
+    }
+    let frame = e.button_frame(node)
+    if class == .OptionButton {
+        let list = if e.nodes[i].press.fits_longest { e.list_width(node) - frame.x } else { 0.0 }
+        words = geo.vec2(std.f32.max(words.x + 12.0 + gap, list), std.f32.max(words.y, 12.0))
+    }
+    words.add(frame)
+}
+
+// Laying out.
+
+/// Lays out all menus until nothing changes any more; signals about new sizes wait for the game.
+pub fn Engine.lay_out(mut e: Engine) {
+    for round in 0..8 {
+        for node in std.mem.take(mut e.unsure) { if e.lives(node) { e.measure_again(node) } }
+        if !e.unlaid { return }
+        e.unlaid = false
+        let tops: Vec<u64> = []
+        for i in 0..e.nodes.len() {
+            if !e.nodes[i].alive || !e.nodes[i].inside || !e.nodes[i].class.control() { continue }
+            let parent = e.nodes[i].parent
+            if parent != 0 && !e.class(parent).control() { tops.push(e.number(i)) }
+        }
+        e.laying = true
+        for top in tops { if e.nodes[row(top)].visible { e.settle_box(top); e.lay(top) } }
+        e.laying = false
+    }
+}
+
+fn Engine.lay(mut e: Engine, node: u64) {
+    let i = row(node)
+    if !e.nodes[i].box.unlaid { return }
+    e.nodes[i].box.unlaid = false
+    let size = e.nodes[i].box.size
+    match e.class(node) {
+        .PanelBox => {
+            let style = e.style(node, "panel")
+            for child in e.guests(node) { e.fit(child, geo.Rect { at: geo.vec2(style.margin(0), style.margin(1)), size: size.sub(style.least()) }) }
+        }
+        .MarginBox => {
+            let left = e.number_of(node, "margin_left").to_f32()
+            let top = e.number_of(node, "margin_top").to_f32()
+            let right = e.number_of(node, "margin_right").to_f32()
+            let bottom = e.number_of(node, "margin_bottom").to_f32()
+            for child in e.guests(node) { e.fit(child, geo.rect(left, top, size.x - left - right, size.y - top - bottom)) }
+        }
+        .CenterBox => {
+            for child in e.guests(node) {
+                let min = e.least(child)
+                e.fit(child, geo.Rect { at: size.sub(min).scale(0.5).floor(), size: min })
+            }
+        }
+        .Row | .Column => e.lay_line(node),
+        .Flow => { let _ = e.lay_flow(node, true) }
+        .Grid => e.lay_grid(node),
+        .Scroll => e.lay_scroll(node),
+        _ => { for child in e.guests(node) { e.settle_box(child) } }
+    }
+    for child in e.guests(node) { e.lay(child) }
+}
+
+/// Gives a control its place in a room, as wide and high as its flags say.
+fn Engine.fit(mut e: Engine, node: u64, room: geo.Rect) {
+    let i = row(node)
+    let min = e.least(node)
+    let flags = e.nodes[i].box.flags
+    let r = room
+    if flags[0] & 1 == 0 {
+        r.size.x = min.x
+        if flags[0] & 8 != 0 { r.at.x += room.size.x - min.x } else if flags[0] & 4 != 0 { r.at.x += std.f32.floor((room.size.x - min.x) / 2.0) }
+    }
+    if flags[1] & 1 == 0 {
+        r.size.y = min.y
+        if flags[1] & 8 != 0 { r.at.y += room.size.y - min.y } else if flags[1] & 4 != 0 { r.at.y += std.f32.floor((room.size.y - min.y) / 2.0) }
+    }
+    e.nodes[i].box.anchors = [0.0, 0.0, 0.0, 0.0]
+    e.nodes[i].box.offsets = [r.at.x, r.at.y, r.at.x + r.size.x, r.at.y + r.size.y]
+    e.set_box(node, r.at, r.size.max(min))
+}
+
+struct Share { node: u64, min: i32, grows: bool, size: i32, ratio: f32 }
+
+fn Engine.lay_line(mut e: Engine, node: u64) {
+    let down = e.class(node) == .Column
+    let gap = e.number_of(node, "separation")
+    let size = e.nodes[row(node)].box.size
+    let long = (if down { size.y } else { size.x }).to_i32()
+    let shares: Vec<Share> = []
+    let least_sum: i32 = 0
+    let room: i32 = 0
+    let ratios: f32 = 0.0
+    for child in e.guests(node) {
+        let min = e.least(child)
+        let one = (if down { min.y } else { min.x }).to_i32()
+        let flags = e.nodes[row(child)].box.flags
+        let grows = (if down { flags[1] } else { flags[0] }) & 2 != 0
+        let ratio = e.nodes[row(child)].box.ratio
+        least_sum += one
+        if grows { room += one; ratios += ratio }
+        shares.push(Share { node: child, min: one, grows, size: one, ratio })
+    }
+    if shares.len() == 0 { return }
+    let spare = std.num.max(long - (shares.len().to_i32() - 1) * gap - least_sum, 0)
+    room += spare
+    let stretched = false
+    while ratios > 0.0 {
+        stretched = true
+        let fits = true
+        let error: f32 = 0.0
+        for k in 0..shares.len() {
+            if !shares[k].grows { continue }
+            let part = room.to_f32() * shares[k].ratio / ratios
+            error += part - std.f32.trunc(part)
+            if part < shares[k].min.to_f32() {
+                shares[k].grows = false
+                ratios -= shares[k].ratio
+                fits = false
+                room -= shares[k].min
+                shares[k].size = shares[k].min
+                break
+            }
+            shares[k].size = part.to_i32()
+            if error >= 1.0 { shares[k].size += 1; error -= 1.0 }
+        }
+        if fits { break }
+    }
+    let at: i32 = 0
+    if !stretched { match e.nodes[row(node)].press.align { 1 => { at = spare / 2 }, 2 => { at = spare }, _ => {} } }
+    for k in 0..shares.len() {
+        if k > 0 { at += gap }
+        let to = at + shares[k].size
+        if shares[k].grows && k == shares.len() - 1 { to = long }
+        let place = if down { geo.rect(0.0, at.to_f32(), size.x, (to - at).to_f32()) } else { geo.rect(at.to_f32(), 0.0, (to - at).to_f32(), size.y) }
+        e.fit(shares[k].node, place)
+        at = to
+    }
+}
+
+/// Lines of controls, as many in a line as fit. Returns the height; only `places` moves the controls.
+fn Engine.lay_flow(mut e: Engine, node: u64, places: bool) -> f32 {
+    let gap_x = e.number_of(node, "h_separation").to_f32()
+    let gap_y = e.number_of(node, "v_separation").to_f32()
+    let width = e.nodes[row(node)].box.size.x
+    let align = e.nodes[row(node)].press.align
+    let guests = e.guests(node)
+    let first: u64 = 0
+    let y: f32 = 0.0
+    while first < guests.len() {
+        let after = first
+        let x: f32 = 0.0
+        let high: f32 = 0.0
+        let ratios: f32 = 0.0
+        while after < guests.len() {
+            let min = e.least(guests[after])
+            if after > first && x + min.x > width { break }
+            x += min.x + gap_x
+            high = std.f32.max(high, min.y)
+            if e.nodes[row(guests[after])].box.flags[0] & 2 != 0 { ratios += e.nodes[row(guests[after])].box.ratio }
+            after += 1
+        }
+        if places {
+            let spare = std.f32.max(width - (x - gap_x), 0.0)
+            let at: f32 = 0.0
+            if ratios == 0.0 { if align == 1 { at = std.f32.floor(spare / 2.0) } else if align == 2 { at = spare } }
+            for k in first..after {
+                let wide = e.least(guests[k]).x
+                if ratios > 0.0 && e.nodes[row(guests[k])].box.flags[0] & 2 != 0 { wide += std.f32.floor(spare * e.nodes[row(guests[k])].box.ratio / ratios) }
+                e.fit(guests[k], geo.rect(at, y, wide, high))
+                at += wide + gap_x
+            }
+        }
+        y += high + gap_y
+        first = after
+    }
+    std.f32.max(y - gap_y, 0.0)
+}
+fn Engine.measure_flow(mut e: Engine, node: u64) -> geo.Vec2 {
+    let widest = e.widest(node)
+    if e.laying && e.nodes[row(node)].box.size.x <= 0.0 { return widest }
+    if e.laying { e.nodes[row(node)].box.flowed = e.lay_flow(node, false) } else { e.unsure.push(node) }
+    geo.vec2(widest.x, e.nodes[row(node)].box.flowed)
+}
+
+struct Table { widths: Vec<f32>, heights: Vec<f32>, wide: Vec<bool>, high: Vec<bool>, gap: geo.Vec2 }
+
+fn Engine.table(mut e: Engine, node: u64, guests: [u64]) -> Table {
+    let columns = std.num.max(e.nodes[row(node)].press.columns, 1).to_u64()
+    let table = Table { widths: [], heights: [], wide: [], high: [], gap: geo.vec2(e.number_of(node, "h_separation").to_f32(), e.number_of(node, "v_separation").to_f32()) }
+    for i in 0..guests.len() {
+        let across = i % columns
+        let down = i / columns
+        if table.widths.len() <= across { table.widths.push(0.0); table.wide.push(false) }
+        if table.heights.len() <= down { table.heights.push(0.0); table.high.push(false) }
+        let min = e.least(guests[i])
+        table.widths[across] = std.f32.max(table.widths[across], min.x)
+        table.heights[down] = std.f32.max(table.heights[down], min.y)
+        let flags = e.nodes[row(guests[i])].box.flags
+        if flags[0] & 2 != 0 { table.wide[across] = true }
+        if flags[1] & 2 != 0 { table.high[down] = true }
+    }
+    table
+}
+fn sum_of(all: [f32], gap: f32) -> f32 { let sum: f32 = 0.0; for one in all { sum += one + gap }; std.f32.max(sum - gap, 0.0) }
+fn Engine.measure_grid(mut e: Engine, node: u64) -> geo.Vec2 {
+    let guests = e.guests(node)
+    let table = e.table(node, guests)
+    geo.vec2(sum_of(table.widths, table.gap.x), sum_of(table.heights, table.gap.y))
+}
+
+/// Shares the room that is left between the lines that want to grow.
+fn stretch(mut sizes: Vec<f32>, mut grows: Vec<bool>, room: f32, gap: f32) {
+    let left = room - gap * (std.num.max(sizes.len(), 1) - 1).to_f32()
+    let count: i32 = 0
+    for i in 0..sizes.len() { if grows[i] { count += 1 } else { left -= sizes[i] } }
+    while count > 0 {
+        let most: u64 = 0
+        let found = false
+        let fits = true
+        for i in 0..sizes.len() {
+            if !grows[i] { continue }
+            if !found || sizes[i] > sizes[most] { most = i; found = true }
+            if std.f32.floor(left / count.to_f32()) < sizes[i] { fits = false }
+        }
+        if fits { break }
+        grows[most] = false
+        left -= sizes[most]
+        count -= 1
+    }
+    if count == 0 { return }
+    let each = std.f32.floor(left / count.to_f32())
+    let more = left - each * count.to_f32()
+    for i in 0..sizes.len() { if grows[i] { sizes[i] = each + (if more >= 1.0 { 1.0 } else { 0.0 }); more -= 1.0 } }
+}
+
+fn Engine.lay_grid(mut e: Engine, node: u64) {
+    let guests = e.guests(node)
+    let table = e.table(node, guests)
+    let size = e.nodes[row(node)].box.size
+    stretch(mut table.widths, mut table.wide, size.x, table.gap.x)
+    stretch(mut table.heights, mut table.high, size.y, table.gap.y)
+    let columns = std.num.max(e.nodes[row(node)].press.columns, 1).to_u64()
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for i in 0..guests.len() {
+        let across = i % columns
+        let down = i / columns
+        if across == 0 && down > 0 { x = 0.0; y += table.heights[down - 1] + table.gap.y }
+        e.fit(guests[i], geo.rect(x, y, table.widths[across], table.heights[down]))
+        x += table.widths[across] + table.gap.x
+    }
+}
+
+/// Modes of a direction of scrolling: 0 never, 1 with a bar when it is needed, 2 always with a bar, 3 without a bar, 4 with room for a bar.
+fn Engine.measure_scroll(mut e: Engine, node: u64) -> geo.Vec2 {
+    let inner = e.widest(node)
+    let range = e.nodes[row(node)].range
+    let down_mode = range.down_mode
+    let across_mode = range.across_mode
+    let down = range.down
+    let across = range.across
+    let size = geo.Vec2.ZERO
+    if across_mode == 0 { size.x = inner.x }
+    if down_mode == 0 { size.y = inner.y }
+    if down_mode == 2 || down_mode == 4 || down_mode == 1 && e.nodes[row(down)].visible { size.x += e.least(down).x }
+    if across_mode == 2 || across_mode == 4 || across_mode == 1 && e.nodes[row(across)].visible { size.y += e.least(across).y }
+    size.add(e.style(node, "panel").least())
+}
+
+fn Engine.range_ends(mut e: Engine, node: u64, high: f64, page: f64) {
+    let at = row(node)
+    if e.nodes[at].range.high == high && e.nodes[at].range.page == page { return }
+    e.nodes[at].range.high = high
+    e.nodes[at].range.page = page
+    e.nodes[at].canvas.stale = true
+}
+
+fn Engine.lay_scroll(mut e: Engine, node: u64) {
+    let i = row(node)
+    let style = e.style(node, "panel")
+    let size = e.nodes[i].box.size.sub(style.least())
+    let start = geo.vec2(style.margin(0), style.margin(1))
+    let inner = e.widest(node)
+    let down = e.nodes[i].range.down
+    let across = e.nodes[i].range.across
+    let down_mode = e.nodes[i].range.down_mode
+    let across_mode = e.nodes[i].range.across_mode
+    let bar = geo.vec2(e.least(down).x, e.least(across).y)
+    let needs_down = down_mode == 2 || down_mode == 1 && inner.y > size.y
+    let needs_across = across_mode == 2 || across_mode == 1 && inner.x > size.x
+    if e.nodes[row(down)].visible != needs_down { e.show(down, needs_down); e.touch(node) }
+    if e.nodes[row(across)].visible != needs_across { e.show(across, needs_across); e.touch(node) }
+    let view = size
+    if needs_down || down_mode == 4 { view.x -= bar.x }
+    if needs_across || across_mode == 4 { view.y -= bar.y }
+    e.range_ends(down, std.f32.max(inner.y, view.y).to_f64(), view.y.to_f64())
+    e.range_ends(across, std.f32.max(inner.x, view.x).to_f64(), view.x.to_f64())
+    e.range_put(down, e.nodes[row(down)].range.value, true)
+    e.range_put(across, e.nodes[row(across)].range.value, true)
+    e.set_box(down, geo.vec2(start.x + size.x - bar.x, start.y), geo.vec2(bar.x, view.y))
+    e.set_box(across, geo.vec2(start.x, start.y + size.y - bar.y), geo.vec2(view.x, bar.y))
+    let shift = geo.vec2(e.nodes[row(across)].range.value.to_f32(), e.nodes[row(down)].range.value.to_f32())
+    for child in e.guests(node) {
+        let min = e.least(child)
+        let flags = e.nodes[row(child)].box.flags
+        let room = min
+        if flags[0] & 2 != 0 { room.x = std.f32.max(view.x, min.x) }
+        if flags[1] & 2 != 0 { room.y = std.f32.max(view.y, min.y) }
+        e.fit(child, geo.Rect { at: start.sub(shift), size: room })
+    }
+}

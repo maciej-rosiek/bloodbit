@@ -1,0 +1,170 @@
+namespace sound
+
+const QUICK_BITS: u32 = 10
+const QUICK_SIZE: u64 = 1024
+
+/// A Huffman code; with `values` each of its entries stands for `width` numbers.
+struct Codebook {
+    width: u64 = 0
+    entries: u64 = 0
+    /// For the next ten bits: the entry times 256 plus the length of its word, or 0 when the word is longer.
+    quick: Vec<u32> = []
+    /// Two places for each fork: the next fork, or an entry as `-1 - entry`; 0 is no word.
+    forks: Vec<i32> = []
+    values: Vec<f32> = []
+}
+
+fn float_of(bits: u32) -> f64 {
+    let size = (bits & 0x1fffff).to_f64()
+    let power = ((bits & 0x7fe00000) >> 21).to_i32() - 788
+    (if bits & 0x80000000 != 0 { -size } else { size }) * std.f64.exp2(power.to_f64())
+}
+
+/// The largest number whose `width`th power is at most `entries`.
+fn root_of(entries: u64, width: u64) -> u64 {
+    let root: u64 = 1
+    while true {
+        let power: u64 = 1
+        for _ in 0..width { if power <= entries { power = power * (root + 1) } }
+        if power > entries { return root }
+        root += 1
+    }
+    root
+}
+
+fn Codebook.read(mut bits: Bits) -> Codebook fails { Error } {
+    if bits.take(24) != 0x564342 { fail Error { message: "a codebook does not begin with its mark" } }
+    let width = bits.take(16).to_u64()
+    let entries = bits.take(24).to_u64()
+    if width == 0 { fail Error { message: "a codebook has no width" } }
+    let lengths = read_lengths(mut bits, entries)?
+    let book = Codebook { width, entries }
+    book.grow(lengths)?
+    match bits.take(4) {
+        0 => {}
+        1 => { let steps = root_of(entries, width); book.read_values(mut bits, steps, true) }
+        2 => { book.read_values(mut bits, entries * width, false) }
+        kind => { fail Error { message: "codebooks have no lookup $kind" } }
+    }
+    if bits.over { fail Error { message: "a codebook is cut off" } }
+    move book
+}
+
+fn read_lengths(mut bits: Bits, entries: u64) -> Vec<u8> fails { Error } {
+    let lengths: Vec<u8> = []
+    if bits.flag() {
+        let length = bits.take(5) + 1
+        while lengths.len() < entries {
+            let many = bits.take(width_of((entries - lengths.len()).to_u32())).to_u64()
+            if length > 32 || bits.over || lengths.len() + many > entries { fail Error { message: "the lengths of a codebook do not fit" } }
+            for _ in 0..many { lengths.push(length.to_u8()) }
+            length += 1
+        }
+    } else {
+        let sparse = bits.flag()
+        for _ in 0..entries {
+            if bits.over { fail Error { message: "a codebook is cut off" } }
+            lengths.push(if sparse && !bits.flag() { 0 } else { bits.take(5).to_u8() + 1 })
+        }
+    }
+    lengths
+}
+
+/// Hands out the words: each entry gets the lowest word of its length that is still free.
+fn Codebook.grow(mut book: Codebook, lengths: [u8]) fails { Error } {
+    let free = Vec.filled(33, 0u64)
+    let first = true
+    let used: u64 = 0
+    let last: u64 = 0
+    book.quick = Vec.filled(QUICK_SIZE, 0u32)
+    book.forks = [0, 0]
+    for entry in 0..lengths.len() {
+        let length = lengths[entry].to_u64()
+        if length == 0 { continue }
+        let word: u64 = 0
+        let at = length
+        if first {
+            for i in 1..=length { free[i] = 1u64 << (32 - i).to_u32() }
+            first = false
+        } else {
+            while at > 0 && free[at] == 0 { at -= 1 }
+            if at == 0 { fail Error { message: "a codebook has too many words" } }
+            word = free[at]
+            free[at] = 0
+            for i in at + 1..=length { free[i] = word + (1u64 << (32 - i).to_u32()) }
+        }
+        used += 1
+        last = entry
+        book.plant(word, length, entry)
+    }
+    if used == 1 && lengths[last] == 1 {
+        for i in 0..QUICK_SIZE { book.quick[i] = last.to_u32() << 8 | 1 }
+        return
+    }
+    if used > 0 { for left in free { if left != 0 { fail Error { message: "a codebook has too few words" } } } }
+}
+
+/// `word` holds its first bit in bit 31.
+fn Codebook.plant(mut book: Codebook, word: u64, length: u64, entry: u64) {
+    let turned: u64 = 0
+    for i in 0..length { turned = turned | (word >> (31 - i).to_u32() & 1) << i.to_u32() }
+    if length <= QUICK_BITS.to_u64() {
+        let at = turned
+        while at < QUICK_SIZE {
+            book.quick[at] = entry.to_u32() << 8 | length.to_u32()
+            at += 1u64 << length.to_u32()
+        }
+        return
+    }
+    let fork: u64 = 0
+    for i in 0..length {
+        let place = fork * 2 + (turned >> i.to_u32() & 1)
+        if i + 1 == length { book.forks[place] = -1 - entry.to_i32(); return }
+        if book.forks[place] == 0 {
+            book.forks[place] = (book.forks.len() / 2).to_i32()
+            book.forks.push(0)
+            book.forks.push(0)
+        }
+        fork = book.forks[place].to_u64()
+    }
+}
+
+fn Codebook.read_values(mut book: Codebook, mut bits: Bits, steps: u64, shared: bool) {
+    let least = float_of(bits.take(32))
+    let step = float_of(bits.take(32))
+    let width = bits.take(4) + 1
+    let sums = bits.flag()
+    let numbers: Vec<f64> = []
+    for _ in 0..steps { if !bits.over { numbers.push(bits.take(width).to_f64()) } }
+    if bits.over { return }
+    book.values = Vec.with_capacity<f32>(book.entries * book.width)
+    for entry in 0..book.entries {
+        let last: f64 = 0.0
+        let rest = entry
+        for i in 0..book.width {
+            let number = if shared { numbers[rest % steps] } else { numbers[entry * book.width + i] }
+            let value = number * step + least + last
+            if sums { last = value }
+            book.values.push(value.to_f32())
+            rest = rest / steps
+        }
+    }
+}
+
+/// The entry of the next word, or -1 when the bits end.
+fn Codebook.next(book: Codebook, mut bits: Bits) -> i64 {
+    if bits.count < 32 { bits.fill() }
+    let found = book.quick[bits.held & QUICK_SIZE - 1]
+    if found != 0 {
+        bits.drop(found & 255)
+        return if bits.over { -1 } else { (found >> 8).to_i64() }
+    }
+    let fork: u64 = 0
+    while true {
+        let branch = book.forks[fork * 2 + bits.take(1).to_u64()]
+        if bits.over || branch == 0 { bits.over = true; return -1 }
+        if branch < 0 { return -1 - branch.to_i64() }
+        fork = branch.to_u64()
+    }
+    -1
+}

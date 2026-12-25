@@ -1,0 +1,107 @@
+/// Fewer triangles for small pictures, as Godot's `ImporterMesh.generate_lods` makes them.
+namespace engine
+
+/// The numbers that count in a comparison of two corners besides the place: normal 3, colour 3.
+const LOOKS: u64 = 6
+const LEAST_INDICES: u64 = 12
+
+/// Corners at one place with nearly the same normal and the same colour count as one.
+struct Merged {
+    cloud: stage.Cloud
+    /// The corner of the mesh that each merged corner stands for.
+    of_mesh: Vec<u32>
+    indices: Vec<u32>
+}
+
+fn merged(mesh: stage.Mesh, turn: f32) -> Merged {
+    let made = Merged { cloud: stage.Cloud { count: LOOKS }, of_mesh: [], indices: [] }
+    let n = mesh.numbers
+    let corners = mesh.corners().to_u64()
+    let same: Vec<u32> = Vec.with_capacity(corners)
+    let next: Vec<u32> = []
+    let counts: Vec<f32> = []
+    let firsts: std.Map<(u32, u32, u32), u32> = std.Map.new()
+    for i in 0..corners {
+        let at = i * stage.CORNER
+        let place = geo.vec3(n[at], n[at + 1], n[at + 2])
+        let normal = geo.vec3(n[at + 3], n[at + 4], n[at + 5])
+        let key = ((place.x + 0.0).to_bits(), (place.y + 0.0).to_bits(), (place.z + 0.0).to_bits())
+        let first = firsts.lookup(key) ?? 0xFFFFFFFFu32
+        let last = first
+        let one = first
+        while one != 0xFFFFFFFF {
+            let k = one.to_u64()
+            let other = made.of_mesh[k].to_u64() * stage.CORNER
+            let near = geo.vec3(n[other + 3], n[other + 4], n[other + 5])
+            if near.dot(normal) > turn && n[at + 6].to_bits() == n[other + 6].to_bits() && alike(n, at, other) {
+                made.cloud.numbers[k * LOOKS] += near.x
+                made.cloud.numbers[k * LOOKS + 1] += near.y
+                made.cloud.numbers[k * LOOKS + 2] += near.z
+                counts[k] += 1.0
+                break
+            }
+            last = one
+            one = next[k]
+        }
+        if one != 0xFFFFFFFF { same.push(one); continue }
+        let number = made.of_mesh.len().to_u32()
+        if first == 0xFFFFFFFF { let _ = firsts.put(key, number) } else { next[last.to_u64()] = number }
+        next.push(0xFFFFFFFF)
+        counts.push(1.0)
+        made.of_mesh.push(i.to_u32())
+        made.cloud.places.push(place)
+        let packed = n[at + 6].to_bits()
+        for value in [normal.x, normal.y, normal.z, (packed & 255).to_f32() / 255.0, (packed >> 8 & 255).to_f32() / 255.0, (packed >> 16 & 255).to_f32() / 255.0] { made.cloud.numbers.push(value) }
+        same.push(number)
+    }
+    for k in 0..counts.len() { for c in 0..3u64 { made.cloud.numbers[k * LOOKS + c] /= counts[k] } }
+    for i in 0..mesh.full().to_u64() { made.indices.push(same[mesh.indices[i].to_u64()]) }
+    made
+}
+
+/// Whether two corners have the same places in their pictures.
+fn alike(n: [f32], a: u64, b: u64) -> bool {
+    let u = geo.vec2(n[a + 7] - n[b + 7], n[a + 8] - n[b + 8])
+    let v = geo.vec2(n[a + 9] - n[b + 9], n[a + 10] - n[b + 10])
+    u.x * u.x + u.y * u.y < 1e-10 && v.x * v.x + v.y * v.y < 1e-10
+}
+
+/// Lists of ever fewer triangles, each with the length in metres that it is wrong by.
+fn levels_of(mesh: stage.Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
+    let levels: Vec<(f32, Vec<i32>)> = []
+    if mesh.full() == 0 { return levels }
+    let whole = merged(mesh, geo.cos(merge_degrees * (3.14159265358979 / 180.0)))
+    let scale = whole.cloud.extent()
+    let left = whole.indices.clone()
+    let error: f32 = 0.0
+    let prune = true
+    while left.len() > LEAST_INDICES * 2 {
+        let count = left.len()
+        let target = std.num.max(count / 3 / 2 * 3, LEAST_INDICES)
+        let (fewer, step) = whole.cloud.simplify(left, target, 1.0, prune)
+        if fewer.len() == 0 && prune { prune = false; continue }
+        error = std.f32.max(error * 1.5, step)
+        if fewer.len() == 0 || fewer.len().to_f32() >= count.to_f32() * 0.75 || error > 1.0 { break }
+        let level: Vec<i32> = Vec.with_capacity(fewer.len())
+        for index in fewer { level.push(whole.of_mesh[index.to_u64()].to_i32()) }
+        levels.push((std.f32.max(error * scale, 1e-10), move level))
+        left = move fewer
+    }
+    levels
+}
+
+/// A surface of a mesh that needs lists of fewer triangles.
+pub struct LevelJob { round: u32, mesh: u64, surface: u64, shape: stage.Mesh, turn: f32 }
+pub struct LevelsDone { round: u32, mesh: u64, surface: u64, levels: Vec<(f32, Vec<i32>)> }
+
+/// Works on half of the cores beside the game, until the game closes the jobs.
+pub fn work_on_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) needs { std.tasks.Tasks } {
+    let helpers = std.num.max(std.tasks.Tasks.width() / 2, 2) - 1
+    let _ = std.tasks.for_n_bounded(helpers, helpers, |_| {
+        while true {
+            let job = try { jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+            if jobs.is_closed() { return }
+            let _ = done.try_send(LevelsDone { round: job.round, mesh: job.mesh, surface: job.surface, levels: levels_of(job.shape, job.turn) })
+        }
+    })
+}

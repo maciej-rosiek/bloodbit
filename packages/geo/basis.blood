@@ -1,0 +1,153 @@
+namespace geo
+
+/// How a thing is turned and stretched: where its x, y and z axes point.
+@derive(Copy, Eq, Hash) pub struct Basis { pub x: Vec3 = Vec3.RIGHT, pub y: Vec3 = Vec3.UP, pub z: Vec3 = Vec3.BACK }
+
+pub const Basis.IDENTITY: Basis = Basis { x: Vec3.RIGHT, y: Vec3.UP, z: Vec3.BACK }
+
+pub fn Basis.turned(axis: Vec3, angle: f32) -> Basis {
+    let cosine = cos(angle)
+    let sine = sin(angle)
+    let rest = 1.0 - cosine
+    Basis {
+        x: Vec3 { x: axis.x * axis.x + cosine * (1.0 - axis.x * axis.x), y: axis.x * axis.y * rest + axis.z * sine, z: axis.x * axis.z * rest - axis.y * sine }
+        y: Vec3 { x: axis.x * axis.y * rest - axis.z * sine, y: axis.y * axis.y + cosine * (1.0 - axis.y * axis.y), z: axis.y * axis.z * rest + axis.x * sine }
+        z: Vec3 { x: axis.x * axis.z * rest + axis.y * sine, y: axis.y * axis.z * rest - axis.x * sine, z: axis.z * axis.z + cosine * (1.0 - axis.z * axis.z) }
+    }
+}
+
+pub fn Basis.stretched(by: Vec3) -> Basis { Basis { x: Vec3 { x: by.x }, y: Vec3 { y: by.y }, z: Vec3 { z: by.z } } }
+
+/// First round the view axis, then up and down, then round the pole.
+pub fn Basis.from_euler(angles: Vec3, order: i64 = 2) -> Basis {
+    let x = Basis.turned(Vec3.RIGHT, angles.x)
+    let y = Basis.turned(Vec3.UP, angles.y)
+    let z = Basis.turned(Vec3.BACK, angles.z)
+    match order {
+        0 => x.mul(y).mul(z),
+        1 => x.mul(z).mul(y),
+        3 => y.mul(z).mul(x),
+        4 => z.mul(x).mul(y),
+        5 => z.mul(y).mul(x),
+        _ => y.mul(x).mul(z),
+    }
+}
+
+pub fn Basis.apply(a: Basis, v: Vec3) -> Vec3 {
+    Vec3 { x: a.x.x * v.x + a.y.x * v.y + a.z.x * v.z, y: a.x.y * v.x + a.y.y * v.y + a.z.y * v.z, z: a.x.z * v.x + a.y.z * v.y + a.z.z * v.z }
+}
+
+pub fn Basis.mul(a: Basis, b: Basis) -> Basis { Basis { x: a.apply(b.x), y: a.apply(b.y), z: a.apply(b.z) } }
+pub fn Basis.scaled(a: Basis, by: Vec3) -> Basis { Basis { x: a.x.mul(by), y: a.y.mul(by), z: a.z.mul(by) } }
+pub fn Basis.scaled_local(a: Basis, by: Vec3) -> Basis { Basis { x: a.x.scale(by.x), y: a.y.scale(by.y), z: a.z.scale(by.z) } }
+pub fn Basis.rotated(a: Basis, axis: Vec3, angle: f32) -> Basis { Basis.turned(axis, angle).mul(a) }
+pub fn Basis.rotated_local(a: Basis, axis: Vec3, angle: f32) -> Basis { a.mul(Basis.turned(axis, angle)) }
+pub fn Basis.transposed(a: Basis) -> Basis { Basis { x: Vec3 { x: a.x.x, y: a.y.x, z: a.z.x }, y: Vec3 { x: a.x.y, y: a.y.y, z: a.z.y }, z: Vec3 { x: a.x.z, y: a.y.z, z: a.z.z } } }
+pub fn Basis.determinant(a: Basis) -> f32 { a.x.dot(a.y.cross(a.z)) }
+
+pub fn Basis.inverse(a: Basis) -> Basis {
+    let by = 1.0 / a.determinant()
+    Basis { x: a.y.cross(a.z).scale(by), y: a.z.cross(a.x).scale(by), z: a.x.cross(a.y).scale(by) }.transposed()
+}
+
+/// A place with a turn and a stretch.
+@derive(Copy, Eq, Hash) pub struct Transform { pub basis: Basis = Basis.IDENTITY, pub origin: Vec3 = Vec3.ZERO }
+
+pub const Transform.IDENTITY: Transform = Transform { basis: Basis.IDENTITY, origin: Vec3.ZERO }
+
+pub fn transform(basis: Basis, origin: Vec3) -> Transform { Transform { basis, origin } }
+
+pub fn Transform.apply(a: Transform, v: Vec3) -> Vec3 { a.basis.apply(v).add(a.origin) }
+pub fn Transform.mul(a: Transform, b: Transform) -> Transform { Transform { basis: a.basis.mul(b.basis), origin: a.apply(b.origin) } }
+pub fn Transform.translated(a: Transform, by: Vec3) -> Transform { Transform { basis: a.basis, origin: a.origin.add(by) } }
+pub fn Transform.translated_local(a: Transform, by: Vec3) -> Transform { Transform { basis: a.basis, origin: a.apply(by) } }
+pub fn Transform.scaled(a: Transform, by: Vec3) -> Transform { Transform { basis: a.basis.scaled(by), origin: a.origin.mul(by) } }
+pub fn Transform.scaled_local(a: Transform, by: Vec3) -> Transform { Transform { basis: a.basis.scaled_local(by), origin: a.origin } }
+pub fn Transform.rotated(a: Transform, axis: Vec3, angle: f32) -> Transform { Transform { basis: Basis.turned(axis, angle) }.mul(a) }
+pub fn Transform.rotated_local(a: Transform, axis: Vec3, angle: f32) -> Transform { Transform { basis: a.basis.rotated_local(axis, angle), origin: a.origin } }
+
+pub fn Transform.inverse(a: Transform) -> Transform {
+    let basis = a.basis.inverse()
+    Transform { basis, origin: basis.apply(a.origin.neg()) }
+}
+
+/// A camera's place as columns for a shader.
+@derive(Copy, Eq, Hash) pub struct Matrix { pub x: Vec4 = Vec4 { x: 1.0 }, pub y: Vec4 = Vec4 { y: 1.0 }, pub z: Vec4 = Vec4 { z: 1.0 }, pub w: Vec4 = Vec4 { w: 1.0 } }
+
+pub fn Transform.matrix(a: Transform) -> Matrix {
+    let b = a.basis
+    Matrix { x: Vec4 { x: b.x.x, y: b.x.y, z: b.x.z }, y: Vec4 { x: b.y.x, y: b.y.y, z: b.y.z }, z: Vec4 { x: b.z.x, y: b.z.y, z: b.z.z }, w: Vec4 { x: a.origin.x, y: a.origin.y, z: a.origin.z, w: 1.0 } }
+}
+
+pub fn Matrix.apply(m: Matrix, v: Vec4) -> Vec4 {
+    Vec4 {
+        x: m.x.x * v.x + m.y.x * v.y + m.z.x * v.z + m.w.x * v.w
+        y: m.x.y * v.x + m.y.y * v.y + m.z.y * v.z + m.w.y * v.w
+        z: m.x.z * v.x + m.y.z * v.y + m.z.z * v.z + m.w.z * v.w
+        w: m.x.w * v.x + m.y.w * v.y + m.z.w * v.z + m.w.w * v.w
+    }
+}
+
+pub fn Matrix.mul(a: Matrix, b: Matrix) -> Matrix { Matrix { x: a.apply(b.x), y: a.apply(b.y), z: a.apply(b.z), w: a.apply(b.w) } }
+
+/// Parallel lines stay parallel. Depth goes from 1 at `near` to 0 at `far`.
+pub fn Matrix.parallel(width: f32, height: f32, near: f32, far: f32) -> Matrix {
+    let depth = far - near
+    Matrix { x: Vec4 { x: 2.0 / width }, y: Vec4 { y: 2.0 / height }, z: Vec4 { z: 1.0 / depth }, w: Vec4 { z: far / depth, w: 1.0 } }
+}
+
+/// Far things are smaller; `angle` is the height of the view, in radians. Depth goes from 1 at `near` to 0 at `far`.
+pub fn Matrix.perspective(angle: f32, aspect: f32, near: f32, far: f32) -> Matrix {
+    let up = 1.0 / std.f32.tan(angle / 2.0)
+    let depth = far - near
+    Matrix { x: Vec4 { x: up / aspect }, y: Vec4 { y: up }, z: Vec4 { z: near / depth, w: -1.0 }, w: Vec4 { z: near * far / depth } }
+}
+
+/// Undoes `parallel` and `perspective`.
+pub fn Matrix.unproject(m: Matrix) -> Matrix {
+    if m.w.w != 0.0 { return Matrix { x: Vec4 { x: 1.0 / m.x.x }, y: Vec4 { y: 1.0 / m.y.y }, z: Vec4 { z: 1.0 / m.z.z }, w: Vec4 { z: -m.w.z / m.z.z, w: 1.0 } } }
+    Matrix { x: Vec4 { x: 1.0 / m.x.x }, y: Vec4 { y: 1.0 / m.y.y }, z: Vec4 { w: 1.0 / m.w.z }, w: Vec4 { z: -1.0, w: m.z.z / m.w.z } }
+}
+
+pub fn Basis.from_scale(by: Vec3) -> Basis { Basis.stretched(by) }
+pub fn Basis.of_column0_column1_column2(x: Vec3, y: Vec3, z: Vec3) -> Basis { Basis { x, y, z } }
+pub fn Basis.part(a: Basis, i: i32) -> Vec3 { if i == 0 { a.x } else if i == 1 { a.y } else { a.z } }
+
+pub fn Matrix.column(m: Matrix, i: i32) -> Vec4 { if i == 0 { m.x } else if i == 1 { m.y } else if i == 2 { m.z } else { m.w } }
+
+/// Turns, stretches and moves points of a plane.
+@derive(Copy, Eq, Hash) pub struct Transform2 { pub x: Vec2 = Vec2.RIGHT, pub y: Vec2 = Vec2.DOWN, pub origin: Vec2 = Vec2.ZERO }
+
+pub const Transform2.IDENTITY: Transform2 = Transform2 { x: Vec2.RIGHT, y: Vec2.DOWN, origin: Vec2.ZERO }
+
+pub fn Transform2.of_x_axis_y_axis_origin_pos(x: Vec2, y: Vec2, origin: Vec2) -> Transform2 { Transform2 { x, y, origin } }
+pub fn Transform2.of_rotation_origin(angle: f32, origin: Vec2) -> Transform2 { Transform2.of_rotation_scale_skew_origin(angle, Vec2.ONE, 0.0, origin) }
+pub fn Transform2.of_rotation_scale_skew_origin(angle: f32, by: Vec2, skew: f32, origin: Vec2) -> Transform2 {
+    Transform2 {
+        x: Vec2 { x: cos(angle) * by.x, y: sin(angle) * by.x }
+        y: Vec2 { x: -sin(angle + skew) * by.y, y: cos(angle + skew) * by.y }
+        origin
+    }
+}
+pub fn Transform2.apply_direction(a: Transform2, v: Vec2) -> Vec2 { Vec2 { x: a.x.x * v.x + a.y.x * v.y, y: a.x.y * v.x + a.y.y * v.y } }
+pub fn Transform2.apply(a: Transform2, v: Vec2) -> Vec2 { a.apply_direction(v).add(a.origin) }
+pub fn Transform2.mul(a: Transform2, b: Transform2) -> Transform2 { Transform2 { x: a.apply_direction(b.x), y: a.apply_direction(b.y), origin: a.apply(b.origin) } }
+pub fn Transform2.apply_rect2(a: Transform2, r: Rect) -> Rect {
+    let across = a.x.scale(r.size.x)
+    let down = a.y.scale(r.size.y)
+    let at = a.apply(r.at)
+    Rect { at }.expand(at.add(across)).expand(at.add(down)).expand(at.add(across).add(down))
+}
+pub fn Transform2.affine_inverse(a: Transform2) -> Transform2 {
+    let area = a.x.x * a.y.y - a.y.x * a.x.y
+    let x = Vec2 { x: a.y.y / area, y: -a.x.y / area }
+    let y = Vec2 { x: -a.y.x / area, y: a.x.x / area }
+    let turned = Transform2 { x, y, origin: Vec2.ZERO }
+    Transform2 { x, y, origin: turned.apply_direction(a.origin.neg()) }
+}
+
+pub fn Matrix.of_transform(a: Transform) -> Matrix {
+    Matrix { x: a.basis.x.with_w(0.0), y: a.basis.y.with_w(0.0), z: a.basis.z.with_w(0.0), w: a.origin.with_w(1.0) }
+}
+
+pub fn Transform.affine_inverse(a: Transform) -> Transform { a.inverse() }

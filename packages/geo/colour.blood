@@ -1,0 +1,129 @@
+namespace geo
+
+/// Red, green, blue and cover, from 0 to 1, as a screen shows them (sRGB).
+@derive(Copy, Eq, Hash) pub struct Colour { pub r: f32 = 1.0, pub g: f32 = 1.0, pub b: f32 = 1.0, pub a: f32 = 1.0 }
+
+pub const Colour.WHITE: Colour = Colour { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+pub const Colour.BLACK: Colour = Colour { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }
+pub const Colour.CLEAR: Colour = Colour { r: 1.0, g: 1.0, b: 1.0, a: 0.0 }
+
+pub fn rgb(r: f32, g: f32, b: f32) -> Colour { Colour { r, g, b, a: 1.0 } }
+pub fn rgba(r: f32, g: f32, b: f32, a: f32) -> Colour { Colour { r, g, b, a } }
+pub fn bytes(r: u8, g: u8, b: u8) -> Colour { Colour { r: r.to_f32() / 255.0, g: g.to_f32() / 255.0, b: b.to_f32() / 255.0, a: 1.0 } }
+
+/// 0xrrggbb.
+pub fn hex(number: u32) -> Colour { bytes((number >> 16).to_u8(), (number >> 8).to_u8(), number.to_u8()) }
+/// 0xrrggbbaa.
+pub fn hexa(number: u32) -> Colour { hex(number >> 8).with_a((number & 255).to_f32() / 255.0) }
+
+pub fn Colour.with_a(c: Colour, a: f32) -> Colour { Colour { r: c.r, g: c.g, b: c.b, a } }
+pub fn Colour.lerp(a: Colour, b: Colour, t: f32) -> Colour { Colour { r: mix(a.r, b.r, t), g: mix(a.g, b.g, t), b: mix(a.b, b.b, t), a: mix(a.a, b.a, t) } }
+pub fn Colour.lightened(c: Colour, by: f32) -> Colour { Colour { r: c.r + (1.0 - c.r) * by, g: c.g + (1.0 - c.g) * by, b: c.b + (1.0 - c.b) * by, a: c.a } }
+pub fn Colour.darkened(c: Colour, by: f32) -> Colour { Colour { r: c.r * (1.0 - by), g: c.g * (1.0 - by), b: c.b * (1.0 - by), a: c.a } }
+pub fn Colour.scale(c: Colour, by: f32) -> Colour { Colour { r: c.r * by, g: c.g * by, b: c.b * by, a: c.a * by } }
+pub fn Colour.mul(a: Colour, b: Colour) -> Colour { Colour { r: a.r * b.r, g: a.g * b.g, b: a.b * b.b, a: a.a * b.a } }
+pub fn Colour.add(a: Colour, b: Colour) -> Colour { Colour { r: a.r + b.r, g: a.g + b.g, b: a.b + b.b, a: a.a + b.a } }
+pub fn Colour.brightness(c: Colour) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }
+
+pub fn linear(c: f32) -> f32 { if c < 0.04045 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) } }
+priv fn shown(c: f32) -> f32 { if c < 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 } }
+pub fn Colour.to_linear(c: Colour) -> Colour { Colour { r: linear(c.r), g: linear(c.g), b: linear(c.b), a: c.a } }
+pub fn Colour.to_shown(c: Colour) -> Colour { Colour { r: shown(c.r), g: shown(c.g), b: shown(c.b), a: c.a } }
+
+/// Hue, saturation and value, each from 0 to 1.
+pub fn hsv(hue: f32, saturation: f32, value: f32) -> Colour {
+    if saturation == 0.0 { return rgb(value, value, value) }
+    let sixth = wrap(hue * 6.0, 6.0)
+    let part = std.f32.floor(sixth).to_i32()
+    let f = sixth - part.to_f32()
+    let p = value * (1.0 - saturation)
+    let q = value * (1.0 - saturation * f)
+    let t = value * (1.0 - saturation * (1.0 - f))
+    match part {
+        0 => rgb(value, t, p),
+        1 => rgb(q, value, p),
+        2 => rgb(p, value, t),
+        3 => rgb(p, q, value),
+        4 => rgb(t, p, value),
+        _ => rgb(value, p, q),
+    }
+}
+
+pub fn Colour.to_hsv(c: Colour) -> Vec3 {
+    let least = std.f32.min(std.f32.min(c.r, c.g), c.b)
+    let most = std.f32.max(std.f32.max(c.r, c.g), c.b)
+    let span = most - least
+    let saturation = if most == 0.0 { 0.0 } else { span / most }
+    if span == 0.0 { return Vec3 { x: 0.0, y: saturation, z: most } }
+    let hue = if c.r == most { (c.g - c.b) / span } else if c.g == most { 2.0 + (c.b - c.r) / span } else { 4.0 + (c.r - c.g) / span }
+    let turn = hue / 6.0
+    Vec3 { x: if turn < 0.0 { turn + 1.0 } else { turn }, y: saturation, z: most }
+}
+
+/// Four bytes, red in the lowest.
+pub fn Colour.packed(c: Colour) -> u32 {
+    channel(c.r) | (channel(c.g) << 8) | (channel(c.b) << 16) | (channel(c.a) << 24)
+}
+
+pub fn channel(value: f32) -> u32 { std.f32.round_ties_even(clamp(value, 0.0, 1.0) * 255.0).to_u32() }
+
+pub const Colour.TRANSPARENT: Colour = Colour { r: 1.0, g: 1.0, b: 1.0, a: 0.0 }
+/// What a variable holds before a colour is put into it.
+pub const Colour.NOTHING: Colour = Colour { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+pub fn Colour.srgb_to_linear(c: Colour) -> Colour { c.to_linear() }
+pub fn Colour.color8(r: u8, g: u8, b: u8, a: u8) -> Colour { bytes(r, g, b).with_a(a.to_f32() / 255.0) }
+pub fn Colour.from_hsv(hue: f32, saturation: f32, value: f32, a: f32) -> Colour { hsv(hue, saturation, value).with_a(a) }
+pub fn Colour.is_equal_approx(a: Colour, b: Colour) -> bool { nearly(a.r, b.r) && nearly(a.g, b.g) && nearly(a.b, b.b) && nearly(a.a, b.a) }
+pub fn Colour.over(c: Colour, by: f32) -> Colour { Colour { r: c.r / by, g: c.g / by, b: c.b / by, a: c.a / by } }
+pub fn Colour.sub(a: Colour, b: Colour) -> Colour { Colour { r: a.r - b.r, g: a.g - b.g, b: a.b - b.b, a: a.a - b.a } }
+
+/// The other colour laid over this one.
+pub fn Colour.blend(under: Colour, over: Colour) -> Colour {
+    let rest = 1.0 - over.a
+    let a = under.a * rest + over.a
+    if a == 0.0 { return Colour.NOTHING }
+    Colour { r: (under.r * under.a * rest + over.r * over.a) / a, g: (under.g * under.a * rest + over.g * over.a) / a, b: (under.b * under.a * rest + over.b * over.a) / a, a }
+}
+
+priv fn digit(letter: u8) -> u32 {
+    if letter >= 48 && letter <= 57 { return (letter - 48).to_u32() }
+    if letter >= 97 && letter <= 102 { return (letter - 87).to_u32() }
+    if letter >= 65 && letter <= 70 { return (letter - 55).to_u32() }
+    0
+}
+
+/// A colour from its code, "#rrggbb", "rrggbb", "rrggbbaa" or "rgb".
+pub fn Colour.of_code(code: str) -> Colour {
+    if code == "white" { return Colour.WHITE }
+    if code == "black" { return Colour.BLACK }
+    let from: u64 = if code.len() > 0 && code.byte(0) == 35 { 1 } else { 0 }
+    let length = code.len() - from
+    if length == 3 { return bytes((digit(code.byte(from)) * 17).to_u8(), (digit(code.byte(from + 1)) * 17).to_u8(), (digit(code.byte(from + 2)) * 17).to_u8()) }
+    if length < 6 { return Colour.BLACK }
+    let number: u32 = 0
+    for i in 0..6 { number = number << 4 | digit(code.byte(from + i)) }
+    if length < 8 { return hex(number) }
+    hex(number).with_a((digit(code.byte(from + 6)) << 4 | digit(code.byte(from + 7))).to_f32() / 255.0)
+}
+pub fn Colour.of_code_alpha(code: str, a: f32) -> Colour { Colour.of_code(code).with_a(a) }
+
+priv const DIGITS: str = "0123456789abcdef"
+
+pub fn Colour.to_html(c: Colour, cover: bool) -> str {
+    let text = ""
+    let parts = [c.r, c.g, c.b, c.a]
+    let count: u64 = if cover { 4 } else { 3 }
+    for i in 0..count {
+        let value = channel(parts[i]).to_u64()
+        text.push(DIGITS[value >> 4..(value >> 4) + 1])
+        text.push(DIGITS[value & 15..(value & 15) + 1])
+    }
+    text
+}
+
+pub fn Colour.r8(c: Colour) -> i32 { channel(c.r).to_i32() }
+pub fn Colour.g8(c: Colour) -> i32 { channel(c.g).to_i32() }
+pub fn Colour.b8(c: Colour) -> i32 { channel(c.b).to_i32() }
+pub fn Colour.a8(c: Colour) -> i32 { channel(c.a).to_i32() }
+pub fn Colour.luminance(c: Colour) -> f32 { 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b }

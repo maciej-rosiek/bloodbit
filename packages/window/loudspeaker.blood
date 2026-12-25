@@ -1,0 +1,31 @@
+/// The loudspeaker, played by a thread of its own, so that a slow picture does not tear the sound.
+namespace window
+
+const RATE: u32 = 44100
+/// So much sound waits in the loudspeaker, and so much is mixed at a time, in moments.
+const AHEAD: u64 = 1536
+const PART: u64 = 512
+const NAP_MS: i64 = 3
+
+/// Mixes and plays until the game closes the orders; tells which voices came to their end, and in `worked` for how many nanoseconds it
+/// mixed. While the loudspeaker is not open it only waits.
+pub fn play_orders(mut mixer: sound.Mixer, orders: std.sync.Channel<sound.Order>, ended: std.sync.Channel<u64>, worked: std.sync.Atomic<u64>) needs { Sdl, std.sys.Clock } {
+    let part: Vec<f32> = Vec.filled(PART * 2, 0.0f32)
+    while true {
+        let from = std.sys.Clock.now()
+        while true {
+            let news = orders.try_recv()
+            if news is .Err(.Closed) { return }
+            let .Ok(order) = move news else { break }
+            mixer.obey(move order)
+        }
+        let hungry = speaker_opened() && queued_sound() < AHEAD
+        if hungry {
+            mixer.mix(mut part)
+            put_sound(part)
+        }
+        for voice in std.mem.take(mut mixer.ended) { let _ = ended.try_send(voice) }
+        let _ = worked.fetch_add(std.sys.Clock.now() - from, .Relaxed)
+        if !hungry { std.sys.Clock.sleep(std.time.millis(NAP_MS)) }
+    }
+}

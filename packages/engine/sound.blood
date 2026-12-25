@@ -1,0 +1,315 @@
+/// Sounds, the players that play them, and the buses on which they are mixed.
+namespace engine
+
+/// A sound in a file. The mixer gets the file when the sound is played for the first time.
+pub struct Stream {
+    pub path: str = ""
+    pub loops: bool = false
+    pub seconds: f64 = 0.0
+    loaded: bool = false
+    /// Left from the last start scene, for the next one that wants the same file.
+    spare: bool = false
+}
+
+@derive(Copy, Eq) pub enum EffectKind { Compressor, Limiter, LowPass, Reverb }
+
+pub struct Effect {
+    pub kind: EffectKind
+    pub attack: f32 = 20.0
+    pub gain: f32 = 0.0
+    pub ratio: f32 = 4.0
+    pub release: f32 = 250.0
+    pub threshold: f32 = 0.0
+    pub cutoff: f32 = 2000.0
+    pub ceiling: f32 = -0.3
+    pub damping: f32 = 0.5
+    pub dry: f32 = 1.0
+    pub predelay: f32 = 150.0
+    pub room: f32 = 0.8
+    pub wet: f32 = 0.5
+}
+
+pub struct Bus { pub name: str = "Master", pub send: str = "Master", pub volume: f32 = 0.0, pub muted: bool = false, pub effects: Vec<u64> = [] }
+
+pub struct Sound {
+    pub buses: Vec<Bus> = []
+    pub listener: u64 = 0
+    /// A mixer plays the sounds and tells when they end. Without one a clock does that.
+    pub mixed: bool = false
+    /// The mixer knows the buses as they are now.
+    settled: bool = false
+    plays: Vec<Play> = []
+    voices: u64 = 0
+}
+
+/// One playing of a sound by a player. It goes on until its voice is no longer the voice of the player.
+struct Play {
+    voice: u64
+    node: u64
+    stream: u64
+    /// Where it is in the sound, in seconds.
+    at: f64
+    started: bool = false
+    paused: bool = false
+    level: sound.Level = sound.Level {}
+}
+
+/// The part of a node that plays a sound. Volumes are in decibels.
+pub struct Player {
+    pub stream: u64 = 0
+    pub bus: str = "Master"
+    pub volume: f32 = 0.0
+    pub pitch: f32 = 1.0
+    /// The number of its playing that goes on now; 0 is silence.
+    voice: u64 = 0
+    pub paused: bool = false
+    pub farthest: f32 = 0.0
+    pub fading: f32 = 1.0
+    pub turning: f32 = 1.0
+    pub unit: f32 = 10.0
+    pub model: i64 = 0
+}
+
+fn Engine.buses(mut e: Engine) { if e.sound.buses.len() == 0 { e.sound.buses.push(Bus {}) } }
+pub fn Engine.audio_server_bus_count(e: Engine) -> i32 { std.num.max(e.sound.buses.len(), 1).to_i32() }
+pub fn Engine.audio_server_add_bus(mut e: Engine, at_position: i32) {
+    e.sound.settled = false
+    e.buses()
+    if at_position < 0 || at_position.to_u64() >= e.sound.buses.len() { e.sound.buses.push(Bus { name: "New Bus" }) } else { e.sound.buses.insert(at_position.to_u64(), Bus { name: "New Bus" }) ?? {} }
+}
+pub fn Engine.audio_server_get_bus_index(mut e: Engine, bus_name: str) -> i32 {
+    e.buses()
+    for i in 0..e.sound.buses.len() { if e.sound.buses[i].name == bus_name { return i.to_i32() } }
+    -1
+}
+pub fn Engine.audio_server_set_bus_mute(mut e: Engine, bus_idx: i32, enable: bool) { e.sound.settled = false; e.buses(); e.sound.buses[bus_idx.to_u64()].muted = enable }
+pub fn Engine.audio_server_set_bus_name(mut e: Engine, bus_idx: i32, name: str) { e.sound.settled = false; e.buses(); e.sound.buses[bus_idx.to_u64()].name = name.clone() }
+pub fn Engine.audio_server_set_bus_send(mut e: Engine, bus_idx: i32, send: str) { e.sound.settled = false; e.buses(); e.sound.buses[bus_idx.to_u64()].send = send.clone() }
+pub fn Engine.audio_server_set_bus_volume_db(mut e: Engine, bus_idx: i32, volume_db: f32) { e.sound.settled = false; e.buses(); e.sound.buses[bus_idx.to_u64()].volume = volume_db }
+pub fn Engine.audio_server_add_bus_effect(mut e: Engine, bus_idx: i32, effect: u64, at_position: i32) { e.sound.settled = false; e.buses(); e.sound.buses[bus_idx.to_u64()].effects.push(effect) }
+
+fn Engine.effect(mut e: Engine, kind: EffectKind) -> u64 { e.effects.push(Effect { kind }); handle(EFFECTS, e.effects.len()) }
+pub fn Engine.new_audio_effect_compressor(mut e: Engine) -> u64 { e.effect(.Compressor) }
+pub fn Engine.new_audio_effect_hard_limiter(mut e: Engine) -> u64 { e.effect(.Limiter) }
+pub fn Engine.new_audio_effect_low_pass_filter(mut e: Engine) -> u64 { e.effect(.LowPass) }
+pub fn Engine.new_audio_effect_reverb(mut e: Engine) -> u64 { e.effect(.Reverb) }
+pub fn Engine.audio_effect_compressor_set_attack_us(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].attack = value }
+pub fn Engine.audio_effect_compressor_set_gain(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].gain = value }
+pub fn Engine.audio_effect_compressor_set_ratio(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].ratio = value }
+pub fn Engine.audio_effect_compressor_set_release_ms(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].release = value }
+pub fn Engine.audio_effect_compressor_set_threshold(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].threshold = value }
+pub fn Engine.audio_effect_filter_set_cutoff_hz(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].cutoff = value }
+pub fn Engine.audio_effect_hard_limiter_set_ceiling_db(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].ceiling = value }
+pub fn Engine.audio_effect_reverb_set_damping(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].damping = value }
+pub fn Engine.audio_effect_reverb_set_dry(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].dry = value }
+pub fn Engine.audio_effect_reverb_set_predelay_msec(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].predelay = value }
+pub fn Engine.audio_effect_reverb_set_room_size(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].room = value }
+pub fn Engine.audio_effect_reverb_set_wet(mut e: Engine, node: u64, value: f32) { e.sound.settled = false; e.effects[row(node)].wet = value }
+
+pub fn Engine.audio_listener3_d_make_current(mut e: Engine, node: u64) { e.sound.listener = node }
+
+fn little(bytes: [u8], at: u64, count: u64) -> u64 {
+    let sum: u64 = 0
+    for i in 0..count { sum = sum | bytes[at + i].to_u64() << (i * 8).to_u32() }
+    sum
+}
+
+pub fn Engine.audio_stream_ogg_vorbis_load_from_file(mut e: Engine, path: str) -> u64 needs { std.sys.Fs } {
+    let real = e.path(path)
+    for i in 0..e.streams.len() { if e.streams[i].spare && e.streams[i].path == real { e.streams[i].spare = false; return handle(STREAMS, i + 1) } }
+    let bytes = std.sys.Fs.read(real) ?? return 0
+    if bytes.len() < 58 || bytes[29] != 118 { return 0 }
+    let rate = little(bytes, 40, 4)
+    let at = bytes.len() - 14
+    while at > 0 && !(bytes[at] == 79 && bytes[at + 1] == 103 && bytes[at + 2] == 103 && bytes[at + 3] == 83) { at -= 1 }
+    let seconds = little(bytes, at + 6, 8).to_f64() / std.num.max(rate, 1).to_f64()
+    e.streams.push(Stream { path: real, seconds })
+    handle(STREAMS, e.streams.len())
+}
+pub fn Engine.audio_stream_ogg_vorbis_set_loop_(mut e: Engine, node: u64, value: bool) {
+    if e.streams[row(node)].loops != value { e.streams[row(node)].loaded = false }
+    e.streams[row(node)].loops = value
+}
+pub fn Engine.audio_stream_get_length(mut e: Engine, node: u64) -> f64 { e.streams[row(node)].seconds }
+
+fn Engine.start(mut e: Engine, node: u64, from_: f32) {
+    let stream = e.nodes[row(node)].player.stream
+    e.nodes[row(node)].player.paused = false
+    e.nodes[row(node)].player.voice = 0
+    if stream == 0 { return }
+    e.sound.voices += 1
+    e.nodes[row(node)].player.voice = e.sound.voices
+    e.sound.plays.push(Play { voice: e.sound.voices, node, stream: row(stream), at: from_.to_f64() })
+}
+fn Engine.silence(mut e: Engine, node: u64) { e.nodes[row(node)].player.voice = 0 }
+fn Engine.give(mut e: Engine, node: u64, stream: u64) { e.nodes[row(node)].player.stream = stream; e.silence(node) }
+/// Only a player that plays can pause, as in Godot.
+fn Engine.pause(mut e: Engine, node: u64, paused: bool) { if e.nodes[row(node)].player.voice != 0 { e.nodes[row(node)].player.paused = paused } }
+fn Engine.plays(e: Engine, node: u64) -> bool { e.nodes[row(node)].player.voice != 0 && !e.nodes[row(node)].player.paused }
+
+fn Engine.goes_on(e: Engine, play: Play) -> bool { e.lives(play.node) && e.nodes[row(play.node)].player.voice == play.voice }
+fn Engine.rests(e: Engine, node: u64) -> bool { e.nodes[row(node)].player.paused || !e.nodes[row(node)].inside }
+
+/// Moves the players on when there is no mixer; tells the game which ones came to the end of their sound.
+pub fn Engine.play_on(mut e: Engine, seconds: f64) {
+    if e.sound.mixed { return }
+    let plays = std.mem.take(mut e.sound.plays)
+    let over: Vec<u64> = []
+    for i in 0..plays.len() {
+        if !e.goes_on(plays[i]) { over.push(plays[i].voice); continue }
+        if e.rests(plays[i].node) { continue }
+        let long = e.streams[plays[i].stream].seconds
+        let at = plays[i].at + seconds * e.nodes[row(plays[i].node)].player.pitch.to_f64()
+        if at >= long {
+            if e.streams[plays[i].stream].loops && long > 0.0 { while at >= long { at -= long } } else { over.push(plays[i].voice) }
+        }
+        plays[i].at = at
+    }
+    e.sound.plays = move plays
+    e.voices_ended(over)
+}
+
+/// Tells the game which players came to the end of their sound.
+pub fn Engine.voices_ended(mut e: Engine, voices: Vec<u64>) {
+    if voices.len() == 0 { return }
+    let plays = std.mem.take(mut e.sound.plays)
+    for i in 0..plays.len() {
+        if !voices.contains(plays[i].voice) { continue }
+        if e.goes_on(plays[i]) { e.silence(plays[i].node); e.emit(plays[i].node, .Finished, Variant.None) }
+        plays[i].voice = 0
+    }
+    plays.retain { play => play.voice != 0 }
+    e.sound.plays = move plays
+}
+
+/// What a listener would note in this frame: each sound that begins, and once a second the long ones that go on.
+pub fn Engine.sound_notes(e: Engine) -> Vec<str> {
+    let notes: Vec<str> = []
+    for play in e.sound.plays {
+        if !e.goes_on(play) || e.rests(play.node) || play.started && (e.screen.frames % 60 != 0 || e.streams[play.stream].seconds <= 5.0) { continue }
+        let parts = e.streams[play.stream].path.split("/")
+        let player = e.nodes[row(play.node)].player
+        let at = if e.class(play.node) == .Player3 { e.global(play.node).origin } else if e.class(play.node) == .Player2 { let flat = e.place(play.node); geo.vec3(flat.x, flat.y, 0.0) } else { geo.Vec3.ZERO }
+        notes.push("${e.screen.frames} ${if play.started { "goes" } else { "start" }} ${parts[parts.len() - 2]}/${parts[parts.len() - 1]} ${player.bus} ${player.volume} ${player.pitch} ${at.x} ${at.y} ${at.z}")
+    }
+    notes
+}
+
+/// What changed for the ears since the last time, for the mixer.
+pub fn Engine.sound_orders(mut e: Engine) -> Vec<sound.Order> needs { std.sys.Fs } {
+    let orders: Vec<sound.Order> = []
+    if !e.sound.settled { orders.push(sound.Order.Buses(e.mixed_buses())); e.sound.settled = true }
+    let plays = std.mem.take(mut e.sound.plays)
+    for i in 0..plays.len() {
+        let voice = plays[i].voice
+        if !e.goes_on(plays[i]) {
+            if plays[i].started { orders.push(sound.Order.Stop(voice)) }
+            plays[i].voice = 0
+            continue
+        }
+        let level = e.level(plays[i].node)
+        if !plays[i].started {
+            let clip = plays[i].stream
+            if !e.streams[clip].loaded {
+                orders.push(sound.Order.Load { clip, bytes: std.sys.Fs.read(e.streams[clip].path) ?? [], loops: e.streams[clip].loops })
+                e.streams[clip].loaded = true
+            }
+            orders.push(sound.Order.Start { voice, clip, seconds: plays[i].at, level })
+            plays[i].started = true
+        } else if level != plays[i].level { orders.push(sound.Order.Level { voice, level }) }
+        plays[i].level = level
+        let paused = e.rests(plays[i].node)
+        if paused != plays[i].paused { orders.push(sound.Order.Pause { voice, paused }) }
+        plays[i].paused = paused
+    }
+    plays.retain { play => play.voice != 0 }
+    e.sound.plays = move plays
+    orders
+}
+
+fn Engine.mixed_buses(mut e: Engine) -> Vec<sound.Bus> {
+    e.buses()
+    let made: Vec<sound.Bus> = []
+    for bus in e.sound.buses {
+        let effects: Vec<sound.Setting> = []
+        for one in bus.effects { effects.push(e.effects[row(one)].setting()) }
+        made.push(sound.Bus { send: e.bus_named(bus.send), volume: if bus.muted { 0.0 } else { sound.from_decibels(bus.volume) }, effects })
+    }
+    made
+}
+
+fn Effect.setting(effect: Effect) -> sound.Setting {
+    match effect.kind {
+        .Compressor => sound.Setting.Compressor { threshold: effect.threshold, ratio: effect.ratio, attack_us: effect.attack, release_ms: effect.release, gain: effect.gain }
+        .Limiter => sound.Setting.Limiter { ceiling: effect.ceiling }
+        .LowPass => sound.Setting.LowPass { cutoff_hz: effect.cutoff }
+        .Reverb => sound.Setting.Reverb { predelay_ms: effect.predelay, room: effect.room, damping: effect.damping, wet: effect.wet, dry: effect.dry }
+    }
+}
+
+/// A name that no bus has is the first bus.
+fn Engine.bus_named(e: Engine, name: str) -> u64 {
+    for i in 0..e.sound.buses.len() { if e.sound.buses[i].name == name { return i } }
+    0
+}
+
+/// How a player is heard from where the ears are now.
+fn Engine.level(e: Engine, node: u64) -> sound.Level {
+    let bus = e.bus_named(e.nodes[row(node)].player.bus).to_i64()
+    let player = e.nodes[row(node)].player
+    let pitch = player.pitch
+    if e.class(node) == .Player3 {
+        let ears = if e.lives(e.sound.listener) && e.nodes[row(e.sound.listener)].inside { e.sound.listener } else { e.camera }
+        if ears == 0 { return sound.Level { bus: -1, pitch } }
+        let from = e.global(ears)
+        let away = e.global(node).origin.sub(from.origin)
+        let fading = match player.model { 1 => sound.Fading.InverseSquare, 2 => sound.Fading.Logarithmic, 3 => sound.Fading.None, _ => sound.Fading.Inverse }
+        let heard = sound.Heard.in_space(away.dot(from.basis.x.normalized()), away.dot(from.basis.y.normalized()), away.dot(from.basis.z.normalized()), player.volume, fading, player.unit, player.farthest)
+        return if heard is .Some(heard) { sound.Level { bus, heard, pitch } } else { sound.Level { bus: -1, pitch } }
+    }
+    if e.class(node) == .Player2 {
+        let at = e.place(node)
+        let size = e.points()
+        return sound.Level { bus, heard: sound.Heard.on_picture(at.x - size.x / 2.0, at.y - size.y / 2.0, size.x, player.volume, player.fading, player.farthest, player.turning), pitch }
+    }
+    sound.Level { bus, heard: sound.Heard.everywhere(player.volume), pitch }
+}
+
+pub fn Engine.audio_stream_player_play(mut e: Engine, node: u64, from_position: f32) { e.start(node, from_position) }
+pub fn Engine.audio_stream_player_stop(mut e: Engine, node: u64) { e.silence(node) }
+pub fn Engine.audio_stream_player_playing(e: Engine, node: u64) -> bool { e.plays(node) }
+pub fn Engine.audio_stream_player_stream(e: Engine, node: u64) -> u64 { e.nodes[row(node)].player.stream }
+pub fn Engine.audio_stream_player_set_stream(mut e: Engine, node: u64, value: u64) { e.give(node, value) }
+pub fn Engine.audio_stream_player_set_bus(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].player.bus = value.clone() }
+pub fn Engine.audio_stream_player_set_volume_db(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.volume = value }
+pub fn Engine.audio_stream_player_set_pitch_scale(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.pitch = value }
+pub fn Engine.audio_stream_player_set_stream_paused(mut e: Engine, node: u64, value: bool) { e.pause(node, value) }
+
+pub fn Engine.audio_stream_player2_d_play(mut e: Engine, node: u64, from_position: f32) { e.start(node, from_position) }
+pub fn Engine.audio_stream_player2_d_stop(mut e: Engine, node: u64) { e.silence(node) }
+pub fn Engine.audio_stream_player2_d_playing(e: Engine, node: u64) -> bool { e.plays(node) }
+pub fn Engine.audio_stream_player2_d_stream(e: Engine, node: u64) -> u64 { e.nodes[row(node)].player.stream }
+pub fn Engine.audio_stream_player2_d_set_stream(mut e: Engine, node: u64, value: u64) { e.give(node, value) }
+pub fn Engine.audio_stream_player2_d_set_bus(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].player.bus = value.clone() }
+pub fn Engine.audio_stream_player2_d_set_volume_db(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.volume = value }
+pub fn Engine.audio_stream_player2_d_set_pitch_scale(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.pitch = value }
+pub fn Engine.audio_stream_player2_d_set_stream_paused(mut e: Engine, node: u64, value: bool) { e.pause(node, value) }
+
+pub fn Engine.audio_stream_player3_d_play(mut e: Engine, node: u64, from_position: f32) { e.start(node, from_position) }
+pub fn Engine.audio_stream_player3_d_stop(mut e: Engine, node: u64) { e.silence(node) }
+pub fn Engine.audio_stream_player3_d_playing(e: Engine, node: u64) -> bool { e.plays(node) }
+pub fn Engine.audio_stream_player3_d_stream(e: Engine, node: u64) -> u64 { e.nodes[row(node)].player.stream }
+pub fn Engine.audio_stream_player3_d_set_stream(mut e: Engine, node: u64, value: u64) { e.give(node, value) }
+pub fn Engine.audio_stream_player3_d_set_bus(mut e: Engine, node: u64, value: str) { e.nodes[row(node)].player.bus = value.clone() }
+pub fn Engine.audio_stream_player3_d_set_volume_db(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.volume = value }
+pub fn Engine.audio_stream_player3_d_set_pitch_scale(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.pitch = value }
+
+pub fn Engine.audio_stream_player_on_finished(mut e: Engine, node: u64, hook: u64) { e.connect(node, .Finished, hook) }
+pub fn Engine.audio_stream_player2_d_stream_paused(e: Engine, node: u64) -> bool { e.nodes[row(node)].player.voice != 0 && e.nodes[row(node)].player.paused }
+pub fn Engine.audio_stream_player2_d_set_attenuation(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.fading = value }
+pub fn Engine.audio_stream_player2_d_set_max_distance(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.farthest = value }
+pub fn Engine.audio_stream_player2_d_set_panning_strength(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.turning = value }
+pub fn Engine.audio_stream_player3_d_set_attenuation_model(mut e: Engine, node: u64, value: i64) { e.nodes[row(node)].player.model = value }
+pub fn Engine.audio_stream_player3_d_set_doppler_tracking(mut e: Engine, node: u64, value: i64) {}
+pub fn Engine.audio_stream_player3_d_set_max_distance(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.farthest = value }
+pub fn Engine.audio_stream_player3_d_set_unit_size(mut e: Engine, node: u64, value: f32) { e.nodes[row(node)].player.unit = value }

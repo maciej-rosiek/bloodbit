@@ -1,0 +1,205 @@
+/// The smaller copies of a picture, and pictures packed to a quarter of their size (BC3): 4 x 4 pixels in 16 bytes.
+namespace stage
+
+fn colour_565(r: i32, g: i32, b: i32) -> u32 { ((r * 31 + 127) / 255 << 11 | (g * 63 + 127) / 255 << 5 | (b * 31 + 127) / 255).to_u32() }
+
+fn wide_565(packed: u32) -> [i32; 3] {
+    let r = (packed >> 11 & 31).to_i32()
+    let g = (packed >> 5 & 63).to_i32()
+    let b = (packed & 31).to_i32()
+    [r << 3 | r >> 2, g << 2 | g >> 4, b << 3 | b >> 2]
+}
+
+fn push_bytes(mut to: Vec<u8>, value: u64, count: u32) { for i in 0..count { to.push((value >> (i * 8) & 255).to_u8()) } }
+
+/// How opaque the pixels are: the highest and the lowest value, and for each pixel one of eight steps between them.
+fn pack_cover(mut to: Vec<u8>, pixels: [i32; 64]) {
+    let high = pixels[3]
+    let low = high
+    for i in 1..16u64 { high = std.num.max(high, pixels[i * 4 + 3]); low = std.num.min(low, pixels[i * 4 + 3]) }
+    let steps: u64 = 0
+    if high > low {
+        for i in 0..16u64 {
+            let down = ((high - pixels[i * 4 + 3]) * 14 + (high - low)) / ((high - low) * 2)
+            let step: u64 = if down == 0 { 0 } else if down == 7 { 1 } else { (down + 1).to_u64() }
+            steps = steps | step << (i * 3).to_u32()
+        }
+    }
+    push_bytes(mut to, high.to_u64() | low.to_u64() << 8 | steps << 16, 8)
+}
+
+/// The pixels of a block that lie furthest from each other along the line on which most of its colours lie.
+fn far_colours(pixels: [i32; 64]) -> (u32, u32) {
+    let low = [255i32, 255, 255]
+    let high = [0i32, 0, 0]
+    let mean = [8i32, 8, 8]
+    for i in 0..16u64 { for k in 0..3u64 {
+        let value = pixels[i * 4 + k]
+        low[k] = std.num.min(low[k], value)
+        high[k] = std.num.max(high[k], value)
+        mean[k] += value
+    } }
+    let spread = [0i32; 6]
+    for i in 0..16u64 {
+        let r = pixels[i * 4] - mean[0] / 16
+        let g = pixels[i * 4 + 1] - mean[1] / 16
+        let b = pixels[i * 4 + 2] - mean[2] / 16
+        spread[0] += r * r
+        spread[1] += r * g
+        spread[2] += r * b
+        spread[3] += g * g
+        spread[4] += g * b
+        spread[5] += b * b
+    }
+    let share = [0.0f32; 6]
+    for k in 0..6u64 { share[k] = spread[k].to_f32() / 255.0 }
+    let x = (high[0] - low[0]).to_f32()
+    let y = (high[1] - low[1]).to_f32()
+    let z = (high[2] - low[2]).to_f32()
+    for _ in 0..4u64 {
+        let r = x * share[0] + y * share[1] + z * share[2]
+        let g = x * share[1] + y * share[3] + z * share[4]
+        let b = x * share[2] + y * share[4] + z * share[5]
+        x = r
+        y = g
+        z = b
+    }
+    let longest = std.f32.max(std.f32.max(std.f32.abs(x), std.f32.abs(y)), std.f32.abs(z))
+    let line = if longest < 4.0 { [299i32, 587, 114] } else { [(x * 512.0 / longest).to_i32(), (y * 512.0 / longest).to_i32(), (z * 512.0 / longest).to_i32()] }
+    let first: u64 = 0
+    let last: u64 = 0
+    let least = 0x7fffffffi32
+    let most = -0x7fffffffi32
+    for i in 0..16u64 {
+        let along = pixels[i * 4] * line[0] + pixels[i * 4 + 1] * line[1] + pixels[i * 4 + 2] * line[2]
+        if along < least { least = along; first = i }
+        if along > most { most = along; last = i }
+    }
+    (colour_565(pixels[last * 4], pixels[last * 4 + 1], pixels[last * 4 + 2]), colour_565(pixels[first * 4], pixels[first * 4 + 1], pixels[first * 4 + 2]))
+}
+
+/// For each pixel how many thirds of the way from `a` to `b` it lies.
+fn thirds(pixels: [i32; 64], a: u32, b: u32) -> [i32; 16] {
+    let from_ = wide_565(a)
+    let till = wide_565(b)
+    let way = [till[0] - from_[0], till[1] - from_[1], till[2] - from_[2]]
+    let long = way[0] * way[0] + way[1] * way[1] + way[2] * way[2]
+    let down = [0i32; 16]
+    if long > 0 {
+        for i in 0..16u64 {
+            let along = (pixels[i * 4] - from_[0]) * way[0] + (pixels[i * 4 + 1] - from_[1]) * way[1] + (pixels[i * 4 + 2] - from_[2]) * way[2]
+            down[i] = std.num.min(std.num.max((along * 6 + long) / (long * 2), 0), 3)
+        }
+    }
+    down
+}
+
+/// The two colours that fit the pixels best at these places between them (least squares); none when all pixels are at one place.
+fn fitted(pixels: [i32; 64], down: [i32; 16]) -> Option<(u32, u32)> {
+    let aa = 0i32
+    let ab = 0i32
+    let bb = 0i32
+    let near = [0i32, 0, 0]
+    let far = [0i32, 0, 0]
+    for i in 0..16u64 {
+        let b = down[i]
+        let a = 3 - b
+        aa += a * a
+        ab += a * b
+        bb += b * b
+        for k in 0..3u64 {
+            near[k] += a * pixels[i * 4 + k]
+            far[k] += b * pixels[i * 4 + k]
+        }
+    }
+    let whole = aa * bb - ab * ab
+    if whole == 0 { return .None }
+    let one = [0i32, 0, 0]
+    let other = [0i32, 0, 0]
+    for k in 0..3u64 {
+        one[k] = std.num.min(std.num.max(((near[k] * bb - far[k] * ab) * 3 + whole / 2) / whole, 0), 255)
+        other[k] = std.num.min(std.num.max(((far[k] * aa - near[k] * ab) * 3 + whole / 2) / whole, 0), 255)
+    }
+    .Some((colour_565(one[0], one[1], one[2]), colour_565(other[0], other[1], other[2])))
+}
+
+/// Two colours, and for each pixel one of four steps between them (the way of `stb_dxt.h`).
+fn pack_colours(mut to: Vec<u8>, pixels: [i32; 64]) {
+    let ends = far_colours(pixels)
+    if ends.0 != ends.1 { if fitted(pixels, thirds(pixels, ends.0, ends.1)) is .Some(better) { ends = better } }
+    let a = std.num.max(ends.0, ends.1)
+    let b = std.num.min(ends.0, ends.1)
+    let down = thirds(pixels, a, b)
+    let steps: u64 = 0
+    for i in 0..16u64 {
+        let step: u64 = if down[i] == 0 { 0 } else if down[i] == 3 { 1 } else { (down[i] + 1).to_u64() }
+        steps = steps | step << (i * 2).to_u32()
+    }
+    push_bytes(mut to, a.to_u64() | b.to_u64() << 16 | steps << 32, 8)
+}
+
+/// The packed form of a picture with four bytes for each pixel.
+pub fn packed(pixels: [u8], width: u64, height: u64) -> Vec<u8> {
+    let made: Vec<u8> = Vec.with_capacity((width + 3) / 4 * ((height + 3) / 4) * 16)
+    for y in 0..(height + 3) / 4 {
+        for x in 0..(width + 3) / 4 {
+            let block = [0i32; 64]
+            for i in 0..16u64 {
+                let at = (std.num.min(y * 4 + i / 4, height - 1) * width + std.num.min(x * 4 + i % 4, width - 1)) * 4
+                for k in 0..4u64 { block[i * 4 + k] = pixels[at + k].to_i32() }
+            }
+            pack_cover(mut made, block)
+            pack_colours(mut made, block)
+        }
+    }
+    made
+}
+
+/// Half the size: each pixel is the mean of four, as in Godot.
+fn halved(pixels: [u8], width: u64, height: u64, size: u64) -> Vec<u8> {
+    let w = std.num.max(width / 2, 1)
+    let h = std.num.max(height / 2, 1)
+    let small: Vec<u8> = Vec.with_capacity(w * h * size)
+    for y in 0..h {
+        for x in 0..w {
+            let x1 = std.num.min(x * 2 + 1, width - 1)
+            let y1 = std.num.min(y * 2 + 1, height - 1)
+            let places = [(y * 2 * width + x * 2) * size, (y * 2 * width + x1) * size, (y1 * width + x * 2) * size, (y1 * width + x1) * size]
+            for k in 0..size {
+                let sum: u32 = 2
+                for at in places { sum += pixels[at + k].to_u32() }
+                small.push((sum / 4).to_u8())
+            }
+        }
+    }
+    small
+}
+
+/// How many copies of a picture the card gets, each half as large as the one before.
+pub fn copies(width: u32, height: u32, mips: bool) -> u32 {
+    let count: u32 = 1
+    if !mips { return count }
+    let side = std.num.min(width, height)
+    while side > 4 { side /= 2; count += 1 }
+    count
+}
+
+/// A picture as the card wants it: the whole one, then each time half as large. `size`: the bytes of a pixel.
+pub fn sheets(pixels: [u8], size: u32, width: u32, height: u32, count: u32, pack: bool) -> Vec<Vec<u8>> {
+    let made: Vec<Vec<u8>> = []
+    if pixels.len() == 0 { return made }
+    let wide = width.to_u64()
+    let high = height.to_u64()
+    made.push(if pack { packed(pixels, wide, high) } else { pixels.to_vec() })
+    let last: Vec<u8> = []
+    for mip in 1..count {
+        let next = if mip == 1 { halved(pixels, wide, high, size.to_u64()) } else { halved(last, wide, high, size.to_u64()) }
+        wide = std.num.max(wide / 2, 1)
+        high = std.num.max(high / 2, 1)
+        made.push(if pack { packed(next, wide, high) } else { next.clone() })
+        last = move next
+    }
+    made
+}
+
+pub fn Picture.sheets(picture: Picture, layer: u64, count: u32) -> Vec<Vec<u8>> { sheets(picture.layers[layer], picture.pixels.size(), picture.width, picture.height, count, picture.packed) }

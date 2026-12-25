@@ -1,0 +1,212 @@
+/// The turns of the nodes and their scripts. The engine keeps a stack of steps; the game asks for its next call, does it,
+/// and asks again, until there is none: `while g.e.next_call(floor) is .Some(call) { ... }`.
+namespace engine
+
+/// What the script of a node can do.
+@derive(Copy, Eq) pub enum Act { EnterTree, Ready, Process, Draw, ExitTree, Input, KeyInput, GuiInput, Notice, HasPoint, Tooltip, TooltipBox }
+
+/// What a script hears about its call: the seconds since the last frame, what the player did, or the number of the notice.
+@derive(Copy) pub struct Told { pub seconds: f64 = 0.0, pub input: InputEvent = InputEvent {}, pub what: i32 = 0 }
+
+/// Something that the game has to do now. A script is the kind of its class and its number there.
+pub enum Call {
+    Script { act: Act, kind: i32, script: u64, told: Told },
+    /// A signal that the game listens to.
+    Signal(Event),
+    /// Wants the words about a control in `tip.words`.
+    Tooltip { kind: i32, script: u64, at: geo.Vec2 },
+    /// Wants a box of the game's own for the words of the tip in `tip.inside`.
+    TooltipBox { kind: i32, script: u64 },
+}
+
+/// Something that the engine still has to do, a call at most in each.
+enum Step {
+    Settle,
+    Enter { family: Vec<u64>, at: u64 },
+    Greet { hooks: Vec<u64>, at: u64, node: u64 },
+    ReadyBelow(u64),
+    Ready(u64),
+    Leave { gone: Vec<(i32, u64)>, at: u64 },
+    Process { nodes: Vec<u64>, at: u64, seconds: f64 },
+    PlayOn(f64),
+    LayOut,
+    FindStale,
+    Draw { nodes: Vec<u64>, at: u64 },
+    DrawHooks { hooks: Vec<u64>, at: u64 },
+    DrawScript(u64),
+    /// Tells each of these nodes a notice.
+    Tell { nodes: Vec<u64>, at: u64, what: i32 },
+    /// Tells the control that the mouse was over that it is there no more.
+    TellLeft(u64),
+    /// Gives what the player did to the scripts that watch everything, the last in the tree first.
+    Offer { nodes: Vec<u64>, left: u64, event: InputEvent, act: Act },
+    Take(InputEvent),
+    /// Gives a mouse event to the controls under the mouse, from the front to the back. `own` has the place in the control.
+    Route { nodes: Vec<u64>, at: u64, event: InputEvent },
+    RouteHooks { hooks: Vec<u64>, at: u64, own: InputEvent },
+    RouteScript { node: u64, own: InputEvent, event: InputEvent },
+    RouteAct { node: u64, own: InputEvent, event: InputEvent },
+    RouteStops { event: InputEvent, stops: bool },
+    RouteEnd { event: InputEvent, stopped: bool },
+    TipFeels(InputEvent),
+    TipCompares,
+    TipFollows(f64),
+    TipWords,
+    TipShows,
+    TipPlace,
+}
+
+/// Whether the step is about the mouse or the keys.
+fn Step.of_hands(step: Step) -> bool {
+    match step {
+        .Settle | .Enter { .. } | .Greet { .. } | .ReadyBelow(_) | .Ready(_) | .Leave { .. } | .Process { .. } | .PlayOn(_) | .LayOut | .FindStale | .Draw { .. } | .DrawHooks { .. } | .DrawScript(_) | .Tell { .. } => false,
+        _ => true,
+    }
+}
+
+/// The nodes whose scripts want to act, kept while the tree stays the same.
+struct Actors { process: Vec<u64> = [], input: Vec<u64> = [], keys: Vec<u64> = [], growth: u64 = 0 }
+
+fn bit(act: Act) -> u32 {
+    1u32 << match act { .EnterTree => 0u32, .Ready => 1, .Process => 2, .Draw => 3, .ExitTree => 4, .Input => 5, .KeyInput => 6, .GuiInput => 7, .Notice => 8, .HasPoint => 9, .Tooltip => 10, .TooltipBox => 11 }
+}
+
+/// The scripts of this kind do that.
+pub fn Engine.teach(mut e: Engine, kind: i32, act: Act) {
+    let at = kind.to_u64()
+    while e.skills.len() <= at { e.skills.push(0) }
+    e.skills[at] = e.skills[at] | bit(act)
+}
+
+fn Engine.can(e: Engine, kind: i32, act: Act) -> bool { kind > 0 && kind.to_u64() < e.skills.len() && e.skills[kind.to_u64()] & bit(act) != 0 }
+
+fn Engine.call(e: Engine, node: u64, act: Act, told: Told) -> Option<Call> {
+    let kind = e.script_kind(node)
+    if e.can(kind, act) { Option.Some(Call.Script { act, kind, script: e.script(node), told }) } else { Option.None }
+}
+
+fn Engine.actors(mut e: Engine) {
+    if e.actors.growth == e.growth && e.actors.process.len() > 0 { return }
+    let found = Actors { growth: e.growth }
+    for node in e.family(ROOT) {
+        let kind = e.script_kind(node)
+        if kind == 0 { continue }
+        if e.can(kind, .Process) { found.process.push(node) }
+        if e.can(kind, .Input) { found.input.push(node) }
+        if e.can(kind, .KeyInput) { found.keys.push(node) }
+    }
+    e.actors = move found
+}
+
+/// Wants what waits in the queues to be done: nodes that came into the tree, nodes that left it, signals. Gives the floor for `next_call`.
+pub fn Engine.settles(mut e: Engine) -> u64 {
+    let floor = e.steps.len()
+    e.steps.push(.Settle)
+    floor
+}
+
+/// Wants one turn of the game: everything but the picture.
+pub fn Engine.begin_turn(mut e: Engine, seconds: f64) {
+    e.screen.frames += 1
+    e.actors()
+    e.steps.push(.Settle)
+    e.steps.push(.FindStale)
+    for _ in 0..3u32 { e.steps.push(.Settle); e.steps.push(.LayOut) }
+    e.steps.push(.Settle)
+    e.steps.push(.PlayOn(seconds))
+    e.steps.push(.Process { nodes: e.actors.process.clone(), at: 0, seconds })
+    e.steps.push(.Settle)
+}
+
+/// The next thing that the game has to do for the steps above the floor.
+pub fn Engine.next_call(mut e: Engine, floor: u64) -> Option<Call> {
+    while e.steps.len() > floor {
+        let step = e.steps.pop() ?? return .None
+        let call = if step.of_hands() { e.do_hands(move step) } else { e.do_step(move step) }
+        if call is .Some(_) { return move call }
+    }
+    .None
+}
+
+fn Engine.do_step(mut e: Engine, move step: Step) -> Option<Call> {
+    match move step {
+        .Settle => {
+            if e.next_arrival() is .Some(node) {
+                e.steps.push(.Settle)
+                e.steps.push(.ReadyBelow(node))
+                e.steps.push(.Enter { family: e.family(node), at: 0 })
+            } else if e.left.len() > 0 {
+                e.steps.push(.Settle)
+                e.steps.push(.Leave { gone: std.mem.take(mut e.left), at: 0 })
+            } else if e.next_signal() is .Some(event) {
+                e.steps.push(.Settle)
+                return .Some(.Signal(event.clone()))
+            }
+        }
+        .Enter { family, at } => {
+            if at >= family.len() { return .None }
+            let node = family[at]
+            e.steps.push(.Enter { family, at: at + 1 })
+            if !e.enters(node) { return .None }
+            if e.can(e.script_kind(node), .HasPoint) { e.make_round(node) }
+            e.steps.push(.Greet { hooks: [], at: 0, node })
+            return e.call(node, .EnterTree, Told {})
+        }
+        .Greet { hooks, at, node } => {
+            let all = if at == 0 { e.greets() } else { hooks }
+            if at >= all.len() { return .None }
+            let hook = all[at]
+            e.steps.push(.Greet { hooks: all, at: at + 1, node })
+            return .Some(.Signal(Event { hook, first: .Thing(node) }))
+        }
+        .ReadyBelow(node) => {
+            if !e.lives(node) { return .None }
+            e.steps.push(.Ready(node))
+            let children = e.children(node)
+            for i in 0..children.len() { e.steps.push(.ReadyBelow(children[children.len() - 1 - i])) }
+        }
+        .Ready(node) => { if e.lives(node) && e.readies(node) { return e.call(node, .Ready, Told {}) } }
+        .Leave { gone, at } => {
+            if at >= gone.len() { return .None }
+            let (kind, script) = gone[at]
+            e.steps.push(.Leave { gone, at: at + 1 })
+            if e.can(kind, .ExitTree) { return .Some(.Script { act: .ExitTree, kind, script, told: Told {} }) }
+        }
+        .Process { nodes, at, seconds } => {
+            if at >= nodes.len() { return .None }
+            let node = nodes[at]
+            e.steps.push(.Process { nodes, at: at + 1, seconds })
+            e.steps.push(.Settle)
+            if e.lives(node) { return e.call(node, .Process, Told { seconds }) }
+        }
+        .PlayOn(seconds) => e.play_on(seconds),
+        .LayOut => e.lay_out(),
+        .FindStale => { let nodes = e.stale_ones(); e.steps.push(.Draw { nodes, at: 0 }) }
+        .Draw { nodes, at } => {
+            if at >= nodes.len() { return .None }
+            let node = nodes[at]
+            e.steps.push(.Draw { nodes, at: at + 1 })
+            if !e.lives(node) { return .None }
+            e.draw_face(node)
+            e.steps.push(.DrawScript(node))
+            e.steps.push(.DrawHooks { hooks: e.hooks_of(node, .Draw), at: 0 })
+        }
+        .DrawHooks { hooks, at } => {
+            if at >= hooks.len() { return .None }
+            let hook = hooks[at]
+            e.steps.push(.DrawHooks { hooks, at: at + 1 })
+            return .Some(.Signal(Event { hook }))
+        }
+        .DrawScript(node) => return e.call(node, .Draw, Told {}),
+        .Tell { nodes, at, what } => {
+            if at >= nodes.len() { return .None }
+            let node = nodes[at]
+            e.steps.push(.Tell { nodes, at: at + 1, what })
+            if !e.lives(node) { return .None }
+            e.steps.push(.Settle)
+            return e.call(node, .Notice, Told { what })
+        }
+        _ => {}
+    }
+    .None
+}

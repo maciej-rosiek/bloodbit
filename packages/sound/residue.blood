@@ -1,0 +1,112 @@
+namespace sound
+
+/// The fine part of a spectrum, coded in up to eight passes of vectors.
+struct Residue {
+    kind: u32 = 0
+    first: u64 = 0
+    last: u64 = 0
+    part: u64 = 1
+    classes: u64 = 1
+    master: u64 = 0
+    /// For each class the codebooks of its eight passes, -1 for none.
+    books: Vec<i64> = []
+}
+
+const PASSES: u64 = 8
+
+fn Residue.read(mut bits: Bits, books: [Codebook]) -> Residue fails { Error } {
+    let kind = bits.take(16)
+    if kind > 2 { fail Error { message: "residues have no type $kind" } }
+    let residue = Residue { kind, first: bits.take(24).to_u64(), last: bits.take(24).to_u64(), part: bits.take(24).to_u64() + 1, classes: bits.take(6).to_u64() + 1, master: bits.take(8).to_u64() }
+    let used: Vec<u32> = []
+    for _ in 0..residue.classes {
+        let low = bits.take(3)
+        used.push(if bits.flag() { bits.take(5) << 3 | low } else { low })
+    }
+    for passes in used {
+        for pass in 0..PASSES.to_u32() {
+            if passes >> pass & 1 == 0 { residue.books.push(-1); continue }
+            let book = bits.take(8).to_u64()
+            if book >= books.len() || books[book].values.len() == 0 { fail Error { message: "a residue names a codebook without values" } }
+            if residue.part % books[book].width != 0 { fail Error { message: "the vectors of a residue do not fit its parts" } }
+            residue.books.push(book.to_i64())
+        }
+    }
+    if residue.master >= books.len() || bits.over { fail Error { message: "a residue is cut off" } }
+    move residue
+}
+
+/// Adds the coded vectors to spectra of `half` numbers, which begin `apart` numbers after each other; `members` are the ones that have any.
+fn Residue.add(residue: Residue, mut bits: Bits, books: [Codebook], members: [u64], apart: u64, half: u64, mut spectra: [f32], mut kinds: Vec<u64>) {
+    let size = if residue.kind == 2 { half * members.len() } else { half }
+    let first = std.num.min(residue.first, size)
+    let parts = (std.num.min(residue.last, size) - first) / residue.part
+    let rows = if residue.kind == 2 { std.num.min(members.len(), 1) } else { members.len() }
+    let master = books[residue.master]
+    if parts == 0 || rows == 0 { return }
+    kinds.clear()
+    for _ in 0..rows * (parts + master.width) { kinds.push(0) }
+    let stride = parts + master.width
+    for pass in 0..PASSES {
+        let part: u64 = 0
+        while part < parts {
+            if pass == 0 {
+                for row in 0..rows {
+                    let word = master.next(mut bits)
+                    if word < 0 { return }
+                    let rest = word.to_u64()
+                    for i in 1..=master.width {
+                        kinds[row * stride + part + master.width - i] = rest % residue.classes
+                        rest = rest / residue.classes
+                    }
+                }
+            }
+            for _ in 0..master.width {
+                if part >= parts { break }
+                for row in 0..rows {
+                    let book = residue.books[kinds[row * stride + part] * PASSES + pass]
+                    if book < 0 { continue }
+                    let at = first + part * residue.part
+                    let fits = if residue.kind == 2 { books[book.to_u64()].weave(mut bits, members, apart, at, residue.part, mut spectra) } else {
+                        books[book.to_u64()].pour(mut bits, residue.kind == 0, members[row] * apart + at, residue.part, mut spectra)
+                    }
+                    if !fits { return }
+                }
+                part += 1
+            }
+        }
+    }
+}
+
+/// Adds vectors to one spectrum, whole ones after each other, or (`spread`) each over the whole part.
+fn Codebook.pour(book: Codebook, mut bits: Bits, spread: bool, at: u64, size: u64, mut spectra: [f32]) -> bool {
+    let many = size / book.width
+    for vector in 0..many {
+        let entry = book.next(mut bits)
+        if entry < 0 { return false }
+        let from = entry.to_u64() * book.width
+        for i in 0..book.width {
+            let place = at + (if spread { vector + i * many } else { vector * book.width + i })
+            spectra[place] = spectra[place] + book.values[from + i]
+        }
+    }
+    true
+}
+
+/// Adds vectors to spectra that take turns, one number each.
+fn Codebook.weave(book: Codebook, mut bits: Bits, members: [u64], apart: u64, at: u64, size: u64, mut spectra: [f32]) -> bool {
+    let turn = at % members.len()
+    let place = at / members.len()
+    for _ in 0..size / book.width {
+        let entry = book.next(mut bits)
+        if entry < 0 { return false }
+        let from = entry.to_u64() * book.width
+        for i in 0..book.width {
+            let to = members[turn] * apart + place
+            spectra[to] = spectra[to] + book.values[from + i]
+            turn += 1
+            if turn == members.len() { turn = 0; place += 1 }
+        }
+    }
+    true
+}

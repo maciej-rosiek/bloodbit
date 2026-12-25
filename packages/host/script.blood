@@ -1,0 +1,60 @@
+/// The hand of a file.
+namespace host
+
+/// Movements of a hand from a file, to try the game without a person: `frame move x y`, `frame down x y button`,
+/// `frame up x y button`, `frame click x y`, `frame wheel x y steps`,
+/// `frame key number`, `frame press number`, `frame release number`, `frame text words`, `frame shot path`.
+struct Hand { steps: Vec<(u64, Vec<str>)> = [], next: u64 = 0 }
+
+fn Hand.read(path: str) -> Hand needs { std.sys.Fs } {
+    let steps: Vec<(u64, Vec<str>)> = []
+    for line in (std.sys.Fs.read_text(path) ?? "").lines() {
+        let words: Vec<str> = []
+        for word in line.split(" ") { if word != "" { words.push(word.clone()) } }
+        if words.len() > 1 { let at = std.num.parse_u64(words[0]) ?? continue; steps.push((at, move words)) }
+    }
+    Hand { steps: move steps }
+}
+
+fn number(words: [str], at: u64) -> f32 { if at < words.len() { (std.num.parse_f64(words[at]) ?? 0.0).to_f32() } else { 0.0 } }
+
+/// What the hand does in this frame, and the pictures to keep of it.
+fn Hand.play(mut hand: Hand, frame: u64) -> (Vec<window.Event>, Vec<str>) {
+    let events: Vec<window.Event> = []
+    let shots: Vec<str> = []
+    while hand.next < hand.steps.len() && hand.steps[hand.next].0 <= frame {
+        let words = hand.steps[hand.next].1
+        let x = number(words, 2)
+        let y = number(words, 3)
+        let button = std.num.max(number(words, 4), 1.0f32).to_u32()
+        let held = window.Held { buttons: if button == 1 { 1 } else { 2 } }
+        let free = window.Held {}
+        match words[1] {
+            "move" => events.push(.Motion { x, y, across: 0.0, down: 0.0, held: free }),
+            "drag" => events.push(.Motion { x, y, across: 0.0, down: 0.0, held }),
+            "down" => events.push(.Button { button, pressed: true, twice: false, x, y, held }),
+            "up" => events.push(.Button { button, pressed: false, twice: false, x, y, held: free }),
+            "click" => {
+                events.push(.Motion { x, y, across: 0.0, down: 0.0, held: free })
+                events.push(.Button { button, pressed: true, twice: false, x, y, held })
+                events.push(.Button { button, pressed: false, twice: false, x, y, held: free })
+            }
+            "wheel" => {
+                let steps = number(words, 4)
+                for _ in 0..std.f32.abs(steps).to_u32() {
+                    events.push(.Button { button: if steps > 0.0 { 4 } else { 5 }, pressed: true, twice: false, x, y, held: free })
+                    events.push(.Button { button: if steps > 0.0 { 4 } else { 5 }, pressed: false, twice: false, x, y, held: free })
+                }
+            }
+            "key" => { for pressed in [true, false] { events.push(.Key { key: x.to_i64(), pressed, echo: false, held: free }) } }
+            "press" => events.push(.Key { key: x.to_i64(), pressed: true, echo: false, held: free }),
+            "release" => events.push(.Key { key: x.to_i64(), pressed: false, echo: false, held: free }),
+            "text" => events.push(.Text(words[2].clone())),
+            "shot" => shots.push(words[2].clone()),
+            "quit" => events.push(.Quit),
+            _ => {}
+        }
+        hand.next += 1
+    }
+    (events, shots)
+}

@@ -1,0 +1,55 @@
+/// The threads beside the game: one mixes the sound, some make the levels of detail of meshes.
+namespace host
+
+/// What goes to these threads and comes back.
+pub struct Lines {
+    mixers: std.sync.Channel<sound.Mixer>
+    orders: std.sync.Channel<sound.Order>
+    ended: std.sync.Channel<u64>
+    /// How long the mixer worked, in nanoseconds.
+    mixed: std.sync.Atomic<u64>
+    jobs: std.sync.Channel<engine.LevelJob>
+    levels: std.sync.Channel<engine.LevelsDone>
+}
+
+pub fn Lines.new() -> Lines {
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<engine.LevelJob>(0), levels: std.sync.Channel.new<engine.LevelsDone>(0) }
+}
+
+/// The mixer that `speak` takes.
+pub fn Lines.give(lines: Lines, move mixer: sound.Mixer) { let _ = lines.mixers.try_send(move mixer) }
+
+/// The work of the thread of the sound, until `hang_up`. It gives the mixer back.
+pub fn Lines.speak(lines: Lines) -> sound.Mixer needs { window.Sdl, std.sys.Clock } {
+    let mixer = try { lines.mixers.recv()? } catch { std.sync.ChannelClosed { .. } => return window.new_mixer() }
+    window.play_orders(mut mixer, lines.orders, lines.ended, lines.mixed)
+    mixer
+}
+
+/// The work of the thread of the meshes, until `hang_up`.
+pub fn Lines.shape(lines: Lines) needs { std.tasks.Tasks } { engine.work_on_levels(lines.jobs, lines.levels) }
+
+/// Takes back the meshes that nobody worked on yet.
+pub fn Lines.call_back(lines: Lines, mut e: engine.Engine) { let _ = lines.jobs.drain(mut e.level_jobs) }
+
+/// Gives the engine what the threads finished before they stopped.
+pub fn Lines.last_news(lines: Lines, mut e: engine.Engine) {
+    while lines.levels.try_recv() is .Ok(done) { e.take_levels(move done) }
+    let over: Vec<u64> = []
+    let _ = lines.ended.drain(mut over)
+    e.voices_ended(over)
+}
+
+pub fn Lines.hang_up(lines: Lines) {
+    lines.orders.close()
+    lines.jobs.close()
+}
+
+pub fn Lines.release(move lines: Lines) {
+    let Lines { mixers, orders, ended, mixed, jobs, levels } = move lines
+    std.sync.Channel.release(move mixers)
+    std.sync.Channel.release(move orders)
+    std.sync.Channel.release(move ended)
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move levels)
+}

@@ -1,0 +1,248 @@
+/// Files, settings, time, chance and the window.
+namespace engine
+
+pub struct Screen {
+    /// The pixels of the window.
+    pub size: geo.Vec2 = geo.Vec2 { x: 1600.0, y: 900.0 }
+    /// How many pixels a point of the menus has.
+    pub scale: f32 = 1.0
+    pub wait: bool = true
+    pub most_frames: i32 = 0
+    /// The pixels of the 3D picture for each pixel of the window.
+    pub sharpness: f32 = 1.0
+    pub samples: u32 = 4
+    pub smooth: bool = false
+    pub shadow_size: u32 = 4096
+    pub soft_shadow: bool = true
+    pub quits_at_once: bool = true
+    pub hidden: bool = false
+    pub words: Vec<str> = []
+    variables: Vec<(str, str)> = []
+    pub program: str = ""
+    pub home: str = ""
+    resources: str = "."
+    /// The folder with the packages of the engine: its fonts and signs are there.
+    pub parts: str = "packages"
+    pub start: u64 = 0
+    pub now: u64 = 0
+    pub frames: u64 = 0
+    pub frames_per_second: f64 = 60.0
+    pub flat_only: bool = false
+    pub density: f32 = 96.0
+    pub copied: Option<str> = Option.None
+    /// The last picture of the window, for a screenshot.
+    pub shot: Vec<u8> = []
+    /// The name of the graphics card.
+    pub card: str = ""
+    /// How many bytes the game has on the graphics card.
+    pub on_card: u64 = 0
+}
+
+/// The engine before its first frame. `user://` means the folder `home`, and `res://` the folder `resources`.
+pub fn Engine.new(move words: Vec<str>, move variables: Vec<(str, str)>, program: str, home: str, resources: str, parts: str) -> Engine needs { Os } {
+    let e = Engine {}
+    e.screen.words = move words
+    e.screen.variables = move variables
+    e.screen.program = program.clone()
+    e.screen.home = home.clone()
+    e.screen.resources = resources.clone()
+    e.screen.parts = parts.clone()
+    e.screen.start = std.sys.Clock.now()
+    let first = e.make(.Node)
+    e.node_queue_free(first)
+    e.read_theme()
+    e
+}
+
+/// The engine before the first frame of the start scene when the scene is made again: only the window, the hands, the sounds and the looks go on.
+pub fn Engine.renewed(mut old: Engine) -> Engine needs { Os } {
+    let e = Engine { round: old.round + 1, growth: old.growth + 1, luck: old.luck.clone(), skills: old.skills.clone(), screen: old.screen.clone(), sound: std.mem.replace(mut old.sound, Sound {}), effects: std.mem.take(mut old.effects), streams: std.mem.take(mut old.streams) }
+    e.hands = Hands { at: old.hands.at, buttons: old.hands.buttons, presses: old.hands.presses, keys: old.hands.keys.clone() }
+    e.sound.listener = 0
+    for i in 0..e.streams.len() { e.streams[i].spare = true }
+    e.stage = old.stage.renewed()
+    let first = e.make(.Node)
+    e.node_queue_free(first)
+    e.read_theme()
+    e
+}
+
+pub fn Engine.time_get_ticks_msec(mut e: Engine) -> u64 needs { Os } { (std.sys.Clock.now() - e.screen.start) / 1000000 }
+pub fn Engine.engine_get_frames_per_second(mut e: Engine) -> f64 { e.screen.frames_per_second }
+pub fn Engine.engine_get_process_frames(mut e: Engine) -> u64 { e.screen.frames }
+pub fn Engine.engine_set_max_fps(mut e: Engine, value: i32) { e.screen.most_frames = value }
+
+pub fn Engine.os_get_cmdline_user_args(mut e: Engine) -> Vec<str> { e.screen.words.clone() }
+pub fn Engine.os_get_environment(e: Engine, variable: str) -> str { e.variable(variable) ?? "" }
+/// A variable of the environment as the program found it at its start.
+pub fn Engine.variable(e: Engine, name: str) -> Option<str> {
+    for one in e.screen.variables { if one.0 == name { return .Some(one.1.clone()) } }
+    .None
+}
+pub fn Engine.os_get_executable_path(mut e: Engine) -> str { e.screen.program.clone() }
+pub fn Engine.project_settings_get_setting(mut e: Engine, name: str, default_value: Variant) -> Variant { if name == "rendering/mesh_lod/lod_change/threshold_pixels" { .Number(4.0) } else { default_value.clone() } }
+
+/// A path of the machine for a path of the game.
+fn Engine.path(e: Engine, path: str) -> str {
+    if path.starts_with("user://") { return "${e.screen.home}/${path.replace("user://", "")}" }
+    if path.starts_with("res://") { return "${e.screen.resources}/${path.replace("res://", "")}" }
+    path.clone()
+}
+pub fn Engine.project_settings_globalize_path(mut e: Engine, path: str) -> str { e.path(path) }
+pub fn Engine.file_access_file_exists(mut e: Engine, path: str) -> bool needs { Os } { std.sys.Fs.exists(e.path(path)) ?? false }
+
+pub fn Engine.display_server_clipboard_set(mut e: Engine, clipboard: str) { e.screen.copied = .Some(clipboard.clone()) }
+pub fn Engine.display_server_get_name(mut e: Engine) -> str { if e.screen.hidden { "headless" } else { "Wayland" } }
+pub fn Engine.display_server_screen_get_dpi(mut e: Engine, screen: i32) -> i32 { e.screen.density.to_i32() }
+pub fn Engine.display_server_screen_get_scale(mut e: Engine, screen: i32) -> f32 { e.screen.density / 96.0 }
+pub fn Engine.display_server_window_get_current_screen(mut e: Engine, window_id: i32) -> i32 { 0 }
+pub fn Engine.display_server_window_get_size(mut e: Engine, window_id: i32) -> geo.Vec2i { e.screen.size.whole() }
+pub fn Engine.display_server_window_set_vsync_mode(mut e: Engine, vsync_mode: i64, window_id: i32) { e.screen.wait = vsync_mode != 0 }
+
+/// The size of the menus in points.
+pub fn Engine.points(e: Engine) -> geo.Vec2 { e.screen.size.over(e.screen.scale) }
+pub fn Engine.window_content_scale_factor(e: Engine, node: u64) -> f32 { e.screen.scale }
+pub fn Engine.window_set_content_scale_factor(mut e: Engine, node: u64, value: f32) {
+    if value == e.screen.scale || value <= 0.0 { return }
+    e.screen.scale = value
+    e.resized()
+}
+/// Tells the game that the window or its scale changed.
+pub fn Engine.resized(mut e: Engine) {
+    e.relay_all()
+    e.emit(ROOT, .SizeChanged, Variant.None)
+}
+pub fn Engine.window_size(e: Engine, node: u64) -> geo.Vec2i { e.screen.size.whole() }
+pub fn Engine.window_visible(e: Engine, node: u64) -> bool { if e.class(node) == .Popup { e.hands.opened != 0 && e.hands.opened == e.nodes[row(node)].parent } else { e.nodes[row(node)].visible } }
+pub fn Engine.viewport_get_visible_rect(mut e: Engine, node: u64) -> geo.Rect { geo.Rect { size: e.points() } }
+pub fn Engine.viewport_get_mouse_position(mut e: Engine, node: u64) -> geo.Vec2 { e.hands.at }
+pub fn Engine.viewport_disable3_d(e: Engine, node: u64) -> bool { e.screen.flat_only }
+pub fn Engine.viewport_set_disable3_d(mut e: Engine, node: u64, value: bool) { e.screen.flat_only = value }
+pub fn Engine.viewport_set_input_as_handled(mut e: Engine, node: u64) { e.hands.handled = true }
+pub fn Engine.viewport_gui_get_hovered_control(mut e: Engine, node: u64) -> u64 { e.hands.hovered }
+pub fn Engine.viewport_on_size_changed(mut e: Engine, node: u64, hook: u64) { e.connect(ROOT, .SizeChanged, hook) }
+pub fn Engine.viewport_on_size_changed_end(mut e: Engine, node: u64) { e.unhook(ROOT, .SizeChanged) }
+pub fn Engine.viewport_set_msaa3_d(mut e: Engine, node: u64, value: i64) { e.screen.samples = match value { 0 => 1, 1 => 2, 2 => 4, _ => 8 } }
+pub fn Engine.viewport_set_scaling3_d_mode(mut e: Engine, node: u64, value: i64) {}
+pub fn Engine.viewport_set_scaling3_d_scale(mut e: Engine, node: u64, value: f32) { e.screen.sharpness = value }
+pub fn Engine.viewport_set_screen_space_aa(mut e: Engine, node: u64, value: i64) { e.screen.smooth = value != 0 }
+pub fn Engine.viewport_get_texture(mut e: Engine, node: u64) -> u64 {
+    let picture = e.image_create_from_data(e.screen.size.x.to_i32(), e.screen.size.y.to_i32(), false, RGBA8, e.screen.shot.clone())
+    e.image_texture_create_from_image(picture)
+}
+
+// Chance: PCG32, as Godot's.
+
+pub struct Chance { state: u64 = 9600629759793949339, step: u64 = 15726070495360670683 }
+
+@overflow(wrap)
+fn Chance.seeded(seed: u64) -> Chance {
+    let chance = Chance { state: 0, step: 1442695040888963407 << 1 | 1 }
+    let _ = chance.next()
+    chance.state += seed
+    let _ = chance.next()
+    chance
+}
+@overflow(wrap)
+fn Chance.next(mut chance: Chance) -> u32 {
+    let old = chance.state
+    chance.state = old * 6364136223846793005 + chance.step
+    let mixed = ((old >> 18 ^ old) >> 27).to_u32()
+    let turn = (old >> 59).to_u32()
+    mixed >> turn | mixed << ((32 - turn) & 31)
+}
+fn Chance.real(mut chance: Chance) -> f32 {
+    let size = chance.next()
+    if size == 0 { return 0.0 }
+    (chance.next() | 0x80000001).to_f32() * std.f32.from_bits((95 - size.leading_zeros()) << 23)
+}
+fn Chance.within(mut chance: Chance, from_: i32, to: i32) -> i32 {
+    if from_ == to { return from_ }
+    let low = std.num.min(from_, to)
+    let span = (std.num.max(from_, to).to_i64() - low.to_i64() + 1).to_u64()
+    (low.to_i64() + (chance.next().to_u64() % span).to_i64()).to_i32()
+}
+
+/// Begins the chances of the game anew. Godot does that at every start, with a seed of its own.
+pub fn Engine.gd_seed(mut e: Engine, seed: u64) { e.luck = Chance.seeded(seed) }
+/// Not made as a `RandomNumberGenerator` makes it, also in Godot.
+pub fn Engine.gd_randf(mut e: Engine) -> f32 { (e.luck.next().to_f64() / 4294967295.0).to_f32() }
+pub fn Engine.gd_randi(mut e: Engine) -> u32 { e.luck.next() }
+pub fn Engine.gd_rand_range(mut e: Engine, from_: i32, to: i32) -> i32 { e.luck.within(from_, to) }
+pub fn Engine.new_random_number_generator(mut e: Engine) -> u64 { e.chances.push(Chance {}); handle(CHANCES, e.chances.len()) }
+pub fn Engine.random_number_generator_randf(mut e: Engine, node: u64) -> f32 { e.chances[row(node)].real() }
+pub fn Engine.random_number_generator_randi_range(mut e: Engine, node: u64, from_: i32, to: i32) -> i32 { e.chances[row(node)].within(from_, to) }
+pub fn Engine.random_number_generator_set_seed(mut e: Engine, node: u64, value: u64) { e.chances[row(node)] = Chance.seeded(value) }
+
+// Settings in a file of sections with names and values.
+
+struct Setting { section: str, key: str, value: Variant }
+pub struct Config { settings: Vec<Setting> = [] }
+
+pub fn Engine.new_config_file(mut e: Engine) -> u64 { e.configs.push(Config {}); handle(CONFIGS, e.configs.len()) }
+pub fn Engine.config_file_get_value(mut e: Engine, node: u64, section: str, key: str, default_: Variant) -> Variant {
+    for one in e.configs[row(node)].settings { if one.section == section && one.key == key { return one.value.clone() } }
+    default_.clone()
+}
+pub fn Engine.config_file_set_value(mut e: Engine, node: u64, section: str, key: str, value: Variant) {
+    let at = row(node)
+    for i in 0..e.configs[at].settings.len() {
+        if e.configs[at].settings[i].section == section && e.configs[at].settings[i].key == key {
+            e.configs[at].settings[i].value = value.clone()
+            return
+        }
+    }
+    e.configs[at].settings.push(Setting { section: section.clone(), key: key.clone(), value: value.clone() })
+}
+
+fn read_value(text: str) -> Variant {
+    if text == "true" { return .Bool(true) }
+    if text == "false" { return .Bool(false) }
+    if text.starts_with("\"") { let inside = "${text[1..text.len - 1]}"
+        return .Text(inside.replace("\\\"", "\"").replace("\\\\", "\\"))
+    }
+    if text.contains(".") || text.contains("e") {
+        let number = std.num.parse_f64(text) ?? return .None
+        return .Number(number)
+    }
+    let whole = std.num.parse_i64(text) ?? return .None
+    .Whole(whole)
+}
+
+fn value_text(value: Variant) -> str {
+    match value {
+        .Bool(yes) => if yes { "true" } else { "false" },
+        .Whole(number) => "$number",
+        .Number(number) => { let text = "$number"; if text.contains(".") || text.contains("e") { text } else { "$text.0" } },
+        .Text(text) => "\"${text.replace("\\", "\\\\").replace("\"", "\\\"")}\"",
+        _ => "null",
+    }
+}
+
+pub fn Engine.config_file_load(mut e: Engine, node: u64, path: str) -> i64 needs { Os } {
+    let text = std.sys.Fs.read_text(e.path(path)) ?? return 7
+    let section = ""
+    for line in text.lines() {
+        let clean = line.trim()
+        if clean.starts_with("[") { section = clean[1..clean.len - 1].clone(); continue }
+        let at = clean.find("=") ?? continue
+        let key = "${clean[0..at]}"
+        let value = "${clean[at + 1..clean.len]}"
+        e.config_file_set_value(node, section, key, read_value(value))
+    }
+    0
+}
+pub fn Engine.config_file_save(mut e: Engine, node: u64, path: str) -> i64 needs { Os } {
+    let sections: Vec<str> = []
+    for one in e.configs[row(node)].settings { if !sections.contains(one.section) { sections.push(one.section.clone()) } }
+    let text = ""
+    for section in sections {
+        text.push("[$section]\n\n")
+        for one in e.configs[row(node)].settings { if one.section == section { text.push("${one.key}=${value_text(one.value)}\n") } }
+        text.push("\n")
+    }
+    let to = e.path(path)
+    std.sys.Fs.make_dir_all(e.screen.home) ?? {}
+    std.sys.Fs.write(to, std.bytes.of_str(text)) ?? return 7
+    0
+}

@@ -1,0 +1,80 @@
+namespace engine
+
+const HOOK: u64 = 7
+
+fn a_player(mut e: Engine, seconds: f64) -> u64 {
+    let player = e.new_audio_stream_player()
+    e.node_add_child(ROOT, player, false, 0)
+    while e.next_arrival() is .Some(node) { let _ = e.enters(node) }
+    e.streams.push(Stream { seconds })
+    e.audio_stream_player_set_stream(player, handle(STREAMS, e.streams.len()))
+    e.audio_stream_player_on_finished(player, HOOK)
+    player
+}
+
+fn finished(mut e: Engine) -> u64 {
+    let count: u64 = 0
+    while e.next_signal() is .Some(event) { if event.hook == HOOK { count += 1 } }
+    count
+}
+
+test "without a mixer a sound ends by the clock, unless it pauses" {
+    let e = Engine {}
+    let player = a_player(mut e, 1.0)
+    e.audio_stream_player_play(player, 0.5)
+    e.play_on(0.4)
+    assert e.audio_stream_player_playing(player) && finished(mut e) == 0
+    e.audio_stream_player_set_stream_paused(player, true)
+    e.play_on(0.4)
+    assert !e.audio_stream_player_playing(player) && finished(mut e) == 0
+    e.audio_stream_player_set_stream_paused(player, false)
+    e.play_on(0.4)
+    assert !e.audio_stream_player_playing(player) && finished(mut e) == 1
+}
+
+test "a player that is silent does not remember a pause" {
+    let e = Engine {}
+    let player = a_player(mut e, 1.0)
+    e.audio_stream_player_set_stream_paused(player, true)
+    e.audio_stream_player_play(player, 0.0)
+    assert e.audio_stream_player_playing(player)
+}
+
+test "the mixer hears of what begins, changes and stops" {
+    let e = Engine {}
+    e.sound.mixed = true
+    let player = a_player(mut e, 1.0)
+    e.audio_stream_player_play(player, 0.0)
+    provide { std.sys.Host } {
+        let first = e.sound_orders()
+        assert first.len() == 3 && first[0] is .Buses(_) && first[1] is .Load { .. } && first[2] is .Start { .. }
+        assert e.sound_orders().len() == 0
+        e.audio_stream_player_set_volume_db(player, -6.0)
+        assert e.sound_orders()[0] is .Level { .. }
+        e.audio_stream_player_play(player, 0.0)
+        let again = e.sound_orders()
+        assert again.len() == 2 && again[0] is .Stop(1) && again[1] is .Start { .. }
+    }
+}
+
+test "only the voice that a player plays now finishes it" {
+    let e = Engine {}
+    e.sound.mixed = true
+    let player = a_player(mut e, 1.0)
+    e.audio_stream_player_play(player, 0.0)
+    e.audio_stream_player_play(player, 0.0)
+    e.voices_ended([1])
+    assert e.audio_stream_player_playing(player) && finished(mut e) == 0
+    e.voices_ended([2])
+    assert !e.audio_stream_player_playing(player) && finished(mut e) == 1
+}
+
+test "a flat sound comes from the place of its player" {
+    let e = Engine {}
+    let player = e.new_audio_stream_player2_d()
+    e.node_add_child(ROOT, player, false, 0)
+    e.node2_d_set_global_position(player, geo.vec2(300.0, 200.0))
+    let near = e.level(player)
+    e.node2_d_set_global_position(player, geo.vec2(e.points().x, 200.0))
+    assert e.level(player) != near
+}

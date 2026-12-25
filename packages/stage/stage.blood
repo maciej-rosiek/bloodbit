@@ -1,0 +1,272 @@
+namespace stage
+
+/// The numbers of one instance: a transform in three rows of four, colour 4, custom 4.
+pub const INSTANCE: u64 = 20
+
+/// A mesh drawn once for each instance.
+pub struct Thing {
+    pub mesh: u32
+    pub material: u32
+    pub instances: Vec<f32> = []
+    pub shown: bool = true
+    pub shadow: bool = true
+    /// False for a thing that only casts its shadow.
+    pub seen: bool = true
+    pub version: u32 = 1
+    pub alive: bool = true
+    /// The room that the copies take, when it is not the room of the mesh at their places.
+    pub room: Option<geo.Aabb> = Option.None
+}
+
+/// The middle and the half length of a box along one row of a place.
+fn span(n: [f32], at: u64, middle: geo.Vec3, half: geo.Vec3) -> (f32, f32) {
+    (n[at] * middle.x + n[at + 1] * middle.y + n[at + 2] * middle.z + n[at + 3], std.f32.abs(n[at]) * half.x + std.f32.abs(n[at + 1]) * half.y + std.f32.abs(n[at + 2]) * half.z)
+}
+
+/// The room that a thing takes on the stage.
+pub fn Stage.room(me: Stage, thing: u32) -> geo.Aabb {
+    let one = me.things[thing.to_u64()]
+    if one.room is .Some(room) { return room }
+    let mesh = me.meshes[one.mesh.to_u64()]
+    let middle = mesh.low.add(mesh.high).scale(0.5)
+    let half = mesh.high.sub(mesh.low).scale(0.5)
+    let low = geo.Vec3.INF
+    let high = geo.Vec3.LOWEST
+    let n = one.instances
+    for i in 0..n.len() / INSTANCE {
+        let at = i * INSTANCE
+        let x = span(n, at, middle, half)
+        let y = span(n, at + 4, middle, half)
+        let z = span(n, at + 8, middle, half)
+        low = low.min(geo.vec3(x.0 - x.1, y.0 - y.1, z.0 - z.1))
+        high = high.max(geo.vec3(x.0 + x.1, y.0 + y.1, z.0 + z.1))
+    }
+    geo.Aabb { at: low, size: high.sub(low) }
+}
+
+@derive(Copy) pub struct Camera {
+    pub place: geo.Transform = geo.Transform {}
+    pub perspective: bool = false
+    /// Metres of view height, or the angle of the view in degrees in perspective.
+    pub size: f32 = 90.0
+    pub near: f32 = 1.0
+    pub far: f32 = 400.0
+}
+
+@derive(Copy) pub struct Sun {
+    /// Towards the sun.
+    pub way: geo.Vec3 = geo.Vec3.UP
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub energy: f32 = 1.0
+    pub shadow: bool = true
+}
+
+/// Colours over all that stands in a box, seen from above: a picture whose cover says how strong it is.
+@derive(Copy, Eq) pub struct Tint { pub picture: u32, pub middle: geo.Vec3, pub extent: geo.Vec3 }
+
+pub struct Stage {
+    pub looks: Vec<Look> = []
+    known_looks: std.Map<str, u32> = std.Map.new()
+    pub materials: Vec<Material> = []
+    pub pictures: Vec<Picture> = []
+    pub meshes: Vec<Mesh> = []
+    pub things: Vec<Thing> = []
+    pub free_things: Vec<u32> = []
+    pub free_meshes: Vec<u32> = []
+    made_meshes: u32 = 0
+    pub camera: Camera = Camera {}
+    pub sun: Sun = Sun {}
+    pub tint: Option<Tint> = Option.None
+    pub background: geo.Colour = geo.Colour.BLACK
+    pub time: f32 = 0.0
+    /// Numbers that every look can read.
+    pub globals: Block = Block {}
+    /// The light that comes from everywhere.
+    pub ambient: geo.Colour = geo.Colour.BLACK
+    pub ambient_energy: f32 = 1.0
+    /// Between which heights the things of the scene are, for the shadows.
+    pub lowest: f32 = -30.0
+    pub highest: f32 = 60.0
+    /// Meshes with levels show the coarsest one whose edges are shorter than this many pixels.
+    pub coarse: f32 = 4.0
+    /// Something flat covers the whole window, so nothing of the scene is drawn.
+    pub covered: bool = false
+}
+
+/// An empty stage that knows the looks of the old one under the same numbers.
+pub fn Stage.renewed(mut old: Stage) -> Stage { Stage { looks: std.mem.take(mut old.looks), known_looks: std.mem.take(mut old.known_looks), globals: std.mem.replace(mut old.globals, Block {}), camera: old.camera, sun: old.sun } }
+
+/// The look with this text; the same text gives the same look.
+pub fn Stage.look(mut me: Stage, text: str) -> u32 {
+    if me.known_looks.lookup_str(text) is .Some(old) { return old }
+    let index = me.looks.len().to_u32()
+    me.looks.push(Look.read(text))
+    let _ = me.known_looks.put(text.clone(), index)
+    index
+}
+
+pub fn Stage.material(mut me: Stage, look: u32) -> u32 {
+    let at = look.to_u64()
+    let pictures: Vec<Option<u32>> = Vec.filled(me.looks[at].textures.len(), Option.None)
+    me.materials.push(Material { look, numbers: me.looks[at].numbers.clone(), pictures })
+    (me.materials.len() - 1).to_u32()
+}
+
+/// The material keeps its number and starts again with another look.
+pub fn Stage.change_look(mut me: Stage, material: u32, look: u32) {
+    let version = me.materials[material.to_u64()].version
+    let made = me.material(look).to_u64()
+    me.materials.swap(made, material.to_u64())
+    me.materials.truncate(made)
+    me.materials[material.to_u64()].version = version + 1
+}
+
+/// Gives the look a number by its name. Names that the look does not have are left out.
+pub fn Stage.set(mut me: Stage, material: u32, name: str, values: [f32]) {
+    let at = material.to_u64()
+    if me.materials[at].numbers.find(name) is .Some(field) { if me.materials[at].numbers.set(field, values) { me.materials[at].version += 1 } }
+}
+
+pub fn Stage.set_picture(mut me: Stage, material: u32, name: str, picture: Option<u32>) {
+    let at = material.to_u64()
+    let look = me.materials[at].look.to_u64()
+    for i in 0..me.looks[look].textures.len() {
+        if me.looks[look].textures[i].name == name {
+            me.materials[at].pictures[i] = picture
+            me.materials[at].version += 1
+        }
+    }
+}
+
+pub fn Stage.set_global(mut me: Stage, name: str, kind: Kind, values: [f32]) {
+    let field = me.globals.add(name, kind, false)
+    let _ = me.globals.set(field, values)
+}
+
+pub fn Stage.picture(mut me: Stage, move picture: Picture) -> u32 {
+    me.pictures.push(move picture)
+    (me.pictures.len() - 1).to_u32()
+}
+
+/// Forgets the bytes of all pictures, once the card has them.
+pub fn Stage.unload(mut me: Stage) {
+    for i in 0..me.pictures.len() {
+        for k in 0..me.pictures[i].layers.len() { if me.pictures[i].layers[k].len() > 0 { me.pictures[i].layers[k] = [] } }
+        if me.pictures[i].ready.len() > 0 { me.pictures[i].ready = [] }
+    }
+}
+
+/// New bytes for one layer of a picture.
+pub fn Stage.repaint(mut me: Stage, picture: u32, layer: u32, move bytes: Vec<u8>) {
+    let at = picture.to_u64()
+    me.pictures[at].layers[layer.to_u64()] = move bytes
+    me.pictures[at].version += 1
+    let version = me.pictures[at].version
+    for i in 0..me.pictures[at].changed.len() { if me.pictures[at].changed[i].0 == layer { me.pictures[at].changed[i] = (layer, version); return } }
+    me.pictures[at].changed.push((layer, version))
+}
+
+pub fn Stage.mesh(mut me: Stage, move mesh: Mesh) -> u32 {
+    me.made_meshes += 1
+    if me.free_meshes.len() > 0 {
+        let free = me.free_meshes.pop() ?? 0
+        mesh.version = me.made_meshes
+        me.meshes[free.to_u64()] = move mesh
+        return free
+    }
+    mesh.version = me.made_meshes
+    me.meshes.push(move mesh)
+    (me.meshes.len() - 1).to_u32()
+}
+
+pub fn Stage.thing(mut me: Stage, move thing: Thing) -> u32 {
+    if me.free_things.len() > 0 {
+        let free = me.free_things.pop() ?? 0
+        let old = me.things[free.to_u64()]
+        thing.version = old.version + 1
+        me.things[free.to_u64()] = move thing
+        return free
+    }
+    me.things.push(move thing)
+    (me.things.len() - 1).to_u32()
+}
+
+/// A mesh drawn once, where it was made.
+pub fn Stage.still(mut me: Stage, move mesh: Mesh, material: u32) -> u32 {
+    let instances: Vec<f32> = []
+    push_instance(mut instances, geo.Transform.IDENTITY, geo.Colour.WHITE, geo.Vec4 {})
+    let made = me.mesh(move mesh)
+    me.thing(Thing { mesh: made, material, instances })
+}
+
+/// Takes a thing away together with its mesh.
+pub fn Stage.remove(mut me: Stage, thing: u32) {
+    let at = thing.to_u64()
+    if !me.things[at].alive { return }
+    me.drop_mesh(me.things[at].mesh)
+    me.drop(thing)
+}
+
+/// Forgets a mesh that no thing shows any more.
+pub fn Stage.drop_mesh(mut me: Stage, mesh: u32) {
+    me.made_meshes += 1
+    me.meshes[mesh.to_u64()] = Mesh { version: me.made_meshes }
+    me.free_meshes.push(mesh)
+}
+
+/// Takes a thing away and leaves its mesh.
+pub fn Stage.drop(mut me: Stage, thing: u32) {
+    let at = thing.to_u64()
+    if !me.things[at].alive { return }
+    me.things[at].alive = false
+    me.things[at].shown = false
+    me.things[at].instances.clear()
+    me.free_things.push(thing)
+}
+
+pub fn Stage.reshape(mut me: Stage, thing: u32, move mesh: Mesh) {
+    let at = thing.to_u64()
+    me.made_meshes += 1
+    mesh.version = me.made_meshes
+    me.meshes[me.things[at].mesh.to_u64()] = move mesh
+}
+
+pub fn Stage.show(mut me: Stage, thing: u32, shown: bool) { me.things[thing.to_u64()].shown = shown }
+
+pub fn Stage.set_instances(mut me: Stage, thing: u32, move instances: Vec<f32>) {
+    let at = thing.to_u64()
+    if me.things[at].instances.len() == 0 && instances.len() == 0 { return }
+    me.things[at].instances = move instances
+    me.things[at].version += 1
+}
+
+pub fn Stage.set_room(mut me: Stage, thing: u32, room: Option<geo.Aabb>) { me.things[thing.to_u64()].room = room }
+
+pub fn push_instance(mut to: Vec<f32>, place: geo.Transform, colour: geo.Colour, custom: geo.Vec4) {
+    let b = place.basis
+    let o = place.origin
+    for number in [b.x.x, b.y.x, b.z.x, o.x, b.x.y, b.y.y, b.z.y, o.y, b.x.z, b.y.z, b.z.z, o.z, colour.r, colour.g, colour.b, colour.a, custom.x, custom.y, custom.z, custom.w] { to.push(number) }
+}
+
+pub fn Camera.projection(camera: Camera, aspect: f32) -> geo.Matrix {
+    if camera.perspective { geo.Matrix.perspective(geo.radians(camera.size), aspect, camera.near, camera.far) } else { geo.Matrix.parallel(camera.size * aspect, camera.size, camera.near, camera.far) }
+}
+
+/// Where a line of sight starts and where it goes; `at` runs from 0 to 1 over the view, down from the top.
+pub fn Camera.ray(camera: Camera, at: geo.Vec2, aspect: f32) -> (geo.Vec3, geo.Vec3) {
+    let x = at.x * 2.0 - 1.0
+    let y = 1.0 - at.y * 2.0
+    if camera.perspective {
+        let up = std.f32.tan(geo.radians(camera.size) / 2.0)
+        return (camera.place.origin, camera.place.basis.apply(geo.vec3(x * up * aspect, y * up, -1.0)).normalized())
+    }
+    let from_ = camera.place.apply(geo.vec3(x * camera.size * aspect / 2.0, y * camera.size / 2.0, 0.0))
+    (from_, camera.place.basis.z.neg())
+}
+
+/// Where a place is seen: across and down from 0 to 1, and how far away.
+pub fn Camera.seen(camera: Camera, place: geo.Vec3, aspect: f32) -> geo.Vec3 {
+    let local = camera.place.inverse().apply(place)
+    let clip = camera.projection(aspect).apply(geo.vec4(local.x, local.y, local.z, 1.0))
+    geo.vec3((clip.x / clip.w + 1.0) / 2.0, (1.0 - clip.y / clip.w) / 2.0, -local.z)
+}

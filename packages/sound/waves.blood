@@ -1,0 +1,92 @@
+namespace sound
+
+/// Turns a spectrum of `half` numbers into waves: a cosine transform (DCT-IV) by way of a Fourier transform of `half / 2` points.
+struct Waves {
+    half: u64 = 0
+    /// Cosine and sine for before and after the Fourier transform, and those of its steps.
+    edge_cos: Vec<f32> = []
+    edge_sin: Vec<f32> = []
+    step_cos: Vec<f32> = []
+    step_sin: Vec<f32> = []
+    turned: Vec<u64> = []
+    /// The rising side of the window, `half` long.
+    window: Vec<f32> = []
+}
+
+fn Waves.of_block(size: u64) -> Waves {
+    let half = size / 2
+    let points = half / 2
+    let waves = Waves { half }
+    for i in 0..points {
+        let angle = std.f64.PI * (8 * i + 1).to_f64() / (8 * half).to_f64()
+        waves.edge_cos.push(std.f64.cos(angle).to_f32())
+        waves.edge_sin.push(std.f64.sin(angle).to_f32())
+        let bits = width_of(points.to_u32()) - 1
+        let turned: u64 = 0
+        for bit in 0..bits { turned = turned | (i >> bit & 1) << (bits - 1 - bit) }
+        waves.turned.push(turned)
+    }
+    let reach: u64 = 1
+    while reach < points {
+        for i in 0..reach {
+            let angle = std.f64.PI * i.to_f64() / reach.to_f64()
+            waves.step_cos.push(std.f64.cos(angle).to_f32())
+            waves.step_sin.push(std.f64.sin(angle).to_f32())
+        }
+        reach = reach * 2
+    }
+    for i in 0..half {
+        let slope = std.f64.sin((i.to_f64() + 0.5) / size.to_f64() * std.f64.PI)
+        waves.window.push(std.f64.sin(std.f64.PI / 2.0 * slope * slope).to_f32())
+    }
+    move waves
+}
+
+/// Room for one transform.
+struct Points { real: Vec<f32> = [], turned: Vec<f32> = [] }
+
+fn Points.of(half: u64) -> Points { Points { real: Vec.filled(half / 2, 0.0f32), turned: Vec.filled(half / 2, 0.0f32) } }
+
+fn Waves.transform(waves: Waves, mut numbers: [f32], mut points: Points) {
+    let count = waves.half / 2
+    for i in 0..count {
+        let a = numbers[2 * i]
+        let b = numbers[waves.half - 1 - 2 * i]
+        let to = waves.turned[i]
+        points.real[to] = a * waves.edge_cos[i] + b * waves.edge_sin[i]
+        points.turned[to] = b * waves.edge_cos[i] - a * waves.edge_sin[i]
+    }
+    waves.fourier(mut points.real, mut points.turned, count)
+    for i in 0..count {
+        let a = points.real[i]
+        let b = points.turned[i]
+        numbers[2 * i] = a * waves.edge_cos[i] + b * waves.edge_sin[i]
+        numbers[waves.half - 1 - 2 * i] = a * waves.edge_sin[i] - b * waves.edge_cos[i]
+    }
+}
+
+/// The points are already in the order of their turned bits.
+fn Waves.fourier(waves: Waves, mut real: [f32], mut turned: [f32], count: u64) {
+    let reach: u64 = 1
+    let from: u64 = 0
+    while reach < count {
+        let start: u64 = 0
+        while start < count {
+            for i in 0..reach {
+                let cos = waves.step_cos[from + i]
+                let sin = waves.step_sin[from + i]
+                let low = start + i
+                let high = low + reach
+                let a = real[high] * cos + turned[high] * sin
+                let b = turned[high] * cos - real[high] * sin
+                real[high] = real[low] - a
+                turned[high] = turned[low] - b
+                real[low] = real[low] + a
+                turned[low] = turned[low] + b
+            }
+            start += reach * 2
+        }
+        from += reach
+        reach = reach * 2
+    }
+}

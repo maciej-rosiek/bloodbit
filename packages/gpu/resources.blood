@@ -1,0 +1,378 @@
+namespace gpu
+
+pub const VERTICES: u16 = 4
+pub const INDICES: u16 = 8
+pub const UNIFORM: u16 = 16
+
+const ON_CARD: u32 = 0
+const READ_BACK: u32 = 3
+
+const SHADER_READS: u32 = 0x8000
+const COPY_READS: u32 = 0x40000
+const COPY_WRITES: u32 = 0x80000
+const COPYING: u32 = 0x400000
+const EVERYTHING: u32 = 0
+const NOTHING: u32 = 0x7fffffff
+
+const UNDEFINED: u8 = 0
+const PRESENT: u8 = 2
+const COLOUR_PAINT: u8 = 3
+const DEPTH_WRITE: u8 = 4
+const DEPTH_FIXED: u8 = 7
+const READABLE: u8 = 10
+const COPY_FROM: u8 = 12
+const COPY_TO: u8 = 13
+
+/// What a texture holds. `Srgb8` is read as light, and `Rgba8` as it is. `Packed` is BC3.
+@derive(Copy, Eq) pub enum Format { None, R8, Rg8, Rgba8, Srgb8, Bgra8, Rgba16, Rgba32, R16, R32, Packed, PackedLight, Depth }
+
+fn Format.number(format: Format) -> u8 {
+    match format {
+        .None => 0,
+        .R8 => 1,
+        .Rg8 => 5,
+        .Rgba8 => 11,
+        .Srgb8 => 12,
+        .Bgra8 => 9,
+        .Rgba16 => 30,
+        .Rgba32 => 42,
+        .R16 => 16,
+        .R32 => 33,
+        .Packed => 57,
+        .PackedLight => 58,
+        .Depth => 106,
+    }
+}
+
+/// How many bits a pixel takes.
+fn Format.bits(format: Format) -> u64 { match format { .None => 0, .R8 | .Packed | .PackedLight => 8, .Rg8 | .R16 => 16, .Rgba8 | .Srgb8 | .Bgra8 | .R32 | .Depth => 32, .Rgba16 => 64, .Rgba32 => 128 } }
+
+@derive(Copy, Eq) pub enum Flat { Plain, Array, Volume }
+
+/// `drawn` textures are painted by passes, the others are filled from memory.
+@derive(Copy) pub struct TextureShape {
+    pub width: u32
+    pub height: u32
+    pub layers: u32 = 1
+    pub mips: u32 = 1
+    pub samples: u32 = 1
+    pub format: Format
+    pub flat: Flat = Flat.Plain
+    pub drawn: bool = false
+}
+
+fn TextureShape.bytes(shape: TextureShape) -> u64 {
+    let pixels: u64 = 0
+    for mip in 0..shape.mips { pixels += std.num.max(shape.width >> mip, 1).to_u64() * std.num.max(shape.height >> mip, 1).to_u64() }
+    pixels * shape.layers.to_u64() * shape.samples.to_u64() * shape.format.bits() / 8
+}
+
+/// How a texture is seen: by shaders, by shaders that want light instead of screen colours, as something to paint, and as a depth that a pass only tests.
+@derive(Copy) pub struct View { texture: u64, seen: u64 = 0, light: u64 = 0, painted: u64 = 0, fixed: u64 = 0, width: u32, height: u32, depth: bool = false, screen: bool = false }
+
+/// A texture with the views of all of it.
+@derive(Copy) pub struct Picture { pub shape: TextureShape, pub view: View }
+
+fn View.rest(view: View) -> Use {
+    if view.screen { Use { access: 0, layout: PRESENT, stages: NOTHING } } else { Use { access: SHADER_READS, layout: READABLE, stages: EVERYTHING } }
+}
+
+pub fn Device.buffer(mut device: Device, usage: u16, size: u64) -> Buffer needs { Nri } fails { Error } {
+    let raw: u64 = 0
+    let whole = std.num.max((size + 15) / 16 * 16, 16)
+    check(Nri.buffer(device.raw, ON_CARD, BufferDesc { usage, size: whole }, mut raw), "a buffer of $size bytes")?
+    device.takes(raw, whole)
+    Buffer { raw }
+}
+
+pub fn Device.free_buffer(mut device: Device, buffer: Buffer) { device.dig(.Buffer(buffer.raw)) }
+
+pub fn Device.write_floats(mut device: Device, buffer: Buffer, offset: u64, data: [f32]) needs { Nri } {
+    let size = data.len() * 4
+    if size == 0 { return }
+    let batch = device.batch_for(Written { raw: buffer.raw, from_: offset, to: offset + size })
+    device.written += size
+    Nri.write_floats(device.streamer, batch, buffer.raw, offset, data, size)
+}
+
+pub fn Device.write_numbers(mut device: Device, buffer: Buffer, offset: u64, data: [u32]) needs { Nri } {
+    let size = data.len() * 4
+    if size == 0 { return }
+    let batch = device.batch_for(Written { raw: buffer.raw, from_: offset, to: offset + size })
+    device.written += size
+    Nri.write_numbers(device.streamer, batch, buffer.raw, offset, data, size)
+}
+
+fn view_of(texture: u64, kind: u8, planes: u8, layout: u8) -> u64 needs { Nri } fails { Error } {
+    let view: u64 = 0
+    check(Nri.texture_view(TextureViewDesc { texture, kind, planes, layout }, mut view), "a view of a texture")?
+    view
+}
+
+pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs { Nri } fails { Error } {
+    let depth = shape.format == .Depth
+    let volume = shape.flat == .Volume
+    let usage: u16 = if !shape.drawn { 1 } else if depth { 9 } else { 5 }
+    let texture: u64 = 0
+    check(Nri.texture(device.raw, TextureDesc {
+        kind: if volume { 2 } else { 1 }
+        usage
+        format: shape.format.number()
+        width: shape.width.to_u16()
+        height: shape.height.to_u16()
+        depth: if volume { shape.layers.to_u16() } else { 1 }
+        mips: shape.mips.to_u16()
+        layers: if volume { 1 } else { shape.layers.to_u16() }
+        samples: shape.samples.to_u8()
+    }, mut texture), "a texture of ${shape.width} x ${shape.height}")?
+    let seen = view_of(texture, if shape.flat == .Array { 1 } else { 0 }, if depth { 2 } else { 0 }, 0)?
+    let view = View { texture, seen, width: shape.width, height: shape.height, depth }
+    if (shape.format == .Rgba8 || shape.format == .Packed) && !shape.drawn {
+        check(Nri.texture_view(TextureViewDesc { texture, kind: if shape.flat == .Array { 1 } else { 0 }, format: (if shape.format == .Packed { Format.PackedLight } else { Format.Srgb8 }).number() }, mut view.light), "a view of a texture")?
+    }
+    if shape.drawn { view.painted = view_of(texture, if depth { 8 } else { 7 }, 0, 0)? }
+    if shape.drawn && depth { view.fixed = view_of(texture, 8, 0, DEPTH_FIXED)? }
+    device.fresh.push(texture)
+    device.takes(texture, shape.bytes())
+    Picture { shape, view }
+}
+
+pub fn Device.free_picture(mut device: Device, picture: Picture) {
+    let view = picture.view
+    for raw in [view.seen, view.light, view.painted, view.fixed] { if raw != 0 { device.dig(.View(raw)) } }
+    device.dig(.Texture(view.texture))
+}
+
+/// Fills one layer of one mip level (for a volume: all its slices).
+pub fn Device.fill(mut device: Device, picture: Picture, layer: u32, mip: u32, pixels: [u8]) needs { Nri } {
+    device.fill_part(picture, layer, mip, 0, 0, std.num.max(picture.shape.width >> mip, 1), std.num.max(picture.shape.height >> mip, 1), pixels)
+}
+
+pub fn Device.fill_part(mut device: Device, picture: Picture, layer: u32, mip: u32, x: u32, y: u32, width: u32, height: u32, pixels: [u8]) needs { Nri } {
+    let volume = picture.shape.flat == .Volume
+    let place = (layer * picture.shape.mips + mip).to_u64()
+    let texture = picture.view.texture
+    let batch = device.batch_for(Written { raw: texture, from_: place, to: place + 1, x, y, width, height })
+    let last = device.batches.len() - 1
+    if !device.batches[last].textures.contains(texture) { device.batches[last].textures.push(texture) }
+    device.written += pixels.len()
+    Nri.write_texture(device.streamer, batch, texture, Region {
+        x: x.to_u16()
+        y: y.to_u16()
+        width: width.to_u16()
+        height: height.to_u16()
+        depth: if volume { picture.shape.layers.to_u16() } else { 1 }
+        mip: mip.to_u16()
+        layer: layer.to_u16()
+    }, pixels)
+}
+
+@derive(Copy) pub struct SamplerShape { pub linear: bool = true, pub mips: bool = false, pub wrap: bool = false, pub compare: bool = false, pub bias: f32 = 0.0, pub anisotropy: u8 = 1 }
+
+/// A comparing sampler asks whether the depth it is given is nearer to the light (reversed depth: larger).
+pub fn Device.sampler(device: Device, shape: SamplerShape) -> Sampler needs { Nri } fails { Error } {
+    let filter: u8 = if shape.linear { 1 } else { 0 }
+    let edge: u8 = if shape.wrap { 0 } else { 2 }
+    let raw: u64 = 0
+    check(Nri.sampler(device.raw, SamplerDesc { u: edge, v: edge, w: edge, magnify: filter, minify: filter, mips: if shape.mips && shape.linear { 1 } else { 0 }, highest: if shape.mips { 16.0 } else { 0.0 }, compare: if shape.compare { 8 } else { 0 }, bias: shape.bias, anisotropy: shape.anisotropy }, mut raw), "a sampler")?
+    Sampler { raw }
+}
+
+/// What a shader finds at one binding.
+@derive(Copy, Eq) pub enum Slot { Uniform, Texture, Sampler }
+
+fn Slot.number(slot: Slot) -> u8 {
+    match slot {
+        .Sampler => 0,
+        .Texture => 2,
+        .Uniform => 7,
+    }
+}
+
+/// The bindings of one group. `alone` is a layout with only this group, to make its sets with.
+pub struct GroupLayout { slots: Vec<Slot>, alone: u64 }
+
+@derive(Copy) pub struct Group { layout: u64, set: u64 }
+
+@derive(Copy, Eq) pub struct Layout { raw: u64, groups: u64 = 0 }
+
+fn Device.layout_of(device: Device, groups: [[Slot]]) -> u64 needs { Native, std.Unsafe } fails { Error } {
+    let loan = Loan {}
+    defer loan.give_back()
+    let sets: Vec<SetDesc> = []
+    for i in 0..groups.len() {
+        let ranges: Vec<RangeDesc> = []
+        for k in 0..groups[i].len() { ranges.push(RangeDesc { register: k.to_u32(), kind: groups[i][k].number() }) }
+        sets.push(SetDesc { space: i.to_u32(), ranges: loan.put_all(ranges), count: ranges.len().to_u32() })
+    }
+    let raw: u64 = 0
+    check(Nri.layout(device.raw, LayoutDesc { space: groups.len().to_u32(), sets: loan.put_all(sets), set_count: sets.len().to_u32() }, mut raw), "a layout")?
+    raw
+}
+
+pub fn Device.group_layout(device: Device, move slots: Vec<Slot>) -> GroupLayout needs { Native, std.Unsafe } fails { Error } {
+    let alone = device.layout_of([slots.view_of()])?
+    GroupLayout { slots: move slots, alone }
+}
+
+pub fn Device.layout(device: Device, groups: [[Slot]]) -> Layout needs { Native, std.Unsafe } fails { Error } { Layout { raw: device.layout_of(groups)?, groups: groups.len() } }
+
+pub fn GroupLayout.slots(layout: GroupLayout) -> [Slot] { layout.slots.view_of() }
+
+/// What is bound to a slot.
+@derive(Copy) pub enum Bound { Uniform(Buffer, u64), View(View), Light(View), Sampler(Sampler) }
+
+const POOL_SETS: u32 = 256
+
+fn Device.set_for(mut device: Device, layout: u64) -> u64 needs { Nri } fails { Error } {
+    if device.spare.index_of_opt(layout) is .Some(at) {
+        if device.spare.values_view()[at].len() > 0 { return device.spare.pop_at(at) ?? 0 }
+    }
+    if device.pools.len() == 0 || device.pools[device.pools.len() - 1].left == 0 {
+        let raw: u64 = 0
+        check(Nri.pool(device.raw, PoolDesc { sets: POOL_SETS, samplers: POOL_SETS * 16, uniforms: POOL_SETS * 2, textures: POOL_SETS * 16 }, mut raw), "a pool for bindings")?
+        device.pools.push(Pool { raw, left: POOL_SETS })
+    }
+    let last = device.pools.len() - 1
+    let set: u64 = 0
+    check(Nri.set(device.pools[last].raw, layout, mut set), "a set of bindings")?
+    device.pools[last].left -= 1
+    set
+}
+
+pub fn Device.group(mut device: Device, layout: GroupLayout, bounds: [Bound]) -> Group needs { Native, std.Unsafe } fails { Error } {
+    let set = device.set_for(layout.alone)?
+    let loan = Loan {}
+    defer loan.give_back()
+    let fills: Vec<FillDesc> = []
+    for i in 0..bounds.len() {
+        let raw: u64 = 0
+        match bounds[i] {
+            .Uniform(buffer, size) => {
+                check(Nri.buffer_view(BufferViewDesc { buffer: buffer.raw, size }, mut raw), "a view of a buffer")?
+                device.dig(.View(raw))
+            }
+            .View(view) => { raw = view.seen }
+            .Light(view) => { raw = if view.light == 0 { view.seen } else { view.light } }
+            .Sampler(sampler) => { raw = sampler.raw }
+        }
+        fills.push(FillDesc { set, range: i.to_u32(), descriptors: loan.put(raw) })
+    }
+    Nri.fill_set(loan.put_all(fills), fills.len().to_u32())
+    Group { layout: layout.alone, set }
+}
+
+pub fn Device.free_group(mut device: Device, group: Group) { device.dig(.Set(group.layout, group.set)) }
+
+@derive(Copy) pub enum Field { Number, Pair, Triple, Quad, Bytes, Signed }
+
+fn Field.number(field: Field) -> u8 {
+    match field {
+        .Number => 33,
+        .Pair => 36,
+        .Triple => 39,
+        .Quad => 42,
+        .Bytes => 11,
+        .Signed => 32,
+    }
+}
+
+fn Field.size(field: Field) -> u32 {
+    match field {
+        .Number | .Bytes | .Signed => 4,
+        .Pair => 8,
+        .Triple => 12,
+        .Quad => 16,
+    }
+}
+
+/// How a buffer of vertices or of instances is read.
+pub struct Record { pub fields: Vec<Field>, pub instance: bool = false }
+
+@derive(Copy, Eq) pub enum Blend { None, Over, Premultiplied, Add, Multiply }
+
+fn Blend.colour(blend: Blend, format: Format) -> ColourDesc {
+    let desc = ColourDesc { format: format.number(), blend: 1, alpha_target: 7 }
+    match blend {
+        .None => { desc.blend = 0 }
+        .Over => { desc.source = 6; desc.target = 7 }
+        .Premultiplied => { desc.target = 7 }
+        .Add => { desc.source = 6; desc.target = 1; desc.alpha_source = 0; desc.alpha_target = 1 }
+        .Multiply => { desc.source = 4; desc.alpha_source = 0; desc.alpha_target = 1 }
+    }
+    desc
+}
+
+/// Depth is reversed: nearer is larger, and nothing is 0. `Ignore` is for a pass that has a depth all the same.
+@derive(Copy, Eq) pub enum Depth { None, Ignore, Test, Write, WriteAlways }
+
+/// Which faces of a triangle are drawn.
+@derive(Eq, Copy) pub enum Sides { Front, Back, Both }
+
+pub struct PipelineShape {
+    pub layout: Layout
+    pub vertex: Shader
+    pub fragment: Option<Shader> = Option.None
+    pub records: Vec<Record> = []
+    pub targets: Vec<Format> = []
+    pub blend: Blend = Blend.None
+    pub depth: Depth = Depth.None
+    pub samples: u32 = 1
+    pub sides: Sides = Sides.Front
+    pub bias: f32 = 0.0
+    pub bias_slope: f32 = 0.0
+}
+
+@derive(Copy) pub struct Pipeline { raw: u64, layout: Layout, strides: [u32; 4] }
+
+pub fn Device.free_pipeline(mut device: Device, pipeline: Pipeline) { device.dig(.Pipeline(pipeline.raw)) }
+
+pub fn Device.pipeline(device: Device, shape: PipelineShape) -> Pipeline needs { Native, std.Unsafe } fails { Error } {
+    let loan = Loan {}
+    defer loan.give_back()
+    let attributes: Vec<AttributeDesc> = []
+    let streams: Vec<StreamDesc> = []
+    let strides: [u32; 4] = [0, 0, 0, 0]
+    for i in 0..shape.records.len() {
+        let offset: u32 = 0
+        for field in shape.records[i].fields {
+            attributes.push(AttributeDesc { location: attributes.len().to_u32(), offset, format: field.number(), stream: i.to_u16() })
+            offset += field.size()
+        }
+        strides[i] = offset
+        streams.push(StreamDesc { slot: i.to_u16(), instance: if shape.records[i].instance { 1 } else { 0 }, stride: offset.to_u16() })
+    }
+    let stages: Vec<StageDesc> = [StageDesc { stage: 2, code: shape.vertex.at, size: shape.vertex.size }]
+    if shape.fragment is .Some(fragment) { stages.push(StageDesc { stage: 128, code: fragment.at, size: fragment.size }) }
+    let desc = GraphicsDesc {
+        layout: shape.layout.raw
+        samples: loan.put(SamplesDesc { count: shape.samples.to_u8() })
+        stages: loan.put_all(stages)
+        stage_count: stages.len().to_u32()
+        cull: match shape.sides { .Both => 0, .Back => 1, .Front => 2 }
+        bias: shape.bias
+        bias_slope: shape.bias_slope
+    }
+    if attributes.len() > 0 {
+        let input = InputDesc { attributes: loan.put_all(attributes), attribute_count: attributes.len().to_u8(), streams: loan.put_all(streams), stream_count: streams.len().to_u8() }
+        desc.input = loan.put(input).raw()
+    }
+    if shape.depth != .None {
+        desc.depth_format = Format.Depth.number()
+        desc.depth_write = if shape.depth == .Write || shape.depth == .WriteAlways { 1 } else { 0 }
+        desc.depth_compare = if shape.depth == .WriteAlways || shape.depth == .Ignore { 1 } else { 8 }
+    }
+    if shape.targets.len() > 0 {
+        let colours: Vec<ColourDesc> = []
+        for i in 0..shape.targets.len() {
+            let colour = shape.blend.colour(shape.targets[i])
+            if i > 0 && shape.blend != .None { colour.mask = 0 }
+            colours.push(colour)
+        }
+        desc.colours = loan.put_all(colours).raw()
+        desc.colour_count = colours.len().to_u32()
+    }
+    let raw: u64 = 0
+    check(Nri.graphics(device.raw, desc, mut raw), "a pipeline")?
+    Pipeline { raw, layout: shape.layout, strides }
+}

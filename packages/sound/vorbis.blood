@@ -1,0 +1,298 @@
+/// Reads sound in Ogg Vorbis, after the Vorbis I specification of the Xiph.Org Foundation. Floors of type 0, which no encoder has
+/// written since 2001, are refused.
+namespace sound
+
+struct Mapping {
+    /// Pairs of channels of which one holds the difference to the other.
+    pairs: Vec<(u64, u64)> = []
+    /// For each channel the part of the packet it is in, and for each part its floor and its residue.
+    parts: Vec<u64> = []
+    floors: Vec<u64> = []
+    residues: Vec<u64> = []
+}
+
+@derive(Copy) struct Mode { long: bool = false, mapping: u64 = 0 }
+
+/// A file of sound, ready to be read by any number of readers at the same time.
+pub struct Vorbis {
+    pub channels: u64 = 0
+    pub rate: u32 = 0
+    /// Moments of sound; each moment has one number for each channel.
+    pub length: u64 = 0
+    ogg: Ogg = Ogg {}
+    books: Vec<Codebook> = []
+    floors: Vec<Floor> = []
+    residues: Vec<Residue> = []
+    mappings: Vec<Mapping> = []
+    modes: Vec<Mode> = []
+    small: Waves = Waves {}
+    large: Waves = Waves {}
+    loudness: Vec<f32> = []
+    /// Moments that the decoder gives until the end of each packet, the three heads not counted, and how many of them come before the sound.
+    ends: Vec<u64> = []
+    skipped: u64 = 0
+}
+
+const HEADS: u64 = 3
+const VORBIS: [u8; 6] = [118, 111, 114, 98, 105, 115]
+
+fn Ogg.head(ogg: Ogg, number: u64, kind: u8) -> Bits fails { Error } {
+    if number >= ogg.packets.len() { fail Error { message: "the file ends before its heads" } }
+    let bytes: Vec<u8> = []
+    ogg.gather(number, mut bytes)
+    if bytes.len() < 7 || bytes[0] != kind { fail Error { message: "this is not Ogg Vorbis" } }
+    for i in 0..6u64 { if bytes[i + 1] != VORBIS[i] { fail Error { message: "this is not Ogg Vorbis" } } }
+    let bits = Bits.of(move bytes)
+    bits.next = 7
+    bits
+}
+
+pub fn Vorbis.open(move bytes: Vec<u8>) -> Vorbis fails { Error } {
+    let file = Vorbis { ogg: Ogg.open(move bytes)? }
+    let first = file.ogg.head(0, 1)?
+    let version = first.take(32)
+    file.channels = first.take(8).to_u64()
+    file.rate = first.take(32)
+    for _ in 0..3u32 { let _ = first.take(32) }
+    let small = first.take(4)
+    let large = first.take(4)
+    if version != 0 || file.channels == 0 || file.rate == 0 || small < 6 || large > 13 || small > large || first.over { fail Error { message: "the first head of the Vorbis file is not valid" } }
+    file.small = Waves.of_block(1u64 << small)
+    file.large = Waves.of_block(1u64 << large)
+    file.loudness = loudness_steps()
+    let third = file.ogg.head(2, 5)?
+    file.read_setup(mut third)?
+    file.measure()?
+    move file
+}
+
+fn Vorbis.read_setup(mut file: Vorbis, mut bits: Bits) fails { Error } {
+    for _ in 0..bits.take(8) + 1 { file.books.push(Codebook.read(mut bits)?) }
+    for _ in 0..bits.take(6) + 1 { if bits.take(16) != 0 { fail Error { message: "the Vorbis file has an unknown transform" } } }
+    for _ in 0..bits.take(6) + 1 { file.floors.push(Floor.read(mut bits, file.books.len())?) }
+    for _ in 0..bits.take(6) + 1 { file.residues.push(Residue.read(mut bits, file.books)?) }
+    for _ in 0..bits.take(6) + 1 { file.mappings.push(file.read_mapping(mut bits)?) }
+    for _ in 0..bits.take(6) + 1 {
+        let long = bits.flag()
+        let kinds = bits.take(32)
+        let mapping = bits.take(8).to_u64()
+        if kinds != 0 || mapping >= file.mappings.len() { fail Error { message: "a mode of the Vorbis file is not valid" } }
+        file.modes.push(Mode { long, mapping })
+    }
+    if !bits.flag() { fail Error { message: "the Vorbis file has no proper setup" } }
+}
+
+fn Vorbis.read_mapping(file: Vorbis, mut bits: Bits) -> Mapping fails { Error } {
+    if bits.take(16) != 0 { fail Error { message: "the Vorbis file has an unknown mapping" } }
+    let mapping = Mapping {}
+    let parts = if bits.flag() { bits.take(4).to_u64() + 1 } else { 1 }
+    if bits.flag() {
+        let width = width_of((file.channels - 1).to_u32())
+        for _ in 0..bits.take(8) + 1 {
+            let loud = bits.take(width).to_u64()
+            let turned = bits.take(width).to_u64()
+            if loud == turned || loud >= file.channels || turned >= file.channels { fail Error { message: "a mapping pairs channels that are not there" } }
+            mapping.pairs.push((loud, turned))
+        }
+    }
+    if bits.take(2) != 0 { fail Error { message: "a mapping of the Vorbis file is not valid" } }
+    for _ in 0..file.channels {
+        let part = if parts > 1 { bits.take(4).to_u64() } else { 0 }
+        if part >= parts { fail Error { message: "a mapping of the Vorbis file is not valid" } }
+        mapping.parts.push(part)
+    }
+    for _ in 0..parts {
+        let _ = bits.take(8)
+        let floor = bits.take(8).to_u64()
+        let residue = bits.take(8).to_u64()
+        if floor >= file.floors.len() || residue >= file.residues.len() { fail Error { message: "a mapping names a floor or a residue that is not there" } }
+        mapping.floors.push(floor)
+        mapping.residues.push(residue)
+    }
+    move mapping
+}
+
+/// The mode of a packet, from its first byte; none for a packet without sound.
+fn Vorbis.mode_of(file: Vorbis, first: u8) -> Option<Mode> {
+    if first & 1 != 0 { return .None }
+    let number = (first.to_u32() >> 1 & ((1u32 << width_of((file.modes.len() - 1).to_u32())) - 1)).to_u64()
+    if number < file.modes.len() { .Some(file.modes[number]) } else { .None }
+}
+
+fn Vorbis.waves(file: Vorbis, long: bool) -> view Waves { if long { file.large } else { file.small } }
+
+/// Finds out how much sound there is up to each packet. The place that the file gives for a packet says what to leave out at both ends.
+fn Vorbis.measure(mut file: Vorbis) fails { Error } {
+    let sum: u64 = 0
+    let before: u64 = 0
+    let known = false
+    let last = file.ogg.packets.len()
+    for i in HEADS..last {
+        let packet = file.ogg.packets[i]
+        let piece = file.ogg.pieces[packet.first]
+        if piece.size > 0 && file.mode_of(file.ogg.bytes[piece.at]) is .Some(mode) {
+            let half = file.waves(mode.long).half
+            if before > 0 { sum += before / 2 + half / 2 }
+            before = half
+        }
+        file.ends.push(sum)
+        if packet.granule < 0 { continue }
+        let place = packet.granule.to_u64()
+        if !known && sum > place && i + 1 < last { file.skipped = sum - place }
+        known = true
+        if i + 1 == last { file.length = std.num.min(place, sum - file.skipped) }
+    }
+    if file.length == 0 { file.length = sum - file.skipped }
+    if file.ends.len() == 0 { fail Error { message: "the Vorbis file has no sound" } }
+}
+
+/// One listener in a file: where it is, and the end of the last block, which runs into the next one.
+pub struct Reading {
+    /// The next moment.
+    pub at: u64 = 0
+    packet: u64 = 0
+    bits: Bits = Bits {}
+    half: u64 = 0
+    tails: Vec<f32> = []
+    spectra: Vec<f32> = []
+    points: Points = Points {}
+    heights: Vec<Vec<i64>> = []
+    kinds: Vec<u64> = []
+}
+
+/// Starts to read at a moment.
+pub fn Vorbis.read_from(file: Vorbis, moment: u64) -> Reading {
+    let reading = Reading { at: std.num.min(moment, file.length) }
+    let wanted = reading.at + file.skipped
+    let low: u64 = 0
+    let high = file.ends.len()
+    while low < high {
+        let middle = (low + high) / 2
+        if file.ends[middle] <= wanted { low = middle + 1 } else { high = middle }
+    }
+    reading.packet = low
+    reading.tails = Vec.filled(file.large.half * file.channels, 0.0f32)
+    reading.spectra = Vec.filled(file.large.half * file.channels, 0.0f32)
+    reading.points = Points.of(file.large.half)
+    for _ in 0..file.channels { reading.heights.push([]) }
+    while low > 0 {
+        low -= 1
+        if file.decode(low, mut reading) is .Some(half) { file.keep_tail(half, mut reading); break }
+    }
+    reading
+}
+
+/// Adds the next moments to `into`, the numbers of the channels in turns; false when there are no more.
+pub fn Vorbis.read(file: Vorbis, mut reading: Reading, mut into: Vec<f32>) -> bool {
+    while reading.at < file.length && reading.packet < file.ends.len() {
+        let packet = reading.packet
+        reading.packet += 1
+        let start = if packet == 0 { 0 } else { file.ends[packet - 1] }
+        let .Some(half) = file.decode(packet, mut reading) else { continue }
+        let first = reading.at + file.skipped - start
+        let last = std.num.min(file.ends[packet], file.length + file.skipped) - start
+        if file.ends[packet] > start && first < last { file.join(half, first, last, mut reading, mut into) }
+        file.keep_tail(half, mut reading)
+        if last > first {
+            reading.at += last - first
+            return true
+        }
+    }
+    false
+}
+
+/// The numbers of a block come from the middle of the last one to its own middle. Where a long block meets a short one, only the
+/// short one's length is shared.
+fn Vorbis.join(file: Vorbis, half: u64, first: u64, last: u64, mut reading: Reading, mut into: Vec<f32>) {
+    let shared = std.num.min(half, reading.half)
+    let window = if shared == file.small.half { file.small.window } else { file.large.window }
+    let start = into.len()
+    let channels = file.channels
+    for _ in 0..(last - first) * channels { into.push(0.0) }
+    let rise = (reading.half - shared) / 2
+    let lead = (half - shared) / 2
+    let old = reading.half / 2
+    let new = half / 2
+    for channel in 0..channels {
+        let from = channel * file.large.half
+        let to = start + channel
+        for i in first..std.num.min(last, rise + shared) {
+            let gone = if i < old { reading.tails[from + old - 1 - i] } else { reading.tails[from + i - old] }
+            into[to + (i - first) * channels] = if i < rise { -gone } else { -gone * window[shared - 1 - (i - rise)] }
+        }
+        for i in std.num.max(first, rise)..last {
+            let place = i - rise + lead
+            let come = if place < new { reading.spectra[from + new + place] } else { -reading.spectra[from + half + new - 1 - place] }
+            let at = to + (i - first) * channels
+            into[at] = into[at] + (if i < rise + shared { come * window[i - rise] } else { come })
+        }
+    }
+}
+
+fn Vorbis.keep_tail(file: Vorbis, half: u64, mut reading: Reading) {
+    reading.half = half
+    std.mem.swap(mut reading.tails, mut reading.spectra)
+}
+
+/// Decodes a packet into the spectra and turns these into waves; gives half the length of its block.
+fn Vorbis.decode(file: Vorbis, packet: u64, mut reading: Reading) -> Option<u64> {
+    file.ogg.gather(packet + HEADS, mut reading.bits.bytes)
+    if reading.bits.bytes.len() == 0 { return .None }
+    let .Some(mode) = file.mode_of(reading.bits.bytes[0]) else { return .None }
+    reading.bits.start(1 + width_of((file.modes.len() - 1).to_u32()) + (if mode.long { 2 } else { 0 }))
+    let mapping = file.mappings[mode.mapping]
+    let waves = file.waves(mode.long)
+    let half = waves.half
+    let apart = file.large.half
+    let heard: Vec<bool> = []
+    for channel in 0..file.channels {
+        let floor = file.floors[mapping.floors[mapping.parts[channel]]]
+        heard.push(floor.read_heights(mut reading.bits, file.books, mut reading.heights[channel]))
+        for i in channel * apart..channel * apart + half { reading.spectra[i] = 0.0 }
+    }
+    let coded = heard.clone()
+    for pair in mapping.pairs { if heard[pair.0] || heard[pair.1] { coded[pair.0] = true; coded[pair.1] = true } }
+    for part in 0..mapping.floors.len() {
+        let members: Vec<u64> = []
+        let any = false
+        let residue = file.residues[mapping.residues[part]]
+        for channel in 0..file.channels {
+            if mapping.parts[channel] != part { continue }
+            if coded[channel] { any = true }
+            if coded[channel] || residue.kind == 2 { members.push(channel) }
+        }
+        if any { residue.add(mut reading.bits, file.books, members, apart, half, mut reading.spectra, mut reading.kinds) }
+    }
+    for i in 0..mapping.pairs.len() {
+        let pair = mapping.pairs[mapping.pairs.len() - 1 - i]
+        uncouple(pair.0 * apart, pair.1 * apart, half, mut reading.spectra)
+    }
+    for channel in 0..file.channels {
+        let from = channel * apart
+        if !heard[channel] {
+            for i in from..from + half { reading.spectra[i] = 0.0 }
+            continue
+        }
+        let floor = file.floors[mapping.floors[mapping.parts[channel]]]
+        floor.shape(reading.heights[channel], file.loudness, mut reading.spectra.slice_mut(from, from + half))
+        waves.transform(mut reading.spectra.slice_mut(from, from + half), mut reading.points)
+    }
+    .Some(half)
+}
+
+fn uncouple(loud: u64, turned: u64, half: u64, mut spectra: [f32]) {
+    for i in 0..half {
+        let a = spectra[loud + i]
+        let b = spectra[turned + i]
+        if a > 0.0 {
+            if b > 0.0 { spectra[turned + i] = a - b } else { spectra[turned + i] = a; spectra[loud + i] = a + b }
+        } else if b > 0.0 { spectra[turned + i] = a + b } else { spectra[turned + i] = a; spectra[loud + i] = a - b }
+    }
+}
+
+/// Gives back the bytes of the file.
+fn Vorbis.into_bytes(move file: Vorbis) -> Vec<u8> {
+    let Vorbis { ogg, .. } = move file
+    let Ogg { bytes, .. } = move ogg
+    bytes
+}

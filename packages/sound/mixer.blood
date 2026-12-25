@@ -1,0 +1,204 @@
+/// Mixes voices on buses for two loudspeakers. After the audio server of the Godot Engine (MIT, see LICENSE-godot.txt).
+namespace sound
+
+/// Where voices or other buses come together. A bus sends its sound to one with a lower number; bus 0 is what the loudspeakers get.
+/// `volume` is a factor, not decibels.
+pub struct Bus { pub send: u64 = 0, pub volume: f32 = 1.0, pub effects: Vec<Setting> = [] }
+
+/// What a game tells the mixer. The game gives clips and voices their numbers; those of clips should be small, those of voices never
+/// come back.
+pub enum Order {
+    Load { clip: u64, bytes: Vec<u8>, loops: bool }
+    Buses(Vec<Bus>)
+    Start { voice: u64, clip: u64, seconds: f64, level: Level }
+    Level { voice: u64, level: Level }
+    Pause { voice: u64, paused: bool }
+    /// The voice fades out quickly.
+    Stop(u64)
+}
+
+struct Line { bus: Bus = Bus {}, effects: Vec<Effect> = [], sound: Vec<f32> = [], used: bool = false, active: bool = false, last: u64 = 0 }
+
+pub struct Mixer {
+    pub rate: u32 = 44100
+    /// The voices that came to the end of their sound, for the game to take.
+    pub ended: Vec<u64> = []
+    clips: Vec<Clip> = []
+    voices: Vec<Voice> = []
+    lines: Vec<Line> = []
+    work: Vec<f32> = []
+    /// What is mixed but not taken yet begins here.
+    left: u64 = STEP
+    steps: u64 = 0
+}
+
+/// Decoded numbers that may wait to be heard again.
+const MOST_KEPT_NUMBERS: u64 = 16000000
+const SILENT_DECIBELS: f32 = -60.0
+const SILENT_SECONDS: u64 = 2
+/// How quickly a voice fades out that ends inside a step.
+const FADE_OUT: f32 = 0.94
+
+pub fn Mixer.new(rate: u32) -> Mixer {
+    let mixer = Mixer { rate, work: Vec.filled((STEP + AHEAD) * 2, 0.0f32) }
+    mixer.set_buses([Bus {}])
+    move mixer
+}
+
+pub fn Mixer.obey(mut mixer: Mixer, move order: Order) {
+    match move order {
+        .Load { clip, bytes, loops } => {
+            while mixer.clips.len() <= clip { mixer.clips.push(Clip {}) }
+            mixer.clips[clip] = Clip.new(move bytes, loops)
+        }
+        .Buses(buses) => { mixer.set_buses(move buses) }
+        .Start { voice, clip, seconds, level } => { mixer.start(voice, clip, seconds, level) }
+        .Level { voice, level } => { if mixer.find(voice) is .Some(at) { mixer.voices[at].level = level } }
+        .Pause { voice, paused } => {
+            let .Some(at) = mixer.find(voice) else { return }
+            let state = mixer.voices[at].state
+            if state != .Stopping { mixer.voices[at].state = if !paused { .Playing } else if state == .Paused { .Paused } else { .Pausing } }
+        }
+        .Stop(voice) => { if mixer.find(voice) is .Some(at) { mixer.voices[at].state = .Stopping } }
+    }
+}
+
+fn Mixer.find(mixer: Mixer, voice: u64) -> Option<u64> {
+    for i in 0..mixer.voices.len() { if mixer.voices[i].number == voice { return .Some(i) } }
+    .None
+}
+
+fn Mixer.set_buses(mut mixer: Mixer, move buses: Vec<Bus>) {
+    if mixer.lines.len() > buses.len() { mixer.lines.truncate(buses.len()) }
+    while mixer.lines.len() < buses.len() { mixer.lines.push(Line { sound: Vec.filled(STEP * 2, 0.0f32) }) }
+    for i in 0..buses.len() {
+        let settings = buses[i].effects.clone()
+        if mixer.lines[i].effects.len() > settings.len() { mixer.lines[i].effects.truncate(settings.len()) }
+        for k in 0..settings.len() {
+            if k == mixer.lines[i].effects.len() { mixer.lines[i].effects.push(Effect.new(settings[k], mixer.rate.to_f32())) }
+            if mixer.lines[i].effects[k].setting.same_kind(settings[k]) { mixer.lines[i].effects[k].setting = settings[k] } else {
+                mixer.lines[i].effects[k] = Effect.new(settings[k], mixer.rate.to_f32())
+            }
+        }
+        mixer.lines[i].bus = buses[i].clone()
+    }
+}
+
+/// A clip that cannot be read ends at once.
+fn Mixer.start(mut mixer: Mixer, number: u64, clip: u64, seconds: f64, level: Level) {
+    if clip >= mixer.clips.len() || !mixer.clips[clip].open() { mixer.ended.push(number); return }
+    let voice = Voice { number, clip, level }
+    voice.start(mut mixer.clips[clip], seconds)
+    mixer.voices.push(move voice)
+}
+
+/// Fills `into` with the next moments, left and right in turns, from -1 to 1.
+pub fn Mixer.mix(mut mixer: Mixer, mut into: [f32]) {
+    let done: u64 = 0
+    while done < into.len() {
+        if mixer.left == STEP { mixer.step(); mixer.left = 0 }
+        let many = std.num.min(into.len() - done, (STEP - mixer.left) * 2)
+        let master = mixer.lines[0]
+        for i in 0..many { into[done + i] = if master.active { std.f32.clamp(master.sound[mixer.left * 2 + i], -1.0, 1.0) } else { 0.0 } }
+        mixer.left += many / 2
+        done += many
+    }
+}
+
+fn Mixer.step(mut mixer: Mixer) {
+    mixer.steps += 1
+    for line in mut mixer.lines { line.used = false }
+    let work = std.mem.take(mut mixer.work)
+    for i in 0..mixer.voices.len() { if mixer.voices[i].state != .Paused { mixer.hear(i, mut work) } }
+    mixer.work = move work
+    for voice in mixer.voices { if voice.state == .Ended { mixer.ended.push(voice.number) } }
+    mixer.voices.retain { voice => voice.state != .Ended }
+    let count = mixer.lines.len()
+    for i in 1..=count { mixer.finish(count - i) }
+    if mixer.steps % 64 == 0 { mixer.forget_some() }
+}
+
+/// Mixes one step of a voice. It is some moments ahead of what is heard, so that these can fade out when it ends.
+fn Mixer.hear(mut mixer: Mixer, at: u64, mut work: [f32]) {
+    let rate = mixer.rate.to_f32()
+    let clip = mixer.voices[at].clip
+    mixer.clips[clip].heard = mixer.steps
+    for i in 0..AHEAD * 2 { work[i] = mixer.voices[at].ahead[i] }
+    let good = mixer.voices[at].play(mut mixer.clips[clip], rate, mut work[AHEAD * 2..(AHEAD + STEP) * 2])
+    if good == STEP { for i in 0..AHEAD * 2 { mixer.voices[at].ahead[i] = work[STEP * 2 + i] } } else {
+        let factor: f32 = 1.0
+        for i in good..STEP {
+            factor = factor * FADE_OUT
+            work[i * 2] = work[i * 2] * factor
+            work[i * 2 + 1] = work[i * 2 + 1] * factor
+        }
+    }
+    let state = mixer.voices[at].state
+    let old = mixer.voices[at].before
+    let new = mixer.voices[at].level
+    if state == .Pausing || state == .Stopping { new.heard.left = 0.0; new.heard.right = 0.0 }
+    if new.bus >= 0 {
+        let to = mixer.line_for(new.bus)
+        mixer.voices[at].pour(work, if old.bus == new.bus { old.heard } else { new.heard }, new.heard, rate, mut mixer.lines[to].sound)
+    }
+    if old.bus >= 0 && old.bus != new.bus {
+        let to = mixer.line_for(old.bus)
+        mixer.voices[at].pour(work, old.heard, Heard {}, rate, mut mixer.lines[to].sound)
+    }
+    mixer.voices[at].before = new
+    if good < STEP || state == .Stopping { mixer.voices[at].state = .Ended } else if state == .Pausing { mixer.voices[at].state = .Paused }
+}
+
+/// The bus that a voice wants, made ready to take its sound.
+fn Mixer.line_for(mut mixer: Mixer, bus: i64) -> u64 {
+    let at = if bus.to_u64() < mixer.lines.len() { bus.to_u64() } else { 0 }
+    if !mixer.lines[at].used {
+        mixer.lines[at].used = true
+        mixer.lines[at].active = true
+        mixer.lines[at].last = mixer.steps
+        for i in 0..STEP * 2 { mixer.lines[at].sound[i] = 0.0 }
+    }
+    at
+}
+
+/// Runs the effects of a bus and sends its sound on. A bus that had no sound for some time rests.
+fn Mixer.finish(mut mixer: Mixer, at: u64) {
+    if !mixer.lines[at].active { return }
+    if !mixer.lines[at].used { for i in 0..STEP * 2 { mixer.lines[at].sound[i] = 0.0 } }
+    for k in 0..mixer.lines[at].effects.len() { mixer.lines[at].effects[k].change(mixer.rate.to_f32(), mut mixer.lines[at].sound) }
+    let volume = mixer.lines[at].bus.volume
+    let peak: f32 = 0.0
+    for i in 0..STEP * 2 {
+        let number = mixer.lines[at].sound[i] * volume
+        mixer.lines[at].sound[i] = number
+        peak = std.f32.max(peak, std.f32.abs(number))
+    }
+    if !mixer.lines[at].used {
+        if peak > from_decibels(SILENT_DECIBELS) { mixer.lines[at].last = mixer.steps } else if (mixer.steps - mixer.lines[at].last) * STEP > mixer.rate.to_u64() * SILENT_SECONDS {
+            mixer.lines[at].active = false
+            return
+        }
+    }
+    if at == 0 { return }
+    let send = mixer.lines[at].bus.send
+    let to = mixer.line_for(if send < at { send.to_i64() } else { 0 })
+    for i in 0..STEP * 2 { mixer.lines[to].sound[i] = mixer.lines[to].sound[i] + mixer.lines[at].sound[i] }
+}
+
+/// Lets go of the decoded clips that were heard longest ago when there are too many.
+fn Mixer.forget_some(mut mixer: Mixer) {
+    let sum: u64 = 0
+    for clip in mixer.clips { sum += clip.numbers.len() }
+    while sum > MOST_KEPT_NUMBERS {
+        let oldest: Option<u64> = Option.None
+        let heard = mixer.steps
+        for i in 0..mixer.clips.len() {
+            if mixer.clips[i].numbers.len() > 0 && !mixer.clips[i].decoding && mixer.clips[i].heard < heard && !mixer.plays(i) { oldest = .Some(i); heard = mixer.clips[i].heard }
+        }
+        let .Some(at) = oldest else { return }
+        sum -= mixer.clips[at].numbers.len()
+        mixer.clips[at].forget()
+    }
+}
+
+fn Mixer.plays(mixer: Mixer, clip: u64) -> bool { for voice in mixer.voices { if voice.clip == clip { return true } } else { false } }

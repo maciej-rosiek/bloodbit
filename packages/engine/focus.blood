@@ -1,0 +1,114 @@
+/// The keys for menus: which control has them, how they move on, and how they press a button.
+namespace engine
+
+const ENTER: i64 = 4194309
+const PAD_ENTER: i64 = 4194310
+const TAB: i64 = 4194306
+const LEFT: i64 = 4194319
+const UP: i64 = 4194320
+const RIGHT: i64 = 4194321
+const DOWN: i64 = 4194322
+const SPACE: i64 = 32
+const ESCAPE: i64 = 4194305
+
+fn accepts(event: InputEvent) -> bool { event.keycode == ENTER || event.keycode == PAD_ENTER || event.keycode == SPACE }
+
+/// A key for the control that has the keys, or for an open list; true when it was used.
+pub fn Engine.take_key(mut e: Engine, event: InputEvent) -> bool {
+    if e.hands.opened != 0 && event.pressed { e.key_in_list(event); return true }
+    let node = e.hands.focus
+    if node == 0 || !e.lives(node) || !e.seen(node) { return false }
+    let class = e.class(node)
+    if class == .LineEdit && event.keycode != TAB { return e.key_in_field(node, event) }
+    if class.button() && accepts(event) {
+        if !event.echo { e.key_on_button(node, event.pressed) }
+        return true
+    }
+    if class == .Slider && event.pressed && (event.keycode == LEFT || event.keycode == RIGHT) && e.nodes[row(node)].range.editable {
+        let step = e.nodes[row(node)].range.step
+        e.range_put(node, e.nodes[row(node)].range.value + (if event.keycode == LEFT { -step } else { step }), true)
+        return true
+    }
+    if !event.pressed { return false }
+    let next = match event.keycode {
+        TAB => e.next_in_line(node, event.shift_pressed),
+        LEFT => e.neighbour(node, geo.Vec2.LEFT),
+        UP => e.neighbour(node, geo.Vec2.UP),
+        RIGHT => e.neighbour(node, geo.Vec2.RIGHT),
+        DOWN => e.neighbour(node, geo.Vec2.DOWN),
+        _ => return false,
+    }
+    if next == 0 { e.show_focus(); return false }
+    e.focus(next)
+    true
+}
+
+fn Engine.show_focus(mut e: Engine) {
+    e.hands.focus_hidden = false
+    e.nodes[row(e.hands.focus)].canvas.stale = true
+}
+
+fn Engine.key_on_button(mut e: Engine, node: u64, pressed: bool) {
+    e.nodes[row(node)].canvas.stale = true
+    if e.nodes[row(node)].press.disabled { return }
+    if pressed {
+        e.hands.keyed = node
+        e.emit(node, .ButtonDown, Variant.None)
+        if e.class(node) == .OptionButton { e.open_list(node) } else if e.nodes[row(node)].press.at_once { e.click(node) }
+    } else if e.hands.keyed == node {
+        e.hands.keyed = 0
+        if e.class(node) != .OptionButton && !e.nodes[row(node)].press.at_once { e.click(node) }
+    }
+}
+
+fn Engine.key_in_list(mut e: Engine, event: InputEvent) {
+    let node = e.hands.opened
+    let count = e.nodes[row(node)].press.choices.len().to_i32()
+    if event.keycode == ESCAPE || count == 0 { e.close_list(); return }
+    if event.keycode == UP || event.keycode == DOWN {
+        let step: i32 = if event.keycode == UP { -1 } else { 1 }
+        let at = e.hands.over
+        for _ in 0..count {
+            at = if at < 0 && step < 0 { count - 1 } else { (at + step + count) % count }
+            if !e.nodes[row(node)].press.choices[at.to_u64()].disabled { break }
+        }
+        e.hands.over = at
+        return
+    }
+    if accepts(event) && !event.echo { e.choose_in_list(node) }
+}
+
+fn Engine.focusable(e: Engine, node: u64) -> bool { e.class(node).control() && e.nodes[row(node)].box.focus == 2 && !e.nodes[row(node)].press.disabled }
+
+/// The controls that can have the keys and that the player sees, in the order of the tree.
+fn Engine.stops_of_keys(e: Engine) -> Vec<u64> {
+    let all: Vec<u64> = []
+    for node in e.family(ROOT) { if e.focusable(node) && e.seen(node) { all.push(node) } }
+    all
+}
+
+fn Engine.next_in_line(e: Engine, node: u64, back: bool) -> u64 {
+    let all = e.stops_of_keys()
+    if all.len() == 0 { return 0 }
+    let at = all.index_of(node) ?? 0
+    all[(at + (if back { all.len() - 1 } else { 1 })) % all.len()]
+}
+
+fn Engine.whole_place(e: Engine, node: u64) -> geo.Rect { geo.Rect { at: e.place(node), size: e.nodes[row(node)].box.size } }
+
+/// The closest control that reaches further in a direction than this one.
+fn Engine.neighbour(e: Engine, node: u64, way: geo.Vec2) -> u64 {
+    let own_place = e.whole_place(node)
+    let edge = std.f32.max(way.dot(own_place.at), way.dot(own_place.end()))
+    let best: u64 = 0
+    let least = (std.f32.MAX, std.f32.MAX)
+    for other in e.stops_of_keys() {
+        let there = e.whole_place(other)
+        if other == node || std.f32.max(way.dot(there.at), way.dot(there.end())) <= edge + 0.00001 { continue }
+        let gap = geo.vec2(std.f32.max(std.f32.max(there.at.x - own_place.end().x, own_place.at.x - there.end().x), 0.0), std.f32.max(std.f32.max(there.at.y - own_place.end().y, own_place.at.y - there.end().y), 0.0))
+        let apart = there.at.add(there.size.scale(0.5)).sub(own_place.at.add(own_place.size.scale(0.5)))
+        let aside = std.f32.abs(way.x * apart.y - way.y * apart.x)
+        if gap.length() < least.0 || gap.length() == least.0 && aside < least.1 { least = (gap.length(), aside); best = other }
+    }
+    best
+}

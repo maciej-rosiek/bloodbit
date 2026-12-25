@@ -1,0 +1,72 @@
+namespace gpu
+
+/// The pictures that a window shows in turn.
+pub struct Screen {
+    chain: u64
+    pictures: Vec<Picture> = []
+    /// Signalled when a picture is free to paint, one for each frame on its way.
+    ready: Vec<u64> = []
+    /// Signalled when a picture is painted, one for each picture.
+    painted: Vec<u64> = []
+    now: u32 = 0
+    handle: WindowHandle
+    pub width: u32
+    pub height: u32
+    pub format: Format = Format.Bgra8
+}
+
+@derive(Copy) pub enum WindowHandle { Wayland(u64, u64), X11(u64, u64) }
+
+/// `wait` keeps in step with the screen; without it, frames go out as fast as they are made.
+pub fn Device.screen(mut device: Device, handle: WindowHandle, width: u32, height: u32, wait: bool) -> Screen needs { Nri } fails { Error } {
+    let (wayland, display, window) = match handle {
+        .Wayland(display, surface) => (1u32, display, surface),
+        .X11(display, window) => (0u32, display, window),
+    }
+    let chain: u64 = 0
+    check(Nri.chain(device.raw, device.queue, wayland, display, window, width, height, if wait { 1 } else { 0 }, mut chain), "the pictures of the window")?
+    let screen = Screen { chain, handle, width, height }
+    let semaphore: u64 = 0xffffffffffffffff
+    for i in 0..Nri.chain_size(chain) {
+        let texture = Nri.chain_texture(chain, i)
+        if Nri.texture_format(texture) == Format.Rgba8.number().to_u32() { screen.format = .Rgba8 }
+        let view = View { texture, painted: view_of(texture, 7, 0, 0)?, width, height, screen: true }
+        screen.pictures.push(Picture { shape: TextureShape { width, height, format: screen.format, drawn: true }, view })
+        let painted: u64 = 0
+        check(Nri.fence(device.raw, semaphore, mut painted), "a semaphore")?
+        screen.painted.push(painted)
+    }
+    for _ in 0..FRAMES {
+        let ready: u64 = 0
+        check(Nri.fence(device.raw, semaphore, mut ready), "a semaphore")?
+        screen.ready.push(ready)
+    }
+    screen
+}
+
+pub fn Device.close_screen(mut device: Device, screen: Screen) needs { Nri } {
+    device.settle()
+    for picture in screen.pictures { Nri.free_view(picture.view.painted) }
+    for fence in screen.painted { Nri.free_fence(fence) }
+    for fence in screen.ready { Nri.free_fence(fence) }
+    Nri.free_chain(screen.chain)
+}
+
+pub fn Device.resize(mut device: Device, mut screen: Screen, width: u32, height: u32, wait: bool) needs { Nri } fails { Error } {
+    device.close_screen(screen)
+    screen = device.screen(screen.handle, width, height, wait)?
+}
+
+/// The next picture to paint, after `start`; nothing when the window changed and needs `resize`.
+pub fn Device.next(device: Device, mut screen: Screen) -> Option<Picture> needs { Nri } {
+    if Nri.next(screen.chain, screen.ready[device.frame % FRAMES], mut screen.now) != 0 { return .None }
+    .Some(screen.pictures[screen.now.to_u64()])
+}
+
+/// Sends the frame and shows it. False when the window changed and needs `resize`.
+pub fn Device.show(mut device: Device, screen: Screen) -> bool needs { Native, std.Unsafe } fails { Error } {
+    let ready = screen.ready[device.frame % FRAMES]
+    let painted = screen.painted[screen.now.to_u64()]
+    device.send_with([FenceUse { fence: ready, stages: 0x200 }], [FenceUse { fence: painted }])?
+    Nri.present(screen.chain, painted) == 0
+}
