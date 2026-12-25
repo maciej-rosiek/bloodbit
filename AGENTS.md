@@ -122,6 +122,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | --- | --- |
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
+| `BLOODBIT_SPARING=1` | draws only the last frames and those that a hand wants: much faster without a graphics card |
 | `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_SAVES=file` | keeps what `app.save` writes in this file; without a window nothing is kept otherwise |
