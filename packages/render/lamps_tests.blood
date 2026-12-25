@@ -1,0 +1,47 @@
+namespace render
+
+fn lamp(kind: stage.LampKind, shadow: bool = true) -> stage.Lamp { stage.Lamp { kind, at: geo.vec3(0.0, 3.0, 0.0), way: geo.Vec3.DOWN, colour: geo.hex(0xffffff), energy: 1.0, reach: 10.0, cone: 0.5, soft: 0.1, shadow } }
+
+test "a point has six shadow pictures, a spot one, and a lamp without a shadow none" {
+    let (views, firsts) = planned([lamp(.Point), lamp(.Spot), lamp(.Spot, false), lamp(.Way), lamp(.Spot)])
+    assert views.len() == 8 && firsts == [0, 6, -1, -1, 7]
+    assert side_for(1) == 1 && side_for(4) == 2 && side_for(8) == 3 && side_for(10) == 4
+}
+
+test "lamps that come too late get no picture, and nobody gets half of one" {
+    let many: Vec<stage.Lamp> = []
+    for _ in 0..stage.LAMPS + 5 { many.push(lamp(.Point)) }
+    let (views, firsts) = planned(many)
+    assert views.len() <= stage.LAMP_VIEWS && views.len() % 6 == 0 && firsts.len() == std.num.min(many.len(), stage.LAMPS)
+    let given: u64 = 0
+    for first in firsts { if first >= 0 { given += 1 } }
+    assert given * 6 == views.len()
+}
+
+fn a_sight(sun: Option<geo.Vec3>) -> Sight {
+    let view = geo.placed(geo.vec3(0.0, 2.0, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE).inverse().matrix()
+    Sight { sides: sides_of(geo.Matrix.perspective(1.0, 1.0, 0.1, 100.0).mul(view)), sun }
+}
+
+fn room_at(x: f32, y: f32, z: f32) -> geo.Aabb { geo.Aabb { at: geo.vec3(x - 0.5, y - 0.5, z - 0.5), size: geo.Vec3.ONE } }
+
+test "a camera catches what is before it, and with a sun also what throws a shadow there" {
+    let sight = a_sight(.None)
+    assert sight.catches(room_at(0.0, 2.0, -10.0)) && !sight.catches(room_at(30.0, 2.0, -10.0)) && !sight.catches(room_at(0.0, 30.0, -10.0))
+    let high = room_at(0.0, 12.0, -10.0)
+    assert !sight.catches(high) && a_sight(.Some(geo.vec3(0.0, 1.0, 0.0))).catches(high)
+    assert !a_sight(.Some(geo.vec3(0.0, 1.0, 0.0))).catches(room_at(30.0, 12.0, -10.0))
+}
+
+test "far things may be coarser, for an eye" {
+    let detail = Detail { metres: 0.001, eye: .Some(geo.Vec3.ZERO) }
+    assert detail.at(room_at(0.0, 0.0, -100.0)) > detail.at(room_at(0.0, 0.0, -10.0)) * 9.0 && detail.at(room_at(0.0, 0.0, 0.0)) == 0.0
+    assert Detail { metres: 0.5 }.at(room_at(0.0, 0.0, -10.0)) == 0.5
+}
+
+test "a picture has never no pixels, however small the window is" {
+    for size in [(1u32, 1u32), (2, 1), (1, 900), (1280, 720)] {
+        for image in [Image.Occlusion, .Glow(0), .Glow(7), .Rim(3), .Colour, .Large] { let (across, down) = image.size(size, size); assert across > 0 && down > 0 && across <= size.0 && down <= size.1 }
+    }
+    assert Image.Glow(1).size((1280, 720), (1280, 720)) == (320, 180)
+}

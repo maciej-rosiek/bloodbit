@@ -1,0 +1,51 @@
+namespace host
+
+test "a file with a hand changes the window, clicks and takes pictures at its frames" {
+    let hand = Hand { steps: [(1, ["1", "resize", "640", "360"]), (1, ["1", "small"]), (2, ["2", "back"]), (3, ["3", "click", "10", "20"]), (3, ["3", "shot", "a.png"]), (4, ["4", "nonsense"])] }
+    let (_, _, none) = hand.play(0)
+    assert none.len() == 0
+    let (_, _, changes) = hand.play(1)
+    assert changes.len() == 2 && changes[0] is .Size(640, 360) && changes[1] is .Small
+    let (events, shots, back) = hand.play(3)
+    assert back.len() == 1 && events.len() == 3 && shots == ["a.png"]
+    let (events, _, _) = hand.play(9)
+    assert events.len() == 0
+}
+
+test "the menus get places in points and only the button that changed" {
+    let held = window.Held { buttons: 3, shift: true }
+    let up = input_of(.Button { button: 1, pressed: false, twice: true, x: 200.0, y: 100.0, held }, 2.0)
+    assert up.position == geo.vec2(100.0, 50.0) && up.button_mask == 2 && !up.double_click && up.shift_pressed
+    let down = input_of(.Button { button: 3, pressed: true, twice: true, x: 0.0, y: 0.0, held: window.Held {} }, 1.0)
+    assert down.button_mask == 4 && down.double_click
+    let wheel = input_of(.Button { button: 5, pressed: true, twice: false, x: 0.0, y: 0.0, held: window.Held {} }, 1.0)
+    assert wheel.button_mask == 0 && wheel.button_index == 5
+}
+
+test "a pad works in the menus with its cross and two buttons" {
+    assert key_for(0) == window_key("enter") && key_for(1) == window_key("escape") && key_for(11) != key_for(12) && key_for(9) == 0
+}
+
+fn window_key(name: str) -> i64 { if name == "enter" { 4194309 } else { 4194305 } }
+
+test "a picture for a screenshot is wanted at the press of a key and at the end of a click" {
+    let held = window.Held {}
+    assert wants_picture(.Key { key: 65, pressed: true, echo: false, held }) && !wants_picture(.Key { key: 65, pressed: true, echo: true, held })
+    assert wants_picture(.Button { button: 1, pressed: false, twice: false, x: 0.0, y: 0.0, held }) && !wants_picture(.Button { button: 1, pressed: true, twice: false, x: 0.0, y: 0.0, held })
+    assert !wants_picture(.Size) && !wants_picture(.Away)
+}
+
+test "a new library is told once" {
+    provide { std.sys.Host } {
+        let folder = std.testing.TempDir.new()?
+        defer try folder.close()
+        let path = "${folder.path()}/game.so"
+        std.sys.Fs.write(path, std.bytes.of_str("old"))?
+        let renewal = Renewal { path: path.clone(), seen: 1 }
+        let told: u32 = 0
+        for _ in 0..LOOK_EVERY * 3 { if renewal.waits() { told += 1 } }
+        assert told == 1
+        let silent = Renewal {}
+        for _ in 0..LOOK_EVERY * 2 { assert !silent.waits() }
+    }
+}

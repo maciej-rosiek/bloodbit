@@ -46,6 +46,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   with it, `tools/bit together remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- `sh tools/hidden.sh sh tools/shake.sh NAME`: changes the size and the state of a real window some hundred times. Run it after a change of `window`, `host` or `gpu`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
 - `sh tools/web.sh NAMES`: the web page of a game in `dist/NAME-web`. Needs `wasm-ld` and Rust. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.

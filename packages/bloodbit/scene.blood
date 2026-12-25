@@ -229,6 +229,7 @@ pub fn Scene.note_variable(mut me: Scene, node: Node, name: str) { me.entries[me
 
 /// A shape that many nodes share: `app.scene.mesh(geometry)`. Equal boxes, spheres and other basic shapes share theirs by themselves.
 pub fn Scene.geometry(mut me: Scene, move mesh: stage.Mesh) -> Geometry {
+    me.check_mesh(mut mesh, "geometry")
     let (index, age) = me.geometry_places.take()
     put_at(mut me.geometries, index, move mesh)
     me.unsort(index)
@@ -237,7 +238,8 @@ pub fn Scene.geometry(mut me: Scene, move mesh: stage.Mesh) -> Geometry {
 
 /// Another shape for a geometry. All nodes that have it change.
 pub fn Scene.reshape(mut me: Scene, geometry: Geometry, move mesh: stage.Mesh) {
-    if !me.geometry_places.has(geometry.index, geometry.age) { return }
+    if !me.has(.Geometry, me.geometry_places.has(geometry.index, geometry.age), "reshape") { return }
+    me.check_mesh(mut mesh, "reshape")
     me.geometries[geometry.index.to_u64()] = move mesh
     me.unsort(geometry.index)
     if !me.reshaped.contains(geometry.index) { me.reshaped.push(geometry.index) }
@@ -247,6 +249,7 @@ pub fn Scene.reshape(mut me: Scene, geometry: Geometry, move mesh: stage.Mesh) {
 pub fn Scene.free_geometry(mut me: Scene, geometry: Geometry) { if me.geometry_places.leave(geometry.index, geometry.age) { me.geometries[geometry.index.to_u64()] = stage.Mesh {}; me.unsort(geometry.index) } }
 
 pub fn Scene.texture(mut me: Scene, move pixels: Pixels) -> Texture {
+    if !me.check_pixels(pixels) { pixels = no_picture() }
     let (index, age) = me.texture_places.take()
     put_at(mut me.textures, index, move pixels)
     Texture { index, age }
@@ -254,7 +257,7 @@ pub fn Scene.texture(mut me: Scene, move pixels: Pixels) -> Texture {
 
 /// Other pixels for a texture of the same size, also in every frame. It costs less than a new texture.
 pub fn Scene.repaint(mut me: Scene, texture: Texture, move bytes: Vec<u8>) {
-    if !me.texture_places.has(texture.index, texture.age) { return }
+    if !me.has(.Texture, me.texture_places.has(texture.index, texture.age), "repaint") { return }
     let at = texture.index.to_u64()
     if bytes.len() != me.textures[at].width.to_u64() * me.textures[at].height.to_u64() * 4 || me.textures[at].wide || me.textures[at].packed { me.trouble("`repaint` needs four bytes for each pixel of the texture, as it was made."); return }
     me.textures[at].bytes = move bytes
@@ -290,7 +293,7 @@ pub fn Scene.shader(mut me: Scene, text: str) -> Material { me.skin(Skin { text:
 
 /// The material gets the numbers and pictures of `standard`. All things with this material change.
 pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
-    if !me.skin_places.has(material.index, material.age) { return }
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "change") { return }
     let at = material.index.to_u64()
     let version = me.skins[at].version + 1
     let bones = me.skins[at].bones
@@ -301,7 +304,8 @@ pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
 
 /// Gives a look of your own the numbers for one of its uniforms.
 pub fn Scene.give(mut me: Scene, material: Material, name: str, numbers: [f32]) {
-    if !me.skin_places.has(material.index, material.age) { return }
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "give") { return }
+    me.check_uniform(material, name)
     let at = material.index.to_u64()
     me.skins[at].version += 1
     for i in 0..me.skins[at].numbers.len() { if me.skins[at].numbers[i].0 == name { me.skins[at].numbers[i] = (name.clone(), numbers.to_vec()); return } }
@@ -309,7 +313,8 @@ pub fn Scene.give(mut me: Scene, material: Material, name: str, numbers: [f32]) 
 }
 
 pub fn Scene.give_texture(mut me: Scene, material: Material, name: str, texture: Texture) {
-    if !me.skin_places.has(material.index, material.age) { return }
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "give_texture") { return }
+    me.check_uniform(material, name)
     let at = material.index.to_u64()
     me.skins[at].version += 1
     for i in 0..me.skins[at].pictures.len() { if me.skins[at].pictures[i].0 == name { me.skins[at].pictures[i] = (name.clone(), texture); return } }
@@ -367,7 +372,7 @@ pub fn Scene.position(me: Scene, node: Node) -> geo.Vec3 { me.entries[me.row(nod
 pub fn Scene.turn(me: Scene, node: Node) -> geo.Quat { me.entries[me.row(node)].turn }
 pub fn Scene.size(me: Scene, node: Node) -> geo.Vec3 { me.entries[me.row(node)].stretch }
 
-pub fn Scene.move_to(mut me: Scene, node: Node, place: geo.Vec3) { me.entries[me.mine(node, "move_to")].at = place }
+pub fn Scene.move_to(mut me: Scene, node: Node, place: geo.Vec3) { if me.counts(node, place, "move_to") { me.entries[me.mine(node, "move_to")].at = place } }
 pub fn Scene.move_by(mut me: Scene, node: Node, way: geo.Vec3) { me.move_to(node, me.position(node).add(way)) }
 /// Round x, y and z in radians; y comes first, then x, then z: `turn_to(node, y: 1.5)`.
 pub fn Scene.turn_to(mut me: Scene, node: Node, turn: geo.Vec3) { me.set_turn(node, geo.Quat.from_euler(turn)) }
@@ -376,10 +381,10 @@ pub fn Scene.turn_by(mut me: Scene, node: Node, way: geo.Vec3) {
     let angle = way.length()
     if angle > 0.0 { me.set_turn(node, geo.Quat.turned(way.scale(1.0 / angle), angle).mul(me.turn(node)).normalized()) }
 }
-pub fn Scene.set_turn(mut me: Scene, node: Node, turn: geo.Quat) { me.entries[me.mine(node, "set_turn")].turn = turn }
+pub fn Scene.set_turn(mut me: Scene, node: Node, turn: geo.Quat) { if me.counts(node, geo.vec3(turn.x, turn.y, turn.z + turn.w), "set_turn") { me.entries[me.mine(node, "set_turn")].turn = turn } }
 pub fn Scene.size_to(mut me: Scene, node: Node, size: f32) { me.stretch_to(node, geo.vec3(size, size, size)) }
 /// Another size for each way.
-pub fn Scene.stretch_to(mut me: Scene, node: Node, size: geo.Vec3) { me.entries[me.mine(node, "stretch_to")].stretch = size }
+pub fn Scene.stretch_to(mut me: Scene, node: Node, size: geo.Vec3) { if me.counts(node, size, "stretch_to") { me.entries[me.mine(node, "stretch_to")].stretch = size } }
 
 /// Turns the node so that its -z looks at a place of the world.
 pub fn Scene.look_at(mut me: Scene, node: Node, target: geo.Vec3) {

@@ -33,3 +33,94 @@ test "a sun stays a sun when its light changes" {
     scene.set_light(sun, energy: 0.5)
     if scene.entries[sun.index.to_u64()].what is .Light(light) { assert light.kind == .Directional && light.energy == 0.5 } else { assert false }
 }
+
+/// The scene told one thing since the last question, and it has these words.
+fn Scene.said(mut me: Scene, words: [str]) -> bool {
+    let all = std.mem.take(mut me.troubles)
+    if all.len() != 1 { return false }
+    for word in words { if !all[0].contains(word) { return false } }
+    true
+}
+
+test "numbers that are none leave the node as it was, and the words name it" {
+    let scene = Scene {}
+    let ball = scene.sphere(0.5, at: UP)
+    scene.name(ball, "ball")
+    let nothing: f32 = 0.0
+    for _ in 0..2 { scene.move_to(ball, vec3(nothing / nothing, 0.0, 0.0)) }
+    assert scene.said(["`move_to`", "`ball`", "division by 0"]) && scene.position(ball) == UP
+    scene.size_to(ball, 1.0 / nothing)
+    assert scene.said(["`stretch_to`"]) && scene.size(ball) == ONE
+    scene.set_turn(ball, geo.Quat { x: 0.0, y: 0.0, z: 0.0, w: nothing / nothing })
+    assert scene.said(["`set_turn`"]) && scene.turn(ball) == geo.Quat.IDENTITY
+}
+
+test "what was freed is told where the game still uses it" {
+    let scene = Scene {}
+    let material = scene.material()
+    scene.free_material(material)
+    let geometry = scene.geometry(box(1.0, 1.0, 1.0))
+    scene.free_geometry(geometry)
+    let texture = scene.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 255] })
+    scene.free_texture(texture)
+    assert scene.troubles.len() == 0
+    scene.change(material, Standard {})
+    assert scene.said(["`change`", "material", "freed"])
+    let _ = scene.box(1.0, 1.0, 1.0, material: material)
+    assert scene.said(["`material`", "material"])
+    let _ = scene.mesh(geometry)
+    assert scene.said(["`mesh`", "geometry", "freed"])
+    scene.reshape(geometry, box(1.0, 1.0, 1.0))
+    assert scene.said(["`reshape`"])
+    scene.repaint(texture, [0u8, 0, 0, 0])
+    assert scene.said(["`repaint`", "texture"])
+}
+
+test "a mesh, pixels and a uniform that do not fit are told, and nothing of them comes to the card" {
+    let scene = Scene {}
+    let mesh = box(1.0, 1.0, 1.0)
+    mesh.indices[0] = 99
+    let geometry = scene.geometry(mesh)
+    assert scene.said(["`geometry`", "corner 99", "only 24"]) && scene.geometries[geometry.index.to_u64()].empty()
+    let texture = scene.texture(Pixels { width: 4, height: 4, bytes: [1u8, 2, 3] })
+    assert scene.said(["3 bytes", "4 x 4", "need 64"]) && scene.textures[texture.index.to_u64()].bytes.len() == 256
+    let look = scene.shader("shader_type spatial;\nuniform vec4 paint : source_color;\nuniform float wide = 1.0;\nvoid fragment() { ALBEDO = paint.rgb * wide; }")
+    scene.give(look, "wide", [2.0])
+    assert scene.troubles.len() == 0
+    scene.give(look, "width", [2.0])
+    assert scene.said(["`width`", "paint, wide"])
+}
+
+test "a node of another kind is told, with the call that gives the right one" {
+    let scene = Scene {}
+    let ball = scene.sphere(0.5)
+    scene.play(ball, "Run")
+    assert scene.said(["`play`", "no model", "`app.model`"])
+    scene.burst(ball, 5)
+    assert scene.said(["`burst`", "`scene.particles`"])
+    scene.remove(ball)
+    scene.tween(ball, .Move(UP), .{})
+    assert scene.said(["`tween`", "removed"])
+}
+
+struct Wrong { label: Control }
+
+impl Game for Wrong {
+    fn start(mut app: App) -> Wrong { app.scene.box(1.0, 1.0, 1.0); app.action("jump", "Jump", keys: [.Space]); Wrong { label: app.label("Score") } }
+    fn turn(mut me: Wrong, mut app: App) {
+        if app.input.did("jmp") { app.scene.exposure = 2.0 }
+        app.menu.remove(me.label)
+        app.menu.say(Control {}, "Score 1")
+    }
+}
+
+test "an action with a wrong name and a control that is none are told" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Wrong>()
+        trial.wait(0.1)
+        trial.app.gather_troubles()
+        assert trial.app.scene.told.contains("the scene has no camera, so the picture is taken from its middle: `app.scene.camera(at: .{ y: 2.0, z: 6.0 }, to: .{})` in `start` makes one")
+        assert trial.app.scene.told.contains("no action `jmp`; there are: jump")
+        assert trial.app.scene.told.contains("`menu.say` got `Control {}`, which is no control: keep the one that `menu.label` or `menu.button` gives.")
+    }
+}

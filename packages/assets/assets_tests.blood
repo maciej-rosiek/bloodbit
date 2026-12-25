@@ -25,6 +25,34 @@ test "a model comes back as it was written" {
     assert back.memory() == a_model().memory()
 }
 
+fn a_face() -> Model {
+    let model = a_model()
+    model.bodies[0].mesh.numbers[MOVED] = 2.0
+    model.bodies[0].moves = Moves { names: ["smile", "blink"], corners: 2, numbers: Vec.filled(24, 0.5f32) }
+    model.clips[0].faces.push(Face { limb: 0, shape: 1, times: [0.0, 1.0], values: [0.0, 1.0] })
+    model
+}
+
+test "shapes come back as they were written, and only they need the newer form" {
+    let bytes = a_face().write()
+    let back = Model.read(bytes.clone())?
+    assert back.write() == bytes && back.bodies[0].moves.names == ["smile", "blink"] && back.clips[0].faces[0].at(0.25) == 0.25
+    assert a_model().write()[SIGN.len()] == 1 && bytes[SIGN.len()] == 2
+    for length in 0..bytes.len() { assert (try Model.read(bytes[0..length].to_vec())) is .Err(_) }
+}
+
+test "10,000 broken files with shapes fail or give moves that fit" {
+    let bytes = a_face().write()
+    let chance = geo.Chance.new(8)
+    for _ in 0..10000u64 {
+        let read = try Model.read(chance.broken(bytes))
+        if read is .Ok(model) {
+            for body in model.bodies { assert body.moves.reaches().len() == body.moves.corners.to_u64() }
+            for clip in model.clips { for face in clip.faces { let _ = face.at(0.7) } }
+        }
+    }
+}
+
 test "a file that is cut off anywhere fails" {
     let bytes = a_model().write()
     for length in 0..bytes.len() { assert (try Model.read(bytes[0..length].to_vec())) is .Err(_) }

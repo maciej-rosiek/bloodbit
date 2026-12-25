@@ -77,6 +77,8 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
+| A wrong use of the engine is told once, with the name of the thing and the repair: a removed node, a freed texture, a number that is none, a wrong name of an action, a clip or a uniform, no camera | (warnings of Three.js) | `packages/bloodbit/faults.blood` |
+| Files that are damaged, a window that changes all the time, a lost card with words and a code of its own | (none) | `tools/broken.sh`, `tools/shake.sh` |
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
@@ -104,8 +106,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 What works is in the table above. Open:
 
-- **Errors that help** ([#21](https://github.com/maciej-rosiek/bloodbit/issues/21)): the file, the line, the wrong value and the likely repair. Checks for NaN and wrong sizes at the
-  border of the API. A game that nobody watches never hangs: it ends with an error.
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.

@@ -1,0 +1,100 @@
+/// What a game does by mistake: each one is told once, with the name of the thing and what repairs it, and the game goes on.
+namespace bloodbit
+
+@derive(Copy, std.Show) enum Kept { Geometry, Texture, Material }
+
+/// Asks for something that the scene keeps. When it is gone the game hears it.
+fn Scene.has(mut me: Scene, kind: Kept, there: bool, work: str) -> bool {
+    if !there {
+        let (what, maker) = match kind { .Geometry => ("geometry", "scene.geometry"), .Texture => ("texture", "scene.texture"), .Material => ("material", "scene.material") }
+        me.trouble("`$work` got a $what that the scene does not have: it was freed, or it never came from `$maker`.")
+    }
+    there
+}
+
+/// A place, a turn or a size that is no number would take the node out of the picture without a word.
+fn Scene.counts(mut me: Scene, node: Node, numbers: geo.Vec3, work: str) -> bool {
+    let sum = numbers.x + numbers.y + numbers.z
+    if sum - sum == 0.0 { return true }
+    let name = if me.alive(node) { me.entries[node.index.to_u64()].own_name() } else { "" }
+    me.trouble("`$work` got numbers that are none (NaN or without end)${if name == "" { "" } else { " for `$name`" }}: look for a division by 0 or a root of less than 0. The node stays as it was.")
+    false
+}
+
+fn Scene.check_mesh(mut me: Scene, mut mesh: stage.Mesh, work: str) {
+    let corners = mesh.corners()
+    let most: u32 = 0
+    for index in mesh.indices { most = std.num.max(most, index) }
+    let words = if mesh.numbers.len() % stage.CORNER != 0 { "corners of another size than ${stage.CORNER} numbers" } else if mesh.indices.len() > 0 && most >= corners { "a triangle with the corner $most, but there are only $corners, from 0 on" } else if mesh.indices.len() % 3 != 0 { "${mesh.indices.len()} indices, which is not three for each triangle" } else { return }
+    me.trouble("`$work` got a mesh with $words. Nothing is seen in its place.")
+    mesh = stage.Mesh {}
+}
+
+fn Scene.check_pixels(mut me: Scene, pixels: Pixels) -> bool {
+    if pixels.copies.len() > 0 { return true }
+    let need = pixels.width.to_u64() * pixels.height.to_u64() * (if pixels.wide { 8 } else { 4 })
+    if need > 0 && pixels.bytes.len() == need { return true }
+    me.trouble("`texture` got ${pixels.bytes.len()} bytes for ${pixels.width} x ${pixels.height} pixels, but red, green, blue and alpha need $need. Its place is magenta and black.")
+    false
+}
+
+fn Scene.check_uniform(mut me: Scene, material: Material, name: str) {
+    let text = me.skins[material.index.to_u64()].text
+    let known = ""
+    for line in text.split("uniform ") {
+        let words = (line.split(";")[0]).split(":")[0].split("=")[0].trim().split(" ")
+        if words.len() < 2 { continue }
+        let one = words[words.len() - 1].split("[")[0]
+        if one == name { return }
+        known = if known == "" { one.clone() } else { "$known, $one" }
+    }
+    me.trouble("the material has no uniform `$name`; it has: ${if known == "" { "none" } else { known }}")
+}
+
+/// The puppet of a node with a model. Another node tells the game what it needs.
+fn Scene.figure(mut me: Scene, node: Node, work: str) -> Option<u64> {
+    if me.puppet_of(node) is .Some(puppet) { return .Some(puppet) }
+    if !me.alive(node) { let _ = me.mine(node, work); return .None }
+    if me.waiting(node) { return .None }
+    let name = me.entries[node.index.to_u64()].own_name()
+    me.trouble("`$work` got a node${if name == "" { "" } else { " (`$name`)" }} that shows no model: take the node that `app.model` or `scene.model` gives.")
+    .None
+}
+
+fn Scene.cloud_of(mut me: Scene, node: Node, work: str) -> Option<u64> {
+    if me.cloud(node) is .Some(at) { return .Some(at) }
+    if me.alive(node) { me.trouble("`$work` got a node without particles: take the node that `scene.particles` gives.") } else { let _ = me.mine(node, work) }
+    .None
+}
+
+/// The first letters of an action that nobody bound. The input cannot change while a game asks it, so it keeps them in a cell.
+@derive(Copy) struct Missed { letters: [u8; 32] = [0; 32], count: u64 = 0 }
+
+fn Input.miss(me: Input, name: str) {
+    if me.missed.get().count > 0 { return }
+    let missed = Missed {}
+    for byte in std.bytes.of_str(name) { if missed.count < 32 { missed.letters[missed.count] = byte; missed.count += 1 } }
+    me.missed.set(missed)
+}
+
+fn App.gather_troubles(mut app: App) {
+    let missed = app.input.missed.get()
+    if missed.count > 0 {
+        app.input.missed.set(Missed {})
+        let known: Vec<str> = []
+        for name in app.input.means.keys() { known.push(name.clone()) }
+        known.sort()
+        app.scene.trouble("no action `${std.text.from_utf8_lossy(missed.letters.to_vec()[0..missed.count].to_vec())}`; ${if known.len() == 0 { "`app.action` in `start` makes them" } else { "there are: ${std.text.join(known, ", ")}" }}")
+    }
+    if app.scene.guest is .None && !app.scene.alive(app.scene.eye) {
+        for one in app.scene.entries {
+            if !one.alive { continue }
+            if one.what is .Mesh { material, .. } {
+                if !app.scene.skin_places.has(material.index, material.age) || app.scene.skins[material.index.to_u64()].text.contains("POSITION =") { continue }
+                app.scene.trouble("the scene has no camera, so the picture is taken from its middle: `app.scene.camera(at: .{ y: 2.0, z: 6.0 }, to: .{})` in `start` makes one")
+                break
+            }
+        }
+    }
+    for words in std.mem.take(mut app.menu.troubles) { app.scene.trouble(words) }
+}
