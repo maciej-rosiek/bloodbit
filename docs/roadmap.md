@@ -116,6 +116,11 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([pixel.md](pixel.md)): sprites and maps from picture files, tiles that are slopes, paths over a map, water that carries, and a step on many threads.
+- **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
+- **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
+- **Games for all people**: menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
+- **More languages**: a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
+- **Phones**: the web page on true phones first, with limits for memory and heat. Then apps for Android and iOS.
 - **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
 
 ## Large goals
@@ -146,7 +151,7 @@ that here.
    - Platforms: mesh shaders where the card has them, else compute and indirect draws. The web gets the second way with limits for memory.
      A card that can do neither draws the normal levels of detail.
    - Small step: one dense model, clusters coloured by level.
-5. **Global illumination.**
+5. **Global illumination** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)).
    - Gives: light that comes back from walls, without baking.
    - First: the frame plan with motion, depth and normals. Later 6.
    - Platforms: probes or screen space on all; rays where 6 works.
@@ -163,6 +168,19 @@ that here.
    - Then DLSS: only NVIDIA cards, only Windows and Linux. It is a closed library with [its own licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt),
      which does not allow to pass it on by itself. So it is an add-on that a developer downloads. It never goes into this repository.
    - Small step: one example with the picture at half the size, upscaled by each way, side by side.
+8. **Large worlds that load in parts.**
+   - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
+   - First: "Loading while the game runs" and "Terrain" from the list above, and places that stay exact far from the middle of the world.
+   - Platforms: all; the web has one thread and less memory, so it sees less far.
+   - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
+9. **Play together over a network.** Built late, but nothing before it may make it impossible.
+   - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
+     message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
+   - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.
+   - Platforms: all; a browser cannot open plain UDP, so it needs WebRTC or WebTransport. Nobody tried either here.
+   - Small step: the CI compares the state of `coins` and `tower` after 10,000 turns on Linux, Windows, macOS and the web. Then two players in one example,
+     tested on one computer with late and lost messages.
+   - Until then a game can use the `http` package of Blood, for example for a list of best scores.
 
 ## Later
 
@@ -171,6 +189,5 @@ that here.
 ## Not planned
 
 - An editor, or any window of a tool.
-- Networking. A game can use the `http` package of Blood.
 - Virtual reality, node-based materials.
 - The many old and special loaders and materials of three.js.
