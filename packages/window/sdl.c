@@ -26,7 +26,7 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     memcpy(name, title, length < 127 ? length : 127);
     SDL_SetAppMetadata(name, NULL, NULL);
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
-    SDL_InitSubSystem(SDL_INIT_GAMEPAD);
+    if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SDL_Log("no gamepads: %s", SDL_GetError());
     SDL_PropertiesID wish = SDL_CreateProperties();
     SDL_SetStringProperty(wish, SDL_PROP_WINDOW_CREATE_TITLE_STRING, name);
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_WIDTH_NUMBER, width);

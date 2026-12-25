@@ -65,7 +65,7 @@ function Build-Sdl {
     if (Test-Path -LiteralPath "$to\lib\SDL3-static.lib") { return }
     $work = New-WorkFolder
     git -c advice.detachedHead=false clone -q --depth 1 -b $sdlVersion https://github.com/libsdl-org/SDL.git "$work\src"; Stop-OnFailure "fetching SDL"
-    $without = "GPU", "RENDER", "CAMERA", "JOYSTICK", "HAPTIC", "SENSOR", "DIALOG", "OPENGL", "OPENGLES", "VULKAN" | ForEach-Object { "-DSDL_$_=OFF" }
+    $without = "GPU", "RENDER", "CAMERA", "HAPTIC", "SENSOR", "DIALOG", "OPENGL", "OPENGLES", "VULKAN" | ForEach-Object { "-DSDL_$_=OFF" }
     cmake -S "$work\src" -B "$work\build" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF @without; Stop-OnFailure "cmake for SDL"
     cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building SDL"
     New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\SDL3" | Out-Null
