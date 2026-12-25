@@ -1,0 +1,96 @@
+/// Who made an asset, and what a game may do with it.
+namespace bring
+
+@derive(Eq) pub struct Source { pub title: str = "", pub author: str = "", pub licence: str = "", pub address: str = "", pub changes: str = "" }
+
+@derive(Copy, Eq) pub enum May { Free, Named, NoSale, NoChange, NoSaleNoChange, Restricted, Unknown }
+
+/// The short name of a licence for what files, pages and people write.
+pub fn licence_name(words: str) -> str {
+    let small = words.lower().replace("_", "-").replace(" ", "-")
+    let version = ""
+    for one in ["4.0", "3.0", "2.5", "2.0", "1.1", "1.0"] { if version == "" && small.contains(one) { version = "-$one" } }
+    if small == "" { return "" }
+    if small.contains("cc0") || small.contains("publicdomain/zero") || small.contains("public-domain") || small.contains("publicdomain") { return "CC0-1.0" }
+    if small.contains("cc-by") || small.contains("/licenses/by") || small.contains("creative-commons") || small.contains("attribution") || small == "by" || small.starts_with("by-") {
+        let made = "CC-BY"
+        if small.contains("-nc") || small.contains("noncommercial") || small.contains("non-commercial") { made = "$made-NC" }
+        if small.contains("-sa") || small.contains("sharealike") || small.contains("share-alike") { made = "$made-SA" }
+        if small.contains("-nd") || small.contains("noderiv") || small.contains("no-deriv") { made = "$made-ND" }
+        return "$made$version"
+    }
+    if small.contains("ofl") || small.contains("open-font") { return "OFL-1.1" }
+    if small == "mit" || small.contains("mit-license") { return "MIT" }
+    if small.contains("apache") { return "Apache-2.0" }
+    words.clone()
+}
+
+pub fn may(licence: str) -> May {
+    let name = licence_name(licence)
+    if name == "" { return .Unknown }
+    if name == "CC0-1.0" { return .Free }
+    if name.starts_with("CC-BY") {
+        let sale = !name.contains("-NC")
+        let change = !name.contains("-ND")
+        return if sale && change { .Named } else if change { .NoSale } else if sale { .NoChange } else { .NoSaleNoChange }
+    }
+    if name == "OFL-1.1" || name == "MIT" || name == "Apache-2.0" { return .Named }
+    if name.lower().contains("editorial") || name.lower().contains("personal") { return .Restricted }
+    .Unknown
+}
+
+/// The words for a person who wants to publish the game; empty when there is nothing to look after.
+pub fn May.warning(may: May) -> str {
+    match may {
+        .Free | .Named => ""
+        .NoSale => "WARNING: not for a game that earns money"
+        .NoChange => "WARNING: must not be changed, and a conversion can count as a change"
+        .NoSaleNoChange => "WARNING: not for a game that earns money, and must not be changed"
+        .Restricted => "WARNING: only for some uses; read the licence before you publish the game"
+        .Unknown => "WARNING: the licence is not known; do not publish the game with it before you know it"
+    }
+}
+
+/// Words of others: one line, without control characters, and not endless.
+fn one_line(text: str) -> str {
+    let made = ""
+    for part in text.replace("\r", " ").replace("\n", " ").replace("\t", " ").replace("\u{1b}", " ").split(" ") { if part.len > 0 && made.len() < 300 { made = if made == "" { part.clone() } else { "$made $part" } } }
+    made
+}
+
+fn Source.text(source: Source) -> str { "title: ${one_line(source.title)}\nauthor: ${one_line(source.author)}\nlicence: ${one_line(source.licence)}\naddress: ${one_line(source.address)}\nchanges: ${one_line(source.changes)}\n" }
+
+fn Source.read(text: str) -> Source {
+    let made = Source {}
+    for line in text.split("\n") {
+        for (key, at) in [("title: ", 0u32), ("author: ", 1), ("licence: ", 2), ("address: ", 3), ("changes: ", 4)] {
+            if !line.starts_with(key) { continue }
+            let value = line[key.len..line.len].clone()
+            match at { 0 => { made.title = value }, 1 => { made.author = value }, 2 => { made.licence = value }, 3 => { made.address = value }, _ => { made.changes = value } }
+        }
+    }
+    made
+}
+
+/// One paragraph of the credits.
+fn Source.credit(source: Source, name: str) -> str {
+    let by = if source.author == "" { "by an unknown author" } else { "by ${source.author}" }
+    let licence = if source.licence == "" { "licence not known" } else { source.licence.clone() }
+    let made = "\"${if source.title == "" { name.clone() } else { source.title.clone() }}\" $by, $licence\n"
+    if source.address != "" { made = "$made  ${source.address}\n" }
+    if source.changes != "" && may(source.licence) != .Free { made = "$made  changed: ${source.changes}\n" }
+    made
+}
+
+test "licences" {
+    assert licence_name("CC-BY-4.0 (http://creativecommons.org/licenses/by/4.0/)") == "CC-BY-4.0"
+    assert licence_name("Creative Commons Attribution-NonCommercial 4.0") == "CC-BY-NC-4.0"
+    assert licence_name("https://creativecommons.org/publicdomain/zero/1.0/") == "CC0-1.0"
+    assert may("CC BY-NC-ND 4.0") == .NoSaleNoChange
+    assert may("CC-BY-SA-3.0") == .Named
+    assert may("something of my own") == .Unknown
+    assert may("") == .Unknown && may("").warning() != ""
+    let source = Source { title: "A\nfox", author: "PixelMannen", licence: "CC0-1.0", address: "https://example.org", changes: "" }
+    assert Source.read(source.text()).title == "A fox"
+    assert Source.read(source.text()).author == "PixelMannen"
+}

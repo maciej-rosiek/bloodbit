@@ -1,0 +1,100 @@
+/// `dist/look assets/fox.model`: the model from four sides, and under it moments of its clips. Of a material a ball, a box and a wall.
+namespace look
+
+struct Look {}
+
+const ANGLE: f32 = 18.0
+const ACROSS: u64 = 4
+
+fn sheet_light(mut app: bloodbit.App) {
+    app.scene.background = bloodbit.hex(0x9aa3ad)
+    app.scene.sky = .Some(bloodbit.Sky { top: bloodbit.hex(0xaebccb), horizon: bloodbit.hex(0xc9d1d8), ground: bloodbit.hex(0x7b7f84) })
+    let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 2.2 })
+    app.scene.move_to(sun, bloodbit.vec3(-3.0, 5.0, 6.0))
+    app.scene.look_at(sun, bloodbit.ZERO)
+}
+
+/// Shows so many rows of cells, the first one at the top.
+fn aim(mut app: bloodbit.App, cell: f32, rows: f32) {
+    let high = std.f32.max(cell * rows, cell * ACROSS.to_f32() / app.aspect())
+    let far = high * 0.5 / (bloodbit.sin(ANGLE * bloodbit.PI / 360.0) / bloodbit.cos(ANGLE * bloodbit.PI / 360.0))
+    let eye = app.scene.camera(bloodbit.Lens { angle: ANGLE, near: std.f32.max(far - cell * 2.0, far * 0.01), far: far + cell * 3.0 })
+    app.scene.move_to(eye, bloodbit.vec3(0.0, cell * (0.5 - rows * 0.5), far))
+}
+
+fn write(mut app: bloodbit.App, words: str, x: f32, y: f32) {
+    let label = app.menu.label(bloodbit.Control {}, words)
+    app.menu.ui.control_set_position(label.number, bloodbit.vec2(x, y))
+}
+
+fn short(name: str) -> str { if name.len() > 20 { name[0..20].clone() } else { name.clone() } }
+
+struct Cell { size: f32, middle: geo.Vec3 }
+
+fn Cell.at(cell: Cell, column: u64, row: u64) -> geo.Vec3 { bloodbit.vec3((column.to_f32() - (ACROSS.to_f32() - 1.0) * 0.5) * cell.size, -row.to_f32() * cell.size, 0.0) }
+
+/// The middle of the model comes to the middle of the cell, whatever way it is turned.
+fn put(mut app: bloodbit.App, node: bloodbit.Node, cell: Cell, column: u64, row: u64, turn: geo.Quat) {
+    app.scene.turn_to(node, turn)
+    app.scene.move_to(node, cell.at(column, row).sub(turn.apply(cell.middle)))
+}
+
+fn show_model(mut app: bloodbit.App, path: str) {
+    let first = app.model(path)
+    let room = app.scene.room(first)
+    let cell = Cell { size: std.f32.max(room.size.length(), 0.0001) * 0.92, middle: room.middle() }
+    let front = geo.Quat.turned(bloodbit.UP, bloodbit.PI - 0.6)
+    put(mut app, first, cell, 0, 0, front)
+    let turns: [geo.Quat; 3] = [geo.Quat.turned(bloodbit.UP, -bloodbit.PI / 2.0), geo.Quat.turned(bloodbit.UP, -0.6), geo.Quat.turned(bloodbit.RIGHT, 1.1).mul(front)]
+    for i in 0..turns.len {
+        let one = app.model(path)
+        put(mut app, one, cell, i + 1, 0, turns[i])
+    }
+    let clips = app.scene.clips(first)
+    let words: [str; 4] = ["front", "side", "back", "above"]
+    let size = app.size()
+    let rows: u64 = if clips.len() > 0 { 2 } else { 1 }
+    for i in 0..ACROSS { write(mut app, words[i], size.x * (i.to_f32() + 0.04) / ACROSS.to_f32(), 8.0) }
+    if clips.len() > 0 {
+        for i in 0..ACROSS {
+            if clips.len() > 1 && i >= clips.len() { break }
+            let (name, length) = clips[if clips.len() == 1 { 0 } else { i }].clone()
+            let part = if clips.len() == 1 { (i.to_f32() + 0.5) / ACROSS.to_f32() } else { 0.35 }
+            let one = app.model(path)
+            put(mut app, one, cell, i, 1, geo.Quat.turned(bloodbit.UP, bloodbit.PI * 0.5 + 0.5))
+            app.scene.play(one, name, bloodbit.Act { start: length * part, speed: 0.0, fade: 0.0 })
+            write(mut app, "${short(name)} ${std.f32.round(length * part * 10.0) / 10.0} s", size.x * (i.to_f32() + 0.04) / ACROSS.to_f32(), size.y * 0.5 + 8.0)
+        }
+    }
+    aim(mut app, cell.size, rows.to_f32())
+}
+
+fn show_material(mut app: bloodbit.App, path: str) {
+    let material = app.material(path)
+    let cell = Cell { size: 1.0, middle: bloodbit.ZERO }
+    for (i, mesh) in [(0u64, bloodbit.sphere(0.45)), (1, bloodbit.box(0.62, 0.62, 0.62)), (2, bloodbit.quad(0.94, 0.94)), (3, bloodbit.cylinder(0.35, 0.8))] {
+        let shape = app.scene.geometry(mesh.clone())
+        let one = app.scene.mesh(shape, material)
+        app.scene.move_to(one, cell.at(i, 0))
+        if i % 2 == 1 { app.scene.turn_to(one, geo.Quat.from_euler(bloodbit.vec3(0.45, 0.6, 0.0))) }
+    }
+    aim(mut app, cell.size, 1.0)
+}
+
+impl bloodbit.Game for Look {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "look", width: 960, height: 540 } }
+
+    fn start(mut app: bloodbit.App) -> Look {
+        sheet_light(mut app)
+        let words = app.words()
+        let path = if words.len() > 0 { words[0].clone() } else { "" }
+        if path.ends_with(".material") { show_material(mut app, path) } else { show_model(mut app, path) }
+        Look {}
+    }
+
+    fn turn(mut me: Look, mut app: bloodbit.App) { let _ = me; let _ = app }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Look>() }
+}

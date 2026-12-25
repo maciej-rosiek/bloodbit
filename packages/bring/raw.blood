@@ -1,0 +1,130 @@
+/// What `bloodbit-read` found in a file of another tool, before any repair. Triangles go counterclockwise and y is up, as in glTF.
+namespace bring
+
+@derive(Copy, Eq) pub enum Slot { Colour, Normal, Occlusion, Roughness, Metal, Glow, Opacity }
+
+pub struct RawPicture { name: str, width: u32, height: u32, first_width: u32, first_height: u32, wide_range: bool, pixels: Vec<u8> }
+
+/// One picture of a material: which of its four channels counts, and how it lies on the mesh.
+@derive(Copy) pub struct Layer { slot: Slot, picture: u32, channel: u32 = 0, inverted: bool = false, uv: u32 = 0, offset: geo.Vec2 = geo.Vec2 {}, scale: geo.Vec2 = geo.Vec2 { x: 1.0, y: 1.0 }, turn: f32 = 0.0 }
+
+pub struct RawMaterial {
+    name: str = "material"
+    colour: geo.Colour = geo.Colour.WHITE
+    emission: geo.Colour = geo.Colour.BLACK
+    energy: f32 = 1.0
+    roughness: f32 = 0.7
+    metal: f32 = 0.0
+    normal_depth: f32 = 1.0
+    cutoff: f32 = 0.0
+    clear: bool = false
+    both_sides: bool = false
+    unlit: bool = false
+    sharp: bool = false
+    layers: Vec<Layer> = []
+}
+
+/// The numbers of one corner: place 3, normal 3, uv 2, second uv 2, colour 4, bones 4, shares 4.
+const RAW_CORNER: u64 = 22
+
+pub struct RawPart { name: str = "part", material: Option<u32> = Option.None, normals: bool = false, uvs: bool = false, colours: bool = false, skinned: bool = false, numbers: Vec<f32> = [], indices: Vec<u32> = [] }
+
+pub struct RawNode { name: str = "", parent: Option<u32> = Option.None, skin: Option<u32> = Option.None, at: geo.Vec3 = geo.Vec3.ZERO, turn: geo.Quat = geo.Quat {}, size: geo.Vec3 = geo.Vec3.ONE, parts: Vec<u32> = [] }
+
+pub struct Raw {
+    facts: Vec<(str, str)> = []
+    notes: Vec<str> = []
+    unit_known: bool = true
+    pictures: Vec<RawPicture> = []
+    materials: Vec<RawMaterial> = []
+    parts: Vec<RawPart> = []
+    nodes: Vec<RawNode> = []
+    skins: Vec<assets.Skeleton> = []
+    clips: Vec<assets.Clip> = []
+}
+
+fn Raw.note(mut raw: Raw, text: str) { if !raw.notes.contains(text) { raw.notes.push(text.clone()) } }
+
+/// A number that names a thing; -1 names none.
+fn named(number: i32, count: u64) -> Option<u32> fails { assets.Broken } {
+    if number < 0 { return .None }
+    if number.to_u64() >= count { fail assets.Broken { what: "it names a part that is not there" } }
+    .Some(number.to_u32())
+}
+
+fn read_colour(mut scan: assets.Scan) -> geo.Colour fails { assets.Broken } { geo.rgba(scan.number()?, scan.number()?, scan.number()?, scan.number()?) }
+
+fn read_layer(mut scan: assets.Scan, pictures: u64) -> Layer fails { assets.Broken } {
+    let slot: Slot = match scan.whole()? { 0 => .Colour, 1 => .Normal, 2 => .Occlusion, 3 => .Roughness, 4 => .Metal, 5 => .Glow, _ => .Opacity }
+    let picture = named(scan.signed()?, pictures)? ?? 0
+    Layer { slot, picture, channel: scan.whole()? % 4, inverted: scan.yes()?, uv: scan.whole()?, offset: geo.vec2(scan.number()?, scan.number()?), scale: geo.vec2(scan.number()?, scan.number()?), turn: scan.number()? }
+}
+
+fn read_material(mut scan: assets.Scan, pictures: u64) -> RawMaterial fails { assets.Broken } {
+    let made = RawMaterial { name: scan.text()?, colour: read_colour(mut scan)? }
+    made.emission = geo.rgb(scan.number()?, scan.number()?, scan.number()?)
+    made.energy = scan.number()?
+    made.roughness = scan.number()?
+    made.metal = scan.number()?
+    made.normal_depth = scan.number()?
+    made.cutoff = scan.number()?
+    made.clear = scan.yes()?
+    made.both_sides = scan.yes()?
+    made.unlit = scan.yes()?
+    made.sharp = scan.yes()?
+    for _ in 0..scan.count(40)? { made.layers.push(read_layer(mut scan, pictures)?) }
+    made
+}
+
+fn read_part(mut scan: assets.Scan, materials: u64) -> RawPart fails { assets.Broken } {
+    let made = RawPart { name: scan.text()?, material: named(scan.signed()?, materials)?, normals: scan.yes()?, uvs: scan.yes()?, colours: scan.yes()?, skinned: scan.yes()? }
+    let corners = scan.count(RAW_CORNER * 4)?
+    made.numbers = scan.bits(corners * RAW_CORNER)?
+    made.indices = scan.wholes()?
+    for index in made.indices { if index.to_u64() >= corners { fail assets.Broken { what: "a triangle names a corner that is not there" } } }
+    made
+}
+
+fn read_node(mut scan: assets.Scan, nodes: u64, parts: u64) -> RawNode fails { assets.Broken } {
+    let made = RawNode { name: scan.text()?, parent: named(scan.signed()?, nodes)?, skin: named(scan.signed()?, nodes + 100000)?, at: scan.vec3()?, turn: scan.quat()?, size: scan.vec3()?, parts: scan.wholes()? }
+    for part in made.parts { let _ = named(part.to_i32(), parts)? }
+    made
+}
+
+fn Raw.read(move bytes: Vec<u8>) -> Raw fails { assets.Broken } {
+    let scan = assets.Scan { bytes }
+    scan.sign("bloodraw", 1)?
+    let raw = Raw {}
+    for _ in 0..scan.count(8)? { let name = scan.text()?; raw.facts.push((name, scan.text()?)) }
+    for _ in 0..scan.count(4)? { raw.notes.push(scan.text()?) }
+    raw.unit_known = scan.yes()?
+    for _ in 0..scan.count(28)? { raw.pictures.push(RawPicture { name: scan.text()?, width: scan.whole()?, height: scan.whole()?, first_width: scan.whole()?, first_height: scan.whole()?, wide_range: scan.yes()?, pixels: scan.block()? }) }
+    for picture in raw.pictures { if picture.pixels.len() != picture.width.to_u64() * picture.height.to_u64() * 4 { fail assets.Broken { what: "a picture has a wrong size" } } }
+    for _ in 0..scan.count(64)? { raw.materials.push(read_material(mut scan, raw.pictures.len())?) }
+    for _ in 0..scan.count(32)? { raw.parts.push(read_part(mut scan, raw.materials.len())?) }
+    let nodes = scan.count(56)?
+    for _ in 0..nodes { raw.nodes.push(read_node(mut scan, nodes, raw.parts.len())?) }
+    for _ in 0..scan.count(8)? {
+        let skeleton = assets.Skeleton { bones: scan.wholes()? }
+        for bone in skeleton.bones { let _ = named(bone.to_i32(), nodes)? }
+        let numbers = scan.numbers()?
+        if numbers.len() != skeleton.bones.len() * 12 { fail assets.Broken { what: "a skin has no places for its bones" } }
+        for i in 0..skeleton.bones.len() {
+            let n = numbers.view_of()[i * 12..i * 12 + 12]
+            skeleton.rest.push(geo.transform(geo.Basis { x: geo.vec3(n[0], n[4], n[8]), y: geo.vec3(n[1], n[5], n[9]), z: geo.vec3(n[2], n[6], n[10]) }, geo.vec3(n[3], n[7], n[11])))
+        }
+        raw.skins.push(move skeleton)
+    }
+    for node in raw.nodes { if node.skin is .Some(skin) { let _ = named(skin.to_i32(), raw.skins.len())? } }
+    for _ in 0..scan.count(12)? {
+        let clip = assets.Clip { name: scan.text()?, length: scan.number()? }
+        for _ in 0..scan.count(20)? {
+            let limb = named(scan.signed()?, nodes)? ?? 0
+            let track = assets.Track { limb, path: scan.path()?, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
+            if !track.fits() { raw.note("left out a broken track of the clip \"${clip.name}\""); continue }
+            clip.tracks.push(move track)
+        }
+        raw.clips.push(move clip)
+    }
+    raw
+}

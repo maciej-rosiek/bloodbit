@@ -1,0 +1,105 @@
+/// Turns the corners of other tools into meshes of the engine: clockwise triangles, normals everywhere, equal corners once.
+namespace bring
+
+/// Faces that meet at more than this angle get an edge when a file has no normals.
+const EDGE: f32 = 0.64
+
+@derive(Copy) struct Turning { offset: geo.Vec2 = geo.Vec2 {}, scale: geo.Vec2 = geo.Vec2 { x: 1.0, y: 1.0 }, angle: f32 = 0.0, second: bool = false }
+
+/// As `KHR_texture_transform` does it.
+fn Turning.apply(turning: Turning, uv: geo.Vec2) -> geo.Vec2 {
+    let c = geo.cos(turning.angle)
+    let s = geo.sin(turning.angle)
+    let at = uv.mul(turning.scale)
+    geo.vec2(c * at.x + s * at.y, c * at.y - s * at.x).add(turning.offset)
+}
+
+fn RawPart.place(part: RawPart, corner: u32) -> geo.Vec3 {
+    let at = corner.to_u64() * RAW_CORNER
+    geo.vec3(part.numbers[at], part.numbers[at + 1], part.numbers[at + 2])
+}
+
+fn place_key(v: geo.Vec3) -> (u32, u32, u32) { ((v.x + 0.0).to_bits(), (v.y + 0.0).to_bits(), (v.z + 0.0).to_bits()) }
+
+/// Normals for each corner of each triangle: the mean of the faces that meet there without an edge.
+fn RawPart.made_normals(part: RawPart) -> Vec<geo.Vec3> {
+    let faces: Vec<geo.Vec3> = []
+    let heads: std.Map<(u32, u32, u32), u32> = std.Map.new()
+    let nexts: Vec<u32> = Vec.with_capacity(part.indices.len())
+    for i in 0..part.indices.len() / 3 {
+        let a = part.place(part.indices[i * 3])
+        let b = part.place(part.indices[i * 3 + 1])
+        let c = part.place(part.indices[i * 3 + 2])
+        faces.push(b.sub(a).cross(c.sub(a)))
+        for k in 0..3u64 {
+            let key = place_key(if k == 0 { a } else if k == 1 { b } else { c })
+            nexts.push(heads.lookup(key) ?? NONE)
+            heads.insert(key, (i * 3 + k).to_u32())
+        }
+    }
+    let normals: Vec<geo.Vec3> = Vec.with_capacity(part.indices.len())
+    for i in 0..part.indices.len() {
+        let own = faces[i / 3].normalized()
+        let sum = geo.Vec3.ZERO
+        let at = heads.lookup(place_key(part.place(part.indices[i]))) ?? NONE
+        let tried: u32 = 0
+        while at != NONE && tried < 64 {
+            let other = faces[at.to_u64() / 3]
+            if other.normalized().dot(own) > EDGE { sum = sum.add(other) }
+            at = nexts[at.to_u64()]
+            tried += 1
+        }
+        let mean = sum.normalized()
+        normals.push(if mean == geo.Vec3.ZERO { geo.Vec3.UP } else { mean })
+    }
+    normals
+}
+
+const NONE: u32 = 0xffffffff
+
+/// The numbers of the corners that were made, by a hash of them, to find equal ones.
+struct Known { heads: std.Map<u64, u32> = std.Map.new(), nexts: Vec<u32> = [] }
+
+fn Known.corner(mut known: Known, mut mesh: stage.Mesh, corner: stage.Corner) -> u32 {
+    let made = mesh.corner(corner)
+    let at = made.to_u64() * stage.CORNER
+    let hash: u64 = 14695981039346656037
+    for i in at..at + stage.CORNER { hash = (hash ^ (mesh.numbers[i] + 0.0).to_bits().to_u64()).wrapping_mul(1099511628211); hash = hash ^ hash >> 29 }
+    let old = known.heads.lookup(hash) ?? NONE
+    while old != NONE {
+        let other = old.to_u64() * stage.CORNER
+        let same = true
+        for i in 0..stage.CORNER { if mesh.numbers[at + i].to_bits() != mesh.numbers[other + i].to_bits() { same = false; break } }
+        if same { mesh.numbers.truncate(at); return old }
+        old = known.nexts[old.to_u64()]
+    }
+    known.nexts.push(known.heads.lookup(hash) ?? NONE)
+    known.heads.insert(hash, made)
+    made
+}
+
+/// The mesh of a part, larger by `scale`; the count of the triangles without a surface that it left out.
+fn RawPart.mesh(part: RawPart, scale: f32, turning: Turning) -> (stage.Mesh, u64) {
+    let mesh = stage.Mesh {}
+    let known = Known {}
+    let made: Vec<geo.Vec3> = if part.normals { [] } else { part.made_normals() }
+    let lost: u64 = 0
+    let n: [f32] = part.numbers
+    for i in 0..part.indices.len() / 3 {
+        let a = part.place(part.indices[i * 3])
+        let b = part.place(part.indices[i * 3 + 1])
+        let c = part.place(part.indices[i * 3 + 2])
+        if a == b || b == c || a == c { lost += 1; continue }
+        let three: [u32; 3] = [0, 0, 0]
+        for k in 0..3u64 {
+            let at = part.indices[i * 3 + k].to_u64() * RAW_CORNER
+            let normal = if part.normals { geo.vec3(n[at + 3], n[at + 4], n[at + 5]).normalized() } else { made[i * 3 + k] }
+            if normal == geo.Vec3.ZERO { normal = b.sub(a).cross(c.sub(a)).normalized() }
+            let uv = turning.apply(if turning.second { geo.vec2(n[at + 8], n[at + 9]) } else { geo.vec2(n[at + 6], n[at + 7]) })
+            let custom = if part.skinned { assets.pack_bones([n[at + 14].to_u32(), n[at + 15].to_u32(), n[at + 16].to_u32(), n[at + 17].to_u32()], [n[at + 18], n[at + 19], n[at + 20], n[at + 21]]) } else { geo.Vec4 {} }
+            three[k] = known.corner(mut mesh, stage.Corner { place: geo.vec3(n[at], n[at + 1], n[at + 2]).scale(scale), normal, colour: geo.rgba(n[at + 10], n[at + 11], n[at + 12], n[at + 13]), uv, custom })
+        }
+        mesh.triangle(three[0], three[2], three[1])
+    }
+    (move mesh, lost)
+}

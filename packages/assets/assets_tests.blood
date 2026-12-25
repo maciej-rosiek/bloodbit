@@ -1,0 +1,74 @@
+namespace assets
+
+fn a_track(limb: u32, path: Path, steps: bool, times: [f32], values: [f32]) -> Track { Track { limb, path, steps, times: times.to_vec(), values: values.to_vec() } }
+
+fn a_model() -> Model {
+    let mesh = stage.box(geo.vec3(1.0, 2.0, 3.0))
+    mesh.level(0.5, [0i32, 1, 2])
+    Model {
+        sheets: [Sheet { name: "dots", width: 8, height: 4, packed: false, copies: [Vec.filled(128, 200u8)] }]
+        surfaces: [Surface { name: "paint", colour: geo.rgb(0.5, 0.25, 0.125), picture: .Some(0), both_sides: true }]
+        bodies: [Body { name: "box", mesh, surface: 0 }]
+        skeletons: [Skeleton { bones: [1], rest: [geo.transform(geo.Basis.IDENTITY, geo.vec3(0.0, -1.0, 0.0))] }]
+        limbs: [Limb { name: "root", bodies: [0], skeleton: .Some(0) }, Limb { name: "arm", parent: .Some(0), at: geo.vec3(0.0, 1.0, 0.0) }]
+        clips: [Clip { name: "wave", length: 2.0, tracks: [a_track(1, .Turn, false, [0.0, 2.0], [0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 0.0, 0.0]), a_track(1, .Place, true, [0.0, 1.0], [0.0, 1.0, 0.0, 0.0, 5.0, 0.0])] }]
+    }
+}
+
+test "a model comes back as it was written" {
+    let bytes = a_model().write()
+    let back = Model.read(bytes.clone())?
+    assert back.write() == bytes
+    assert back.surfaces[0].picture is .Some(0)
+    assert back.bodies[0].mesh.levels.len() == 1
+    assert back.limbs[1].parent is .Some(0)
+    assert back.memory() == a_model().memory()
+}
+
+test "a file that is cut off anywhere fails" {
+    let bytes = a_model().write()
+    for length in 0..bytes.len() { assert (try Model.read(bytes[0..length].to_vec())) is .Err(_) }
+}
+
+test "a file with wrong bytes fails or gives a model that is safe to use" (seed: u64) {
+    let bytes = a_model().write()
+    let chance = geo.Chance.new(seed.to_i32())
+    for _ in 0..200u64 {
+        let broken = bytes.clone()
+        for _ in 0..3u64 { broken[chance.below(bytes.len().to_i32()).to_u64()] = chance.below(256).to_u8() }
+        let read = try Model.read(move broken)
+        if read is .Ok(model) {
+            let stands = model.limbs.map { limb => limb.stand() }
+            for clip in model.clips { clip.pose(1.5, mut stands) }
+            assert model.places(stands).len() == model.limbs.len()
+        }
+    }
+}
+
+test "a clip turns evenly and jumps where it has steps" {
+    let model = a_model()
+    let stands = model.limbs.map { limb => limb.stand() }
+    model.clips[0].pose(1.0, mut stands)
+    let ahead = stands[1].turn.apply(geo.vec3(0.0, 0.0, -1.0))
+    assert std.f32.abs(ahead.x + 1.0) < 0.001
+    assert stands[1].at.y == 5.0
+    model.clips[0].pose(0.9, mut stands)
+    assert stands[1].at.y == 1.0
+    model.clips[0].pose(99.0, mut stands)
+    assert std.f32.abs(stands[1].turn.y - 1.0) < 0.001
+}
+
+test "two poses mix" {
+    let stands = [Stand { at: geo.vec3(0.0, 0.0, 0.0) }]
+    mix_stands(mut stands, [Stand { at: geo.vec3(4.0, 0.0, 0.0) }], 0.25)
+    assert stands[0].at.x == 1.0
+}
+
+test "the shares of four bones always make one whole" {
+    let packed = pack_bones([1, 2, 3, 1000], [0.3, 0.3, 0.3, 0.1])
+    let low = packed.z.to_u32()
+    let high = packed.w.to_u32()
+    assert low % 256 + low / 256 + high % 256 + high / 256 == 255
+    assert packed.y.to_u32() / 1024 == 1000
+    assert pack_bones([0, 0, 0, 0], [0.0, 0.0, 0.0, 0.0]).z == 255.0
+}

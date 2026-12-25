@@ -1,0 +1,74 @@
+namespace bring
+
+/// A box of 100 x 210 x 100 of an unknown unit that hangs over the ground, on two nodes.
+fn a_raw() -> Raw {
+    let part = RawPart { name: "box", numbers: [], indices: [] }
+    let mesh = stage.box(geo.vec3(100.0, 210.0, 100.0))
+    for i in 0..mesh.corners().to_u64() {
+        let at = i * stage.CORNER
+        for k in 0..3u64 { part.numbers.push(mesh.numbers[at + k]) }
+        for _ in 3..22u64 { part.numbers.push(1.0) }
+    }
+    for i in 0..mesh.indices.len() / 3 { for k in [0u64, 2, 1] { part.indices.push(mesh.indices[i * 3 + k]) } }
+    part.indices.push(0)
+    part.indices.push(0)
+    part.indices.push(1)
+    Raw {
+        unit_known: false
+        parts: [part]
+        nodes: [RawNode { name: "child", parent: .Some(1), parts: [0] }, RawNode { name: "top", at: geo.vec3(0.0, 300.0, 0.0) }]
+        clips: [assets.Clip { name: "Armature|Rise", length: 9.0, tracks: [assets.Track { limb: 0, path: .Place, steps: false, times: [1.0, 1.5, 2.0], values: [0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 100.0, 0.0] }] }, assets.Clip { name: "Still", length: 1.0, tracks: [assets.Track { limb: 1, path: .Size, steps: false, times: [0.0], values: [1.0, 1.0, 1.0] }] }]
+    }
+}
+
+test "a file without a unit stands on the ground in metres" {
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { a_raw().finish(Wish {})? }
+    assert std.f32.abs(made.low.y) < 0.001 && std.f32.abs(made.high.y - 0.21) < 0.001
+    assert made.model.limbs[0].name == "model" && made.model.limbs[1].name == "top" && made.model.limbs[2].name == "child"
+    assert made.model.bodies[0].mesh.indices.len() == 36
+    assert made.model.bodies[0].mesh.corners() == 24
+    assert listed(made.notes, 20).contains("millimetres") && listed(made.notes, 20).contains("normals")
+    let back = assets.Model.read(made.model.write())?
+    assert back.limbs.len() == 3 && back.clips.len() == 1
+}
+
+test "normals look out, and the triangles go round as the engine wants it" {
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { a_raw().finish(Wish { height: .Some(2.0) })? }
+    let mesh = made.model.bodies[0].mesh
+    for i in 0..mesh.indices.len() / 3 {
+        let a = mesh.place(mesh.indices[i * 3])
+        let b = mesh.place(mesh.indices[i * 3 + 1])
+        let c = mesh.place(mesh.indices[i * 3 + 2])
+        let at = mesh.indices[i * 3].to_u64() * stage.CORNER
+        let normal = geo.vec3(mesh.numbers[at + 3], mesh.numbers[at + 4], mesh.numbers[at + 5])
+        let out = c.sub(a).cross(b.sub(a)).normalized()
+        assert normal.dot(out) > 0.99 && out.dot(a) > 0.0
+    }
+}
+
+test "clips start at 0, lose the keys that a line replaces, and keep a short name" {
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { a_raw().finish(Wish { scale: 0.01, guess: false })? }
+    let clip = made.model.clips[0]
+    assert made.model.clips.len() == 1 && clip.name == "Rise" && std.f32.abs(clip.length - 1.0) < 0.001
+    assert clip.tracks[0].times.len() == 2 && std.f32.abs(clip.tracks[0].values[4] - 1.0) < 0.001
+    assert made.model.limbs[clip.tracks[0].limb.to_u64()].name == "child"
+    let none = provide { std.sys.Host, std.tasks.PoolTasks } { a_raw().finish(Wish { clips: ["walk"] })? }
+    assert none.model.clips.len() == 0
+}
+
+test "nodes that carry themselves do not hang the command" {
+    let raw = a_raw()
+    raw.nodes[1].parent = .Some(0)
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { try raw.finish(Wish {}) }
+    assert made is .Err(_)
+}
+
+test "raw files with wrong bytes fail" (seed: u64) {
+    let luck = geo.Chance.new(seed.to_i32())
+    let pen = assets.Pen {}
+    pen.bytes.push_str("bloodraw")
+    pen.whole(1)
+    for _ in 0..200 { pen.whole(luck.below(9).to_u32()) }
+    let read = try Raw.read(pen.bytes.into_vec())
+    if read is .Ok(raw) { for part in raw.parts { for index in part.indices { assert index.to_u64() * RAW_CORNER < part.numbers.len() } } }
+}

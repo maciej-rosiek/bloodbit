@@ -1,0 +1,187 @@
+/// Takes a file from the disk into the game.
+namespace bring
+
+/// Where the reader is, and a new empty folder for what this run makes in between.
+struct Bench { reader: str, look: str = "", folder: str, count: u64 = 0 }
+
+struct Answer { code: i32, out: str, wrong: str }
+
+fn run(program: str, words: [str], seconds: u64) -> Answer needs { std.sys.Process } fails { Trouble } {
+    let command = std.sys.command(program)
+    for word in words { std.sys.arg(mut command, word) }
+    std.sys.timeout(mut command, seconds * 1000000000)
+    let output = std.sys.Process.run_status(command) ?? fail Trouble { message: "$program does not start" }
+    if output.timed_out { fail Trouble { message: "$program took more than $seconds seconds" } }
+    Answer { code: match output.status { .Code { code } => code.to_i32(), _ => -1 }, out: output.stdout.clone(), wrong: output.stderr.clone() }
+}
+
+fn Bench.new_path(mut bench: Bench, ending: str) -> str { bench.count += 1; "${bench.folder}/${bench.count}.$ending" }
+
+fn path_word(path: str) -> str { if path.starts_with("-") { "./$path" } else { path.clone() } }
+
+fn Bench.read(mut bench: Bench, task: str, file: str, words: [str]) -> Answer needs { std.sys.Process } fails { Trouble } {
+    let all: Vec<str> = [task.clone(), path_word(file)]
+    for word in words { all.push(word.clone()) }
+    let answer = run(bench.reader, all, 180)?
+    if answer.code != 0 { fail Trouble { message: "${file_of(file)} cannot be read: ${if answer.wrong.trim().len == 0 { "the reader stopped" } else { one_line(answer.wrong) }}" } }
+    answer
+}
+
+fn Bench.raw(mut bench: Bench, task: str, file: str, words: [str]) -> Raw needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let to = bench.new_path("raw")
+    let all: Vec<str> = [to.clone()]
+    for word in words { all.push(word.clone()) }
+    let _ = bench.read(task, file, all)?
+    let bytes = std.sys.Fs.read(to) ?? fail Trouble { message: "the reader wrote nothing" }
+    let _ = try std.sys.Fs.remove(to)
+    try { Raw.read(move bytes)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
+}
+
+fn save(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
+    try { std.sys.Fs.make_dir_all(folder_of(path))?; std.sys.Fs.write_atomic(path, bytes)? } catch { _ => fail Trouble { message: "cannot write $path" } }
+}
+
+/// What one asset is, for the answer of the command.
+struct Told { path: str, lines: Vec<str>, use_: str, source: Source, notes: Vec<str> }
+
+fn fact(facts: [(str, str)], name: str) -> str { for one in facts { if one.0 == name { return one.1.clone() } }; "" }
+
+fn first_of(words: [str]) -> str { for word in words { if word.trim().len > 0 { return word.clone() } }; "" }
+
+/// The words of the command count more than those of the file, and those more than what the platform says.
+fn source_of(order: Order, facts: [(str, str)], known: Source, name: str) -> Source {
+    Source {
+        title: one_line(first_of([known.title.clone(), fact(facts, "title"), name.clone()]))
+        author: one_line(first_of([order.author.clone(), known.author.clone(), fact(facts, "author")]))
+        licence: one_line(licence_name(first_of([order.licence.clone(), known.licence.clone(), fact(facts, "license")])))
+        address: one_line(first_of([order.address.clone(), known.address.clone(), fact(facts, "source")]))
+    }
+}
+
+fn round(value: f32, parts: f32) -> str { "${std.f32.round(value * parts) / parts}" }
+/// In the folder `assets` the name is enough.
+fn use_of(what: str, folder: str, name: str, path: str) -> str { if folder == "assets" { "app.$what(\"$name\")" } else { "app.$what(\"$path\")" } }
+
+fn metres(value: f32) -> str { if value < 0.1 { round(value, 10000.0) } else if value < 100.0 { round(value, 100.0) } else { round(value, 1.0) } }
+fn room(bytes: u64) -> str { if bytes < 1000000 { "${(bytes + 512) / 1024} KB" } else { "${round(bytes.to_f32() / 1048576.0, 10.0)} MB" } }
+
+fn listed(words: [str], most: u64) -> str {
+    let made = ""
+    for i in 0..std.num.min(words.len, most) { made = if i == 0 { words[i].clone() } else { "$made, ${words[i]}" } }
+    if words.len > most { "$made and ${words.len - most} more" } else { made }
+}
+
+fn told_model(made: Made, bytes: u64) -> Vec<str> {
+    let size = made.high.sub(made.low)
+    let triangles: u64 = 0
+    let shown: u64 = 0
+    let levels: u64 = 0
+    for body in made.model.bodies { triangles += body.mesh.full().to_u64() / 3; levels = std.num.max(levels, body.mesh.levels.len()) }
+    let limbs: Vec<str> = []
+    let bones: u64 = 0
+    for limb in made.model.limbs { for body in limb.bodies { shown += made.model.bodies[body.to_u64()].mesh.full().to_u64() / 3 } }
+    for skeleton in made.model.skeletons { bones += skeleton.bones.len() }
+    let shapes: Vec<str> = []
+    for i in 1..made.model.limbs.len() { if made.model.limbs[i].bodies.len() > 0 { shapes.push(made.model.limbs[i].name.clone()) } else { limbs.push(made.model.limbs[i].name.clone()) } }
+    let lines: Vec<str> = ["size ${metres(size.x)} x ${metres(size.y)} x ${metres(size.z)} m (wide, high, long), y from ${metres(made.low.y)} to ${metres(made.high.y)}"]
+    lines.push("$shown triangles in ${made.model.bodies.len()} bodies${if triangles < shown { ", some shown many times" } else { "" }}, $levels simpler shapes for far away")
+    let surfaces: Vec<str> = []
+    for one in made.model.surfaces {
+        let words = one.name.clone()
+        if one.picture is .Some(sheet) { words = "$words (${made.model.sheets[sheet.to_u64()].width}x${made.model.sheets[sheet.to_u64()].height})" }
+        surfaces.push(words)
+    }
+    lines.push("${surfaces.len()} materials: ${listed(surfaces, 12)}")
+    if made.model.clips.len() > 0 {
+        let clips: Vec<str> = []
+        for clip in made.model.clips { clips.push("${clip.name} ${round(clip.length, 10.0)} s") }
+        lines.push("${clips.len()} clips: ${listed(clips, 40)}")
+    }
+    if made.model.limbs.len() > 2 { lines.push("${shapes.len()} limbs with a shape: ${listed(shapes, 40)}") }
+    if limbs.len() > 0 && made.model.limbs.len() > 2 { lines.push("${limbs.len()} other limbs${if bones > 0 { ", $bones bones" } else { "" }}: ${listed(limbs, 30)}") }
+    lines.push("${room(made.model.memory())} on the graphics card, ${room(bytes)} on the disk")
+    lines
+}
+
+fn Bench.add_model(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let raw = bench.raw("model", file, ["${order.texture}", folder_of(file)])?
+    let made = try { raw.finish(order.wish)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be used: $what" } }
+    let path = "${order.folder}/$name.model"
+    let bytes = made.model.write()
+    let size = bytes.len()
+    save(path, bytes)?
+    let lines = told_model(made, size)
+    Told { path: path.clone(), lines, use_: use_of("model", order.folder, name, path), source: source_of(order, made.facts, known, name), notes: made.notes.clone() }
+}
+
+fn turn_green(mut picture: RawPicture) { for i in 0..picture.pixels.len() / 4 { picture.pixels[i * 4 + 1] = 255 - picture.pixels[i * 4 + 1] } }
+
+fn Bench.add_material(mut bench: Bench, files: [(str, Meaning)], order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let raw = Raw { materials: [RawMaterial { name: name.clone(), roughness: 1.0, metal: 0.0 }] }
+    let parts: Vec<str> = []
+    for (file, meaning) in files {
+        let read = bench.raw("picture", file, ["${order.texture}"])?
+        let picture = read.pictures.pop() ?? continue
+        if meaning.slot == .Normal && meaning.turned { turn_green(mut picture); raw.note("turned the green part of the normal map round: it was made for DirectX") }
+        let at = raw.pictures.len().to_u32()
+        parts.push("${ending_of(file).1} ${picture.width}x${picture.height}")
+        raw.pictures.push(move picture)
+        raw.materials[0].layers.push(Layer { slot: meaning.slot, picture: at, channel: 0, inverted: meaning.turned && meaning.slot == .Roughness })
+        if meaning.packed { raw.materials[0].layers.push(Layer { slot: .Roughness, picture: at, channel: 1 }); raw.materials[0].layers.push(Layer { slot: .Metal, picture: at, channel: 2 }) }
+        if meaning.packed || meaning.slot == .Metal { raw.materials[0].metal = 1.0 }
+        if meaning.slot == .Glow { raw.materials[0].emission = geo.Colour.WHITE }
+    }
+    let painter = Painter {}
+    let surface = painter.surface(mut raw, 0)
+    let model = assets.Model { sheets: move painter.sheets, surfaces: [move surface] }
+    let path = "${order.folder}/$name.material"
+    let bytes = model.write()
+    let size = bytes.len()
+    save(path, bytes)?
+    let lines: Vec<str> = ["pictures: ${listed(parts, 9)}", "${room(model.memory())} on the graphics card, ${room(size)} on the disk"]
+    Told { path: path.clone(), lines, use_: use_of("material", order.folder, name, path), source: source_of(order, [], known, name), notes: raw.notes.clone() }
+}
+
+fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let raw = bench.raw("picture", file, ["${order.texture}"])?
+    if raw.pictures.len() == 0 { fail Trouble { message: "${file_of(file)} has no picture" } }
+    let first = "${raw.pictures[0].first_width}x${raw.pictures[0].first_height}"
+    let (width, height) = (raw.pictures[0].width, raw.pictures[0].height)
+    if raw.pictures[0].wide_range { raw.note("light brighter than white was made darker: the engine has no pictures of light yet") }
+    if first != "${width}x$height" { raw.note("was $first") }
+    let painter = Painter {}
+    let _ = painter.keep(name, width, height, raw.pictures[0].pixels, false)
+    let model = assets.Model { sheets: move painter.sheets }
+    let path = "${order.folder}/$name.picture"
+    let bytes = model.write()
+    let size = bytes.len()
+    save(path, bytes)?
+    Told { path: path.clone(), lines: ["${width}x$height pixels", "${room(model.memory())} on the graphics card, ${room(size)} on the disk"], use_: use_of("texture", order.folder, name, path), source: source_of(order, raw.facts, known, name), notes: raw.notes.clone() }
+}
+
+fn Bench.add_other(mut bench: Bench, file: str, order: Order, name: str, known: Source, kind: Kind) -> Told needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let path = if kind == .Sound { "${order.folder}/$name.ogg" } else { "${order.folder}/$name.ttf" }
+    try { std.sys.Fs.make_dir_all(order.folder)? } catch { _ => fail Trouble { message: "cannot make the folder ${order.folder}" } }
+    let answer = bench.read(if kind == .Sound { "sound" } else { "font" }, file, [path.clone()])?
+    let notes: Vec<str> = []
+    let facts: Vec<str> = []
+    for line in answer.out.split("\n") { if line.starts_with("note ") { notes.push(line[5..line.len].clone()) } else if line.len > 0 { facts.push(one_line(line)) } }
+    let size = (std.sys.Fs.read(path) ?? []).len()
+    Told { path: path.clone(), lines: ["${listed(facts, 8)}, ${room(size)} on the disk"], use_: if kind == .Sound { "app.sound(\"$path\")" } else { "app.font(\"$path\")" }, source: source_of(order, [], known, name), notes }
+}
+
+/// Draws the asset from several sides without a window. Nothing when there is no graphics card or no program for it.
+fn Bench.look_at(bench: Bench, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+    let (ending, name) = ending_of(path)
+    if bench.look == "" || !(ending == "model" || ending == "material") { return "" }
+    let picture = ".cache/look/$name.png"
+    try { std.sys.Fs.make_dir_all(".cache/look")? } catch { _ => return "" }
+    let command = std.sys.command(bench.look)
+    std.sys.arg(mut command, path)
+    let words: Vec<str> = ["BLOODBIT_PICTURE=$picture", "BLOODBIT_FRAMES=3"]
+    for (key, value) in std.sys.Env.vars() { if !key.starts_with("BLOODBIT_PICTURE") && !key.starts_with("BLOODBIT_FRAMES") { words.push("$key=$value") } }
+    command.env = .Some(move words)
+    std.sys.timeout(mut command, 60000000000)
+    let output = std.sys.Process.run_status(command) ?? return ""
+    if output.status is .Code { code: 0 } { picture } else { "" }
+}

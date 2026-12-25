@@ -1,0 +1,142 @@
+/// The words of the command.
+namespace bring
+
+pub struct Trouble { pub message: str }
+
+struct Order {
+    verb: str = "help"
+    words: Vec<str> = []
+    name: str = ""
+    folder: str = "assets"
+    only: str = ""
+    all: bool = false
+    texture: u32 = 1024
+    wish: Wish = Wish {}
+    licence: str = ""
+    author: str = ""
+    address: str = ""
+    look: bool = true
+    json: bool = false
+}
+
+const HELP: str = "tools/bit add FILE...     brings models, materials, pictures, sounds and fonts into the folder assets
+tools/bit credits         writes assets/CREDITS.txt from all that was added
+tools/bit licences        tells which assets may not be sold or changed
+
+  --to FOLDER         another folder than assets
+  --name fox          the name in the game, else that of the file
+  --only WORD         of an archive with many files the ones with this word
+  --all               all files of an archive
+  --height 1.8        so many metres high; or --scale 0.01
+  --front +z          where the front of the file looks to: +z (as in glTF), -z, +x or -x
+  --origin ground     or middle, or keep
+  --texture 1024      the longest side of a picture
+  --clips Idle,Walk   only clips with these words
+  --licence CC0-1.0   --author NAME   --address URL    when the file does not tell them
+  --no-levels         no simpler shapes for far away
+  --no-look           no picture to look at
+"
+
+fn number_of(word: str, name: str) -> f32 fails { Trouble } {
+    let number = std.num.parse_f32(word) ?? fail Trouble { message: "$name needs a number, not \"$word\"" }
+    if number <= 0.0 { fail Trouble { message: "$name needs a number above 0" } }
+    number
+}
+
+fn Order.read(words: [str]) -> Order fails { Trouble } {
+    let order = Order {}
+    if words.len == 0 { return order }
+    order.verb = words[0].clone()
+    let at: u64 = 1
+    while at < words.len {
+        let word = words[at].clone()
+        at += 1
+        if !word.starts_with("--") { order.words.push(word); continue }
+        match word {
+            "--help" => { order.verb = "help"; return order }
+            "--all" => { order.all = true; continue }
+            "--no-levels" => { order.wish.levels = false; continue }
+            "--no-look" => { order.look = false; continue }
+            _ => {}
+        }
+        if at >= words.len { fail Trouble { message: "$word needs a value, or it is not known" } }
+        let value = words[at].clone()
+        at += 1
+        match word {
+            "--name" => { order.name = plain_name(value) }
+            "--to" => { order.folder = value }
+            "--only" => { order.only = value }
+            "--height" => { order.wish.height = .Some(number_of(value, word)?) }
+            "--scale" => { order.wish.scale = number_of(value, word)?; order.wish.guess = false }
+            "--texture" => { order.texture = std.num.max(4, std.num.min(number_of(value, word)?.to_u32(), 8192)) }
+            "--clips" => { for part in value.split(",") { if part.len > 0 { order.wish.clips.push(part.lower()) } } }
+            "--licence" | "--license" => { order.licence = value }
+            "--author" => { order.author = value }
+            "--address" => { order.address = value }
+            "--origin" => { order.wish.origin = match value { "ground" => .Ground, "middle" => .Middle, "keep" => .Keep, _ => fail Trouble { message: "--origin is ground, middle or keep" } } }
+            "--front" => { order.wish.front = match value { "+z" => .Back, "-z" => .Ahead, "+x" => .Right, "-x" => .Left, _ => fail Trouble { message: "--front is +z, -z, +x or -x" } } }
+            _ => fail Trouble { message: "$word is not known; tools/bit add --help tells the words" }
+        }
+    }
+    order
+}
+
+/// Small letters, digits and lines: a name that is a good file on each system.
+fn plain_name(name: str) -> str {
+    let made: Vec<u8> = []
+    let gap = false
+    let was_small = false
+    for i in 0..name.len {
+        let c = name.byte(i)
+        let big = c >= 65 && c <= 90
+        let fits = big || c >= 97 && c <= 122 || c >= 48 && c <= 57
+        if !fits { gap = made.len() > 0; was_small = false; continue }
+        if gap || big && was_small { made.push(45) }
+        gap = false
+        was_small = !big
+        made.push(if big { c + 32 } else { c })
+    }
+    let text = std.text.from_utf8(made) ?? ""
+    if text == "" { "asset" } else { text }
+}
+
+fn file_of(path: str) -> str { let name = ""; for part in path.split("/") { name = part.clone() }; name }
+
+fn folder_of(path: str) -> str {
+    let last: Option<u64> = .None
+    for i in 0..path.len { if path.byte(i) == 47 { last = .Some(i) } }
+    if last is .Some(at) { if at == 0 { "/" } else { path[0..at].clone() } } else { "." }
+}
+
+/// The ending of a file in small letters, and its name without it.
+fn ending_of(path: str) -> (str, str) {
+    let name = file_of(path)
+    let last: Option<u64> = .None
+    for i in 0..name.len { if name.byte(i) == 46 { last = .Some(i) } }
+    if last is .Some(at) { (name[at + 1..name.len].lower(), name[0..at].clone()) } else { ("", name) }
+}
+
+@derive(Copy, Eq) enum Kind { Model, Picture, Sound, Font, Archive, Blender, Other }
+
+fn kind_of(ending: str) -> Kind {
+    match ending {
+        "glb" | "gltf" | "vrm" | "fbx" | "obj" | "stl" | "ply" => .Model
+        "png" | "jpg" | "jpeg" | "webp" | "tga" | "bmp" | "psd" | "gif" | "hdr" | "exr" | "ktx2" | "dds" => .Picture
+        "wav" | "ogg" | "oga" | "mp3" | "flac" => .Sound
+        "ttf" | "otf" => .Font
+        "zip" | "usdz" => .Archive
+        "blend" | "usd" | "usda" | "usdc" => .Blender
+        _ => .Other
+    }
+}
+
+test "names and endings" {
+    assert plain_name("DamagedHelmet_v2 (Final)") == "damaged-helmet-v2-final"
+    assert plain_name("../..") == "asset"
+    let (ending, name) = ending_of("a/b.c/Rock.Big.GLB")
+    assert ending == "glb" && name == "Rock.Big"
+    let order = Order.read(["add", "x.glb", "--height", "1.8", "--front", "-z", "--name", "My Fox"])?
+    assert order.name == "my-fox" && order.wish.front == .Ahead && (order.wish.height ?? 0.0) == 1.8
+    assert (try Order.read(["add", "x", "--height", "tall"])) is .Err(_)
+    assert (try Order.read(["add", "x", "--shape"])) is .Err(_)
+}

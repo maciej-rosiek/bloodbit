@@ -1,0 +1,67 @@
+/// Finds out which picture of a folder is which part of a material: most platforms give one file for each part.
+namespace bring
+
+/// What the words of a file name say. `turned`: a smoothness, or a normal map in the way of DirectX.
+@derive(Copy) struct Meaning { slot: Slot, channel: u32 = 0, turned: bool = false, packed: bool = false }
+
+fn meaning_of(name: str) -> Option<Meaning> {
+    let small = name.lower().replace("-", "_").replace(" ", "_").replace(".", "_")
+    for (word, meaning) in [
+        ("normaldx", Meaning { slot: .Normal, turned: true }), ("nor_dx", Meaning { slot: .Normal, turned: true }), ("normal_dx", Meaning { slot: .Normal, turned: true })
+        ("normalgl", Meaning { slot: .Normal }), ("nor_gl", Meaning { slot: .Normal }), ("normal", Meaning { slot: .Normal }), ("_nrm", Meaning { slot: .Normal }), ("_nor", Meaning { slot: .Normal })
+        ("_arm", Meaning { slot: .Occlusion, packed: true }), ("_orm", Meaning { slot: .Occlusion, packed: true }), ("occlusionroughnessmetal", Meaning { slot: .Occlusion, packed: true })
+        ("ambientocclusion", Meaning { slot: .Occlusion }), ("ambient_occlusion", Meaning { slot: .Occlusion }), ("occlusion", Meaning { slot: .Occlusion }), ("_ao", Meaning { slot: .Occlusion })
+        ("roughness", Meaning { slot: .Roughness }), ("_rough", Meaning { slot: .Roughness }), ("smoothness", Meaning { slot: .Roughness, turned: true }), ("gloss", Meaning { slot: .Roughness, turned: true })
+        ("metal", Meaning { slot: .Metal }), ("emissi", Meaning { slot: .Glow }), ("_glow", Meaning { slot: .Glow }), ("opacity", Meaning { slot: .Opacity }), ("_alpha", Meaning { slot: .Opacity })
+        ("basecolor", Meaning { slot: .Colour }), ("base_color", Meaning { slot: .Colour }), ("albedo", Meaning { slot: .Colour }), ("diffuse", Meaning { slot: .Colour }), ("_diff", Meaning { slot: .Colour }), ("color", Meaning { slot: .Colour }), ("colour", Meaning { slot: .Colour }), ("_col", Meaning { slot: .Colour })
+    ] { if small.contains(word) { return .Some(meaning) } }
+    .None
+}
+
+/// Metal is a word in the names of many materials, so the last words of a name count more than the first.
+fn meaning_of_file(path: str, shared: u64) -> Option<Meaning> {
+    let (_, name) = ending_of(path)
+    let from_ = std.num.min(shared, name.len())
+    let rest = "_${name[from_..name.len()]}"
+    meaning_of(rest)
+}
+
+/// How many bytes at the start all names share, back to the last gap between words.
+fn shared_start(paths: [str]) -> u64 {
+    if paths.len < 2 { return 0 }
+    let (_, first) = ending_of(paths[0])
+    let count = first.len()
+    for path in paths {
+        let (_, name) = ending_of(path)
+        let same: u64 = 0
+        while same < count && same < name.len() && name.byte(same) == first.byte(same) { same += 1 }
+        count = same
+    }
+    while count > 0 && first.byte(count - 1) != 95 && first.byte(count - 1) != 45 { count -= 1 }
+    count
+}
+
+/// The pictures of one material: for each part the file.
+fn set_of(paths: [str]) -> Vec<(str, Meaning)> {
+    let shared = shared_start(paths)
+    let found: Vec<(str, Meaning)> = []
+    for path in paths {
+        let meaning = meaning_of_file(path, shared) ?? continue
+        let taken = false
+        for i in 0..found.len() {
+            if found[i].1.slot != meaning.slot { continue }
+            taken = true
+            if found[i].1.turned && !meaning.turned || meaning.packed && !found[i].1.packed { found[i] = (path.clone(), meaning) }
+        }
+        if !taken { found.push((path.clone(), meaning)) }
+    }
+    found
+}
+
+test "parts of a material" {
+    let set = set_of(["Metal032_1K-JPG_Color.jpg", "Metal032_1K-JPG_NormalDX.jpg", "Metal032_1K-JPG_NormalGL.jpg", "Metal032_1K-JPG_Roughness.jpg", "Metal032_1K-JPG_Metalness.jpg", "Metal032_1K-JPG_Displacement.jpg"])
+    assert set.len() == 4
+    assert set[0].1.slot == .Colour && set[1].0.contains("NormalGL") && set[3].1.slot == .Metal
+    let haven = set_of(["brick_wall_diff_1k.jpg", "brick_wall_nor_gl_1k.png", "brick_wall_arm_1k.jpg"])
+    assert haven.len() == 3 && haven[2].1.packed
+}

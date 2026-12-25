@@ -1,0 +1,248 @@
+/// A model as a game loads it: corners in the order of the graphics card, pictures with their smaller copies, nodes, bones and clips.
+namespace assets
+
+const SIGN: str = "bloodbit"
+const VERSION: u32 = 1
+
+/// A picture with its smaller copies, the largest first. `packed`: a quarter of the room (BC3), else four bytes for each pixel.
+pub struct Sheet { pub name: str, pub width: u32, pub height: u32, pub packed: bool, pub copies: Vec<Vec<u8>> }
+
+/// A material. The colours are those of the screen, and the pictures have the layout of glTF.
+pub struct Surface {
+    pub name: str = ""
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub emission: geo.Colour = geo.Colour.BLACK
+    pub energy: f32 = 1.0
+    pub roughness: f32 = 1.0
+    pub metalness: f32 = 0.0
+    pub normal_depth: f32 = 1.0
+    pub cutoff: f32 = 0.0
+    pub clear: bool = false
+    pub both_sides: bool = false
+    pub unlit: bool = false
+    pub sharp: bool = false
+    pub picture: Option<u32> = Option.None
+    pub normal: Option<u32> = Option.None
+    pub orm: Option<u32> = Option.None
+    pub glow: Option<u32> = Option.None
+}
+
+/// Corners and triangles with one material. A corner that bones move keeps them in its custom numbers, see `pack_bones`.
+pub struct Body { pub name: str, pub mesh: stage.Mesh, pub surface: u32 }
+
+pub struct Limb {
+    pub name: str = ""
+    /// The limb that carries it comes before it in the list.
+    pub parent: Option<u32> = Option.None
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub turn: geo.Quat = geo.Quat {}
+    pub size: geo.Vec3 = geo.Vec3.ONE
+    pub bodies: Vec<u32> = []
+    /// The skeleton that moves the corners of its bodies.
+    pub skeleton: Option<u32> = Option.None
+}
+
+/// The limbs that are bones, and for each the way from the resting model to the bone.
+pub struct Skeleton { pub bones: Vec<u32> = [], pub rest: Vec<geo.Transform> = [] }
+
+pub struct Model {
+    pub sheets: Vec<Sheet> = []
+    pub surfaces: Vec<Surface> = []
+    pub bodies: Vec<Body> = []
+    pub limbs: Vec<Limb> = []
+    pub skeletons: Vec<Skeleton> = []
+    pub clips: Vec<Clip> = []
+}
+
+/// Four bones and their shares of a corner as four numbers that a shader can take apart again.
+pub fn pack_bones(bones: [u32; 4], shares: [f32; 4]) -> geo.Vec4 {
+    let parts: [u32; 4] = [0, 0, 0, 0]
+    let sum: f32 = 0.0
+    for share in shares { sum += std.f32.max(share, 0.0) }
+    let left: u32 = 255
+    let most: u64 = 0
+    for i in 0..4u64 {
+        parts[i] = if sum > 0.0 { std.f32.round(std.f32.max(shares[i], 0.0) / sum * 255.0).to_u32() } else if i == 0 { 255 } else { 0 }
+        parts[i] = std.num.min(parts[i], left)
+        left -= parts[i]
+        if parts[i] > parts[most] { most = i }
+    }
+    parts[most] += left
+    geo.vec4((bones[0] + bones[1] * 1024).to_f32(), (bones[2] + bones[3] * 1024).to_f32(), (parts[0] + parts[1] * 256).to_f32(), (parts[2] + parts[3] * 256).to_f32())
+}
+
+/// A bone fits into ten bits.
+pub const MOST_BONES: u64 = 1024
+
+fn push_link(mut pen: Pen, link: Option<u32>) { pen.whole(if link is .Some(number) { number + 1 } else { 0 }) }
+
+fn Scan.link(mut scan: Scan, count: u64) -> Option<u32> fails { Broken } {
+    let number = scan.whole()?
+    if number == 0 { return .None }
+    if number.to_u64() > count { fail Broken { what: "it names a part that is not there" } }
+    .Some(number - 1)
+}
+
+fn Scan.link_to(mut scan: Scan, count: u64) -> u32 fails { Broken } {
+    let number = scan.whole()?
+    if number.to_u64() >= count { fail Broken { what: "it names a part that is not there" } }
+    number
+}
+
+fn Scan.colour(mut scan: Scan) -> geo.Colour fails { Broken } { geo.rgba(scan.number()?, scan.number()?, scan.number()?, scan.number()?) }
+
+fn push_colour(mut pen: Pen, c: geo.Colour) { for number in [c.r, c.g, c.b, c.a] { pen.number(number) } }
+
+fn push_transform(mut pen: Pen, t: geo.Transform) { for v in [t.basis.x, t.basis.y, t.basis.z, t.origin] { pen.vec3(v) } }
+
+fn Scan.transform(mut scan: Scan) -> geo.Transform fails { Broken } {
+    let basis = geo.Basis { x: scan.vec3()?, y: scan.vec3()?, z: scan.vec3()? }
+    geo.transform(basis, scan.vec3()?)
+}
+
+pub fn Model.write(model: Model) -> Vec<u8> {
+    let pen = Pen {}
+    pen.bytes.push_str(SIGN)
+    pen.whole(VERSION)
+    pen.whole(model.sheets.len().to_u32())
+    for sheet in model.sheets {
+        pen.text(sheet.name)
+        pen.whole(sheet.width)
+        pen.whole(sheet.height)
+        pen.yes(sheet.packed)
+        pen.whole(sheet.copies.len().to_u32())
+        for copy in sheet.copies { pen.block(copy) }
+    }
+    pen.whole(model.surfaces.len().to_u32())
+    for one in model.surfaces {
+        pen.text(one.name)
+        push_colour(mut pen, one.colour)
+        push_colour(mut pen, one.emission)
+        for number in [one.energy, one.roughness, one.metalness, one.normal_depth, one.cutoff] { pen.number(number) }
+        for yes in [one.clear, one.both_sides, one.unlit, one.sharp] { pen.yes(yes) }
+        for link in [one.picture, one.normal, one.orm, one.glow] { push_link(mut pen, link) }
+    }
+    pen.whole(model.bodies.len().to_u32())
+    for body in model.bodies {
+        pen.text(body.name)
+        pen.whole(body.surface)
+        pen.vec3(body.mesh.low)
+        pen.vec3(body.mesh.high)
+        pen.numbers(body.mesh.numbers)
+        pen.wholes(body.mesh.indices)
+        pen.whole(body.mesh.levels.len().to_u32())
+        for level in body.mesh.levels { pen.number(level.0); pen.whole(level.1); pen.whole(level.2) }
+    }
+    pen.whole(model.skeletons.len().to_u32())
+    for skeleton in model.skeletons {
+        pen.wholes(skeleton.bones)
+        for rest in skeleton.rest { push_transform(mut pen, rest) }
+    }
+    pen.whole(model.limbs.len().to_u32())
+    for limb in model.limbs {
+        pen.text(limb.name)
+        push_link(mut pen, limb.parent)
+        pen.vec3(limb.at)
+        pen.quat(limb.turn)
+        pen.vec3(limb.size)
+        pen.wholes(limb.bodies)
+        push_link(mut pen, limb.skeleton)
+    }
+    pen.whole(model.clips.len().to_u32())
+    for clip in model.clips { clip.write(mut pen) }
+    pen.bytes.into_vec()
+}
+
+fn Scan.sheet(mut scan: Scan) -> Sheet fails { Broken } {
+    let sheet = Sheet { name: scan.text()?, width: scan.whole()?, height: scan.whole()?, packed: scan.yes()?, copies: [] }
+    if sheet.width == 0 || sheet.height == 0 || sheet.width > 16384 || sheet.height > 16384 { fail Broken { what: "a picture has a wrong size" } }
+    let wide = sheet.width.to_u64()
+    let high = sheet.height.to_u64()
+    if sheet.packed && (wide % 4 != 0 || high % 4 != 0) { fail Broken { what: "a picture has a wrong size" } }
+    let count = scan.count(4)?
+    if count != stage.copies(sheet.width, sheet.height, true).to_u64() { fail Broken { what: "a picture has too few copies" } }
+    for _ in 0..count {
+        let copy = scan.block()?
+        let size = if sheet.packed { (wide + 3) / 4 * ((high + 3) / 4) * 16 } else { wide * high * 4 }
+        if copy.len() != size { fail Broken { what: "a picture has a wrong size" } }
+        sheet.copies.push(move copy)
+        wide = std.num.max(wide / 2, 1)
+        high = std.num.max(high / 2, 1)
+    }
+    sheet
+}
+
+fn Scan.surface(mut scan: Scan, sheets: u64) -> Surface fails { Broken } {
+    Surface {
+        name: scan.text()?
+        colour: scan.colour()?
+        emission: scan.colour()?
+        energy: scan.number()?
+        roughness: scan.number()?
+        metalness: scan.number()?
+        normal_depth: scan.number()?
+        cutoff: scan.number()?
+        clear: scan.yes()?
+        both_sides: scan.yes()?
+        unlit: scan.yes()?
+        sharp: scan.yes()?
+        picture: scan.link(sheets)?
+        normal: scan.link(sheets)?
+        orm: scan.link(sheets)?
+        glow: scan.link(sheets)?
+    }
+}
+
+fn Scan.body(mut scan: Scan, surfaces: u64) -> Body fails { Broken } {
+    let name = scan.text()?
+    let surface = scan.link_to(surfaces)?
+    let mesh = stage.Mesh { low: scan.vec3()?, high: scan.vec3()? }
+    let count = scan.count(4)?
+    mesh.numbers = scan.bits(count)?
+    if count % stage.CORNER != 0 { fail Broken { what: "a mesh has half a corner" } }
+    let corners = mesh.corners()
+    mesh.indices = scan.wholes()?
+    for index in mesh.indices { if index >= corners { fail Broken { what: "a triangle names a corner that is not there" } } }
+    let whole = mesh.indices.len()
+    if whole % 3 != 0 { fail Broken { what: "a mesh has half a triangle" } }
+    for _ in 0..scan.count(12)? {
+        let level = (scan.number()?, scan.whole()?, scan.whole()?)
+        if level.1.to_u64() + level.2.to_u64() > whole || level.2 % 3 != 0 { fail Broken { what: "a level of a mesh is not there" } }
+        mesh.levels.push(level)
+    }
+    Body { name, mesh, surface }
+}
+
+fn Scan.limb(mut scan: Scan, before: u64, bodies: u64, skeletons: u64) -> Limb fails { Broken } {
+    let limb = Limb { name: scan.text()?, parent: scan.link(before)?, at: scan.vec3()?, turn: scan.quat()?, size: scan.vec3()?, bodies: scan.wholes()?, skeleton: scan.link(skeletons)? }
+    for body in limb.bodies { if body.to_u64() >= bodies { fail Broken { what: "it names a part that is not there" } } }
+    limb
+}
+
+/// Reads what `write` made. Each number that names a part is checked, so a broken file fails here and nowhere else.
+pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
+    let scan = Scan { bytes }
+    scan.sign(SIGN, VERSION)?
+    let model = Model {}
+    for _ in 0..scan.count(20)? { model.sheets.push(scan.sheet()?) }
+    for _ in 0..scan.count(80)? { model.surfaces.push(scan.surface(model.sheets.len())?) }
+    for _ in 0..scan.count(40)? { model.bodies.push(scan.body(model.surfaces.len())?) }
+    for _ in 0..scan.count(4)? {
+        let skeleton = Skeleton { bones: scan.wholes()? }
+        if skeleton.bones.len() > MOST_BONES { fail Broken { what: "a skeleton has more than 1024 bones" } }
+        for _ in 0..skeleton.bones.len() { skeleton.rest.push(scan.transform()?) }
+        model.skeletons.push(move skeleton)
+    }
+    for i in 0..scan.count(52)? { model.limbs.push(scan.limb(i, model.bodies.len(), model.skeletons.len())?) }
+    for skeleton in model.skeletons { for bone in skeleton.bones { if bone.to_u64() >= model.limbs.len() { fail Broken { what: "it names a part that is not there" } } } }
+    for _ in 0..scan.count(12)? { model.clips.push(scan.clip(model.limbs.len())?) }
+    model
+}
+
+/// The bytes that the graphics card needs for it: corners, triangles and pictures.
+pub fn Model.memory(model: Model) -> u64 {
+    let sum: u64 = 0
+    for sheet in model.sheets { for copy in sheet.copies { sum += copy.len() } }
+    for body in model.bodies { sum += body.mesh.numbers.len() * 4 + body.mesh.indices.len() * 4 }
+    sum
+}

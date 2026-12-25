@@ -1,0 +1,100 @@
+/// Clips: how limbs move over time, and how several of them mix.
+namespace assets
+
+@derive(Copy, Eq, Show) pub enum Path { Place, Turn, Size }
+
+/// The values of one limb at some times. `steps`: it jumps from one to the next.
+pub struct Track { pub limb: u32, pub path: Path, pub steps: bool = false, pub times: Vec<f32> = [], pub values: Vec<f32> = [] }
+
+pub struct Clip { pub name: str = "", pub length: f32 = 0.0, pub tracks: Vec<Track> = [] }
+
+/// Where a limb is, seen from the limb that carries it.
+@derive(Copy) pub struct Stand { pub at: geo.Vec3 = geo.Vec3.ZERO, pub turn: geo.Quat = geo.Quat {}, pub size: geo.Vec3 = geo.Vec3.ONE }
+
+pub fn Limb.stand(limb: Limb) -> Stand { Stand { at: limb.at, turn: limb.turn, size: limb.size } }
+
+pub fn Path.width(path: Path) -> u64 { if path == .Turn { 4 } else { 3 } }
+
+fn Clip.write(clip: Clip, mut pen: Pen) {
+    pen.text(clip.name)
+    pen.number(clip.length)
+    pen.whole(clip.tracks.len().to_u32())
+    for track in clip.tracks {
+        pen.whole(track.limb)
+        pen.whole(match track.path { .Place => 0, .Turn => 1, .Size => 2 })
+        pen.yes(track.steps)
+        pen.numbers(track.times)
+        pen.numbers(track.values)
+    }
+}
+
+pub fn Scan.path(mut scan: Scan) -> Path fails { Broken } {
+    match scan.whole()? { 0 => .Place, 1 => .Turn, 2 => .Size, _ => fail Broken { what: "a clip moves something unknown" } }
+}
+
+fn Scan.clip(mut scan: Scan, limbs: u64) -> Clip fails { Broken } {
+    let clip = Clip { name: scan.text()?, length: scan.number()? }
+    for _ in 0..scan.count(20)? {
+        let track = Track { limb: scan.link_to(limbs)?, path: scan.path()?, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
+        if !track.fits() { fail Broken { what: "a clip has lists that do not fit" } }
+        clip.tracks.push(move track)
+    }
+    clip
+}
+
+/// At least one time, times that never go back, and as many values as they need.
+pub fn Track.fits(track: Track) -> bool {
+    if track.times.len() == 0 || track.values.len() != track.times.len() * track.path.width() { return false }
+    for i in 1..track.times.len() { if track.times[i] < track.times[i - 1] { return false } }
+    true
+}
+
+/// The last key that is not after `time`, and how far it is to the next one.
+fn Track.key(track: Track, time: f32) -> (u64, f32) {
+    let last = track.times.len() - 1
+    if time <= track.times[0] { return (0, 0.0) }
+    if time >= track.times[last] { return (last, 0.0) }
+    let low: u64 = 0
+    let high = last
+    while high - low > 1 {
+        let middle = (low + high) / 2
+        if track.times[middle] <= time { low = middle } else { high = middle }
+    }
+    let span = track.times[high] - track.times[low]
+    (low, if track.steps || span <= 0.0 { 0.0 } else { (time - track.times[low]) / span })
+}
+
+fn Track.vec3(track: Track, key: u64) -> geo.Vec3 { geo.vec3(track.values[key * 3], track.values[key * 3 + 1], track.values[key * 3 + 2]) }
+fn Track.quat(track: Track, key: u64) -> geo.Quat { geo.quat(track.values[key * 4], track.values[key * 4 + 1], track.values[key * 4 + 2], track.values[key * 4 + 3]) }
+
+/// Puts the limbs where the clip has them at `time`; limbs without a track stay.
+pub fn Clip.pose(clip: Clip, time: f32, mut stands: [Stand]) {
+    for track in clip.tracks {
+        let limb = track.limb.to_u64()
+        let (key, part) = track.key(time)
+        match track.path {
+            .Turn => { stands[limb].turn = if part > 0.0 { track.quat(key).slerp(track.quat(key + 1), part) } else { track.quat(key) } }
+            .Place => { stands[limb].at = if part > 0.0 { track.vec3(key).lerp(track.vec3(key + 1), part) } else { track.vec3(key) } }
+            .Size => { stands[limb].size = if part > 0.0 { track.vec3(key).lerp(track.vec3(key + 1), part) } else { track.vec3(key) } }
+        }
+    }
+}
+
+/// Moves each stand towards another one: 0 changes nothing, 1 takes the other one.
+pub fn mix_stands(mut stands: [Stand], other: [Stand], part: f32) {
+    for i in 0..stands.len() {
+        let a = stands[i]
+        let b = other[i]
+        stands[i] = Stand { at: a.at.lerp(b.at, part), turn: a.turn.slerp(b.turn, part), size: a.size.lerp(b.size, part) }
+    }
+}
+
+/// The places of all limbs, seen from the model.
+pub fn Model.places(model: Model, stands: [Stand]) -> Vec<geo.Transform> {
+    let places: Vec<geo.Transform> = Vec.with_capacity(stands.len())
+    for i in 0..model.limbs.len() {
+        let own = geo.placed(stands[i].at, stands[i].turn, stands[i].size)
+        places.push(if model.limbs[i].parent is .Some(parent) { places[parent.to_u64()].mul(own) } else { own })
+    }
+    places
+}

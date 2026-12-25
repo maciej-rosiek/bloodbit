@@ -1,0 +1,91 @@
+/// Reads and writes the numbers and texts of a file.
+namespace assets
+
+/// The file ends too early, or a number in it cannot be right.
+@derive(Show) pub struct Broken { what: str }
+
+pub struct Scan { bytes: Vec<u8>, at: u64 = 0 }
+
+fn Scan.take(mut scan: Scan, count: u64) -> u64 fails { Broken } {
+    let from_ = scan.at
+    if count > scan.bytes.len() - from_ { fail Broken { what: "it ends too early" } }
+    scan.at += count
+    from_
+}
+
+pub fn Scan.whole(mut scan: Scan) -> u32 fails { Broken } {
+    let at = scan.take(4)?
+    let b: [u8] = scan.bytes
+    b[at].to_u32() | b[at + 1].to_u32() << 8 | b[at + 2].to_u32() << 16 | b[at + 3].to_u32() << 24
+}
+
+pub fn Scan.signed(mut scan: Scan) -> i32 fails { Broken } { scan.whole()?.to_i32() }
+pub fn Scan.yes(mut scan: Scan) -> bool fails { Broken } { scan.whole()? != 0 }
+
+pub fn Scan.number(mut scan: Scan) -> f32 fails { Broken } {
+    let number = std.f32.from_bits(scan.whole()?)
+    if number.is_nan() || number.is_infinite() { fail Broken { what: "a number in it is none" } }
+    number
+}
+
+pub fn Scan.vec3(mut scan: Scan) -> geo.Vec3 fails { Broken } { geo.vec3(scan.number()?, scan.number()?, scan.number()?) }
+pub fn Scan.quat(mut scan: Scan) -> geo.Quat fails { Broken } { geo.quat(scan.number()?, scan.number()?, scan.number()?, scan.number()?) }
+
+/// How many things follow, each of at least `size` bytes.
+pub fn Scan.count(mut scan: Scan, size: u64) -> u64 fails { Broken } {
+    let count = scan.whole()?.to_u64()
+    if count * size > scan.bytes.len() - scan.at { fail Broken { what: "it ends too early" } }
+    count
+}
+
+/// Bits that may be a colour, so any value is good.
+pub fn Scan.bits(mut scan: Scan, count: u64) -> Vec<f32> fails { Broken } {
+    let at = scan.take(count * 4)?
+    let b: [u8] = scan.bytes
+    let made: Vec<f32> = Vec.with_capacity(count)
+    for i in 0..count {
+        let k = at + i * 4
+        made.push(std.f32.from_bits(b[k].to_u32() | b[k + 1].to_u32() << 8 | b[k + 2].to_u32() << 16 | b[k + 3].to_u32() << 24))
+    }
+    made
+}
+
+pub fn Scan.numbers(mut scan: Scan) -> Vec<f32> fails { Broken } {
+    let count = scan.count(4)?
+    let made = scan.bits(count)?
+    for number in made { if number.is_nan() || number.is_infinite() { fail Broken { what: "a number in it is none" } } }
+    made
+}
+
+pub fn Scan.wholes(mut scan: Scan) -> Vec<u32> fails { Broken } {
+    let count = scan.count(4)?
+    let made: Vec<u32> = Vec.with_capacity(count)
+    for _ in 0..count { made.push(scan.whole()?) }
+    made
+}
+
+pub fn Scan.block(mut scan: Scan) -> Vec<u8> fails { Broken } {
+    let count = scan.count(1)?
+    let at = scan.take(count)?
+    scan.bytes.view_of()[at..at + count].to_vec()
+}
+
+pub fn Scan.text(mut scan: Scan) -> str fails { Broken } { std.text.from_utf8_lossy(scan.block()?) }
+
+pub fn Scan.sign(mut scan: Scan, sign: str, version: u32) fails { Broken } {
+    let at = scan.take(sign.len())?
+    if !std.bytes.eq(scan.bytes.view_of()[at..at + sign.len()], sign) { fail Broken { what: "it is another kind of file" } }
+    if scan.whole()? != version { fail Broken { what: "another version of bloodbit made it; add the asset again" } }
+}
+
+pub struct Pen { pub bytes: std.bytes.Bytes = std.bytes.Bytes.new() }
+
+pub fn Pen.whole(mut pen: Pen, number: u32) { pen.bytes.push_u32_le(number) }
+pub fn Pen.yes(mut pen: Pen, yes: bool) { pen.whole(if yes { 1 } else { 0 }) }
+pub fn Pen.number(mut pen: Pen, number: f32) { pen.whole(number.to_bits()) }
+pub fn Pen.vec3(mut pen: Pen, v: geo.Vec3) { for number in [v.x, v.y, v.z] { pen.number(number) } }
+pub fn Pen.quat(mut pen: Pen, q: geo.Quat) { for number in [q.x, q.y, q.z, q.w] { pen.number(number) } }
+pub fn Pen.numbers(mut pen: Pen, numbers: [f32]) { pen.whole(numbers.len().to_u32()); for number in numbers { pen.number(number) } }
+pub fn Pen.wholes(mut pen: Pen, numbers: [u32]) { pen.whole(numbers.len().to_u32()); for number in numbers { pen.whole(number) } }
+pub fn Pen.block(mut pen: Pen, bytes: [u8]) { pen.whole(bytes.len().to_u32()); pen.bytes.push_bytes(bytes) }
+pub fn Pen.text(mut pen: Pen, text: str) { pen.block(std.bytes.of_str(text)) }

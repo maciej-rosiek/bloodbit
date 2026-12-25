@@ -1,0 +1,331 @@
+/// Makes the finished model: metres, the front to -z, feet on the ground, levels of detail, short clips.
+namespace bring
+
+@derive(Copy, Eq) pub enum Origin { Ground, Middle, Keep }
+/// Where the front of the file looks to; glTF says +z.
+@derive(Copy, Eq) pub enum Front { Back, Ahead, Left, Right }
+
+pub struct Wish { pub scale: f32 = 1.0, pub height: Option<f32> = Option.None, pub origin: Origin = .Ground, pub front: Front = .Back, pub levels: bool = true, pub guess: bool = true, pub clips: Vec<str> = [] }
+
+/// The finished model and what an agent has to know about it.
+pub struct Made { pub model: assets.Model, pub notes: Vec<str>, pub facts: Vec<(str, str)>, pub low: geo.Vec3, pub high: geo.Vec3 }
+
+const LEAST_TRIANGLES: u64 = 500
+const MOST_MATERIALS: u64 = 64
+
+struct Span { low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST }
+fn Span.hold(mut span: Span, place: geo.Vec3) { span.low = span.low.min(place); span.high = span.high.max(place) }
+fn Span.empty(span: Span) -> bool { span.low.x > span.high.x }
+fn Span.hold_box(mut span: Span, inside: Span, to: geo.Transform) {
+    if inside.empty() { return }
+    for i in 0..8u32 { span.hold(to.apply(geo.vec3(if i & 1 == 0 { inside.low.x } else { inside.high.x }, if i & 2 == 0 { inside.low.y } else { inside.high.y }, if i & 4 == 0 { inside.low.z } else { inside.high.z }))) }
+}
+
+/// The nodes so that each one comes after the one that carries it. A node that carries itself loses that.
+fn Raw.order(raw: Raw) -> Vec<u32> {
+    let children: Vec<Vec<u32>> = []
+    for _ in raw.nodes { children.push([]) }
+    let order: Vec<u32> = []
+    for i in 0..raw.nodes.len() { if raw.nodes[i].parent is .Some(parent) { children[parent.to_u64()].push(i.to_u32()) } else { order.push(i.to_u32()) } }
+    let at: u64 = 0
+    while at < order.len() { for child in children[order[at].to_u64()].clone() { order.push(child) }; at += 1 }
+    order
+}
+
+/// Where each node is, by the number of the node.
+fn Raw.places(raw: Raw, order: [u32]) -> Vec<geo.Transform> {
+    let places: Vec<geo.Transform> = Vec.filled(raw.nodes.len(), geo.Transform {})
+    for at in order {
+        let node = raw.nodes[at.to_u64()]
+        let own = geo.placed(node.at, node.turn, node.size)
+        places[at.to_u64()] = if node.parent is .Some(parent) { places[parent.to_u64()].mul(own) } else { own }
+    }
+    places
+}
+
+/// The ways of the bones of a skin: from the resting corners to where they are.
+fn ways_of(skin: assets.Skeleton, places: [geo.Transform]) -> Vec<geo.Transform> {
+    let ways: Vec<geo.Transform> = []
+    for i in 0..skin.bones.len() { ways.push(places[skin.bones[i].to_u64()].mul(skin.rest[i])) }
+    ways
+}
+
+fn RawPart.moved(part: RawPart, corner: u64, ways: [geo.Transform]) -> geo.Vec3 {
+    let at = corner * RAW_CORNER
+    let own = part.place(corner.to_u32())
+    let sum = geo.Vec3.ZERO
+    let shares: f32 = 0.0
+    for k in 0..4u64 {
+        let share = part.numbers[at + 18 + k]
+        let bone = part.numbers[at + 14 + k].to_u64()
+        if share <= 0.0 || bone >= ways.len { continue }
+        sum = sum.add(ways[bone].apply(own).scale(share))
+        shares += share
+    }
+    if shares <= 0.0 { own } else { sum.scale(1.0 / shares) }
+}
+
+/// The room that all things take before the repair.
+fn Raw.span(raw: Raw, order: [u32]) -> Span {
+    let places = raw.places(order)
+    let span = Span {}
+    for at in order {
+        let node = raw.nodes[at.to_u64()]
+        let ways: Vec<geo.Transform> = if node.skin is .Some(skin) { ways_of(raw.skins[skin.to_u64()], places) } else { [] }
+        for number in node.parts {
+            let part = raw.parts[number.to_u64()]
+            let own = places[at.to_u64()]
+            for index in part.indices { span.hold(if part.skinned && ways.len() > 0 { part.moved(index.to_u64(), ways) } else { own.apply(part.place(index)) }) }
+        }
+    }
+    span
+}
+
+/// What an agent should look at twice.
+fn doubt(high: f32) -> str { if high > 40.0 { "it is ${std.f32.round(high)} m high: when that is wrong, add --height 1" } else if high < 0.01 && high > 0.0 { "it is only ${high * 1000.0} mm high: when that is wrong, add --height 1" } else { "" } }
+
+fn steady(value: f32) -> str { let whole = std.f32.round(value * 1000.0) / 1000.0; if std.f32.abs(value) < 0.01 && value != 0.0 { "$value" } else { "$whole" } }
+
+/// Files without a unit: what is as tall as a house was likely made in millimetres or centimetres.
+fn guessed(raw: Raw, size: f32) -> f32 { if raw.unit_known { 1.0 } else if size > 200.0 { 0.001 } else if size > 20.0 { 0.01 } else { 1.0 } }
+
+fn Front.turn(front: Front) -> geo.Quat {
+    let half: f32 = 3.14159265
+    match front { .Back => geo.quat(0.0, 1.0, 0.0, 0.0), .Ahead => geo.Quat {}, .Left => geo.Quat.turned(geo.Vec3.UP, -half / 2.0), .Right => geo.Quat.turned(geo.Vec3.UP, half / 2.0) }
+}
+
+/// Takes out keys that a straight line between their neighbours replaces.
+fn thinned(track: assets.Track) -> assets.Track {
+    let wide = track.path.width()
+    let count = track.times.len()
+    let edge: f32 = match track.path { .Turn => 0.0002, .Place => 0.0002, .Size => 0.0005 }
+    let made = assets.Track { limb: track.limb, path: track.path, steps: track.steps, times: [track.times[0]], values: track.values.view_of()[0..wide].to_vec() }
+    let from_: u64 = 0
+    let at: u64 = 1
+    while at + 1 < count {
+        let next = at + 1
+        let fits = next - from_ < 64
+        let span = track.times[next] - track.times[from_]
+        for between in from_ + 1..next {
+            if !fits { break }
+            let part = if track.steps || span <= 0.0 { 0.0 } else { (track.times[between] - track.times[from_]) / span }
+            for k in 0..wide {
+                let line = track.values[from_ * wide + k] * (1.0 - part) + track.values[next * wide + k] * part
+                if std.f32.abs(line - track.values[between * wide + k]) > edge { fits = false; break }
+            }
+        }
+        if !fits {
+            made.times.push(track.times[at])
+            for k in 0..wide { made.values.push(track.values[at * wide + k]) }
+            from_ = at
+        }
+        at += 1
+    }
+    if count > 1 {
+        made.times.push(track.times[count - 1])
+        for k in 0..wide { made.values.push(track.values[(count - 1) * wide + k]) }
+    }
+    made
+}
+
+/// Neighbours of a turn on the short way, each of length 1.
+fn straighten(mut track: assets.Track) {
+    if track.path != .Turn { return }
+    let last = geo.Quat {}
+    for i in 0..track.times.len() {
+        let turn = geo.quat(track.values[i * 4], track.values[i * 4 + 1], track.values[i * 4 + 2], track.values[i * 4 + 3]).normalized()
+        if i > 0 && turn.dot(last) < 0.0 { turn = geo.quat(-turn.x, -turn.y, -turn.z, -turn.w) }
+        let four: [f32; 4] = [turn.x, turn.y, turn.z, turn.w]
+        for k in 0..4u64 { track.values[i * 4 + k] = four[k] }
+        last = turn
+    }
+}
+
+/// A track that never leaves the place where its limb stands anyway.
+fn still(track: assets.Track, limb: assets.Limb) -> bool {
+    let rest: [f32; 4] = match track.path { .Turn => [limb.turn.x, limb.turn.y, limb.turn.z, limb.turn.w], .Place => [limb.at.x, limb.at.y, limb.at.z, 0.0], .Size => [limb.size.x, limb.size.y, limb.size.z, 0.0] }
+    let wide = track.path.width()
+    for i in 0..track.values.len() { if std.f32.abs(track.values[i] - rest[i % wide]) > 0.0001 { return false } }
+    true
+}
+
+fn short_name(name: str, count: u64) -> str {
+    let plain = name.clone()
+    for word in name.split("|") { plain = word.trim().clone() }
+    if plain.len() == 0 { "clip ${count + 1}" } else { plain.clone() }
+}
+
+fn Raw.take_clips(mut raw: Raw, mut model: assets.Model, limb_of: [u32], scale: f32, only: [str]) {
+    let names: std.Set<str> = std.Set.new()
+    let left: u64 = 0
+    let exact: Vec<str> = []
+    for clip in raw.clips { let own = short_name(clip.name, 0).lower(); if !exact.contains(own) { exact.push(own) } }
+    let lost: u64 = 0
+    for clip in raw.clips {
+        let made = assets.Clip { name: short_name(clip.name, model.clips.len()), length: 0.0 }
+        let plain = made.name.clone()
+        let wanted = only.len == 0
+        for word in only { if plain.lower() == word || !exact.contains(word) && plain.lower().contains(word) { wanted = true } }
+        if !wanted { left += 1; continue }
+        let count: u64 = 2
+        while names.contains(made.name) { made.name = "$plain $count"; count += 1 }
+        names.insert(made.name.clone())
+        let first: f32 = 1e30
+        for track in clip.tracks { first = std.f32.min(first, track.times[0]) }
+        for track in clip.tracks {
+            let whole = track.clone()
+            whole.limb = limb_of[track.limb.to_u64()]
+            if whole.limb == NONE { continue }
+            for i in 0..whole.times.len() { whole.times[i] -= first }
+            if whole.path == .Place { for i in 0..whole.values.len() { whole.values[i] *= scale } }
+            straighten(mut whole)
+            made.length = std.f32.max(made.length, whole.times[whole.times.len() - 1])
+            if !still(whole, model.limbs[whole.limb.to_u64()]) { made.tracks.push(thinned(whole)) }
+        }
+        if made.tracks.len() == 0 { lost += 1; continue }
+        model.clips.push(move made)
+    }
+    if left > 0 { raw.note("left out $left clip(s) that nobody asked for") }
+    if lost > 0 { raw.note("left out $lost clip(s) in which nothing moves") }
+}
+
+/// The boxes of skinned bodies hold them in every clip, seen from the model.
+fn hold_clips(mut model: assets.Model) {
+    let stands: Vec<assets.Stand> = []
+    for limb in model.limbs { stands.push(limb.stand()) }
+    let moments: Vec<Vec<geo.Transform>> = [model.places(stands)]
+    for clip in model.clips {
+        let steps = std.num.max(2, std.num.min(24, (clip.length * 8.0).to_u64()))
+        for i in 0..steps {
+            let posed = stands.clone()
+            clip.pose(clip.length * i.to_f32() / (steps - 1).to_f32(), mut posed)
+            moments.push(model.places(posed))
+        }
+    }
+    for limb in model.limbs {
+        if limb.skeleton is .Some(number) {
+            let skeleton = model.skeletons[number.to_u64()]
+            for body in limb.bodies {
+                let mesh = model.bodies[body.to_u64()].mesh
+                let boxes: Vec<Span> = []
+                for _ in skeleton.bones { boxes.push(Span {}) }
+                for i in 0..mesh.corners().to_u64() {
+                    let at = i * stage.CORNER
+                    let place = geo.vec3(mesh.numbers[at], mesh.numbers[at + 1], mesh.numbers[at + 2])
+                    for k in 0..2u64 {
+                        let bones = mesh.numbers[at + 11 + k].to_u32()
+                        let shares = mesh.numbers[at + 13 + k].to_u32()
+                        for (bone, share) in [(bones % 1024, shares % 256), (bones / 1024, shares / 256)] { if share > 0 && bone.to_u64() < boxes.len() { boxes[bone.to_u64()].hold(place) } }
+                    }
+                }
+                let span = Span {}
+                for places in moments { for i in 0..boxes.len() { span.hold_box(boxes[i], places[skeleton.bones[i].to_u64()].mul(skeleton.rest[i])) } }
+                if !span.empty() { model.bodies[body.to_u64()].mesh.low = span.low; model.bodies[body.to_u64()].mesh.high = span.high }
+            }
+        }
+    }
+}
+
+fn most_stretch(place: geo.Transform) -> f32 { std.f32.max(std.f32.max(place.basis.x.length(), place.basis.y.length()), place.basis.z.length()) }
+
+pub fn Raw.finish(move raw: Raw, wish: Wish) -> Made needs { std.tasks.Tasks } fails { assets.Broken } {
+    let order = raw.order()
+    if order.len() < raw.nodes.len() { raw.note("left out nodes that carry themselves") }
+    let first = raw.span(order)
+    if first.empty() { fail assets.Broken { what: "it has no triangles" } }
+    let size = first.high.sub(first.low)
+    let guess = if wish.guess { guessed(raw, std.f32.max(std.f32.max(size.x, size.y), size.z)) } else { 1.0 }
+    if !raw.unit_known { raw.note(if guess == 1.0 { "the file names no unit: read as metres" } else { "the file names no unit: read as ${if guess == 0.01 { "centimetres" } else { "millimetres" }}; use --scale when that is wrong" }) }
+    let scale = guess * wish.scale
+    if wish.height is .Some(height) { if size.y > 0.0 { scale = height / size.y } }
+    if scale != 1.0 && raw.unit_known { raw.note("size times ${steady(scale)}") }
+
+    let turn = wish.front.turn()
+    let low = turn.apply(first.low.scale(scale))
+    let high = turn.apply(first.high.scale(scale))
+    let (low, high) = (low.min(high), low.max(high))
+    let lift = geo.Vec3.ZERO
+    if wish.origin != .Keep {
+        lift.y = if wish.origin == .Middle { -(low.y + high.y) / 2.0 } else { -low.y }
+        if wish.origin == .Middle || low.x > 0.0 || high.x < 0.0 || low.z > 0.0 || high.z < 0.0 { lift.x = -(low.x + high.x) / 2.0; lift.z = -(low.z + high.z) / 2.0 }
+        if lift.length() < 0.002 * high.sub(low).length() { lift = geo.Vec3.ZERO }
+    }
+    if lift != geo.Vec3.ZERO { raw.note("moved by ${steady(lift.x)} ${steady(lift.y)} ${steady(lift.z)} m: ${if wish.origin == .Middle { "its middle is the origin now" } else { "it stands on the ground at the origin now" }}") }
+
+    if doubt(high.y - low.y) != "" { raw.note(doubt(high.y - low.y)) }
+
+    let model = assets.Model {}
+    let painter = Painter {}
+    for i in 0..raw.materials.len() { model.surfaces.push(painter.surface(mut raw, i)) }
+    model.sheets = move painter.sheets
+
+    model.limbs.push(assets.Limb { name: "model", at: lift, turn })
+    let limb_of: Vec<u32> = Vec.filled(raw.nodes.len(), NONE)
+    for at in order {
+        let node = raw.nodes[at.to_u64()]
+        let parent = if node.parent is .Some(parent) { limb_of[parent.to_u64()] } else { 0 }
+        limb_of[at.to_u64()] = model.limbs.len().to_u32()
+        model.limbs.push(assets.Limb { name: if node.name.len() > 0 { node.name.clone() } else { "part ${model.limbs.len()}" }, parent: .Some(parent), at: node.at.scale(scale), turn: node.turn.normalized(), size: node.size })
+    }
+    for skin in raw.skins {
+        if skin.bones.len() > assets.MOST_BONES { fail assets.Broken { what: "a skeleton has ${skin.bones.len()} bones, and 1024 are the most" } }
+        let made = assets.Skeleton {}
+        for i in 0..skin.bones.len() {
+            made.bones.push(std.num.min(limb_of[skin.bones[i].to_u64()], (model.limbs.len() - 1).to_u32()))
+            made.rest.push(geo.transform(skin.rest[i].basis, skin.rest[i].origin.scale(scale)))
+        }
+        model.skeletons.push(move made)
+    }
+
+    let places = raw.places(order)
+    let lost: u64 = 0
+    let bare: Option<u32> = .None
+
+    let bodies: std.Map<(u32, bool), u32> = std.Map.new()
+    let made_normals = false
+    for at in order {
+        let node = raw.nodes[at.to_u64()]
+        for number in node.parts {
+            let part = raw.parts[number.to_u64()]
+            let skinned = part.skinned && node.skin is .Some(_)
+            let limb = limb_of[at.to_u64()].to_u64()
+            if skinned { model.limbs[limb].skeleton = node.skin }
+            if bodies.lookup((number, skinned)) is .Some(old) { model.limbs[limb].bodies.push(old); continue }
+            let (mesh, broken) = part.mesh(scale, raw.turning(part))
+            lost += broken
+            if !part.normals { made_normals = true }
+            if mesh.empty() { continue }
+            if !skinned { for i in 0..mesh.corners().to_u64() { for k in 11..15u64 { mesh.numbers[i * stage.CORNER + k] = 0.0 } } }
+            if wish.levels && mesh.indices.len() / 3 > LEAST_TRIANGLES {
+                let stretch = if skinned { 1.0 } else { most_stretch(places[at.to_u64()]) }
+                for (edge, triangles) in stage.levels_of(mesh, 25.0) { mesh.level(edge * stretch, triangles) }
+            }
+            if part.material is .None && bare is .None { bare = .Some(model.surfaces.len().to_u32()); model.surfaces.push(assets.Surface { name: "plain", roughness: 0.7 }) }
+            let body = model.bodies.len().to_u32()
+            model.bodies.push(assets.Body { name: part.name.clone(), mesh, surface: part.material ?? bare ?? 0 })
+            bodies.insert((number, skinned), body)
+            model.limbs[limb].bodies.push(body)
+        }
+    }
+    if lost > 0 { raw.note("left out $lost triangle(s) without a surface") }
+    if made_normals { raw.note("made normals, the file has none") }
+    if model.surfaces.len() > MOST_MATERIALS { raw.note("${model.surfaces.len()} materials: each one costs a draw") }
+    raw.take_clips(mut model, limb_of, scale, wish.clips)
+    if model.skeletons.len() > 0 { hold_clips(mut model) }
+    Made { model, notes: raw.notes, facts: raw.facts, low: low.add(lift), high: high.add(lift) }
+}
+
+/// How the pictures of a part lie on it. The engine has one way for all pictures of a material: that of the colour.
+fn Raw.turning(mut raw: Raw, part: RawPart) -> Turning {
+    if part.material is .Some(material) {
+        let best: Option<Layer> = .None
+        for layer in raw.materials[material.to_u64()].layers { if best is .None || layer.slot == .Colour { best = .Some(layer) } }
+        if best is .Some(main) {
+            let differ = false
+            for layer in raw.materials[material.to_u64()].layers { if layer.uv != main.uv || layer.offset != main.offset || layer.scale != main.scale || layer.turn != main.turn { differ = true } }
+            if differ { raw.note("the pictures of \"${raw.materials[material.to_u64()].name}\" lie on the mesh in different ways: all follow the colour now") }
+            return Turning { offset: main.offset, scale: main.scale, angle: main.turn, second: main.uv == 1 }
+        }
+    }
+    Turning {}
+}

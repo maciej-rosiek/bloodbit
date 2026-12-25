@@ -20,6 +20,32 @@ A program that you make with bloodbit contains all of this, so give both files w
 | [MoltenVK](https://github.com/KhronosGroup/MoltenVK) | Apache 2.0 | fetched by `tools/setup.sh` on macOS, a file in each finished game for macOS with its licence | not in this repository |
 | [Blood packages `image`, `svg`, `xml`, `color`](https://github.com/anomalyco/blood) | MIT | fetched and linked by `blood` | not in this repository |
 
+`tools/bit add` uses these libraries in a program of its own, `bloodbit-read`. `tools/reader.sh` fetches them by exact version. They are not in this
+repository, and never in a game.
+
+| Work | Licence | For |
+| --- | --- | --- |
+| [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 | MIT | glTF, GLB |
+| [ufbx](https://github.com/ufbx/ufbx) 0.25.0 | MIT or public domain | FBX, OBJ |
+| [tinyply](https://github.com/ddiakopoulos/tinyply) 3.0 | public domain | PLY |
+| [Draco](https://github.com/google/draco) 1.5.9 | Apache 2.0 | packed meshes in glTF |
+| [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | packed meshes in glTF |
+| [stb_image, stb_vorbis](https://github.com/nothings/stb) | MIT or public domain | PNG, JPEG, TGA, HDR; a check of Ogg Vorbis |
+| [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
+| [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR |
+| [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |
+| [bcdec](https://github.com/iOrange/bcdec) | MIT or public domain | DDS |
+| [dr_libs](https://github.com/mackron/dr_libs) | MIT-0 or public domain | WAV, MP3, FLAC |
+| [libogg](https://github.com/xiph/ogg) 1.3.6, [libvorbis](https://github.com/xiph/vorbis) 1.3.7 | BSD 3-Clause | writes Ogg Vorbis |
+| [miniz](https://github.com/richgel999/miniz) 3.1.2 | MIT | ZIP |
+
+These assets are in the examples:
+
+| Asset | Licence | Where |
+| --- | --- | --- |
+| Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model` |
+| [Brick Wall 001](https://polyhaven.com/a/brick_wall_001) by Dimitrios Savva and Rob Tuytel, Poly Haven | CC0 1.0 | `examples/hero/bricks.material` |
+
 The full texts for the two fonts are in `packages/engine/theme/LICENSES.txt`.
 
 ## MIT licence

@@ -1,0 +1,207 @@
+/// The command itself.
+namespace bring
+
+/// Which of two files of the same thing is read with less loss.
+fn worth(ending: str) -> u32 { match ending { "glb" => 9, "gltf" => 8, "vrm" => 8, "fbx" => 7, "blend" => 6, "obj" => 5, "ply" => 4, "usdc" => 4, "usda" => 4, "stl" => 3, "wav" => 5, "flac" => 4, "ogg" => 3, "mp3" => 2, "ttf" => 5, "otf" => 4, _ => 1 } }
+
+fn files_in(folder: str) -> Vec<str> needs { std.sys.Fs } fails { Trouble } {
+    let entries = try { std.fs_ops.walk_dir(folder)? } catch { _ => fail Trouble { message: "cannot look into $folder" } }
+    let files: Vec<str> = []
+    for entry in entries { if !entry.is_dir && !entry.path.contains("/__MACOSX/") && !file_of(entry.path).starts_with(".") { files.push(entry.path.clone()) } }
+    files.sort()
+    files
+}
+
+/// Of files with the same name and different endings the best one.
+fn best_of(files: [str], kind: Kind) -> Vec<str> {
+    let best: Vec<str> = []
+    let known: std.Map<str, u64> = std.Map.new()
+    for file in files {
+        let (ending, name) = ending_of(file)
+        let own = kind_of(ending)
+        if own != kind && !(kind == .Model && own == .Blender) { continue }
+        let key = name.lower()
+        if known.lookup(key) is .Some(at) { if worth(ending) > worth(ending_of(best[at]).0) { best[at] = file.clone() } } else { known.insert(key, best.len()); best.push(file.clone()) }
+    }
+    best
+}
+
+/// The licence that a text file of an archive names. Its words are only data.
+fn licence_in(files: [str]) -> str needs { std.sys.Fs } {
+    for file in files {
+        let (ending, name) = ending_of(file)
+        let small = name.lower()
+        if !(ending == "txt" || ending == "md" || ending == "") || !(small.contains("licen") || small.contains("readme") || small.contains("read me") || small.contains("credit")) { continue }
+        let bytes = std.sys.Fs.read_regular_bounded(file, 65536) ?? continue
+        let text = (std.text.from_utf8(bytes.into_vec()) ?? continue).lower()
+        for word in ["cc0", "publicdomain/zero", "by-nc-nd", "by-nc-sa", "by-nc", "by-nd", "by-sa", "licenses/by/", "cc by 4.0", "cc by 3.0", "cc-by", "attribution 4.0", "attribution 3.0", "sil open font", "open font license", "mit license"] {
+            if text.contains(word) { return licence_name(if word.starts_with("by-") { "cc-$word" } else if word.starts_with("sil") { "ofl" } else { word.clone() }) }
+        }
+    }
+    ""
+}
+
+/// Blender turns the scenes of its own files and USD into glTF, without starting anything that is in them.
+fn Bench.through_blender(mut bench: Bench, file: str) -> str needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let to = bench.new_path("glb")
+    let script = bench.new_path("py")
+    save(script, std.bytes.of_str(BLENDER))?
+    let _ = run("blender", ["--background", "--factory-startup", "--disable-autoexec", "--python-exit-code", "3", "--python", script, "--", std.sys.Fs.resolve(file) ?? file.clone(), to.clone()], 300) ?? fail Trouble { message: "${file_of(file)} needs the program Blender on the PATH, and it did not start or took too long" }
+    if !(std.sys.Fs.exists(to) ?? false) { fail Trouble { message: "Blender cannot read ${file_of(file)}" } }
+    to
+}
+
+const BLENDER: str = "import bpy, sys\nsource, target = sys.argv[sys.argv.index('--') + 1:]\nif source.lower().endswith('.blend'):\n    bpy.ops.wm.open_mainfile(filepath=source, use_scripts=False, load_ui=False)\nelse:\n    bpy.ops.wm.read_factory_settings(use_empty=True)\n    bpy.ops.wm.usd_import(filepath=source)\nbpy.ops.export_scene.gltf(filepath=target, export_format='GLB', export_apply=True, export_yup=True, export_cameras=False, export_lights=False)\n"
+
+fn Bench.add_file(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Vec<Told> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let (ending, _) = ending_of(file)
+    match kind_of(ending) {
+        .Model => [bench.add_model(file, order, name, known)?]
+        .Picture => [bench.add_picture(file, order, name, known)?]
+        .Sound => [bench.add_other(file, order, name, known, .Sound)?]
+        .Font => [bench.add_other(file, order, name, known, .Font)?]
+        .Blender => { let made = bench.through_blender(file)?; [bench.add_model(made, order, name, known)?] }
+        .Archive => {
+            if ending == "usdz" { let made = bench.through_blender(file)?; return [bench.add_model(made, order, name, known)?] }
+            let to = bench.new_path("files")
+            let answer = bench.read("unpack", file, [to.clone()])?
+            let list = bench.add_folder(to, order, name, known)?
+            for line in answer.out.split("\n") { if line.starts_with("note ") && list.len() > 0 { list[0].notes.push(line[5..line.len].clone()) } }
+            list
+        }
+        .Other => fail Trouble { message: "${file_of(file)}: files with the ending \"$ending\" are not known. Known are glb gltf fbx obj stl ply blend usd, png jpg webp tga hdr exr ktx2 dds, wav ogg mp3 flac, ttf otf, zip" }
+    }
+}
+
+fn Bench.add_folder(mut bench: Bench, folder: str, order: Order, name: str, known: Source) -> Vec<Told> needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    let files = files_in(folder)?
+    let about = known.clone()
+    if about.licence == "" { about.licence = licence_in(files) }
+    let fits = files.clone()
+    if order.only != "" { fits.retain({ (one: str) -> bool => file_of(one).lower().contains(order.only.lower()) }) }
+    for kind in [Kind.Model, Kind.Picture, Kind.Sound, Kind.Font] {
+        let found = best_of(fits, kind)
+        if found.len() == 0 { continue }
+        if kind == .Picture {
+            let set = set_of(found)
+            if set.len() > 1 { return [bench.add_material(set, order, name, about)?] }
+        }
+        if found.len() > 1 && !order.all && order.only == "" {
+            let names: Vec<str> = []
+            for file in found { names.push(ending_of(file).1.clone()) }
+            fail Trouble { message: "it has ${found.len()} files: ${listed(names, 60)}\nTake some with --only WORD, or all with --all" }
+        }
+        let list: Vec<Told> = []
+        let taken: std.Set<str> = std.Set.new()
+        for file in found {
+            let own = if found.len() == 1 { name.clone() } else { plain_name(ending_of(file).1) }
+            if found.len() == 1 && order.name == "" && order.only != "" { own = plain_name(ending_of(file).1) }
+            let count: u64 = 2
+            let first = own.clone()
+            while taken.contains(own) { own = "$first-$count"; count += 1 }
+            taken.insert(own.clone())
+            let title = about.clone()
+            if found.len() > 1 { title.title = if about.title == "" { ending_of(file).1 } else { "${ending_of(file).1} (${about.title})" } }
+            for told in bench.add_file(file, order, own, title)? { list.push(told.clone()) }
+        }
+        return list
+    }
+    fail Trouble { message: "nothing in it that the engine can use" }
+}
+
+fn Told.write(told: Told) -> str {
+    let made = "${told.path}\n"
+    for line in told.lines { made = "$made  $line\n" }
+    for note in told.notes { made = "$made  changed: $note\n" }
+    let source = told.source
+    made = "$made  licence ${if source.licence == "" { "not known" } else { source.licence.clone() }}, by ${if source.author == "" { "an unknown author" } else { source.author.clone() }}${if source.address == "" { "" } else { ", ${source.address}" }}\n"
+    let warning = may(source.licence).warning()
+    if warning != "" { made = "$made  $warning\n" }
+    "$made  use: ${told.use_}\n"
+}
+
+fn Told.save_source(told: Told) needs { std.sys.Fs } fails { Trouble } {
+    let source = told.source.clone()
+    source.changes = listed(told.notes, 20)
+    save("${told.path}.txt", std.bytes.of_str(source.text()))?
+}
+
+/// All assets of a folder with what is known about them, by name.
+fn sources_in(folder: str) -> Vec<(str, Source)> needs { std.sys.Fs } fails { Trouble } {
+    let list: Vec<(str, Source)> = []
+    for file in files_in(folder)? {
+        let (ending, _) = ending_of(file)
+        match ending { "model" | "material" | "picture" | "ogg" | "ttf" => {}, _ => continue }
+        let bytes = std.sys.Fs.read("$file.txt") ?? []
+        list.push((file_of(file), Source.read(std.text.from_utf8(bytes) ?? "")))
+    }
+    list
+}
+
+fn credits(folder: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let list = sources_in(folder)?
+    let text = "This game uses the work of others:\n\n"
+    let doubts = ""
+    for (name, source) in list {
+        text = "$text${source.credit(name)}\n"
+        let warning = may(source.licence).warning()
+        if warning != "" { doubts = "$doubts$name: $warning\n" }
+    }
+    save("$folder/CREDITS.txt", std.bytes.of_str(text))?
+    "$folder/CREDITS.txt: ${list.len()} assets\n$doubts"
+}
+
+fn told_licences(folder: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let text = ""
+    for (name, source) in sources_in(folder)? {
+        let warning = may(source.licence).warning()
+        text = "$text$name: ${if source.licence == "" { "not known" } else { source.licence.clone() }}${if warning == "" { "" } else { "  $warning" }}\n"
+    }
+    text
+}
+
+fn add(order: Order, mut bench: Bench) -> str needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    if order.words.len() == 0 { fail Trouble { message: "add what? Give a file, an address or an id" } }
+    let text = ""
+    for word in order.words {
+        let there = std.sys.Fs.stat(word) ?? fail Trouble { message: "no file $word" }
+        let name = if order.name != "" { order.name.clone() } else { plain_name(ending_of(word).1) }
+        let list = if there.kind == .Dir { bench.add_folder(word, order, name, Source {})? } else { bench.add_file(word, order, name, Source {})? }
+        for told in list {
+            told.save_source()?
+            text = "$text${told.write()}"
+            let picture = if order.look { bench.look_at(told.path) } else { "" }
+            if picture != "" { text = "$text  look at: $picture\n" }
+        }
+    }
+    let _ = credits(order.folder)?
+    text
+}
+
+fn work(words: [str]) -> str needs { std.sys.Host, std.tasks.Tasks } fails { Trouble } {
+    let order = Order.read(words)?
+    match order.verb {
+        "add" => {
+            let folder = "${std.sys.temp_dir()}/bloodbit-${std.sys.Clock.now()}"
+            try { std.sys.Fs.create_dir_mode(folder, 448)? } catch { _ => fail Trouble { message: "cannot make a folder for the work in between" } }
+            let bench = Bench { reader: std.sys.Env.var("BLOODBIT_READER") ?? "bloodbit-read", look: std.sys.Env.var("BLOODBIT_LOOK") ?? "", folder: folder.clone() }
+            let answer = try add(order, mut bench)
+            let _ = try std.sys.Fs.remove_tree(folder)
+            answer?
+        }
+        "credits" => credits(order.folder)?
+        "licences" | "licenses" => told_licences(order.folder)?
+        "help" => HELP.clone()
+        _ => fail Trouble { message: "${order.verb} is not known\n$HELP" }
+    }
+}
+
+fn told(words: [str]) -> u8 needs { std.sys.Host, std.tasks.Tasks } {
+    try { std.sys.Stdio.write_out(work(words)?)?; 0 } catch { Trouble { message } => { std.sys.Stdio.eprintln(message); 1 }, std.sys.IoError { .. } => 1 }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words: Vec<str> = []
+    while std.sys.Env.arg(words.len()) is .Some(word) { words.push(word) }
+    provide { std.tasks.PoolTasks } { told(words) }
+}
