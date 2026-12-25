@@ -1,0 +1,79 @@
+import { gpuCalls, openCard } from "./gpu.js";
+import { Memory, struct } from "./memory.js";
+import { windowCalls } from "./window.js";
+
+const canvas = document.querySelector("canvas");
+const message = document.querySelector("#message");
+const say = (state, text = "") => {
+    document.documentElement.dataset.state = state;
+    message.textContent = text;
+};
+
+const fail = (error) => {
+    console.error(error);
+    say("failed", error.message);
+};
+
+const TRAP = struct({ kind: "u32", place: "u32", name: "u32", nameLength: "u32" });
+
+function told(error, memory) {
+    if (!(error instanceof WebAssembly.RuntimeError)) return error;
+    const { kind, place, name, nameLength } = memory.read(memory.exports.__blood_last_trap_ptr(), TRAP);
+    return new Error(`The game broke (trap ${kind} at ${place}${nameLength ? ` in ${memory.text(name, nameLength)}` : ""})\n${error.stack}`);
+}
+
+async function readFiles() {
+    const names = await (await fetch("files.json")).json();
+    return new Map(await Promise.all(names.map(async (name) => {
+        const answer = await fetch(name);
+        if (!answer.ok) throw new Error(`${name}: ${answer.status}`);
+        return [name, new Uint8Array(await answer.arrayBuffer())];
+    })));
+}
+
+function pageCalls(memory, files) {
+    const variables = new URLSearchParams(location.search);
+    const file = (path, length) => files.get(memory.text(path, length).replace(/^\/+/, ""));
+    return {
+        page_now: () => performance.now(),
+        page_wall: () => Date.now(),
+        page_say(text, length) { console.log(memory.text(text, length).trimEnd()); },
+        page_length: (path, length) => file(path, length)?.length ?? -1,
+        page_read(path, length, to) { memory.bytes(to, file(path, length).length).set(file(path, length)); },
+        page_variable(name, length, to, room) {
+            const value = variables.get(memory.text(name, length));
+            return value === null ? -1 : memory.putText(to, room, value);
+        },
+    };
+}
+
+async function play() {
+    say("loading", "Loading ...");
+    const complain = (text) => console.error(text);
+    const [card, files, module] = await Promise.all([openCard(), readFiles(), WebAssembly.compileStreaming(fetch("game.wasm"))]);
+    card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
+    const memory = new Memory();
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files), ...windowCalls({ memory, canvas }), ...gpuCalls({ memory, card, canvas, complain }) };
+    const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
+    if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
+    const { exports } = await WebAssembly.instantiate(module, { env: calls });
+    memory.exports = exports;
+    exports.__wasm_call_ctors();
+    const game = exports.start();
+    if (!game) throw new Error("The game did not start. The console says why.");
+    say("running");
+    await new Promise((end, stop) => {
+        const turn = () => {
+            try {
+                if (exports.step(game)) requestAnimationFrame(turn);
+                else end();
+            } catch (error) {
+                stop(told(error, memory));
+            }
+        };
+        requestAnimationFrame(turn);
+    });
+    say("ended");
+}
+
+play().catch(fail);

@@ -11,17 +11,9 @@ else
     to="dist/$name-linux"; data="$to"; program="$to"
 fi
 [ ! -e "$to" ] || rm -r "$to"
-mkdir -p "$program" "$data/engine/render" "$data/engine/engine"
+mkdir -p "$program" "$data"
 blood build "$name.main" --release -o "$program/$name"
-cp -r "$bloodbit/packages/render/shaders" "$data/engine/render/"
-cp -r "$bloodbit/packages/engine/theme" "$data/engine/engine/"
-cp "$bloodbit/LICENSE" "$data/LICENSE-bloodbit.txt"
-cp "$bloodbit/THIRD_PARTY.md" "$data/"
-[ ! -d assets ] || cp -r assets "$data/"
-if [ -d "examples/$name" ]; then
-    mkdir -p "$data/examples/$name"
-    find "examples/$name" -type f ! -name '*.blood' -exec cp {} "$data/examples/$name/" \;
-fi
+sh "$bloodbit/tools/data.sh" "$name" "$data"
 if [ "$(uname)" = Darwin ]; then
     cp "$bloodbit/packages/gpu/vendor/moltenvk/libMoltenVK.dylib" "$program/"
     cp "$bloodbit/packages/gpu/vendor/moltenvk/LICENSE" "$data/LICENSE-moltenvk.txt"

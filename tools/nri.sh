@@ -7,11 +7,12 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 git clone -q --depth 1 -b $VERSION https://github.com/NVIDIA-RTX/NRI.git "$work/src"
 if [ "$(uname)" = Darwin ]; then
-    # The Vulkan of macOS is MoltenVK, a file beside the program.
-    sed 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|' "$work/src/Source/Shared/SharedExternal.h" > "$work/loader.h"
-    mv "$work/loader.h" "$work/src/Source/Shared/SharedExternal.h"
-    sed 's|find_package(Vulkan REQUIRED)||' "$work/src/CMakeLists.txt" > "$work/lists.txt"
-    mv "$work/lists.txt" "$work/src/CMakeLists.txt"
+    # The Vulkan of macOS is MoltenVK, a file beside the program, without the loader and the SDK of Vulkan.
+    change() { sed "$2" "$work/src/$1" > "$work/changed" && mv "$work/changed" "$work/src/$1"; }
+    change Source/Shared/SharedExternal.h 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|'
+    change CMakeLists.txt 's|find_package(Vulkan REQUIRED)||'
+    change Source/Creation/Creation.cpp 's|std::array<const char\*, 2> instanceExtensions = {\(.*\), VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}|std::array<const char*, 1> instanceExtensions = {\1}|; /flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR/d'
+    change Source/VK/DeviceVK.hpp '/push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)/d; /VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR/d'
 fi
 flags=""
 for folder in $HEADERS; do flags="$flags -I$folder"; done
