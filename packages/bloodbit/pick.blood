@@ -14,7 +14,7 @@ pub fn Scene.ray(me: Scene, at: geo.Vec2, aspect: f32) -> geo.Ray {
 pub fn Scene.seen(me: Scene, place: geo.Vec3, aspect: f32) -> geo.Vec3 { me.seen_through().seen(place, aspect) }
 
 /// The nearest triangle that the line meets, of all meshes that are shown.
-pub fn Scene.cast(me: Scene, ray: geo.Ray) -> Option<Hit> {
+pub fn Scene.cast(mut me: Scene, ray: geo.Ray) -> Option<Hit> {
     let line = geo.Ray { from_: ray.from_, way: ray.way.normalized() }
     let best: Option<Hit> = Option.None
     for i in 0..me.entries.len() {
@@ -26,8 +26,8 @@ pub fn Scene.cast(me: Scene, ray: geo.Ray) -> Option<Hit> {
         let place = me.shape_place(node)
         if place.basis.determinant() == 0.0 { continue }
         let near = if best is .Some(hit) { hit.distance } else { std.f32.INFINITY }
-        let mesh = me.geometries[geometry.index.to_u64()]
-        let met = if me.entries[i].strings is .Some(_) { meets_room(mesh, line.seen_from(place), near) } else { meets_mesh(mesh, line.seen_from(place), near) }
+        let at = geometry.index.to_u64()
+        let met = if me.entries[i].strings is .Some(_) { meets_room(me.geometries[at], line.seen_from(place), near) } else { me.meets_mesh(at, line.seen_from(place), near) }
         if met is .Some(met) {
             let normal = place.basis.inverse().transposed().apply(met.normal).normalized()
             best = .Some(Hit { node, at: line.at(met.distance), normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, distance: met.distance })
@@ -45,21 +45,49 @@ fn meets_room(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
     if distance > before { .None } else { .Some(Met { distance, normal: ray.way.neg() }) }
 }
 
-fn meets_mesh(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
-    if mesh.empty() { return .None }
-    let room = ray.meets_box(geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }) ?? return .None
+/// From so many triangles on a mesh gets a tree at its first question.
+const MANY_TRIANGLES: u64 = 64
+
+fn Scene.meets_mesh(mut me: Scene, geometry: u64, ray: geo.Ray, before: f32) -> Option<Met> {
+    let count = me.geometries[geometry].full().to_u64() / 3
+    if count == 0 { return .None }
+    let room = ray.meets_box(geo.Aabb { at: me.geometries[geometry].low, size: me.geometries[geometry].high.sub(me.geometries[geometry].low) }) ?? return .None
     if room > before { return .None }
-    let nearest = before
+    if count < MANY_TRIANGLES {
+        let met: Option<Met> = Option.None
+        for i in 0..count { if meets_corner(me.geometries[geometry], i, ray, if met is .Some(old) { old.distance } else { before }) is .Some(new) { met = .Some(new) } }
+        return met
+    }
+    me.sort(geometry)
+    let longest = std.f32.min(before, room + me.geometries[geometry].high.distance_to(me.geometries[geometry].low) / std.f32.max(ray.way.length(), 1e-9) + 0.001)
     let met: Option<Met> = Option.None
+    me.sorted[geometry].along(ray.from_, ray.way.scale(longest), geo.Vec3.ZERO, { item, share =>
+        if meets_corner(me.geometries[geometry], item.to_u64(), ray, share * longest) is .Some(new) { met = .Some(new); new.distance / longest } else { share }
+    })
+    met
+}
+
+fn Scene.sort(mut me: Scene, geometry: u64) {
+    while me.sorted.len() <= geometry { me.sorted.push(bump.Tree {}) }
+    if !me.sorted[geometry].empty() { return }
+    let mesh = me.geometries[geometry]
+    let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
     for i in 0..mesh.full().to_u64() / 3 {
         let a = mesh.place(mesh.indices[i * 3])
         let b = mesh.place(mesh.indices[i * 3 + 1])
         let c = mesh.place(mesh.indices[i * 3 + 2])
-        if ray.meets_triangle(a, b, c) is .Some(found) {
-            if found.x >= nearest { continue }
-            nearest = found.x
-            met = .Some(Met { distance: found.x, normal: c.sub(a).cross(b.sub(a)) })
-        }
+        boxes.push((a.min(b).min(c), a.max(b).max(c)))
     }
-    met
+    me.sorted[geometry] = bump.Tree.of(boxes)
+}
+
+fn Scene.unsort(mut me: Scene, geometry: u32) { if geometry.to_u64() < me.sorted.len() { me.sorted[geometry.to_u64()] = bump.Tree {} } }
+
+fn meets_corner(mesh: stage.Mesh, i: u64, ray: geo.Ray, before: f32) -> Option<Met> {
+    let a = mesh.place(mesh.indices[i * 3])
+    let b = mesh.place(mesh.indices[i * 3 + 1])
+    let c = mesh.place(mesh.indices[i * 3 + 2])
+    let found = ray.meets_triangle(a, b, c) ?? return .None
+    if found.x >= before { return .None }
+    .Some(Met { distance: found.x, normal: c.sub(a).cross(b.sub(a)) })
 }

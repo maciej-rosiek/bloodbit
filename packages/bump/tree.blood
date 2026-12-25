@@ -28,6 +28,8 @@ fn surface(low: geo.Vec3, high: geo.Vec3) -> f32 {
     size.x * size.y + size.y * size.z + size.z * size.x
 }
 
+pub fn Tree.empty(tree: Tree) -> bool { tree.root == NOTHING }
+
 fn Tree.fresh(mut tree: Tree, branch: Branch, height: u32) -> u32 {
     if tree.free != NOTHING {
         let at = tree.free
@@ -61,7 +63,7 @@ fn Tree.hang(mut tree: Tree, leaf: u32) {
     let at = tree.root
     while !tree.branches[at.to_u64()].item() {
         let here = tree.branches[at.to_u64()]
-        let whole = surface(here.low.min(new.low), here.high.max(new.high))
+        let whole = surface(lower(here.low, new.low), higher(here.high, new.high))
         let below = 2.0 * (whole - surface(here.low, here.high))
         let one = tree.cost(here.one, new)
         let other = tree.cost(here.other, new)
@@ -70,7 +72,7 @@ fn Tree.hang(mut tree: Tree, leaf: u32) {
     }
     let beside = tree.branches[at.to_u64()]
     let parent = tree.above[at.to_u64()]
-    let joint = tree.fresh(Branch { low: beside.low.min(new.low), one: at, high: beside.high.max(new.high), other: leaf }, tree.heights[at.to_u64()] + 1)
+    let joint = tree.fresh(Branch { low: lower(beside.low, new.low), one: at, high: higher(beside.high, new.high), other: leaf }, tree.heights[at.to_u64()] + 1)
     tree.above[at.to_u64()] = joint
     tree.above[leaf.to_u64()] = joint
     tree.above[joint.to_u64()] = parent
@@ -80,7 +82,7 @@ fn Tree.hang(mut tree: Tree, leaf: u32) {
 
 fn Tree.cost(tree: Tree, at: u32, new: Branch) -> f32 {
     let branch = tree.branches[at.to_u64()]
-    let grown = surface(branch.low.min(new.low), branch.high.max(new.high))
+    let grown = surface(lower(branch.low, new.low), higher(branch.high, new.high))
     if branch.item() { grown } else { grown - surface(branch.low, branch.high) }
 }
 
@@ -102,8 +104,8 @@ fn Tree.fit(mut tree: Tree, at: u32) {
     let branch = tree.branches[at.to_u64()]
     let one = tree.branches[branch.one.to_u64()]
     let other = tree.branches[branch.other.to_u64()]
-    tree.branches[at.to_u64()].low = one.low.min(other.low)
-    tree.branches[at.to_u64()].high = one.high.max(other.high)
+    tree.branches[at.to_u64()].low = lower(one.low, other.low)
+    tree.branches[at.to_u64()].high = higher(one.high, other.high)
     tree.heights[at.to_u64()] = 1 + std.num.max(tree.heights[branch.one.to_u64()], tree.heights[branch.other.to_u64()])
 }
 
@@ -185,7 +187,7 @@ pub fn Tree.near(tree: Tree, low: geo.Vec3, high: geo.Vec3, see: |u32|) {
 /// Sends a box of this half size along `way`. Calls `see` with the items on the line, near ones first; `see` gives the share of `way` that is still of interest.
 pub fn Tree.along(tree: Tree, from_: geo.Vec3, way: geo.Vec3, half: geo.Vec3, see: |u32, f32| -> f32) {
     if tree.root == NOTHING { return }
-    let turned = geo.vec3(1.0 / way.x, 1.0 / way.y, 1.0 / way.z)
+    let turned = geo.vec3(turned_over(way.x), turned_over(way.y), turned_over(way.z))
     let reach: f32 = 1.0
     let waiting: [(u32, f32); 96] = [(0, 0.0); 96]
     let count: u64 = 0
@@ -206,17 +208,20 @@ pub fn Tree.along(tree: Tree, from_: geo.Vec3, way: geo.Vec3, half: geo.Vec3, se
     }
 }
 
+@inline(always) fn less(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline(always) fn more(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline(always) fn lower(a: geo.Vec3, b: geo.Vec3) -> geo.Vec3 { geo.Vec3 { x: less(a.x, b.x), y: less(a.y, b.y), z: less(a.z, b.z) } }
+@inline(always) fn higher(a: geo.Vec3, b: geo.Vec3) -> geo.Vec3 { geo.Vec3 { x: more(a.x, b.x), y: more(a.y, b.y), z: more(a.z, b.z) } }
+
+/// One divided by the number, and a large number for zero.
+fn turned_over(way: f32) -> f32 { if std.f32.abs(way) < 1e-20 { 1e20 } else { 1.0 / way } }
+
 /// The share of the way where the line comes into the box, or infinity.
-fn Branch.entered(branch: Branch, from_: geo.Vec3, turned: geo.Vec3, half: geo.Vec3) -> f32 {
-    let low = branch.low.sub(half).sub(from_)
-    let high = branch.high.add(half).sub(from_)
-    let near: f32 = 0.0
-    let far = std.f32.INFINITY
-    for (low, high, turned) in [(low.x, high.x, turned.x), (low.y, high.y, turned.y), (low.z, high.z, turned.z)] {
-        if std.f32.abs(turned) == std.f32.INFINITY { if low > 0.0 || high < 0.0 { return std.f32.INFINITY }; continue }
-        near = std.f32.max(near, std.f32.min(low * turned, high * turned))
-        far = std.f32.min(far, std.f32.max(low * turned, high * turned))
-    }
+@inline(always) fn Branch.entered(branch: Branch, from_: geo.Vec3, turned: geo.Vec3, half: geo.Vec3) -> f32 {
+    let one = branch.low.sub(half).sub(from_).mul(turned)
+    let other = branch.high.add(half).sub(from_).mul(turned)
+    let near = more(more(less(one.x, other.x), less(one.y, other.y)), more(less(one.z, other.z), 0.0))
+    let far = less(less(more(one.x, other.x), more(one.y, other.y)), more(one.z, other.z))
     if near <= far { near } else { std.f32.INFINITY }
 }
 
@@ -257,8 +262,8 @@ fn divide(mut leaves: Vec<Leaf>, first: u64, end: u64, depth: u32) -> u64 {
     let high = geo.Vec3.LOWEST
     for i in first..end {
         let middle = leaves[i].low.add(leaves[i].high).scale(0.5)
-        low = low.min(middle)
-        high = high.max(middle)
+        low = lower(low, middle)
+        high = higher(high, middle)
     }
     let size = high.sub(low)
     let axis: i32 = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 }
@@ -274,9 +279,8 @@ fn divide(mut leaves: Vec<Leaf>, first: u64, end: u64, depth: u32) -> u64 {
     let bins: [Bin; 12] = [Bin {}; 12]
     for i in first..end {
         let bin = ((leaves[i].middle(axis) - from_) * per_metre).to_u64()
-        bins[bin].count += 1
-        bins[bin].low = bins[bin].low.min(leaves[i].low)
-        bins[bin].high = bins[bin].high.max(leaves[i].high)
+        let old = bins[bin]
+        bins[bin] = Bin { count: old.count + 1, low: lower(old.low, leaves[i].low), high: higher(old.high, leaves[i].high) }
     }
     let right: [f32; 12] = [0.0; 12]
     let sum = Bin {}
@@ -305,4 +309,4 @@ fn divide(mut leaves: Vec<Leaf>, first: u64, end: u64, depth: u32) -> u64 {
     if at == first || at == end { half } else { at }
 }
 
-fn Bin.with_(one: Bin, other: Bin) -> Bin { Bin { count: one.count + other.count, low: one.low.min(other.low), high: one.high.max(other.high) } }
+fn Bin.with_(one: Bin, other: Bin) -> Bin { Bin { count: one.count + other.count, low: lower(one.low, other.low), high: higher(one.high, other.high) } }

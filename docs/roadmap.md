@@ -29,7 +29,9 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Entities in tight arrays, with rules on all threads | (none) | `ecs`, `bloodbit.Crowd`, [docs/ecs.md](ecs.md) |
 | Perspective and flat cameras | `PerspectiveCamera`, `OrthographicCamera` | `Lens` |
 | Orbit and first-person controls | `OrbitControls`, `PointerLockControls` | `Orbit`, `Walk` |
-| Picking | `Raycaster` | `App.pick`, `Scene.cast` |
+| Picking, with a tree for large meshes | `Raycaster`, (three-mesh-bvh) | `App.pick`, `Scene.cast` |
+| Bodies, line and shape casts, touches | (Rapier) | `bump.Space`, `Scene.body`, [docs/bump.md](bump.md) |
+| A character that walks, climbs steps and slides along walls | (Rapier) | `bump.Walker`, `Walk.step` |
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
@@ -133,13 +135,12 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 ## Missing, by value for a small game
 
 1. **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
-5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
+5. **Bodies with weight and joints**: only when a small library fits. Shapes, casts and a character are done.
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
 14. **Shadows of the sun in steps** (cascades), sharp near and far at once.
-15. **Faster picking** for large meshes: today a line tries every triangle of each mesh whose box it meets.
 16. **Pictures of the surroundings** (environment maps) for metal and glass. Today they see only the sky colours.
 17. **Terrain**, and **ways to walk** (pathfinding).
 18. **Lines, text in 3D, decals**, debug drawing.

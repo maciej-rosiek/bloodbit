@@ -155,3 +155,43 @@ test "a changed material gets a look for its new pictures" {
     assert to.materials[0].look != before
     assert to.materials[0].pictures[0] is .Some(_)
 }
+
+test "a line meets the same triangle in a mesh with a tree and in one without" {
+    let scene = Scene {}
+    let ring = scene.geometry(torus(1.7, 0.35))
+    let node = scene.mesh(ring, scene.material(Standard {}))
+    scene.turn_to(node, euler(0.4, 0.3, 0.2))
+    scene.size_to(node, vec3(1.0, 2.0, 1.0))
+    let chance = geo.Chance.new(4)
+    let hits: i32 = 0
+    for _ in 0..500 {
+        let line = ray(vec3(chance.single() * 6.0 - 3.0, chance.single() * 6.0 - 3.0, 6.0), vec3(chance.single() - 0.5, chance.single() - 0.5, -2.0).normalized())
+        let nearest = std.f32.INFINITY
+        let here = line.seen_from(scene.world(node))
+        for i in 0..scene.geometries[0].full().to_u64() / 3 { if meets_corner(scene.geometries[0], i, here, nearest) is .Some(met) { nearest = met.distance } }
+        if scene.cast(line) is .Some(hit) { hits += 1; assert std.f32.abs(hit.distance - nearest) < 0.0001 } else { assert nearest == std.f32.INFINITY }
+    }
+    assert hits > 100 && !scene.sorted[0].empty()
+    scene.reshape(ring, box(1.0, 1.0, 1.0))
+    assert scene.sorted[0].empty() && scene.cast(ray(vec3(1.7, 0.0, 6.0), AHEAD)) is .None
+}
+
+test "a node with its children is one body, with their sizes" {
+    let scene = Scene {}
+    let table = scene.group()
+    let top = scene.add(box(1.0, 1.0, 1.0), Standard {})
+    assert scene.attach(top, table)
+    scene.size_to(top, vec3(2.0, 0.1, 1.0))
+    scene.move_to(top, vec3(0.0, 1.0, 0.0))
+    scene.move_to(table, vec3(5.0, 0.0, 0.0))
+    scene.turn_to(table, turned(UP, PI / 2.0))
+    let space = bump.Space {}
+    let body = scene.body(table, mut space)
+    let hit = space.ray(vec3(5.0, 3.0, 0.9), DOWN.scale(9.0))
+    assert hit is .Some(_)
+    if hit is .Some(met) { assert std.f32.abs(met.distance - 1.95) < 0.001 && Node.tagged(space.tag(met.body)) == table }
+    assert space.ray(vec3(5.9, 3.0, 0.0), DOWN.scale(9.0)) is .None
+    scene.move_to(table, vec3(-5.0, 0.0, 0.0))
+    space.put(body, scene.world_position(table), scene.world_turn(table))
+    assert space.ray(vec3(5.0, 3.0, 0.9), DOWN.scale(9.0)) is .None && space.ray(vec3(-5.0, 3.0, 0.9), DOWN.scale(9.0)) is .Some(_)
+}

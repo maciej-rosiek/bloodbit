@@ -1,0 +1,62 @@
+/// How long the questions of `bump` take, without a window: `blood build court.measure.main --release -o dist/measure`.
+namespace court.measure
+
+fn say(name: str, from_: u64, count: u64) needs { std.sys.Stdio } {
+    let took = std.perf.now_ns() - from_
+    std.sys.Stdio.eprintln("  $name: ${took / count} ns each, ${took / 1000} us for $count")
+}
+
+fn spot(mut chance: geo.Chance, wide: f32, high: f32) -> geo.Vec3 { geo.vec3((chance.single() - 0.5) * wide, chance.single() * high, (chance.single() - 0.5) * wide) }
+
+/// Hills of `side` x `side` x 2 triangles, half a metre wide.
+fn hills(mut space: bump.Space, side: u32) -> bump.Shape {
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    for z in 0..=side { for x in 0..=side { points.push(geo.vec3(x.to_f32() * 0.5 - side.to_f32() * 0.25, geo.sin(x.to_f32() * 0.13) * geo.cos(z.to_f32() * 0.17) * 3.0, z.to_f32() * 0.5 - side.to_f32() * 0.25)) } }
+    for z in 0..side { for x in 0..side {
+        let at = z * (side + 1) + x
+        for corner in [at, at + 1, at + side + 2, at, at + side + 2, at + side + 1] { corners.push(corner) }
+    } }
+    space.solid(move points, move corners)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let chance = geo.Chance.new(1)
+    let space = bump.Space {}
+    let start = std.perf.now_ns()
+    let land = hills(mut space, 224)
+    say("a tree of 100,352 triangles", start, 100352)
+    let _ = space.add(land, geo.Vec3.ZERO)
+
+    let starts: Vec<geo.Vec3> = []
+    let ways: Vec<geo.Vec3> = []
+    for _ in 0..20000 { starts.push(spot(mut chance, 100.0, 2.0).add(geo.vec3(0.0, 4.0, 0.0))); ways.push(spot(mut chance, 60.0, 0.0).add(geo.vec3(0.0, -10.0, 0.0))) }
+    let hits: u64 = 0
+    let from_ = std.perf.now_ns()
+    for i in 0..starts.len() { if space.ray(starts[i], ways[i]) is .Some(_) { hits += 1 } }
+    say("lines to the triangles ($hits hits)", from_, starts.len())
+    let person = bump.Shape.Capsule { radius: 0.3, height: 1.8 }
+    let moves = std.perf.now_ns()
+    for i in 0..starts.len() { if space.sweep(person, starts[i], ways[i].scale(0.1)) is .Some(_) { hits += 1 } }
+    say("moves of a capsule by 1 to 3 metres", moves, starts.len())
+    let walkers: Vec<bump.Walker> = []
+    for i in 0..1000 { walkers.push(bump.Walker { at: starts[i] }) }
+    for _ in 0..120 { for i in 0..walkers.len() { walkers[i].walk(space, geo.vec3(2.0, 0.0, 1.0), 0.016) } }
+    let steps = std.perf.now_ns()
+    for _ in 0..10 { for i in 0..walkers.len() { walkers[i].walk(space, geo.vec3(2.0, 0.0, 1.0), 0.016) } }
+    say("steps of walkers on the hills", steps, 10000)
+
+    for shape in [bump.Shape.Ball { radius: 0.5 }, bump.Shape.Box { size: geo.vec3(0.8, 0.8, 0.8) }] {
+        let crowd = bump.Space {}
+        let bodies: Vec<(bump.Body, geo.Vec3)> = []
+        for _ in 0..10000 { let at = spot(mut chance, 60.0, 10.0); bodies.push((crowd.add(shape, at), at)) }
+        let moved = std.perf.now_ns()
+        for i in 0..bodies.len() { bodies[i].1 = bodies[i].1.add(spot(mut chance, 0.1, 0.1)); crowd.move_to(bodies[i].0, bodies[i].1) }
+        say("bodies moved by up to 10 cm", moved, 10000)
+        let touching: u64 = 0
+        let met = std.perf.now_ns()
+        crowd.meetings(bump.ALL, bump.ALL, { _, _ => touching += 1 })
+        say("bodies asked for all that touch ($touching pairs)", met, 10000)
+    }
+    0
+}

@@ -1,0 +1,148 @@
+/// A yard with steps, a slope, a hill and a ring, and balls that jump about. W, A, S, D walk, the mouse turns the camera, Space jumps.
+/// Nobody touches the keys: the walker goes round by itself.
+namespace court
+
+const YARD: u32 = 1
+const BALLS: u32 = 2
+const COUNT: i32 = 300
+const ROUND: [(f32, f32); 7] = [(7.0, 7.0), (-6.5, 7.0), (-6.5, 1.5), (-7.0, -4.0), (0.0, -7.5), (7.5, -7.5), (7.5, 2.0)]
+
+@derive(Copy, std.Show) struct Ball { node: bloodbit.Node, body: bump.Body, at: geo.Vec3, speed: geo.Vec3 }
+
+@derive(std.Show) pub struct Court {
+    space: bump.Space
+    walker: bump.Walker
+    figure: bloodbit.Node
+    look: bloodbit.Orbit = bloodbit.Orbit { distance: 11.0, turn: 0.55, lift: 0.62 }
+    balls: Vec<Ball> = []
+    goal: u64 = 0
+    alone: bool = true
+}
+
+@derive(Copy) struct Pose { turn: geo.Quat = geo.Quat.IDENTITY, size: geo.Vec3 = geo.Vec3.ONE }
+
+/// Shows a mesh and puts its triangles into the space.
+fn Court.build(mut me: Court, mut scene: bloodbit.Scene, move mesh: stage.Mesh, at: geo.Vec3, colour: u32, pose: Pose = Pose {}) {
+    let node = scene.add(move mesh, bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.85 })
+    scene.move_to(node, at)
+    scene.turn_to(node, pose.turn)
+    scene.size_to(node, pose.size)
+    let _ = scene.body(node, mut me.space, YARD)
+}
+
+fn Court.yard(mut me: Court, mut scene: bloodbit.Scene) {
+    me.build(mut scene, bloodbit.box(24.0, 1.0, 24.0), bloodbit.vec3(0.0, -0.5, 0.0), 0x8fa07a)
+    for side in [-1.0f32, 1.0] {
+        me.build(mut scene, bloodbit.box(24.0, 1.6, 0.5), bloodbit.vec3(0.0, 0.8, side * 12.0), 0xcdbfa8)
+        me.build(mut scene, bloodbit.box(0.5, 1.6, 24.0), bloodbit.vec3(side * 12.0, 0.8, 0.0), 0xcdbfa8)
+    }
+    for i in 0..8 {
+        let high = (i + 1).to_f32() * 0.3
+        me.build(mut scene, bloodbit.box(3.0, high, 0.45), bloodbit.vec3(-7.0, high * 0.5, -1.2 - i.to_f32() * 0.45), 0xb9a78c)
+    }
+    me.build(mut scene, bloodbit.box(9.0, 2.4, 5.0), bloodbit.vec3(-4.0, 1.2, -7.1), 0xa89479)
+    me.build(mut scene, bloodbit.box(7.0, 0.3, 3.0), bloodbit.vec3(3.7, 1.05, -7.5), 0xb9a78c, turn: bloodbit.turned(bloodbit.vec3(0.0, 0.0, 1.0), -0.36))
+    me.build(mut scene, bloodbit.sphere(1.0), bloodbit.vec3(6.5, -0.2, 1.0), 0x77925f, size: bloodbit.vec3(3.6, 1.5, 3.6))
+    me.build(mut scene, bloodbit.torus(1.7, 0.35), bloodbit.vec3(-1.0, 1.3, 7.0), 0xd0663f, turn: bloodbit.turned(bloodbit.vec3(0.0, 0.0, 1.0), bloodbit.PI * 0.5))
+    for i in 0..5 { me.build(mut scene, bloodbit.cylinder(0.35, 2.6), bloodbit.vec3(-1.0 + bloodbit.cos(i.to_f32() * 1.26) * 3.0, 1.3, 0.8 + bloodbit.sin(i.to_f32() * 1.26) * 3.0), 0xe0d6c2) }
+}
+
+fn Court.fill(mut me: Court, mut scene: bloodbit.Scene) {
+    let chance = geo.Chance.new(3)
+    let ball = scene.geometry(bloodbit.sphere(0.2))
+    let colours: Vec<bloodbit.Material> = []
+    for colour in [0xe8b84au32, 0x4f8fc0, 0xd9574f, 0xf1ece0] { colours.push(scene.material(bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.35 })) }
+    for i in 0..COUNT {
+        let at = bloodbit.vec3(chance.single() * 22.0 - 11.0, 2.5 + chance.single() * 4.0, chance.single() * 22.0 - 11.0)
+        let speed = bloodbit.vec3(chance.single() * 6.0 - 3.0, 0.0, chance.single() * 6.0 - 3.0)
+        let body = me.space.add(bump.Shape.Ball { radius: 0.2 }, at, layer: BALLS, tag: i.to_u64())
+        me.balls.push(Ball { node: scene.mesh(ball, colours[(i % 4).to_u64()]), body, at, speed })
+    }
+}
+
+/// A ball flies to the first thing on its way and jumps off it. Another ball takes a part of the speed.
+fn Court.fly(mut me: Court, i: u64, seconds: f32) {
+    let ball = me.balls[i]
+    ball.speed.y -= 9.8 * seconds
+    let left = seconds
+    for _ in 0..3 {
+        let way = ball.speed.scale(left)
+        let hit = me.space.sweep(bump.Shape.Ball { radius: 0.2 }, ball.at, way, but: ball.body) ?? { ball.at = ball.at.add(way); break }
+        ball.at = ball.at.add(way.normalized().scale(hit.distance))
+        left -= hit.distance / std.f32.max(ball.speed.length(), 0.001)
+        let against = ball.speed.dot(hit.normal)
+        ball.speed = ball.speed.sub(hit.normal.scale(against * (if against < -0.6 { 1.72 } else { 1.0 }))).scale(0.995)
+        if me.space.layer(hit.body) == BALLS { me.balls[me.space.tag(hit.body)].speed = me.balls[me.space.tag(hit.body)].speed.add(hit.normal.scale(against * 0.7)) }
+    }
+    if ball.at.y < -20.0 { ball.at = bloodbit.vec3(0.0, 5.0, 0.0); ball.speed = geo.Vec3.ZERO }
+    ball.at = me.space.free(bump.Shape.Ball { radius: 0.2 }, ball.at, but: ball.body)
+    me.space.move_to(ball.body, ball.at)
+    me.balls[i] = ball
+}
+
+fn Court.wish(mut me: Court, app: bloodbit.App) -> geo.Vec3 {
+    let hands = bloodbit.vec3(app.input.axis(.A, .D), 0.0, app.input.axis(.W, .S))
+    if hands.length() > 0.0 { me.alone = false }
+    if !me.alone { return bloodbit.turned(bloodbit.UP, me.look.turn).apply(hands.normalized()).scale(if app.input.held(.Shift) { 7.0 } else { 4.0 }) }
+    let (x, z) = ROUND[me.goal]
+    let way = bloodbit.vec3(x - me.walker.at.x, 0.0, z - me.walker.at.z)
+    if way.length() < 0.6 { me.goal = (me.goal + 1) % ROUND.len() }
+    way.normalized().scale(3.5)
+}
+
+/// The camera stays before the first wall between it and the walker.
+fn Court.see(mut me: Court, mut app: bloodbit.App) {
+    me.look.target = me.look.target.lerp(me.walker.at.add(bloodbit.vec3(0.0, 1.5, 0.0)), 1.0 - std.f32.exp(-app.seconds * 10.0))
+    me.look.update(mut app)
+    let back = me.look.place().sub(me.look.target)
+    let hit = me.space.sweep(bump.Shape.Ball { radius: 0.25 }, me.look.target, back, layers: YARD) ?? return
+    app.scene.move_to(app.scene.eye, me.look.target.add(back.normalized().scale(hit.distance)))
+}
+
+impl bloodbit.Game for Court {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Court" } }
+
+    fn start(mut app: bloodbit.App) -> Court {
+        let figure = app.scene.add(bloodbit.capsule(0.3, 1.8), bloodbit.Standard { colour: bloodbit.hex(0x35506b), roughness: 0.5 })
+        let face = app.scene.add(bloodbit.box(0.4, 0.14, 0.2), bloodbit.Standard { colour: bloodbit.hex(0xffd27a), emission: bloodbit.hex(0xffb84a) })
+        app.scene.move_to(face, bloodbit.vec3(0.0, 0.6, -0.22))
+        let _ = app.scene.attach(face, figure)
+        let me = Court { space: bump.Space {}, walker: bump.Walker { at: bloodbit.vec3(7.5, 0.0, 5.0), layers: YARD }, figure }
+        me.look.target = me.walker.at
+        me.yard(mut app.scene)
+        me.fill(mut app.scene)
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, energy: 1.7, shadow: true })
+        app.scene.turn_to(sun, bloodbit.euler(-0.9, 0.7, 0.0))
+        app.scene.sky = .Some(bloodbit.Sky { ground: bloodbit.hex(0x6d7f63) })
+        let _ = app.scene.camera(bloodbit.Lens { angle: 60.0 })
+        let _ = app.label("W, A, S, D: walk. Space: jump. Shift: fast. Mouse: look.", 16.0, 12.0)
+        me
+    }
+
+    fn turn(mut me: Court, mut app: bloodbit.App) {
+        let seconds = std.f32.min(app.seconds, 0.05)
+        let wish = me.wish(app)
+        if app.input.pressed(.Space) { me.walker.jump(1.2) }
+        me.walker.walk(me.space, wish, seconds)
+        app.scene.move_to(me.figure, me.walker.middle())
+        if wish.length() > 0.0 { app.scene.turn_to(me.figure, app.scene.turn(me.figure).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(seconds * 12.0, 0.0, 1.0))) }
+        me.kick()
+        for i in 0..me.balls.len() { me.fly(i, seconds); app.scene.move_to(me.balls[i].node, me.balls[i].at) }
+        me.see(mut app)
+    }
+}
+
+/// The walker pushes the balls that it touches.
+fn Court.kick(mut me: Court) {
+    let hits: Vec<bump.Touch> = []
+    me.space.touches(me.walker.shape(), me.walker.middle(), { touch => hits.push(touch) }, layers: BALLS, spare: 0.05)
+    for hit in hits {
+        let i = me.space.tag(hit.body)
+        let away = bloodbit.vec3(-hit.normal.x, 0.3, -hit.normal.z).normalized()
+        me.balls[i].speed = me.balls[i].speed.add(away.scale(std.f32.max(me.walker.speed.length() * 1.3 - me.balls[i].speed.dot(away), 0.0)))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Court>() }
+}

@@ -1,0 +1,31 @@
+/// Nodes as bodies that lines, moves and walkers meet.
+namespace bloodbit
+
+/// The node as a number for the tag of a body, and back.
+pub fn Node.tag(node: Node) -> u64 { node.index.to_u64() | (node.age.to_u64() << 32) }
+pub fn Node.tagged(tag: u64) -> Node { Node { index: (tag & 0xFFFF_FFFF).to_u32(), age: (tag >> 32).to_u32() } }
+
+/// Puts the triangles of a node and of all nodes below it into the space, as one body with the place and the turn of the node.
+/// When the node moves: `space.put(body, scene.world_position(node), scene.world_turn(node))`.
+pub fn Scene.body(me: Scene, node: Node, mut space: bump.Space, layer: u32 = 1) -> bump.Body {
+    let at = me.world_position(node)
+    let turn = me.world_turn(node)
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    me.triangles(node, geo.placed(at, turn, geo.Vec3.ONE).inverse(), mut points, mut corners)
+    space.add(space.solid(move points, move corners), at, turn: turn, layer: layer, tag: node.tag())
+}
+
+/// Adds the triangles of the node and of all below it, as somebody sees them who measures with `seen_by`.
+fn Scene.triangles(me: Scene, node: Node, seen_by: geo.Transform, mut points: Vec<geo.Vec3>, mut corners: Vec<u32>) {
+    if me.entries[me.row(node)].what is .Mesh { geometry, .. } {
+        if me.geometry_places.has(geometry.index, geometry.age) {
+            let mesh = me.geometries[geometry.index.to_u64()]
+            let to = seen_by.mul(me.shape_place(node))
+            let first = points.len().to_u32()
+            for i in 0..mesh.corners() { points.push(to.apply(mesh.place(i))) }
+            for i in 0..mesh.full().to_u64() { corners.push(first + mesh.indices[i]) }
+        }
+    }
+    for child in me.children(node) { me.triangles(child, seen_by, mut points, mut corners) }
+}

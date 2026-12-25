@@ -75,6 +75,12 @@ Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and 
 `bloodbit.play_crowd<Row.Part, Game>()`. Nodes, lights and the camera stay in `app.scene`.
 `bloodbit.Herd<Row.Part, Game>` is the same game as a normal `bloodbit.Game` on one thread, for tools and for the web.
 
+## Walls, steps and hits
+
+`app.pick()` and `scene.cast(ray)` find nodes. For things that stop each other use a `bump.Space`: `docs/bump.md` has the whole API on one page, and
+`examples/court` is a game with it. `scene.body(node, mut space)` makes a body from the triangles of a node, `space.ray` and `space.sweep` ask what
+is on the way, and `bump.Walker` is a character that climbs steps and slides along walls (`Walk.step` for first person).
+
 ## Run without a window
 
 Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
@@ -91,7 +97,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 ## Packages
 
-`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `stage` (what is drawn, as plain data;
+`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
@@ -122,3 +128,4 @@ library, the input so far (`tape`), the last pictures and the `log`.
 - `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
 - Only a trait function or a plain function can run on other threads: no closure from a parameter and no stored function. Pass columns to systems, not the part: Clang makes vector code only then.
 - Trait functions cannot have `needs`. What a game wants from the machine goes into a list in `App`, and the loop does it.
+- `std.f32.min` and `max` are slow in the innermost loops, because they have rules for NaN. There write `if a < b { a } else { b }`.
