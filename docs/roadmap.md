@@ -125,7 +125,6 @@ An agent finds an asset online and brings it into a game with one command. This 
    See "Assets from online platforms".
 2. **Forgetting** geometries, materials and textures: today they stay until the game ends.
 3. **Animation**: keyframes for nodes, then skins with bones. A mixer that blends two clips.
-4. **Sound** in the API (see above).
 5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 7. **Particles and sprites**: pictures that face the camera, thousands in one draw.
