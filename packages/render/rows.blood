@@ -1,0 +1,59 @@
+/// One buffer of the card holds the rows of all copies of all things.
+namespace render
+
+/// The numbers of a row that the shaders get: which one it is, and with this bit that it stood elsewhere on the last picture.
+const MOVED: u32 = 0x80000000
+
+/// Hands out parts of something long, and takes them back.
+struct Shelf { size: u64, free: Vec<(u64, u64)> }
+
+fn Shelf.new(size: u64) -> Shelf { Shelf { size, free: [(0, size)] } }
+
+/// The first place of a part with this length, when there is one.
+fn Shelf.take(mut shelf: Shelf, length: u64) -> Option<u64> {
+    for i in 0..shelf.free.len() {
+        let (first, room) = shelf.free[i]
+        if room < length { continue }
+        if room == length { let _ = shelf.free.remove(i) ?? (0, 0) } else { shelf.free[i] = (first + length, room - length) }
+        return .Some(first)
+    }
+    .None
+}
+
+fn Shelf.give(mut shelf: Shelf, first: u64, length: u64) {
+    if length == 0 { return }
+    let all = std.mem.take(mut shelf.free)
+    all.push((first, length))
+    all.sort_by_key { one => one.0 }
+    for (at, room) in all {
+        let last = shelf.free.len()
+        if last > 0 && shelf.free[last - 1].0 + shelf.free[last - 1].1 == at { shelf.free[last - 1].1 += room } else { shelf.free.push((at, room)) }
+    }
+}
+
+/// `half`: how many rows there are. While somebody wants to know how things move there is a second half, and the rows of a thing
+/// change between the two, so that the other half still has them as they were.
+struct Rows {
+    buffer: gpu.Buffer
+    /// All numbers in a row, first as they are and then with `MOVED`: what a thing reads that draws all its copies.
+    every: gpu.Buffer
+    half: u64
+    two: bool
+    shelf: Shelf
+}
+
+fn rows_for(mut device: gpu.Device, half: u64, two: bool) -> Rows needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let all = if two { half * 2 } else { half }
+    let buffer = device.buffer(gpu.ROWS, all * stage.INSTANCE * 4)?
+    let every = device.buffer(gpu.VERTICES, all * 8)?
+    let numbers: Vec<u32> = Vec.with_capacity(all * 2)
+    for i in 0..all { numbers.push(i.to_u32()) }
+    for i in 0..all { numbers.push(i.to_u32() | MOVED) }
+    device.write_numbers(every, 0, numbers)
+    Rows { buffer, every, half, two, shelf: Shelf.new(half) }
+}
+
+/// How far the numbers with `MOVED` are from those without.
+fn Rows.every_moved(rows: Rows) -> u64 { if rows.two { rows.half * 2 } else { rows.half } }
+
+fn Rows.bytes(rows: Rows) -> u64 { (if rows.two { rows.half * 2 } else { rows.half }) * stage.INSTANCE * 4 }

@@ -6,16 +6,8 @@ layout(location = 2) in vec4 given_colour;
 layout(location = 3) in vec2 given_uv;
 layout(location = 4) in vec2 given_uv2;
 layout(location = 5) in vec4 given_custom;
-layout(location = 6) in vec4 row_x;
-layout(location = 7) in vec4 row_y;
-layout(location = 8) in vec4 row_z;
-layout(location = 9) in vec4 instance_colour;
-layout(location = 10) in vec4 instance_custom;
-#ifdef MOTION
-layout(location = 11) in vec4 old_row_x;
-layout(location = 12) in vec4 old_row_y;
-layout(location = 13) in vec4 old_row_z;
-#endif
+layout(location = 6) in uint given_row;
+layout(std430, set = 0, binding = 8) readonly buffer EngineRows { vec4 engine_rows[]; };
 
 layout(location = 0) out vec3 seen_normal;
 layout(location = 1) out vec4 seen_colour;
@@ -27,17 +19,20 @@ layout(location = 5) out vec4 seen_now;
 layout(location = 6) out vec4 seen_before;
 #endif
 
+mat4 model_at(uint row) { return transpose(mat4(engine_rows[row * 5u], engine_rows[row * 5u + 1u], engine_rows[row * 5u + 2u], vec4(0.0, 0.0, 0.0, 1.0))); }
+
 void main() {
+    uint row = given_row & 0x7fffffffu;
     VERTEX = given_place;
     NORMAL = given_normal;
-    COLOR = given_colour * instance_colour;
+    COLOR = given_colour * engine_rows[row * 5u + 3u];
     UV = given_uv;
     UV2 = given_uv2;
     CUSTOM0 = given_custom;
-    INSTANCE_CUSTOM = instance_custom;
+    INSTANCE_CUSTOM = engine_rows[row * 5u + 4u];
     INSTANCE_ID = gl_InstanceIndex;
     VERTEX_ID = gl_VertexIndex;
-    MODEL_MATRIX = transpose(mat4(row_x, row_y, row_z, vec4(0.0, 0.0, 0.0, 1.0)));
+    MODEL_MATRIX = model_at(row);
     MODELVIEW_MATRIX = VIEW_MATRIX * MODEL_MATRIX;
 #ifdef WORLD_COORDS
     VERTEX = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -48,7 +43,7 @@ void main() {
     look_vertex();
 #endif
 #ifdef MOTION
-    mat4 old_model = transpose(mat4(old_row_x, old_row_y, old_row_z, vec4(0.0, 0.0, 0.0, 1.0)));
+    mat4 old_model = given_row == row ? MODEL_MATRIX : model_at(row < engine_half.x ? row + engine_half.x : row - engine_half.x);
     vec3 moved = ((old_model - MODEL_MATRIX) * vec4(given_place, 1.0)).xyz;
 #ifdef WORLD_COORDS
     vec3 old_place = VERTEX + moved;

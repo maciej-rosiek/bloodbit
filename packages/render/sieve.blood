@@ -1,0 +1,201 @@
+/// The card itself picks the copies that a picture needs, and how fine each of them is: a compute shader looks at every copy for the
+/// camera and for each shadow picture, and writes what is left into a list that one draw reads. The processor sends only the things.
+namespace render
+
+/// As `sieve.glsl` has it.
+const LEVELS: u64 = 8
+const VIEWS: u64 = 29
+/// The numbers of one `Job`, of one `Eye` and of one draw: indices, copies, first index, 0, 0, and the number of its thing.
+const JOB: u64 = 24
+const EYE: u64 = 48
+const DRAW: u64 = 6
+/// So many copies are looked at together.
+const CHUNK: u64 = 64
+
+/// A thing with fewer triangles than this is drawn whole.
+const LEAST: u64 = 2048
+/// So many copies in all pictures together get a place; later pictures draw things whole.
+const MOST_KEPT: u64 = 16777216
+/// The most groups that a card runs in one go.
+const MOST_CHUNKS: u64 = 65535
+
+/// Whether the copies of a look can be picked one by one. `Ball`: its corners move, so there is some room around each copy.
+@derive(Copy, Eq) enum Sifted { Never, Box, Ball }
+
+fn sifted(look: stage.Look) -> Sifted {
+    if look.canvas || look.blend != .Solid || look.through || look.code.contains("INSTANCE_ID") { return .Never }
+    if !look.has_vertex { return .Box }
+    if look.code.contains("POSITION") || look.code.contains("INSTANCE_CUSTOM") { .Never } else { .Ball }
+}
+
+/// Where the card writes about one thing: its first kept row and its first draw. After them come those of the other levels and pictures.
+@derive(Copy) struct Job { thing: u32, count: u64, levels: u64, kept: u64, draws: u64 }
+
+/// How many chunks a thing has.
+fn chunks_of(count: u64) -> u64 { (count + CHUNK - 1) / CHUNK }
+
+/// How many pictures get a place for what they keep.
+fn views_for(copies: u64, wanted: u64) -> u64 { if copies == 0 { 0 } else { std.num.min(std.num.min(wanted, VIEWS), MOST_KEPT / copies) } }
+
+/// A buffer that grows.
+@derive(Copy) struct Store { buffer: Option<gpu.Buffer> = Option.None, room: u64 = 0 }
+
+struct Sieve {
+    layout: gpu.GroupLayout
+    see: gpu.Computer
+    add: gpu.Computer
+    keep: gpu.Computer
+    jobs: Vec<Job> = []
+    /// For each thing its job and 1, or 0.
+    of_thing: Vec<u32> = []
+    /// So many pictures of this frame have lists.
+    views: u64 = 0
+    stores: [Store; 6] = [Store {}; 6]
+    group: Option<gpu.Group> = Option.None
+    counts: Vec<u64> = []
+}
+
+fn Sieve.kept(sieve: Sieve) -> Option<gpu.Buffer> { sieve.stores[4].buffer }
+fn Sieve.draws(sieve: Sieve) -> Option<gpu.Buffer> { sieve.stores[5].buffer }
+
+fn Sieve.job(sieve: Sieve, thing: u64, view: Option<u64>) -> Option<Job> {
+    if view is .Some(view) { if view < sieve.views && thing < sieve.of_thing.len() && sieve.of_thing[thing] > 0 { return .Some(sieve.jobs[sieve.of_thing[thing].to_u64() - 1]) } }
+    .None
+}
+
+fn sieve_for(mut device: gpu.Device, texts: Texts) -> Sieve needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let layout = device.group_layout([.Rows, .Rows, .Rows, .Uniform, .Written, .Written, .Written])?
+    let made: Vec<gpu.Computer> = []
+    for step in SIEVE_STEPS { made.push(device.computer(layout, device.shader(texts.sieve(step))?)?) }
+    Sieve { layout: move layout, see: made[0], add: made[1], keep: made[2] }
+}
+
+/// Makes the buffers that are too small, and says whether there was one.
+fn Sieve.make_room(mut sieve: Sieve, mut device: gpu.Device, needed: [u64; 6]) -> bool needs { gpu.Nri } fails { gpu.Error } {
+    let usages: [u16; 6] = [gpu.ROWS, gpu.ROWS, gpu.UNIFORM, gpu.WRITTEN, gpu.WRITTEN | gpu.VERTICES, gpu.WRITTEN | gpu.DRAWS]
+    let changed = false
+    for i in 0..6 {
+        if needed[i] <= sieve.stores[i].room { continue }
+        if sieve.stores[i].buffer is .Some(old) { device.free_buffer(old) }
+        let room = if i == 2 { needed[i] } else { needed[i] + needed[i] / 2 }
+        sieve.stores[i] = Store { buffer: .Some(device.buffer(usages[i], room * 4)?), room }
+        changed = true
+    }
+    changed
+}
+
+fn push_quad(mut to: Vec<f32>, v: geo.Vec4) { for number in [v.x, v.y, v.z, v.w] { to.push(number) } }
+
+/// The numbers of one `Eye`.
+fn push_eye(mut to: Vec<f32>, sight: Sight, detail: Detail, coarse: f32) {
+    for side in sight.sides { push_quad(mut to, side) }
+    for i in 0..4 { push_quad(mut to, if sight.step is .Some(sides) { sides[i] } else { geo.Vec4 {} }) }
+    let sun = sight.sun ?? geo.Vec3.ZERO
+    push_quad(mut to, sun.with_w(if sun.y > 0.01 { 1.0 } else { 0.0 }))
+    push_quad(mut to, (detail.eye ?? geo.Vec3.ZERO).with_w(0.0))
+    push_quad(mut to, geo.vec4(sight.ground, if sight.step is .Some(_) { 1.0 } else { 0.0 }, detail.metres * coarse, if detail.eye is .Some(_) { 1.0 } else { 0.0 }))
+    push_quad(mut to, geo.vec4(sight.pixel, 0.0, 0.0, 0.0))
+}
+
+/// Lets the card pick for these pictures: first the camera, then the steps of the sun, then the lamps.
+fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: Detail) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let sieve = std.mem.take(mut me.sieve) ?? sieve_for(mut me.device, me.texts)?
+    sieve.jobs.clear()
+    sieve.of_thing = Vec.filled(scene.things.len(), 0)
+    let copies: u64 = 0
+    let chunks: u64 = 0
+    let cells: u64 = 0
+    let draws: u64 = 0
+    let numbers: Vec<u32> = []
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        if !me.quality.sieve || !thing.shown || thing.room is .Some(_) { continue }
+        let how = if me.programs[scene.materials[thing.material.to_u64()].look.to_u64()] is .Some(program) { program.sifted } else { Sifted.Never }
+        if how == .Never { continue }
+        if me.held[i] is .Some(held) && me.shapes[thing.mesh.to_u64()] is .Some(_) {
+            let mesh = scene.meshes[thing.mesh.to_u64()]
+            let count = held.instance_count.to_u64()
+            if count < 2 || count * mesh.full().to_u64() / 3 < LEAST || chunks + chunks_of(count) > MOST_CHUNKS { continue }
+            let levels = std.num.min(mesh.levels.len() + 1, LEVELS)
+            sieve.jobs.push(Job { thing: i.to_u32(), count, levels, kept: copies, draws })
+            sieve.of_thing[i] = sieve.jobs.len().to_u32()
+            copies += count * levels
+            draws += levels
+            for number in [me.row_of(held).to_u32(), count.to_u32(), cells.to_u32(), levels.to_u32(), 0, 0, if how == .Ball { 1 } else { 0 }, if held.changed == me.pictures_drawn { MOVED } else { 0 }] { numbers.push(number) }
+            cells += chunks_of(count) * levels
+            chunks += chunks_of(count)
+            let middle = mesh.low.add(mesh.high).scale(0.5)
+            let half = mesh.high.sub(mesh.low).scale(0.5)
+            for number in [middle.x, middle.y, middle.z, 0.0, half.x, half.y, half.z, 0.0] { numbers.push(number.to_bits()) }
+            for level in 0..LEVELS { numbers.push((if level > 0 && level < levels { mesh.levels[level - 1].0 } else { 0.0f32 }).to_bits()) }
+        }
+    }
+    let views = views_for(copies, sights.len())
+    sieve.views = views
+    if views == 0 { me.sieve = .Some(move sieve); return }
+    let list: Vec<u32> = Vec.with_capacity(draws * views * DRAW)
+    let first_kept: u64 = 0
+    let first_draw: u64 = 0
+    let first_cell: u64 = 0
+    for k in 0..sieve.jobs.len() {
+        let job = sieve.jobs[k]
+        sieve.jobs[k].kept = first_kept
+        sieve.jobs[k].draws = first_draw
+        numbers[k * JOB + 2] = first_cell.to_u32()
+        numbers[k * JOB + 4] = first_kept.to_u32()
+        numbers[k * JOB + 5] = first_draw.to_u32()
+        first_kept += job.count * job.levels * views
+        first_draw += job.levels * views
+        first_cell += chunks_of(job.count) * job.levels * views
+        let mesh = scene.meshes[scene.things[job.thing.to_u64()].mesh.to_u64()]
+        for _ in 0..views {
+            for level in 0..job.levels {
+                let (first, count) = if level == 0 { (0u32, mesh.full()) } else { (mesh.levels[level - 1].1, mesh.levels[level - 1].2) }
+                for number in [count, 0, first, 0, 0, job.thing] { list.push(number) }
+            }
+        }
+    }
+    let grown = sieve.make_room(mut me.device, [numbers.len(), chunks * 2, VIEWS * EYE, cells * views * 3, copies * views, list.len()])?
+    let counts: Vec<u64> = []
+    for job in sieve.jobs { counts.push(job.count) }
+    if grown || counts != sieve.counts {
+        let table: Vec<u32> = Vec.with_capacity(chunks * 2)
+        for k in 0..counts.len() { for chunk in 0..chunks_of(counts[k]) { table.push(k.to_u32()); table.push(chunk.to_u32()) } }
+        if sieve.stores[1].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, table) }
+        sieve.counts = move counts
+    }
+    let eyes: Vec<f32> = []
+    for i in 0..views { push_eye(mut eyes, sights[i], detail, scene.coarse) }
+    if sieve.stores[0].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, numbers) }
+    if sieve.stores[2].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, eyes) }
+    if sieve.stores[5].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, list) }
+    if grown || me.rows_changed {
+        if sieve.group is .Some(old) { me.device.free_group(old) }
+        let bounds: Vec<gpu.Bound> = [.Rows(me.rows.buffer, me.rows.bytes())]
+        for i in 0..6 { if sieve.stores[i].buffer is .Some(buffer) { bounds.push(match i { 0 | 1 => .Rows(buffer, sieve.stores[i].room * 4), 2 => .Uniform(buffer, VIEWS * EYE * 4), _ => .Written(buffer, sieve.stores[i].room * 4) }) } }
+        sieve.group = .Some(me.device.group(sieve.layout, bounds)?)
+        me.rows_changed = false
+    }
+    if sieve.group is .Some(group) && sieve.stores[5].buffer is .Some(written) {
+        me.device.mark("sieve")
+        me.device.compute(sieve.see, group, chunks.to_u32(), views.to_u32())
+        me.device.compute(sieve.add, group, sieve.jobs.len().to_u32(), views.to_u32())
+        me.device.compute(sieve.keep, group, chunks.to_u32(), views.to_u32())
+        me.device.ask(written, list.len())?
+    }
+    me.sieve = .Some(move sieve)
+}
+
+/// Counts what the card drew by itself in the last frame that it finished.
+fn Renderer.count_sifted(mut me: Renderer) {
+    if me.sieve is .Some(sieve) {
+        if sieve.views == 0 { return }
+        let told = me.device.told.view_of()
+        for i in 0..told.len() / DRAW {
+            let triangles = told[i * DRAW].to_u64() / 3 * told[i * DRAW + 1].to_u64()
+            if triangles == 0 { continue }
+            me.drawn_triangles += triangles
+            if me.tallies { me.tally.push((told[i * DRAW + 5], triangles)) }
+        }
+    }
+}

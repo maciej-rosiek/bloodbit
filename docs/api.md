@@ -32,6 +32,7 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 
 - Make: `scene.add(mesh, Standard { .. })` for one thing. For many equal things one `Geometry` (`scene.geometry(mesh)`), one `Material`
   (`scene.material(Standard { .. })`) and `scene.mesh(geometry, material)` for each node. `scene.group()` is an empty node. `scene.remove(node)` takes it with all below it.
+- Many copies: the card draws only those in the picture and in each shadow, by itself; `app.menu.ui.screen.sieve = false` turns it off to compare. An own shader that moves corners far needs care: [drawing.md](drawing.md).
 - Place: `scene.move_to`, `scene.move_by`, `scene.turn_to`, `scene.turn_by(node, axis, angle)`, `scene.size_to`, `scene.look_at`. Ask: `scene.position`, `scene.turn`,
   `scene.size` (in the parent), `scene.world_position`, `scene.world_turn`, `scene.world` (in the scene).
 - Tree: `scene.attach(node, parent)`, `scene.parent`, `scene.children`, `scene.holds`, `scene.alive`, `scene.name(node, "door")`.

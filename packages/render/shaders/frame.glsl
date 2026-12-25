@@ -75,6 +75,8 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     // Where the picture of the surroundings was taken, and half the size of the room; w: 0 without one, 1 far away, 2 in a room, -1 while it is taken.
     vec4 engine_around_at;
     vec4 engine_around_room;
+    // How many rows of copies lie before those of the last picture.
+    uvec4 engine_half;
 };
 layout(set = 0, binding = 1) uniform texture2D engine_shadow_map;
 layout(set = 0, binding = 2) uniform samplerShadow engine_shadow_compare;

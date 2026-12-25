@@ -1,0 +1,117 @@
+/// 50,000 trees with all their twigs. The card picks those that are in the picture and in each shadow, and how fine they are. The key 1 turns that off.
+namespace forest
+
+const TREES: i32 = 64000
+/// Half the width of the land in metres.
+const LAND: f32 = 660.0
+
+pub struct Forest { orbit: bloodbit.Orbit }
+
+/// A number between 0 and 1 for each place, always the same.
+fn chance(one: i32, which: i32) -> f32 {
+    let value = std.f32.sin((one % 4099 * 127 + one / 4099 * 311 + which * 74).to_f32()) * 4375.85
+    value - std.f32.floor(value)
+}
+
+fn height(x: f32, z: f32) -> f32 {
+    std.f32.sin(x * 0.011) * std.f32.cos(z * 0.013) * 14.0 + std.f32.sin(x * 0.031 + z * 0.023) * 4.0 + std.f32.max(std.f32.sqrt(x * x + z * z) - 300.0, 0.0) * 0.12
+}
+
+/// There are no trees where this is below 0: a lake shore and some meadows.
+fn thick(x: f32, z: f32) -> f32 { std.f32.sin(x * 0.027 + 1.0) + std.f32.cos(z * 0.021 - x * 0.008) + 0.75 }
+
+fn land() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let steps = 220i32
+    for row in 0..steps + 1 {
+        for column in 0..steps + 1 {
+            let x = (column.to_f32() / steps.to_f32() * 2.0 - 1.0) * LAND * 1.1
+            let z = (row.to_f32() / steps.to_f32() * 2.0 - 1.0) * LAND * 1.1
+            let slope = geo.vec3(height(x - 1.0, z) - height(x + 1.0, z), 2.0, height(x, z - 1.0) - height(x, z + 1.0)).normalized()
+            let _ = mesh.corner(stage.Corner { place: geo.vec3(x, height(x, z), z), normal: slope })
+        }
+    }
+    for row in 0..steps {
+        for column in 0..steps {
+            let a = (row * (steps + 1) + column).to_u32()
+            let below = a + steps.to_u32() + 1
+            mesh.triangle(a, a + 1, below)
+            mesh.triangle(a + 1, below + 1, below)
+        }
+    }
+    mesh
+}
+
+fn around(turn: f32, wide: f32, high: f32) -> geo.Vec3 { geo.vec3(std.f32.cos(turn) * wide, high, std.f32.sin(turn) * wide) }
+
+/// A conifer one metre high: a trunk, and rings of twigs that hang down.
+fn tree(kind: i32, rings: i32) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let bark = bloodbit.hex(0x5a4433)
+    for side in 0i32..6 {
+        let from_ = side.to_f32() * 1.0472
+        mesh.facet(around(from_, 0.022, 0.0), geo.vec3(0.0, 0.95, 0.0), around(from_ + 1.0472, 0.022, 0.0), bark)
+    }
+    for ring in 0..rings {
+        let up = ring.to_f32() / rings.to_f32()
+        let high = 0.16 + up * 0.8
+        let wide = 0.21 * (1.0 - up) + 0.02
+        let twigs = 17 - (up * 9.0).to_i32()
+        for twig in 0..twigs {
+            let one = ring * 41 + twig * 7 + kind * 997
+            let turn = (twig.to_f32() + chance(one, 1)) / twigs.to_f32() * 6.2832
+            let long = wide * (0.75 + chance(one, 2) * 0.5)
+            let root = around(turn, 0.01, high + 0.02)
+            let shade = 0.75 + up * 0.3 + chance(one, 3) * 0.2
+            let green = bloodbit.rgb(0.16 * shade, 0.3 * shade, 0.14 * shade)
+            for leaf in 0i32..5 {
+                let part = (leaf.to_f32() + 0.6) / 5.0
+                let spread = (1.0 - part) * 0.26 + 0.07
+                let middle = around(turn, long * part, high - long * part * 0.45)
+                for hand in [-1.0f32, 1.0] {
+                    let tip = around(turn + hand * spread * 1.6, long * part + 0.03, high - long * part * 0.45 - 0.035)
+                    let start = root.lerp(middle, 0.55)
+                    if hand > 0.0 { mesh.facet(start, tip, middle, green) } else { mesh.facet(start, middle, tip, green) }
+                }
+            }
+        }
+    }
+    mesh
+}
+
+impl bloodbit.Game for Forest {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Forest" } }
+
+    fn start(mut app: bloodbit.App) -> Forest {
+        let needles = app.scene.material(bloodbit.Standard { roughness: 1.0, both_sides: true })
+        let kinds: Vec<bloodbit.Geometry> = []
+        for kind in 0i32..4 { kinds.push(app.scene.geometry(tree(kind, 9 + kind * 2))) }
+        for one in 0..TREES {
+            let x = (chance(one, 1) * 2.0 - 1.0) * LAND
+            let z = (chance(one, 2) * 2.0 - 1.0) * LAND
+            if thick(x, z) < 0.0 { continue }
+            let node = app.scene.mesh(kinds[(one % 4).to_u64()], needles)
+            let high = 7.0 + chance(one, 3) * 9.0
+            app.scene.move_to(node, bloodbit.vec3(x, height(x, z) - 0.2, z))
+            app.scene.turn_by(node, bloodbit.UP, chance(one, 4) * 6.28)
+            app.scene.size_to(node, bloodbit.vec3(high, high, high))
+        }
+        let _ = app.scene.add(land(), bloodbit.Standard { colour: bloodbit.hex(0x6f7f46), roughness: 1.0 })
+        let sun = app.scene.light(bloodbit.Light { kind: .Directional, colour: bloodbit.hex(0xffe0b0), energy: 2.4, shadow: true, reach: 500.0 })
+        app.scene.move_to(sun, bloodbit.vec3(9.0, 6.0, -7.0))
+        app.scene.look_at(sun, bloodbit.ZERO)
+        let _ = app.scene.camera(bloodbit.Lens { angle: 50.0, far: 2500.0 })
+        app.scene.sky = .Some(bloodbit.Sky { top: bloodbit.hex(0x5b8fce), horizon: bloodbit.hex(0xe6e2d4), energy: 0.8 })
+        app.scene.fog = .Some(bloodbit.Fog { colour: bloodbit.hex(0xcdd9e0), density: 0.0013, glow: 0.35 })
+        Forest { orbit: bloodbit.Orbit { target: bloodbit.vec3(40.0, 14.0, -20.0), distance: 95.0, turn: 0.55, lift: 0.22, drift: 0.02 } }
+    }
+
+    fn turn(mut me: Forest, mut app: bloodbit.App) {
+        if app.input.pressed(.One) { app.menu.ui.screen.sieve = !app.menu.ui.screen.sieve }
+        me.orbit.update(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Forest>() }
+}
