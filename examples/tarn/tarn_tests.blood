@@ -1,0 +1,122 @@
+/// The rules of the land without a window and a graphics card.
+namespace tarn
+
+fn looks_at(mut trial: bloodbit.Trial<Tarn>, at: geo.Vec3) needs { engine.Os } {
+    trial.wait(0.1)
+    let way = at.sub(trial.game.walk.at).normalized()
+    trial.game.walk.turn = std.f32.atan2(-way.x, -way.z)
+    trial.game.walk.lift = std.f32.asin(way.y)
+}
+
+/// Puts a block two steps before the player, at the height of the eyes, and looks at it.
+fn before(mut trial: bloodbit.Trial<Tarn>, block: u8) -> voxel.Spot needs { engine.Os } {
+    let at = voxel.spot_at(trial.game.walker.at.add(geo.vec3(0.0, 1.5, -2.0)))
+    trial.game.world.ground.grid.set(at, block)
+    looks_at(mut trial, at.vec3().add(geo.vec3(0.5, 0.5, 0.5)))
+    at
+}
+
+fn digs(mut trial: bloodbit.Trial<Tarn>, seconds: f64) needs { engine.Os } {
+    trial.turn([.Button { button: 1, pressed: true, x: 640.0, y: 360.0, twice: false, held: window.Held {} }])
+    trial.wait(seconds)
+    trial.turn([.Button { button: 1, pressed: false, x: 640.0, y: 360.0, twice: false, held: window.Held {} }])
+}
+
+test "the same seed gives the same land, and edits stay" {
+    let one = voxel.Grid.new(voxel.spot(96, TALL, 96))
+    let other = voxel.Grid.new(voxel.spot(96, TALL, 96))
+    let tops = raise(mut one, 1, 1, 7)
+    let _ = raise(mut other, 1, 1, 7)
+    assert one.hash() == other.hash() && one.solid() > 10000
+    let _ = raise(mut other, 1, 1, 8)
+    assert one.hash() != other.hash()
+    assert tops.len() == 1024
+    let at = voxel.spot(70, 33, 45)
+    assert spot_of((2, 1), cell_of(at)) == at
+}
+
+test "the bag makes things only from what it has" {
+    let bag = Bag {}
+    assert !bag.make(RECIPES[0]) && bag.pick() == 0
+    bag.add(TIMBER, 3)
+    for _ in 0..3 { assert bag.make(RECIPES[0]) }
+    assert bag.has(PLANKS) == 12 && bag.has(TIMBER) == 0 && bag.make(RECIPES[1]) && bag.has(PLANKS) == 6 && bag.pick() == 1
+    assert bag.belt.contains(PLANKS) && !bag.belt.contains(TIMBER_PICK)
+}
+
+test "a block breaks, goes into the bag and can stand elsewhere" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Tarn>()
+        trial.game.puffs.clear()
+        let at = before(mut trial, LOAM)
+        digs(mut trial, 1.0)
+        assert trial.game.world.ground.grid.get(at) == 0 && trial.game.kept.bag.has(LOAM) == 1 && trial.game.kept.bag.held() == LOAM
+        trial.wait(0.6)
+        assert trial.game.crumbs.is_empty()
+        let wall = before(mut trial, SLATE)
+        digs(mut trial, 3.0)
+        assert trial.game.world.ground.grid.get(wall) == SLATE
+        trial.turn([.Button { button: 2, pressed: true, twice: false, x: 640.0, y: 360.0, held: window.Held {} }])
+        assert trial.game.world.ground.grid.get(wall.add(voxel.spot(0, 0, 1))) == LOAM && trial.game.kept.bag.has(LOAM) == 0
+    }
+}
+
+test "a cut tree falls and does not come back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Tarn>()
+        let foot = voxel.spot_at(trial.game.walker.at.add(geo.vec3(0.0, 0.0, -3.0)))
+        let _ = trial.game.world.ground.grid.fill(voxel.spot(foot.x, 1, foot.z), foot.sub(voxel.spot(0, 1, 0)), SLATE)
+        plant(mut trial.game.world.ground.grid, foot, 8, CORAL)
+        let trunk = foot.add(voxel.spot(0, 1, 0))
+        looks_at(mut trial, trunk.vec3().add(geo.vec3(0.5, 0.5, 0.5)))
+        digs(mut trial, 2.2)
+        assert trial.game.kept.bag.has(TIMBER) == 1 && trial.game.world.parts.len() == 1
+        assert trial.game.world.ground.grid.get(foot.add(voxel.spot(0, 5, 0))) == 0
+        let up = trial.game.world.space.turn(trial.game.world.parts[0].body).apply(geo.Vec3.UP).y
+        trial.wait(4.0)
+        let later = trial.game.world.space.turn(trial.game.world.parts[0].body).apply(geo.Vec3.UP).y
+        assert up > 0.9 && later < 0.7
+        let key = (trunk.x / REGION, trunk.z / REGION)
+        assert (trial.game.kept.edits.lookup(key) ?? []).len() > 8
+    }
+}
+
+test "the player walks far and the land goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Tarn>()
+        let start = trial.game.walker.at
+        assert trial.game.under_water(start) == false
+        trial.game.walker.at = geo.vec3(start.x + 300.0, height(start.x.to_i32() + 300, start.z.to_i32(), 7).to_f32() + 12.0, start.z)
+        trial.game.walker.speed.y = 0.0
+        trial.game.fell = 0.0
+        trial.wait(4.0)
+        assert trial.game.regions.contains(((start.x + 300.0).to_i32() / REGION, start.z.to_i32() / REGION))
+        assert trial.game.regions.len() < 330 && trial.game.kept.life > 0.0
+    }
+}
+
+test "glooms come at night and lamps keep them away" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Tarn>()
+        trial.game.kept.day = 0.7
+        trial.wait(10.0)
+        assert trial.game.glooms.len() > 0
+        let lamp = voxel.spot_at(trial.game.walker.at.add(geo.vec3(2.0, 1.0, 0.0)))
+        trial.game.world.ground.grid.set(lamp, LAMP)
+        trial.game.note(lamp, LAMP)
+        trial.wait(8.0)
+        for one in trial.game.glooms { assert one.at.sub(trial.game.walker.at).length() > 4.0 && trial.game.kept.life > 5.0 }
+        trial.game.kept.day = 0.2
+        trial.wait(0.5)
+        assert trial.game.glooms.is_empty()
+    }
+}
+
+test "a beat comes once, not in each turn" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Tarn>()
+        let beats: u64 = 0
+        for _ in 0..125 { trial.wait(1.0 / 60.0); if trial.app.every(0.5) { beats += 1 } }
+        assert beats >= 4 && beats <= 5
+    }
+}

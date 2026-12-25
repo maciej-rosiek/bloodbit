@@ -28,6 +28,8 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 
 `examples/breach` is the whole game. `world.show(mut app.scene, eye)` does the work of `plan` and the three functions on one thread.
 
+- `world.wear(material)` gives all voxels a look of your own, for example from `scene.shader(..)`: the colour of a voxel is in `CUSTOM0.rgb`, and `UV` and `UV2` have roughness, metalness, glow and shade.
+  Call it before the first mesh. `examples/tarn` draws tiles with it.
 - What touches the floor of the ground grid (`y` = 0) stands. After a hit, what has no way to the floor falls as a part of its own.
 - `world.parts` are the loose parts. `hit_part` breaks one, `drop` adds one from a grid, `remove` takes one away.
 - `world.space` has the bodies of the parts and of the ground. Put your own crates into it: `fall` moves them too. For a player call
@@ -36,6 +38,12 @@ fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) {
 - `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`.
 - `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
   A grid is plain data. The same calls give the same hash on all systems.
+
+## A land that is made while the player walks
+
+`examples/tarn` is a game of blocks, a metre each. Its grid has 4096 x 96 x 4096 voxels and is empty at the start: a chunk of air costs almost nothing. `raise` in
+`land.blood` fills 32 x 32 columns when they come near, and `cut` empties those that are far. What the player changed is kept beside it and comes back.
+`world.hit(mut app.scene, middle, 0.45, 0.0)` takes out exactly one block of a metre, and what hung on it falls.
 
 ## Files of MagicaVoxel and meshes
 

@@ -61,6 +61,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
+| A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
 | Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
@@ -174,7 +175,26 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Games for all people**: menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
 - **More languages**: a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
 - **Phones**: the web page on true phones first, with limits for memory and heat. Then apps for Android and iOS.
-- **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
+- **Voxels**, most of it found while `tarn` was made:
+  - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
+  - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
+  - light that walls stop: a lamp without a shadow shines through rock, and `tarn` only guesses how dark a cave is from nine rays;
+  - pictures on voxels, and another look for the top and the sides of one;
+  - shapes smaller than a voxel: steps, fences, doors;
+  - the bodies of small parts in the ground on other threads, and seams without tiny light dots where a large face meets small ones.
+
+## Next for tarn
+
+[`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](../AGENTS.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
+
+- **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
+- **Ray tracing** and **light from walls** (5 and 4 below): caves that are dark by themselves, sun that comes in through a hole, lamps that colour the rock.
+- **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
+- **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
+- **Already in the engine, not yet in the game**: `scene.occlusion`, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way,
+  models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
+- **Together over a network** (14 below): build with friends.
+- **The game itself**: doors, seeds and fields, more creatures, a map, more than one land to keep.
 
 ## Large goals
 

@@ -11,10 +11,14 @@ pub struct Menu {
     signals: Vec<u64> = []
     /// Pictures that the loop still has to read.
     wanted: Vec<(Control, str)> = []
+    /// The pictures that `image` made, and their textures.
+    pictures: Vec<(u64, u64)> = []
 }
 
 /// Marks the signal that a field sends at the key Enter.
 const SENT: u64 = 9223372036854775808
+/// Four bytes for each pixel, as the engine counts its formats.
+const RGBA: i64 = 5
 
 fn Menu.put(mut me: Menu, parent: Control, control: u64) -> Control {
     me.ui.node_add_child(if me.lives(parent) { parent.number } else { engine.ROOT }, control, false, 0)
@@ -92,8 +96,12 @@ pub fn Menu.slider(mut me: Menu, parent: Control, low: f32, high: f32, value: f3
 }
 
 /// A bar that is full at 1.
-pub fn Menu.bar(mut me: Menu, parent: Control, value: f32) -> Control {
+pub fn Menu.bar(mut me: Menu, parent: Control, value: f32, colour: u32 = 0xa6a6a6) -> Control {
     let made = me.ui.new_progress_bar()
+    let look = me.ui.new_style_box_flat()
+    me.ui.style_box_flat_set_bg_color(look, geo.hex(colour))
+    me.ui.style_box_flat_set_corner_radius_all(look, 6)
+    me.ui.control_add_theme_stylebox_override(made, "fill", look)
     me.ui.range_set_min_value(made, 0.0)
     me.ui.range_set_max_value(made, 1.0)
     me.ui.range_set_step(made, 0.0)
@@ -121,6 +129,32 @@ pub fn Menu.picture(mut me: Menu, parent: Control, path: str, width: f32, height
     me.ui.control_set_custom_minimum_size(made, geo.vec2(width, height))
     me.wanted.push((Control { number: made }, path.clone()))
     me.put(parent, made)
+}
+
+/// A picture from numbers: red, green, blue and alpha of each pixel. `repaint` gives it others.
+pub fn Menu.image(mut me: Menu, parent: Control, pixels: Pixels, width: f32, height: f32) -> Control {
+    let made = me.ui.new_texture_rect()
+    me.ui.texture_rect_set_expand_mode(made, 1)
+    me.ui.texture_rect_set_stretch_mode(made, 5)
+    me.ui.control_set_custom_minimum_size(made, geo.vec2(width, height))
+    let image = me.ui.image_create_from_data(pixels.width.to_i32(), pixels.height.to_i32(), false, RGBA, pixels.bytes)
+    let texture = me.ui.image_texture_create_from_image(image)
+    me.ui.texture_rect_set_texture(made, texture)
+    me.ui.godot_object_dispose(image)
+    me.pictures.push((made, texture))
+    me.put(parent, made)
+}
+
+/// Other numbers for a picture that `image` made.
+pub fn Menu.repaint(mut me: Menu, picture: Control, pixels: Pixels) {
+    if !me.lives(picture) { return }
+    for (made, texture) in me.pictures {
+        if made != picture.number { continue }
+        let image = me.ui.image_create_from_data(pixels.width.to_i32(), pixels.height.to_i32(), false, RGBA, pixels.bytes)
+        me.ui.image_texture_set_image(texture, image)
+        me.ui.godot_object_dispose(image)
+        return
+    }
 }
 
 fn Menu.read_pictures(mut me: Menu, place: Place) needs { engine.Os } {

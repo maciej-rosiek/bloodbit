@@ -145,7 +145,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `bump` (bodies, casts, walkers), `ways` (paths and crowds), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
-`voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](docs/voxel.md).
+`voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](docs/voxel.md). `examples/tarn` is a whole game of blocks with it.
 `pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](docs/pixel.md). `retro` too, see [`docs/retro.md`](docs/retro.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
@@ -162,6 +162,9 @@ library, the input so far (`tape`), the last pictures and the `log`.
 - A feature is done when agents can find it: a line in `docs/api.md`, or a page of its own in `docs` that this file links. `tools/check.sh` fails for a public name
   that nothing explains, and for a call in the documents that is not in the code.
 - It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and `README.md` gets its picture when a new example shows it.
+- **`examples/tarn` shows all that the engine can do.** When a feature is done (light, ray tracing, water, sound, physics, menus, anything that a game of blocks can use), add it to `tarn` in the same work,
+  or put it into the list "Next for tarn" in `docs/roadmap.md` with the reason why not yet. It must fit the game and not only stand in it. When a system cannot do it, `tarn` falls back by itself and still
+  plays on the web. Afterwards look at a picture by day, by night and in a cave, and compare `tools/bit tarn report` with the one before.
 - `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, in the group where a player looks for it, with a link to its page. The site takes its groups from there. Instructions go into this file.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.

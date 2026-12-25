@@ -55,7 +55,7 @@ All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.vec
 - Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.
   `app.orbit(target: .{ y: 0.8 }, distance: 5.0)` is a camera that the player turns round a place. `scene.seen(place, aspect)` is where a place is in the picture.
 - Surroundings for metal, glass and soft light: `scene.surroundings = .Some(Surroundings { at: .. })` sees the scene from one place, and its `picture` can be a panorama (`app.texture("sky.hdr")`).
-- Whole picture: `scene.sky` (there is a blue one from the start; `.None` takes it away, then `scene.background` and `scene.ambient` count), `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
+- Whole picture: `scene.sky` (there is a blue one from the start; `.None` takes it away, then `scene.background` and `scene.ambient` count; `scene.ambient` also lies over the sky, so make it dark for a night), `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
 - Movement: `scene.tween(node, .Move(place), seconds: 0.5, ease: .Back)`. A `Change` is `.Move`, `.Turn`, `.Size` or `.Paint`. `Ease` is `.Linear`, `.In`, `.Out`,
   `.InOut`, `.Back`, `.Bounce` or `.Elastic`, `Repeat` is `.Once`, `.Again` or `.BackAndForth`. `scene.stop(node)` ends it, `scene.tweening(node)` asks.
 - Models: `scene.play(fox, "Run", once: true, then: "Idle", part: "chest", speed: 1.5, fade: 0.2)`, `scene.blend(fox, "Walk", "Run", 0.4)`, `scene.rest`,
@@ -86,7 +86,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 
 - One line: `app.label("Score")` (at 16, 12), `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
 - More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner`, in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
-  `menu.slider`, `menu.bar`, `menu.field`, `menu.picture`. Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
+  `menu.slider`, `menu.bar` (with a colour), `menu.field`, `menu.picture` (a file), `menu.image` (from `Pixels`; `menu.repaint` changes it). Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
 
 ## Sound
 

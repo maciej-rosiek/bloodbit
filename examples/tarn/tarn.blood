@@ -1,0 +1,465 @@
+/// A land of lakes, 4096 x 4096 blocks, made while you walk. W, A, S, D walk, Shift is fast, Space jumps and swims. The left button digs and hits, the right one builds and eats.
+/// The keys 1 to 9 or the wheel choose, E opens the bag, R rests until it is lighter, Escape lets the mouse go. A gamepad and a phone work too. A trunk that you cut falls, and glooms come at night.
+namespace tarn
+
+const LIFE: f32 = 10.0
+const REACH: f32 = 5.0
+/// A day and a night, in seconds.
+const DAY: f32 = 600.0
+/// So many times faster it goes while the player rests.
+const REST: f32 = 40.0
+/// How far the land is made, in regions.
+const FAR: i32 = 6
+const LAMPS: u64 = 12
+
+const LOOK: str = "shader_type spatial;\nvarying vec3 paint;\nvarying vec4 surface;\nvarying vec3 place;\nvarying vec3 side;\nvoid vertex() { paint = CUSTOM0.rgb; surface = vec4(UV, UV2); place = VERTEX; side = NORMAL; }\nvoid fragment() {\n    vec3 cell = floor(place - side * 0.5);\n    vec3 at = fract(place);\n    float dice = fract(sin(dot(mod(cell, 64.0), vec3(12.99, 78.23, 37.72))) * 437.58);\n    vec3 gap = min(at, 1.0 - at) + abs(side);\n    float rim = min(min(gap.x, gap.y), gap.z);\n    float near = 1.0 - smoothstep(12.0, 48.0, -VERTEX.z);\n    float tile = mix(0.84, 1.0, smoothstep(0.015, 0.055, rim)) + 0.05 * smoothstep(0.1, 0.13, rim);\n    ALBEDO = paint * mix(0.5, 1.0, surface.w) * (0.9 + 0.2 * dice) * mix(1.0, tile, near);\n    ROUGHNESS = surface.x;\n    METALLIC = surface.y;\n    EMISSION = paint * surface.z * (0.75 + 0.5 * dice);\n    AO = surface.w;\n}\n"
+
+/// Ripples that go with the wind; what is seen from the side is less clear.
+const RIPPLES: str = "shader_type spatial;\nrender_mode cull_disabled;\nvarying vec3 place;\nvoid vertex() { place = VERTEX; }\nvoid fragment() {\n    vec2 at = place.xz;\n    float wave = sin(at.x * 1.3 + TIME * 0.9 + sin(at.y * 0.7 + TIME * 0.5) * 1.6) * sin(at.y * 1.7 - TIME * 0.7 + sin(at.x * 0.5) * 1.9);\n    float crest = smoothstep(0.72, 0.95, wave) * (1.0 - smoothstep(25.0, 90.0, -VERTEX.z));\n    float side = 1.0 - abs(dot(normalize(VIEW), normalize(NORMAL)));\n    ALBEDO = mix(vec3(0.012, 0.13, 0.19), vec3(0.03, 0.27, 0.32), 0.5 + 0.5 * wave * (1.0 - side)) + crest * 0.16;\n    ROUGHNESS = 0.14;\n    ALPHA = mix(0.62, 0.93, side * side) + crest * 0.05;\n}\n"
+
+/// What stays for the next start.
+@derive(bind.Pack) struct Kept { seed: u32, day: f32 = 0.1, x: f32 = 0.0, y: f32 = -1.0, z: f32 = 0.0, turn: f32 = 0.0, life: f32 = 10.0, beacon: bool = false, bag: Bag = Bag {}, edits: Map<(i32, i32), Vec<Edit>> = Map.new() }
+
+/// The block that the player digs, and how far that is, from 0 to 1.
+@derive(Copy) struct Dig { spot: voxel.Spot = voxel.Spot { x: 0, y: -1, z: 0 }, part: Option<u64> = Option.None, done: f32 = 0.0, tap: f32 = 0.0 }
+
+struct Crumb { node: bloodbit.Node, age: f32 = 0.0, from_: geo.Vec3 }
+
+struct Tarn {
+    world: voxel.World, kept: Kept, regions: Map<(i32, i32), Region> = Map.new()
+    walk: bloodbit.Walk = bloodbit.Walk { speed: 4.6, fast: 1.55 }, walker: bump.Walker = bump.Walker {}
+    sun: bloodbit.Node, lamps: Vec<bloodbit.Node>, near_lamps: Vec<voxel.Spot> = [], beam: bloodbit.Node, hand: bloodbit.Node, torch: bloodbit.Node, dust: bloodbit.Node
+    water: bloodbit.Material, noises: Noises, hud: Hud
+    puffs: Vec<Puff> = [], glooms: Vec<Gloom> = [], crumbs: Vec<Crumb> = []
+    /// After a bite no gloom bites for this long.
+    spared: f32 = 0.0
+    dig: Dig = Dig {}, bag_open: bool = false, swing: f32 = 0.0, wait: f32 = 0.0, fell: f32 = 0.0, steps: f32 = 0.0
+    /// How much daylight there is, and how much sky the player sees.
+    light: f32 = 1.0, open: f32 = 1.0, wet: bool = false
+}
+
+fn new_world(mut scene: bloodbit.Scene) -> voxel.World {
+    let grid = voxel.Grid.new(voxel.spot(WIDE, TALL, WIDE))
+    for i in 1..BLOCKS.to_u64() + 1 { let one = KINDS[i]; let _ = grid.paint(voxel.Paint { colour: geo.hex(one.colour), roughness: one.roughness, metalness: one.metalness, glow: one.glow }) }
+    let world = voxel.World.new(mut scene, move grid, 1.0)
+    world.wear(scene.shader(LOOK))
+    world.dust = 1
+    world
+}
+
+impl bloodbit.Game for Tarn {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Tarn", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Tarn {
+        app.scene.camera(angle: 72.0, far: 400.0, near: 0.05)
+        app.scene.bloom = .Some(.{})
+        let hand = app.scene.box(0.09, 0.09, 0.09, parent: app.scene.eye, shadow: false)
+        let kept = app.saved<Kept>("land") ?? Kept { seed: 7 }
+        let me = Tarn {
+            world: new_world(mut app.scene), kept, hand, noises: Noises.new(mut app), hud: Hud.new(mut app)
+            sun: app.scene.sun(reach: 110.0), lamps: [app.scene.lamp(at: .{ y: -50.0 }, colour: 0xffc27a, energy: 0.0, reach: 13.0, shadow: false) for _ in 0..LAMPS]
+            beam: app.scene.cylinder(0.3, 200.0, at: .{ y: -500.0 }, colour: 0xc4f4ff, alpha: 0.2, unlit: true, shadow: false)
+            torch: app.scene.lamp(at: .{ x: 0.3, y: 0.1, z: -0.3 }, parent: app.scene.eye, energy: 0.0, shadow: false)
+            dust: app.scene.particles(rate: 0.0), water: app.scene.shader(RIPPLES)
+        }
+        me.touches(mut app)
+        me.arrive(mut app)
+        me
+    }
+
+    fn turn(mut me: Tarn, mut app: bloodbit.App) {
+        me.stream(mut app, 1)
+        me.choose(mut app)
+        if !me.bag_open { me.move_on(mut app); me.work(mut app) }
+        me.world.tread(app.scene, me.walker.at, 2.0)
+        me.world.fall(mut app.scene, app.seconds)
+        me.shine(mut app)
+        me.live(mut app)
+        me.collect(mut app)
+        me.noises.tune(mut app, me.light)
+        me.kept.life = std.f32.min(me.kept.life + app.seconds * 0.06, LIFE)
+        me.hud.show(mut app, me.kept.bag, goal_of(me.kept.bag, me.kept.beacon, me.light), me.kept.life, me.dig.done, me.bag_open)
+        if app.every(15.0, 15.0) { me.keep(mut app) }
+        me.world.plan(app.scene, me.walk.at)
+    }
+
+    fn shapes(me: Tarn) -> u64 { me.world.shapes() }
+    fn shape(me: Tarn, number: u64) -> stage.Mesh { me.world.shape(number) }
+    fn shaped(mut me: Tarn, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) { me.world.shaped(mut app.scene, move meshes) }
+}
+
+fn Tarn.touches(me: Tarn, mut app: bloodbit.App) { if me.bag_open { app.touch([], false) } else { app.touch([(.South, "Jump"), (.West, "Dig"), (.East, "Build"), (.North, "Bag"), (.Start, "Next")]) } }
+
+/// The land round the player is made at once, and the player stands on it.
+fn Tarn.arrive(mut me: Tarn, mut app: bloodbit.App) {
+    let fresh = me.kept.y < 0.0
+    if fresh {
+        let place = first_place(me.kept.seed).vec3()
+        me.kept.x = place.x + 0.5
+        me.kept.y = place.y + 0.01
+        me.kept.z = place.z + 0.5
+    }
+    me.walker = bump.Walker { at: geo.vec3(me.kept.x, me.kept.y, me.kept.z) }
+    me.walk.at = me.walker.at
+    me.walk.turn = me.kept.turn
+    me.fell = me.walker.at.y
+    me.stream(mut app, 400)
+    if fresh {
+        me.walker.at = me.free_place(voxel.spot_at(me.walker.at)).vec3().add(geo.vec3(0.5, 0.01, 0.5))
+        me.walk.turn = me.widest()
+        me.fell = me.walker.at.y
+    }
+    me.world.tread(app.scene, me.walker.at, 2.0)
+}
+
+/// The nearest place on the grass with nothing beside it.
+fn Tarn.free_place(me: Tarn, from_: voxel.Spot) -> voxel.Spot {
+    for i in 0..900i32 {
+        let way = i.to_f32() * 2.4
+        let far = 1.6 * std.f32.sqrt(i.to_f32())
+        let (x, z) = (from_.x + (bloodbit.cos(way) * far).to_i32(), from_.z + (bloodbit.sin(way) * far).to_i32())
+        let y = height(x, z, me.kept.seed) + 1
+        if me.world.ground.grid.get(voxel.spot(x, y - 1, z)) == TURF && me.empty(voxel.spot(x - 3, y + 1, z - 3), voxel.spot(x + 3, y + 9, z + 3)) && me.empty(voxel.spot(x - 1, y, z - 1), voxel.spot(x + 1, y, z + 1)) { return voxel.spot(x, y, z) }
+    }
+    from_
+}
+
+fn Tarn.empty(me: Tarn, low: voxel.Spot, high: voxel.Spot) -> bool {
+    for x in low.x..high.x + 1 { for z in low.z..high.z + 1 { for y in low.y..high.y + 1 { if me.world.ground.grid.get(voxel.spot(x, y, z)) != 0 { return false } } } }
+    true
+}
+
+/// The way with the longest view from here.
+fn Tarn.widest(me: Tarn) -> f32 {
+    let (best, longest) = (0.0f32, 0.0f32)
+    for i in 0..24u64 {
+        let turn = i.to_f32() * bloodbit.TAU / 24.0
+        let line = bloodbit.ray(me.walker.at.add(geo.vec3(0.0, 1.7, 0.0)), geo.vec3(-bloodbit.sin(turn), 0.0, -bloodbit.cos(turn)))
+        let far = if me.world.ground.grid.cast(line, 120.0) is .Some(struck) { struck.distance } else { 120.0 }
+        if far > longest { best = turn; longest = far }
+    }
+    best
+}
+
+fn Tarn.keep(mut me: Tarn, mut app: bloodbit.App) {
+    me.kept.x = me.walker.at.x
+    me.kept.y = me.walker.at.y + 0.02
+    me.kept.z = me.walker.at.z
+    me.kept.turn = me.walk.turn
+    app.save("land", me.kept)
+}
+
+/// Makes up to `most` regions that come into view, the nearest first, and forgets those that are far.
+fn Tarn.stream(mut me: Tarn, mut app: bloodbit.App, most: u64) {
+    let (rx, rz) = (me.walker.at.x.to_i32() / REGION, me.walker.at.z.to_i32() / REGION)
+    let missing: Vec<(i32, i32, i32)> = []
+    for x in std.num.max(rx - FAR, 0)..std.num.min(rx + FAR + 1, WIDE / REGION) { for z in std.num.max(rz - FAR, 0)..std.num.min(rz + FAR + 1, WIDE / REGION) {
+        let far = (x - rx) * (x - rx) + (z - rz) * (z - rz)
+        if far <= FAR * FAR + 2 && !me.regions.contains((x, z)) { missing.push((far, x, z)) }
+    } }
+    missing.sort()
+    for i in 0..std.num.min(most, missing.len()) { me.enter(mut app, missing[i].1, missing[i].2) }
+    if !app.every(1.0) { return }
+    for key in me.regions.keys() {
+        if std.num.max((key.0 - rx) * (key.0 - rx), (key.1 - rz) * (key.1 - rz)) <= (FAR + 2) * (FAR + 2) { continue }
+        if me.regions.remove(key) is .Some(area) && area.lake is .Some(lake) { app.scene.remove(lake) }
+        let _ = me.world.ground.grid.cut(voxel.spot(key.0 * REGION, 0, key.1 * REGION), voxel.spot(key.0 * REGION + REGION - 1, TALL - 1, key.1 * REGION + REGION - 1))
+    }
+}
+
+fn Tarn.enter(mut me: Tarn, mut app: bloodbit.App, x: i32, z: i32) {
+    let tops = raise(mut me.world.ground.grid, x, z, me.kept.seed)
+    let surface = lake(tops, x, z)
+    let area = Region { tops }
+    if !surface.empty() { area.lake = .Some(app.scene.add(move surface, material: me.water, shadow: false)) }
+    for edit in me.kept.edits.lookup((x, z)) ?? [] {
+        let at = spot_of((x, z), edit.cell)
+        me.world.ground.grid.set(at, edit.block)
+        if edit.block == LAMP || edit.block == BEACON { area.lamps.push(at) }
+    }
+    me.regions.insert((x, z), move area)
+}
+
+/// Notes a change of the player, so that the land has it again after it was forgotten.
+fn Tarn.note(mut me: Tarn, at: voxel.Spot, block: u8) {
+    if at.x < 0 || at.z < 0 || at.y < 0 { return }
+    let key = (at.x / REGION, at.z / REGION)
+    let cell = cell_of(at)
+    let edits = me.kept.edits.remove(key) ?? []
+    edits.retain { edit => edit.cell != cell }
+    edits.push(Edit { cell, block })
+    me.kept.edits.insert(key, move edits)
+    if me.regions.remove(key) is .Some(area) {
+        area.lamps.retain { spot => spot != at }
+        if block == LAMP || block == BEACON { area.lamps.push(at) }
+        me.regions.insert(key, move area)
+    }
+}
+
+fn Tarn.under_water(me: Tarn, at: geo.Vec3) -> bool {
+    let spot = voxel.spot_at(at)
+    if at.y > WATER.to_f32() + 0.86 || spot.x < 0 || spot.z < 0 { return false }
+    let area = me.regions.get_view((spot.x / REGION, spot.z / REGION)) ?? return false
+    let top = area.tops[((spot.x % REGION) * REGION + spot.z % REGION).to_u64()].to_i32()
+    top < WATER && spot.y > top && me.world.ground.grid.get(spot) == 0
+}
+
+fn Tarn.move_on(mut me: Tarn, mut app: bloodbit.App) {
+    me.wet = me.under_water(me.walker.at.add(geo.vec3(0.0, 0.5, 0.0)))
+    me.walk.speed = if me.wet { 2.8 } else { 4.6 }
+    me.walker.gravity = if me.wet { 3.0 } else { 20.0 }
+    if me.wet {
+        me.fell = me.walker.at.y
+        me.walker.speed.y = std.f32.max(me.walker.speed.y, -2.0)
+        if app.input.held(.Space) || app.input.pad_held(.South) { me.walker.speed.y = 4.4 }
+    }
+    let before = me.walker.at
+    me.walk.step(mut app, me.world.space, mut me.walker)
+    me.fell = std.f32.max(me.fell, me.walker.at.y)
+    if me.walker.stands() && app.input.way().length() > 0.5 && me.walker.at.sub(before).length() < me.walk.speed * app.seconds * 0.3 && me.ledge(app.input.way()) { me.walker.jump(1.15) }
+    if me.walker.stands() {
+        if me.fell - me.walker.at.y > 4.0 { me.harm(mut app, (me.fell - me.walker.at.y - 3.0) * 0.8) }
+        me.fell = me.walker.at.y
+        me.steps += me.walker.at.sub(before).length()
+        if me.steps > 2.1 { me.steps = 0.0; app.play(me.noises.thud, volume: 0.25, pitch: 1.2 + app.chance.single() * 0.4) }
+    }
+    if me.walker.at.y < -8.0 { me.harm(mut app, LIFE) }
+}
+
+/// True when the way ahead is one block higher, with room above it: the player hops up by itself.
+fn Tarn.ledge(me: Tarn, wish: geo.Vec2) -> bool {
+    let way = geo.Quat.turned(geo.Vec3.UP, me.walk.turn).apply(geo.vec3(wish.x, 0.0, -wish.y)).normalized()
+    for ahead in [way, geo.vec3(way.x, 0.0, 0.0), geo.vec3(0.0, 0.0, way.z)] {
+        let at = voxel.spot_at(me.walker.at.add(ahead.scale(0.6)).add(geo.vec3(0.0, 0.3, 0.0)))
+        if me.world.ground.grid.get(at) != 0 && me.empty(at.add(voxel.spot(0, 1, 0)), at.add(voxel.spot(0, 2, 0))) { return true }
+    }
+    false
+}
+
+fn Tarn.harm(mut me: Tarn, mut app: bloodbit.App, much: f32) {
+    me.kept.life -= much
+    app.play(me.noises.hurt)
+    app.rumble(0.7, 0.4, 0.2)
+    if me.kept.life > 0.0 { return }
+    me.kept.life = LIFE
+    me.kept.y = -1.0
+    me.kept.day = 0.1
+    me.arrive(mut app)
+    me.hud.tell(mut app, "You wake up at the lake. Your bag is still full.")
+}
+
+/// Keys and buttons that choose: the belt and the bag.
+fn Tarn.choose(mut me: Tarn, mut app: bloodbit.App) {
+    let keys: [bloodbit.Key; 9] = [.One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine]
+    for i in 0..SLOTS { if app.input.pressed(keys[i]) { me.kept.bag.slot = i } }
+    let step = if app.input.wheel < 0.0 || app.input.pad_pressed(.RightShoulder) || app.input.pad_pressed(.Start) { 1u64 } else if app.input.wheel > 0.0 || app.input.pad_pressed(.LeftShoulder) { SLOTS - 1 } else { 0 }
+    me.kept.bag.slot = (me.kept.bag.slot + step) % SLOTS
+    let closes = me.bag_open && (app.input.pressed(.Escape) || app.clicked(me.hud.back))
+    if app.input.pressed(.E) || app.input.pad_pressed(.North) || closes {
+        me.bag_open = !me.bag_open
+        app.catch_mouse(!me.bag_open)
+        me.touches(mut app)
+        me.dig = Dig {}
+        me.keep(mut app)
+    }
+    if !me.bag_open { return }
+    for (what, _, button) in me.hud.cells { if app.clicked(button) { me.kept.bag.belt[me.kept.bag.slot] = what } }
+    for i in 0..RECIPES.len { if app.clicked(me.hud.recipes[i]) && me.kept.bag.make(RECIPES[i]) { app.play(me.noises.make) } }
+    if app.clicked(me.hud.anew) { me.begin_anew(mut app) }
+}
+
+fn Tarn.begin_anew(mut me: Tarn, mut app: bloodbit.App) {
+    for area in me.regions.values_view() { if area.lake is .Some(lake) { app.scene.remove(lake) } }
+    me.regions.clear()
+    while me.world.parts.len() > 0 { me.world.remove(mut app.scene, 0) }
+    let _ = me.world.ground.grid.cut(voxel.spot(0, 0, 0), voxel.spot(WIDE - 1, TALL - 1, WIDE - 1))
+    for one in me.puffs { app.scene.remove(one.node) }
+    for one in me.glooms { app.scene.remove(one.node) }
+    me.puffs.clear()
+    me.glooms.clear()
+    me.kept = Kept { seed: app.chance.below(1000000).to_u32() }
+    me.bag_open = false
+    app.catch_mouse(true)
+    me.touches(mut app)
+    me.arrive(mut app)
+}
+
+/// Digs, hits, builds and eats.
+fn Tarn.work(mut me: Tarn, mut app: bloodbit.App) {
+    let line = bloodbit.ray(me.walk.at, me.walk.turn().apply(bloodbit.AHEAD))
+    me.wait -= app.seconds
+    me.swing = std.f32.max(me.swing - app.seconds * 4.0, 0.0)
+    let digs = app.input.button(.Left) || app.input.pad_held(.West) || app.input.trigger(.Right) > 0.5
+    let builds = app.input.button(.Right) || app.input.pad_held(.East) || app.input.trigger(.Left) > 0.5
+    let met = me.world.cast(app.scene, line)
+    if met is .Some(far) && far.struck.distance > REACH { met = .None }
+    let reach = if met is .Some(near) { near.struck.distance } else { 3.5 }
+    if digs && me.wait <= 0.0 && me.dig.done == 0.0 && me.strike(mut app, line, std.f32.min(reach, 3.5)) { me.wait = 0.4; me.swing = 1.0 }
+    if builds && me.wait <= 0.0 { me.wait = 0.22; me.build(mut app, met) }
+    if !builds && !digs { me.wait = std.f32.min(me.wait, 0.0) }
+    me.carry(mut app)
+    let found = met ?? { me.dig = Dig {}; return }
+    let place = me.place_of(app.scene, found)
+    app.scene.sketch.box(geo.placed(place.apply(geo.vec3(0.5, 0.5, 0.5)), geo.Quat.of_basis(place.basis), geo.vec3(1.004, 1.004, 1.004)), bloodbit.blend(0x241d3a, 0xffe3a8, me.dig.done))
+    if !digs || me.wait > 0.0 { me.dig.done = 0.0; return }
+    if me.dig.spot != found.struck.spot || me.dig.part != found.part { me.dig = Dig { spot: found.struck.spot, part: found.part } }
+    let what = kind(found.struck.paint)
+    let pick = me.kept.bag.pick()
+    if pick < what.need {
+        if me.hud.telling <= 0.0 { me.hud.tell(mut app, if what.need > 3 { "The root of the land does not break." } else { "${what.name} needs a better pick: ${kind(TIMBER_PICK + what.need.to_u8() - 1).name}." }) }
+        return
+    }
+    me.dig.tap -= app.seconds
+    if me.dig.tap <= 0.0 {
+        me.dig.tap = 0.24
+        me.swing = 1.0
+        app.play(me.noises.thud, pitch: 0.9 + app.chance.single() * 0.3)
+        me.burst(mut app, found.struck.at, what.colour, 3)
+    }
+    me.dig.done += app.seconds * (1.0 + 1.3 * pick.to_f32()) / what.toil
+    if me.dig.done < 1.0 { return }
+    me.smash(mut app, found, place.apply(geo.vec3(0.5, 0.5, 0.5)))
+}
+
+/// Where the corner of a block is, also of one in a loose part.
+fn Tarn.place_of(me: Tarn, scene: bloodbit.Scene, met: voxel.Met) -> geo.Transform {
+    let whole = scene.world(if met.part is .Some(part) { me.world.parts[part].model.node } else { me.world.ground.node })
+    geo.Transform { basis: whole.basis, origin: whole.apply(met.struck.spot.vec3()) }
+}
+
+/// Takes one block out. What hung on it falls away from the player.
+fn Tarn.smash(mut me: Tarn, mut app: bloodbit.App, met: voxel.Met, middle: geo.Vec3) {
+    let block = met.struck.paint
+    me.dig = Dig {}
+    while me.world.parts.len() > 40 { me.world.remove(mut app.scene, 0) }
+    if met.part is .Some(part) { let _ = me.world.hit_part(mut app.scene, part, middle, 0.45) } else {
+        let old = me.world.parts.len()
+        let _ = me.world.hit(mut app.scene, middle, 0.45, 0.0)
+        me.note(met.struck.spot, 0)
+        for i in old..me.world.parts.len() { me.topple(i) }
+    }
+    app.play(me.noises.crack, pitch: 0.9 + app.chance.single() * 0.3)
+    me.burst(mut app, middle, kind(block).colour, 16)
+    let (what, count) = yield_of(block)
+    me.kept.bag.add(what, count)
+    me.crumbs.push(Crumb { node: app.scene.box(0.22, 0.22, 0.22, at: middle, colour: kind(what).colour), from_: middle })
+}
+
+fn Tarn.topple(mut me: Tarn, part: u64) {
+    let body = me.world.parts[part].body
+    let corner = voxel.spot_at(me.world.space.at(body).add(geo.vec3(0.5, 0.5, 0.5)))
+    let size = me.world.parts[part].model.grid.size
+    for x in 0..size.x { for z in 0..size.z { for y in 0..size.y {
+        if me.world.parts[part].model.grid.get(voxel.spot(x, y, z)) != 0 { me.note(corner.add(voxel.spot(x, y, z)), 0) }
+    } } }
+    if size.y < 4 { return }
+    let away = geo.vec3(-bloodbit.sin(me.walk.turn), 0.0, -bloodbit.cos(me.walk.turn))
+    let heavy = me.world.parts[part].model.grid.solid().to_f32() * me.world.heavy
+    me.world.space.push(body, away.scale(heavy * 1.6), corner.vec3().add(geo.vec3(size.x.to_f32() * 0.5, size.y.to_f32() * 0.95, size.z.to_f32() * 0.5)))
+}
+
+/// Puts the block of the hand there, or eats a berry.
+fn Tarn.build(mut me: Tarn, mut app: bloodbit.App, met: Option<voxel.Met>) {
+    let what = me.kept.bag.held()
+    if what == BERRY {
+        if me.kept.life > LIFE - 0.5 { return }
+        let _ = me.kept.bag.take(BERRY, 1)
+        me.kept.life = std.f32.min(me.kept.life + 2.0, LIFE)
+        app.play(me.noises.pick_up, pitch: 0.7)
+        return
+    }
+    let found = met ?? return
+    if what == 0 || what > BLOCKS || found.part.is_some() { return }
+    let n = found.struck.normal
+    let at = found.struck.spot.add(voxel.spot(n.x.to_i32(), n.y.to_i32(), n.z.to_i32()))
+    let feet = me.walker.at
+    let beside = std.f32.abs(at.x.to_f32() + 0.5 - feet.x) > 0.5 + me.walker.radius || std.f32.abs(at.z.to_f32() + 0.5 - feet.z) > 0.5 + me.walker.radius
+    if !me.world.ground.grid.holds(at) || me.world.ground.grid.get(at) != 0 || !beside && at.y.to_f32() + 1.0 > feet.y + 0.02 && at.y.to_f32() < feet.y + me.walker.height { return }
+    let _ = me.kept.bag.take(what, 1)
+    me.world.ground.grid.set(at, what)
+    me.note(at, what)
+    me.swing = 1.0
+    app.play(me.noises.put, pitch: 0.9 + app.chance.single() * 0.25)
+    if what == BEACON && !me.kept.beacon { me.kept.beacon = true; app.play(me.noises.make, pitch: 0.5); me.hud.tell(mut app, "The beacon shines over all lakes!") }
+}
+
+/// The block or the pick in the hand.
+fn Tarn.carry(mut me: Tarn, mut app: bloodbit.App) {
+    let what = me.kept.bag.held()
+    let push = bloodbit.sin(me.swing * bloodbit.PI) * 0.16
+    app.scene.move_to(me.hand, x: 0.36, y: -0.27 + push * 0.4 + bloodbit.sin(me.steps * 3.0) * 0.008, z: -0.55 - push)
+    app.scene.turn_to(me.hand, x: -push * 4.0, y: 0.6)
+    app.scene.show(me.hand, what != 0)
+    app.scene.set_light(me.torch, colour: 0xffc27a, energy: if what == LAMP { 3.2 } else if what == CRYSTAL || what == EMBER { 0.8 } else { 0.0 }, reach: 12.0, shadow: false)
+    app.scene.paint(me.hand, kind(what).colour)
+}
+
+fn Tarn.burst(me: Tarn, mut app: bloodbit.App, at: geo.Vec3, colour: u32, count: u32) {
+    app.scene.set_particles(me.dust, rate: 0.0, life: 0.6, speed: 2.4, angle: bloodbit.PI, area: geo.vec3(0.3, 0.3, 0.3), pull: geo.vec3(0.0, -9.0, 0.0), size: 0.09, size_end: 0.03, colour: colour, colour_end: colour, alpha_end: 1.0)
+    app.scene.move_to(me.dust, at)
+    app.scene.burst(me.dust, count)
+}
+
+/// Small blocks fly to the player.
+fn Tarn.collect(mut me: Tarn, mut app: bloodbit.App) {
+    let goal = me.walk.at.sub(geo.vec3(0.0, 0.5, 0.0))
+    for one in mut me.crumbs {
+        one.age += app.seconds
+        let part = bloodbit.clamp((one.age - 0.15) / 0.35, 0.0, 1.0)
+        app.scene.move_to(one.node, one.from_.lerp(goal, part * part).add(.{ y: bloodbit.sin(part * bloodbit.PI) * 0.3 }))
+        app.scene.turn_to(one.node, y: one.age * 6.0)
+        if part >= 1.0 { app.scene.remove(one.node); app.play(me.noises.pick_up, volume: 0.5) }
+    }
+    me.crumbs.retain { one => one.age < 0.5 }
+}
+
+/// Sun, moon, sky, fog and lamps.
+fn Tarn.shine(mut me: Tarn, mut app: bloodbit.App) {
+    let rests = app.input.held(.R) && me.walker.stands() && me.glooms.is_empty() && !me.bag_open
+    me.kept.day += app.seconds * (if rests { REST } else { 1.0 }) / DAY
+    if me.kept.day >= 1.0 { me.kept.day -= 1.0 }
+    let turn = me.kept.day * bloodbit.TAU
+    let up = bloodbit.sin(turn)
+    me.light = bloodbit.clamp(up * 3.0 + 0.3, 0.0, 1.0)
+    let sunny = bloodbit.clamp(up * 5.0, 0.0, 1.0)
+    let moon = bloodbit.clamp(up * -5.0, 0.0, 1.0)
+    let dusk = me.light * (1.0 - sunny)
+    let high = if up >= 0.0 { 1.0f32 } else { -1.0 }
+    let from_ = geo.vec3(bloodbit.cos(turn) * high, std.f32.max(std.f32.abs(up), 0.08), 0.42)
+    app.scene.move_to(me.sun, from_.scale(50.0))
+    app.scene.look_at(me.sun, geo.Vec3.ZERO)
+    app.scene.set_light(me.sun, colour: if up >= 0.0 { bloodbit.blend(0xff9a5c, 0xfff0d6, sunny) } else { 0x9db4ff }, energy: 1.65 * sunny + 0.6 * moon, reach: 110.0)
+    if app.every(0.2) {
+        let seen: f32 = 0.0
+        for way in [geo.vec3(0.0, 1.0, 0.0), geo.vec3(0.7, 1.0, 0.1), geo.vec3(-0.7, 1.0, -0.1), geo.vec3(0.1, 1.0, 0.7), geo.vec3(-0.1, 1.0, -0.7), geo.vec3(1.0, 0.4, 0.0), geo.vec3(-1.0, 0.4, 0.0), geo.vec3(0.0, 0.4, 1.0), geo.vec3(0.0, 0.4, -1.0)] { if me.world.ground.grid.cast(bloodbit.ray(me.walk.at, way), 60.0).is_none() { seen += 1.0 } }
+        me.open = bloodbit.mix(me.open, bloodbit.clamp(seen / 3.0, 0.0, 1.0), 0.25)
+        me.place_lamps(mut app)
+    }
+    let horizon = bloodbit.blend(bloodbit.blend(0x141a38, 0xfbeadb, me.light), 0xf08a6a, dusk * 0.8)
+    let soft = bloodbit.mix(0.035, 1.0, me.open)
+    app.scene.sky = .Some(.{ top: bloodbit.blend(0x070a20, 0x3f9ad6, me.light), horizon, ground: bloodbit.blend(0x0c0d1c, 0x7a6a72, me.light), energy: bloodbit.mix(0.5, 0.85, me.light) * soft })
+    app.scene.ambient = bloodbit.blend(0x20222e, bloodbit.blend(0x0a0d1a, 0x2a3038, me.light), me.open)
+    let deep = bloodbit.blend(0x04121c, 0x1f7488, me.light)
+    let sinks = me.under_water(me.walk.at)
+    if sinks { app.scene.sky = .Some(.{ top: bloodbit.blend(deep, 0x8fdce0, 0.3 * me.light), horizon: deep, ground: deep, energy: 0.8 }) }
+    app.scene.fog = .Some(if sinks { .{ colour: deep, density: 0.09, glow: 0.0 } } else { .{ colour: bloodbit.blend(0x05050c, horizon, me.open), density: bloodbit.mix(0.03, 0.0046, me.open), glow: 0.3 * me.open } })
+    app.scene.exposure = bloodbit.mix(1.25, 1.0, me.light * me.open)
+}
+
+fn Tarn.place_lamps(mut me: Tarn, mut app: bloodbit.App) {
+    let eye = me.walk.at
+    let all: Vec<voxel.Spot> = []
+    for area in me.regions.values_view() { for spot in area.lamps { all.push(spot) } }
+    all.sort_by_key { spot => ((spot.vec3().sub(eye).length_squared() * 8.0).to_i64(), spot.x, spot.y, spot.z) }
+    let beam = geo.vec3(0.0, -500.0, 0.0)
+    for spot in all { if me.world.ground.grid.get(spot) == BEACON { beam = spot.vec3().add(geo.vec3(0.5, 101.0, 0.5)); break } }
+    app.scene.move_to(me.beam, beam)
+    for i in 0..LAMPS {
+        let on = i < all.len()
+        if on { app.scene.move_to(me.lamps[i], all[i].vec3().add(geo.vec3(0.5, 0.5, 0.5))) }
+        app.scene.set_light(me.lamps[i], colour: 0xffc27a, energy: if on { 5.0 } else { 0.0 }, reach: 13.0, shadow: false)
+    }
+    me.near_lamps = move all
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Tarn>() } }

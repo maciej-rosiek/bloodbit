@@ -1,0 +1,158 @@
+/// Puffs live on the grass and give fluff. Glooms come in the dark, and light keeps them away.
+namespace tarn
+
+const PUFFS: u64 = 7
+const GLOOMS: u64 = 4
+/// So far a lamp keeps glooms away, in metres.
+const SAFE: f32 = 8.0
+
+struct Puff { node: bloodbit.Node, wool: bloodbit.Node, at: geo.Vec3, turn: f32, hop: f32 = 0.0, rest: f32, shorn: f32 = 0.0 }
+
+struct Gloom { node: bloodbit.Node, ring: bloodbit.Node, at: geo.Vec3, push: geo.Vec3 = geo.Vec3.ZERO, life: u32 = 3, bite: f32 = 1.0, age: f32 = 0.0 }
+
+fn new_puff(mut scene: bloodbit.Scene, at: geo.Vec3, turn: f32) -> Puff {
+    let node = scene.group()
+    let wool = scene.sphere(0.42, at: .{ y: 0.62 }, parent: node, colour: 0xfff1df, roughness: 1.0)
+    for i in 0..5u64 { scene.sphere(0.2, at: bloodbit.around(i.to_f32() * bloodbit.TAU / 5.0, 0.3, 0.16), parent: wool, colour: 0xfbe4cc, roughness: 1.0) }
+    scene.capsule(0.17, 0.42, at: .{ y: 0.68, z: -0.44 }, turn: .{ x: 1.3 }, parent: node, colour: 0x59405c)
+    for side in [-1.0f32, 1.0] {
+        scene.sphere(0.045, at: .{ x: side * 0.1, y: 0.8, z: -0.6 }, parent: node, colour: 0xffffff, unlit: true, shadow: false)
+        scene.cone(0.07, 0.34, at: .{ x: side * 0.15, y: 1.0, z: -0.36 }, turn: .{ z: side * -0.6 }, parent: node, colour: 0x5cab84)
+        scene.cylinder(0.06, 0.3, at: .{ x: side * 0.18, y: 0.15 }, parent: node, colour: 0x59405c)
+    }
+    Puff { node, wool, at, turn, rest: turn }
+}
+
+fn new_gloom(mut scene: bloodbit.Scene, at: geo.Vec3) -> Gloom {
+    let node = scene.group()
+    scene.sphere(0.42, parent: node, colour: 0x171129, roughness: 0.35)
+    let ring = scene.group()
+    let _ = scene.attach(ring, node)
+    for i in 0..5u64 { scene.box(0.12, 0.5, 0.12, at: bloodbit.around(i.to_f32() * bloodbit.TAU / 5.0, 0.72), turn: .{ x: 0.5, y: i.to_f32() }, parent: ring, colour: 0x35245c, emission: 0x7a3cff, emission_energy: 0.7) }
+    for side in [-1.0f32, 1.0] { scene.box(0.13, 0.05, 0.05, at: .{ x: side * 0.15, y: 0.08, z: -0.39 }, turn: .{ z: side * 0.35 }, parent: node, colour: 0xffc9f0, unlit: true, shadow: false) }
+    Gloom { node, ring, at }
+}
+
+/// Where a creature stands in this column, looking down from a height; nothing when the land is not there yet or a lake is.
+fn Tarn.floor(me: Tarn, x: f32, z: f32, from_: f32) -> Option<f32> {
+    let at = voxel.spot_at(geo.vec3(x, from_, z))
+    while at.y > WATER {
+        if me.world.ground.grid.get(at) != 0 { return .Some(at.y.to_f32() + 1.0) }
+        at.y -= 1
+    }
+    .None
+}
+
+fn Tarn.lit(me: Tarn, at: geo.Vec3) -> bool {
+    for spot in me.near_lamps { if spot.vec3().sub(at).length() < (if me.world.ground.grid.get(spot) == BEACON { 45.0 } else { SAFE }) { return true } }
+    false
+}
+
+fn Tarn.live(mut me: Tarn, mut app: bloodbit.App) {
+    let eye = me.walker.at
+    if me.puffs.len() < PUFFS && app.every(0.7) {
+        let place = eye.add(bloodbit.around(app.chance.single() * bloodbit.TAU, 14.0 + app.chance.single() * 26.0))
+        if me.floor(place.x, place.z, TALL.to_f32() - 1.0) is .Some(y) && me.world.ground.grid.get(voxel.spot_at(geo.vec3(place.x, y - 0.5, place.z))) == TURF {
+            me.puffs.push(new_puff(mut app.scene, geo.vec3(place.x, y, place.z), app.chance.single() * bloodbit.TAU))
+        }
+    }
+    let i: u64 = 0
+    while i < me.puffs.len() {
+        if me.puffs[i].at.sub(eye).length() > 70.0 { app.scene.remove(me.puffs[i].node); me.puffs.swap(i, me.puffs.len() - 1); me.puffs.truncate(me.puffs.len() - 1); continue }
+        me.graze(mut app, i)
+        i += 1
+    }
+    me.haunt(mut app)
+}
+
+fn Tarn.graze(mut me: Tarn, mut app: bloodbit.App, i: u64) {
+    let one = me.puffs[i]
+    one.rest -= app.seconds
+    one.shorn = std.f32.max(one.shorn - app.seconds, 0.0)
+    if one.rest < 0.0 && one.hop <= 0.0 {
+        one.hop = 0.5
+        one.rest = if one.shorn > 57.0 { 0.0 } else { 0.4 + app.chance.single() * 2.6 }
+        one.turn += (app.chance.single() - 0.5) * 1.6
+    }
+    let lift: f32 = 0.0
+    if one.hop > 0.0 {
+        one.hop -= app.seconds
+        lift = bloodbit.sin(bloodbit.clamp(one.hop * 2.0, 0.0, 1.0) * bloodbit.PI) * 0.45
+        let next = one.at.add(geo.vec3(-bloodbit.sin(one.turn), 0.0, -bloodbit.cos(one.turn)).scale(app.seconds * 2.2))
+        if me.floor(next.x, next.z, one.at.y + 1.5) is .Some(y) && std.f32.abs(y - one.at.y) < 1.1 { one.at = geo.vec3(next.x, y, next.z) } else { one.turn += 2.0 * app.seconds * 4.0 }
+    }
+    let shown = app.scene.position(one.node)
+    let y = if one.at.sub(shown).length() > 3.0 { one.at.y } else { bloodbit.mix(shown.y, one.at.y + lift, 1.0 - std.f32.exp(app.seconds * -14.0)) }
+    app.scene.move_to(one.node, geo.vec3(one.at.x, y, one.at.z))
+    app.scene.turn_to(one.node, y: one.turn)
+    app.scene.size_to(one.wool, if one.shorn > 0.0 { 0.62 } else { 1.0 })
+    me.puffs[i] = one
+}
+
+fn Tarn.haunt(mut me: Tarn, mut app: bloodbit.App) {
+    let eye = me.walker.at.add(geo.vec3(0.0, 1.3, 0.0))
+    let deep = me.open < 0.15
+    if me.glooms.len() < GLOOMS && (me.light < 0.12 || deep) && app.every(3.5) {
+        let place = eye.add(bloodbit.around(app.chance.single() * bloodbit.TAU, if deep { 9.0 } else { 20.0 }))
+        let y = if deep { eye.y } else { (me.floor(place.x, place.z, TALL.to_f32() - 1.0) ?? eye.y) + 1.5 }
+        let at = geo.vec3(place.x, y, place.z)
+        if me.world.ground.grid.get(voxel.spot_at(at)) == 0 && !me.lit(at) {
+            me.glooms.push(new_gloom(mut app.scene, at))
+            app.play(me.noises.gloom, from: me.glooms[me.glooms.len() - 1].node, near: 8.0)
+        }
+    }
+    me.spared -= app.seconds
+    let i: u64 = 0
+    while i < me.glooms.len() {
+        let one = me.glooms[i]
+        one.age += app.seconds
+        one.bite -= app.seconds
+        let way = eye.sub(one.at)
+        let far = way.length()
+        if one.life == 0 || far > 45.0 || me.light > 0.3 && !deep {
+            me.burst(mut app, one.at, 0x7a3cff, 24)
+            app.scene.remove(one.node)
+            me.glooms.swap(i, me.glooms.len() - 1)
+            me.glooms.truncate(me.glooms.len() - 1)
+            continue
+        }
+        let wish = if me.lit(one.at) { way.scale(-2.5 / std.f32.max(far, 0.1)) } else if far > 1.0 { way.scale(2.5 / far) } else { geo.Vec3.ZERO }
+        let step = wish.add(one.push).scale(app.seconds)
+        one.push = one.push.scale(std.f32.exp(app.seconds * -4.0))
+        for axis in [geo.vec3(step.x, 0.0, 0.0), geo.vec3(0.0, step.y, 0.0), geo.vec3(0.0, 0.0, step.z)] {
+            let next = one.at.add(axis)
+            if me.world.ground.grid.get(voxel.spot_at(next.add(axis.normalized().scale(0.4)))) == 0 { one.at = next } else if axis.y == 0.0 { one.at.y += app.seconds * 1.2 }
+        }
+        if far < 1.5 && one.bite < 0.0 && me.spared <= 0.0 { one.bite = 1.4; one.push = way.normalized().scale(-5.0); me.spared = 1.2; me.harm(mut app, 1.5) }
+        app.scene.move_to(one.node, one.at.add(.{ y: bloodbit.sin(one.age * 2.2) * 0.12 }))
+        app.scene.turn_to(one.node, y: std.f32.atan2(-way.x, -way.z))
+        app.scene.turn_to(one.ring, x: 0.25, y: one.age * 2.6)
+        me.glooms[i] = one
+        i += 1
+    }
+}
+
+/// The player hits a creature before the eyes. True when there was one.
+fn Tarn.strike(mut me: Tarn, mut app: bloodbit.App, line: geo.Ray, reach: f32) -> bool {
+    for one in mut me.glooms {
+        let way = one.at.sub(line.from_)
+        let along = way.dot(line.way)
+        if along < 0.0 || along > reach || way.sub(line.way.scale(along)).length() > 0.75 { continue }
+        one.life -= std.num.min(one.life, if me.kept.bag.pick() > 1 { 2 } else { 1 })
+        one.push = line.way.scale(9.0)
+        if one.life == 0 { me.kept.bag.add(EMBER, 1) }
+        app.play(me.noises.hurt, pitch: 1.6)
+        return true
+    }
+    for one in mut me.puffs {
+        let way = one.at.add(geo.vec3(0.0, 0.6, 0.0)).sub(line.from_)
+        let along = way.dot(line.way)
+        if along < 0.0 || along > reach || way.sub(line.way.scale(along)).length() > 0.6 { continue }
+        app.play(me.noises.puff, pitch: 0.9 + app.chance.single() * 0.3)
+        one.rest = 0.0
+        one.turn = std.f32.atan2(-line.way.x, -line.way.z)
+        if one.shorn <= 0.0 { one.shorn = 60.0; me.kept.bag.add(FLUFF, 1) }
+        return true
+    }
+    false
+}

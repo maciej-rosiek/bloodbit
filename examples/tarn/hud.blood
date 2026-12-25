@@ -1,0 +1,139 @@
+/// What the player sees on the window: the belt, the bag, the life and the next goal.
+namespace tarn
+
+const SIDE: i32 = 48
+
+struct Hud {
+    goal: bloodbit.Control, cross: bloodbit.Control, tells: bloodbit.Control, life: bloodbit.Control, work: bloodbit.Control
+    slots: Vec<(bloodbit.Control, bloodbit.Control)>, painted: Vec<(u8, bool)> = []
+    panel: bloodbit.Control, cells: Vec<(u8, bloodbit.Control, bloodbit.Control)>, recipes: Vec<bloodbit.Control>, back: bloodbit.Control, anew: bloodbit.Control
+    telling: f32 = 0.0
+}
+
+fn inside(corners: [(f32, f32)], x: f32, y: f32) -> bool {
+    for i in 0..corners.len {
+        let (a, b) = (corners[i], corners[(i + 1) % corners.len])
+        if (b.0 - a.0) * (y - a.1) - (b.1 - a.1) * (x - a.0) < 0.0 { return false }
+    }
+    true
+}
+
+/// The colour of a pixel of a small picture, from 0 to 1 across and down: a block from its corner, a pick, a berry or fluff.
+fn drawn(what: u8, x: f32, y: f32) -> Option<u32> {
+    let colour = kind(what).colour
+    if what == 0 { return .None }
+    if what <= BLOCKS {
+        if inside([(0.5, 0.14), (0.86, 0.32), (0.5, 0.5), (0.14, 0.32)], x, y) { return .Some(bloodbit.blend(colour, bloodbit.WHITE, 0.22)) }
+        if inside([(0.14, 0.32), (0.5, 0.5), (0.5, 0.88), (0.14, 0.7)], x, y) { return .Some(colour) }
+        if inside([(0.5, 0.5), (0.86, 0.32), (0.86, 0.7), (0.5, 0.88)], x, y) { return .Some(bloodbit.blend(colour, 0x1a1530, 0.35)) }
+        return .None
+    }
+    if what == BERRY || what == FLUFF {
+        for (cx, cy, r) in [(0.36f32, 0.6f32, 0.19f32), (0.64, 0.6, 0.19), (0.5, 0.36, 0.19)] {
+            let far = std.f32.sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy))
+            if far < r { return .Some(bloodbit.blend(bloodbit.WHITE, colour, bloodbit.clamp(far / r + 0.4, 0.0, 1.0))) }
+        }
+        return .None
+    }
+    if inside([(0.2, 0.8), (0.68, 0.32), (0.76, 0.4), (0.28, 0.88)], x, y) { return .Some(kind(TIMBER).colour) }
+    if inside([(0.42, 0.14), (0.7, 0.22), (0.86, 0.38), (0.92, 0.66), (0.7, 0.4)], x, y) { return .Some(colour) }
+    .None
+}
+
+fn icon(what: u8, chosen: bool) -> bloodbit.Pixels {
+    let bytes: Vec<u8> = []
+    for y in 0..SIDE { for x in 0..SIDE {
+        let rim = x < 3 || y < 3 || x >= SIDE - 3 || y >= SIDE - 3
+        let found = drawn(what, (x.to_f32() + 0.5) / SIDE.to_f32(), (y.to_f32() + 0.5) / SIDE.to_f32())
+        let (colour, alpha) = if rim && chosen { (0xffe3a8u32, 255u8) } else if found is .Some(colour) { (colour, 255u8) } else { (0x1c1930u32, 150u8) }
+        for part in [16u32, 8, 0] { bytes.push((colour >> part & 255).to_u8()) }
+        bytes.push(alpha)
+    } }
+    bloodbit.Pixels { width: SIDE.to_u32(), height: SIDE.to_u32(), bytes }
+}
+
+fn told(recipe: Recipe) -> str {
+    let of = ""
+    for (what, count) in recipe.of { if what != 0 { of = "$of${if of == "" { "" } else { ", " }}$count ${kind(what).name}" } }
+    "${kind(recipe.makes).name}${if recipe.count > 1 { " x${recipe.count}" } else { "" }}  -  $of"
+}
+
+fn Hud.new(mut app: bloodbit.App) -> Hud {
+    let top = app.menu.panel(.TopLeft)
+    let goal = app.menu.label(top, "")
+    let life = app.menu.bar(top, 1.0, 0xf0647a)
+    let below = app.menu.panel(.Bottom, 10.0)
+    let row = app.menu.row(below)
+    let slots = [{
+        let slot = app.menu.column(row)
+        (app.menu.image(slot, icon(0, i == 0), 44.0, 44.0), app.menu.label(slot, " "))
+    } for i in 0..SLOTS]
+    let panel = app.menu.panel(.Middle)
+    let sides = app.menu.row(panel)
+    let left = app.menu.column(sides)
+    app.menu.label(left, "The bag: a click puts a block on the belt.    ")
+    let grid = app.menu.grid(left, 2)
+    let cells: Vec<(u8, bloodbit.Control, bloodbit.Control)> = []
+    for what in 1..KINDS.len {
+        if what == ROOT.to_u64() { continue }
+        let cell = app.menu.row(grid)
+        app.menu.image(cell, icon(what.to_u8(), false), 26.0, 26.0)
+        cells.push((what.to_u8(), cell, app.menu.button(cell, KINDS[what].name)))
+    }
+    let right = app.menu.column(sides)
+    app.menu.label(right, "Make")
+    let recipes = [app.menu.button(right, told(recipe)) for recipe in RECIPES]
+    let last = app.menu.row(right)
+    let back = app.menu.button(last, "Back")
+    let anew = app.menu.button(last, "A new land")
+    app.menu.show(panel, false)
+    let cross = app.label("+")
+    app.menu.letters(cross, 26)
+    let tells = app.label()
+    app.menu.letters(tells, 20, 0xffe3a8)
+    let work = app.menu.bar(bloodbit.Control {}, 0.0, 0xffe3a8)
+    app.menu.size(work, 90.0, 8.0)
+    Hud { goal, cross, tells, life, work, slots, panel, cells, recipes, back, anew }
+}
+
+fn Hud.tell(mut me: Hud, mut app: bloodbit.App, words: str) { app.say(me.tells, words); me.telling = 3.0 }
+
+/// The next thing to do, for a player who sees the game for the first time.
+fn goal_of(bag: Bag, beacon: bool, light: f32) -> str {
+    if beacon { return "The beacon shines. The land is yours: build what you like." }
+    if light < 0.12 && bag.has(LAMP) == 0 && bag.pick() < 2 { return "Night. Glooms fear lamps: dig in and wait, or hit them." }
+    if bag.pick() == 0 { return if bag.has(PLANKS) >= 6 { "Open the bag with E and make a timber pick." } else if bag.has(TIMBER) >= 2 { "Open the bag with E and make planks." } else { "Hold the left button on a trunk to get 2 timber." } }
+    if bag.pick() == 1 { return "Dig 8 slate from a hill or below the loam. Then make a slate pick." }
+    if bag.has(LAMP) == 0 { return "Find ember, the orange stone in caves. Make lamps from it." }
+    if bag.pick() == 2 { return "Find 6 copper, green and deep. Then make a copper pick." }
+    if bag.has(BEACON) == 0 { return "Find 4 crystal near the root of the land. Make the beacon." }
+    "Put the beacon on a high place."
+}
+
+fn Hud.show(mut me: Hud, mut app: bloodbit.App, bag: Bag, goal: str, life: f32, work: f32, open: bool) {
+    app.say(me.goal, goal)
+    app.menu.set(me.life, life / LIFE)
+    let size = app.size()
+    app.menu.move_to(me.cross, size.x * 0.5 - 7.0, size.y * 0.5 - 18.0)
+    app.menu.move_to(me.work, size.x * 0.5 - 45.0, size.y * 0.5 + 24.0)
+    app.menu.move_to(me.tells, 30.0, size.y * 0.24)
+    app.menu.show(me.cross, !open)
+    app.menu.show(me.work, work > 0.0 && !open)
+    app.menu.set(me.work, work)
+    if me.telling > 0.0 { me.telling -= app.seconds; if me.telling <= 0.0 { app.say(me.tells, "") } }
+    for i in 0..SLOTS {
+        let what = if bag.has(bag.belt[i]) > 0 { bag.belt[i] } else { 0 }
+        let now = (what, i == bag.slot)
+        if me.painted.len() <= i { me.painted.push(now) } else if me.painted[i] == now { continue } else { me.painted[i] = now }
+        app.menu.repaint(me.slots[i].0, icon(what, now.1))
+    }
+    for i in 0..SLOTS { app.say(me.slots[i].1, if bag.has(bag.belt[i]) > 0 { "${bag.has(bag.belt[i])}" } else { " " }) }
+    app.menu.show(me.panel, open)
+    if !open { return }
+    for (what, cell, button) in me.cells {
+        app.menu.show(cell, bag.has(what) > 0)
+        app.say(button, "${kind(what).name}  ${bag.has(what)}")
+        app.menu.enable(button, goes_on_belt(what))
+    }
+    for i in 0..RECIPES.len { app.menu.enable(me.recipes[i], bag.can(RECIPES[i])) }
+}
