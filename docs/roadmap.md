@@ -102,8 +102,7 @@ What works is in the table above. Open:
 - **More in `report` and `profile`**: memory for each kind, what each function allocates, a log with a filter.
 - **More views of a frame**: overdraw, wires, one pass alone. Messages of the Vulkan validation with the name of the node or shader. A RenderDoc capture on
   request, if RenderDoc is installed.
-- **`tools/valid.sh` is red for a good program**: since the device is closed at the end, the validation names each buffer that is still there. With `BLOODBIT_CHECKED=1` the
-  device stays open and `tarn` gives no message, so the script must set that. Better is to free all before the end.
+- **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 [ $# -gt 0 ] || set -- $(ls examples)
 own="$HOME/.blood/vulkan-layers/share/vulkan/explicit_layer.d"
 [ ! -d "$own" ] || export VK_ADD_LAYER_PATH="$own"
-export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 BLOODBIT_FRAMES="${BLOODBIT_FRAMES:-60}"
+export VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LAYER_VALIDATE_SYNC=1 BLOODBIT_CHECKED=1 BLOODBIT_FRAMES="${BLOODBIT_FRAMES:-60}"
 mkdir -p dist/valid
 faults=0
 for name; do
