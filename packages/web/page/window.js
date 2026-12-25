@@ -71,6 +71,9 @@ function padWatcher(waiting) {
 /// The buttons that pause or change the view are small and above, where no thumb lies. Left and Right are for the left thumb.
 const CORNERS = { 4: "above", 6: "above first", 13: "steer", 14: "steer second" };
 
+/// Of thumb buttons, so that they stay on a phone that stands and beside the stick.
+const MOST_IN_A_ROW = 4;
+
 /// Lets go of what the fingers hold on the glass that is there now.
 let liftGlass = () => {};
 
@@ -125,8 +128,10 @@ function layGlass(waiting, stick, lines) {
             waiting.push({ kind: PAD, key: 0, button: Number(one.dataset.button), pressed: Number(held) });
         }
     };
-    let row = 0;
-    lines.split("\n").filter(Boolean).forEach((line) => {
+    const wishes = lines.split("\n").filter(Boolean);
+    const wide = wishes.filter((line) => !CORNERS[parseInt(line, 10)]).length > MOST_IN_A_ROW ? MOST_IN_A_ROW - 1 : MOST_IN_A_ROW;
+    let count = 0;
+    wishes.forEach((line) => {
         const button = parseInt(line, 10);
         const corner = CORNERS[button];
         const piece = add(`button ${corner ?? "thumb"}`, line.slice(line.indexOf(" ") + 1), (mine, event, holds) => {
@@ -137,7 +142,9 @@ function layGlass(waiting, stick, lines) {
         });
         piece.dataset.button = button;
         piece.dataset.group = (corner ?? "thumb").split(" ")[0];
-        if (!corner) piece.style.setProperty("--row", row++);
+        if (corner) return;
+        piece.style.setProperty("--across", count % wide);
+        piece.style.setProperty("--up", Math.floor(count++ / wide));
     });
     liftGlass = () => {
         for (const finger of [...fingers.keys()]) hold(finger, null);

@@ -37,7 +37,8 @@ A place is a `geo.Vec2` in pixels, `y` goes down, and angles go with the clock.
 ## Painting
 
 ```blood
-let screen = pixel.screen(mut app, 320, 180)                              // in `start`; `resize` for a game that fills the window
+let screen = pixel.screen(mut app, 320, 180)                              // in `start`; the picture has this size on each window
+screen.fit(app, 180, 180)                                                 // or in each turn, before all else: the shape of the window, see "Phones"
 screen.clear(pixel.INK[0])                                                // begins a picture; colours are 0xRRGGBB, INK has 16 that fit together
 screen.rect(at, size, colour, 0.5); screen.disc(at, 5.0, colour)          // also ring, line, dot; the last number is how much covers
 screen.shape(corners, colour); screen.rim(corners, colour)                // any shape, for example `space.outline(body)`
@@ -56,7 +57,7 @@ for one in walls { screen.wall(space.outline(one)) }                       // be
 screen.lamp(at, 4.0, 0xffd9a0, 40.0); screen.glow(corners, 0xff6a2a, 20.0)   // soft light: a round lamp and a shape that shine 40 and 20 pixels far, see below
 screen.radiance(0x101018, 0x80a0ff, 0.8)                                  // in place of `dark`: what is left without light, the sky, how much light walls give back
 screen.over()                                                             // from here places count from the corner of the picture: points, words
-screen.whole = false                                                      // fills the window; else each pixel is the same whole number of pixels of the window
+screen.whole = false                                                      // always fills the window; else a small rim stays where that makes all pixels equal and sharp
 screen.show(mut app)                                                      // the last call of a turn; `pixel.sheet(320, 180)` is a picture without a window
 
 screen.mouse(app)                                                         // the place of the world below the mouse or the finger
@@ -139,6 +140,16 @@ hero.stands(); hero.landed; hero.wall; hero.ground; hero.drop(); hero.throw(spee
 ```
 
 It climbs small steps, runs up slopes with an even speed, goes along with lifts and belts, and jumps through platforms with `one_way`.
+
+## Phones
+
+A picture of 320 x 180 is only a strip on a phone that stands. `screen.fit(app, 180, 180)` in each turn gives the picture the shape of the window: at least so many
+pixels are in view, and a wide or a tall window shows more. It is 320 x 180 on a window of 1280 x 720, and about 180 x 330 on a phone that stands, with pixels twice as large as before.
+
+- Words after `over` take their place from `screen.width` and `screen.height`.
+- `follow` begins in the left upper corner when the world is smaller than the picture. Paint what is below it: the thumbs lie there.
+- A room that must be whole asks for its own size, `fit(app, 320, 180)`, and has more sky and ground (`examples/toys`), or builds another room (`examples/glow`).
+- Look at it with `tools/bit cave again resize 448 818 look`, and with `resize 844 330` for a phone that lies.
 
 ## A game with a renderer or a synthesizer of its own
 

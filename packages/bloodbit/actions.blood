@@ -1,7 +1,7 @@
 /// What the player can do: one line gives an action its keys, its button for a phone and its hint on the window.
 namespace bloodbit
 
-/// Where the hints stand, and what they say of `input.way()`: `way: "Walk"` shows W, A, S, D or the left stick. Without `stick` a phone shows only the buttons.
+/// Where the hints stand, and what they say of `input.way()`: `way: "Walk"` shows W, A, S, D or the left stick. A phone gets a stick for it, if `stick` stays true.
 pub struct HintLook { pub at: Corner = .BottomLeft, pub way: str = "", pub stick: bool = true }
 
 struct Hints {
@@ -24,14 +24,28 @@ const FOR_FINGERS: [PadButton; 10] = [.South, .East, .West, .North, .LeftShoulde
 
 /// Gives an action its name, its words for the player and its buttons, in `start`: `app.action("jump", "Jump", keys: [.Space], pad: [.South])`. Then ask
 /// `app.input.did("jump")` and `app.input.does("jump")`. The window shows the first key, or the button when the player has a gamepad, and a click on it does the same.
-/// A phone gets a button in its place. The same name again changes the action, and without words nothing is shown.
+/// A phone gets a button in its place, and an action without `pad` takes the first button that is free. The same name again changes the action, and without words nothing is shown.
 pub fn App.action(mut app: App, name: str, words: str, move means: Means) {
-    app.input.bind(name, means)
     app.hints.all.retain({ (one: (str, str)) -> bool => one.0 != name })
+    let named = means
+    if words != "" && named.pad.len() == 0 { if app.free_button() is .Some(button) { named.pad.push(button) } }
+    app.input.bind(name, named)
     if words != "" { app.hints.all.push((name.clone(), words.clone())) }
     app.hints.stale = true
     app.lay_touch()
 }
+
+fn App.free_button(app: App) -> Option<PadButton> {
+    for button in FOR_FINGERS {
+        let taken = false
+        for (name, _) in app.hints.all { if app.input.means.lookup_str(name) is .Some(means) && means.pad.contains(button) { taken = true; break } }
+        if !taken { return .Some(button) }
+    }
+    .None
+}
+
+/// Whether the player has the buttons of a phone under the fingers, so that no word on the window names a key. True from the second turn on.
+pub fn App.fingers(app: App) -> bool { app.hints.fingers }
 
 /// Shows or hides the hints of all actions, and the buttons on a phone: `app.hints(false)` while a menu is open. The labels say more: `app.hints(true, way: "Walk", at: .Bottom)`.
 pub fn App.hints(mut app: App, shown: bool, move look: HintLook = HintLook {}) {
@@ -47,7 +61,7 @@ fn App.lay_touch(mut app: App) {
         let means = app.input.means.lookup_str(name) ?? continue
         for one in means.pad { if FOR_FINGERS.to_vec().contains(one) { buttons.push((one, words.clone())); break } }
     }
-    if app.hints.hidden { app.touch([], false) } else { app.touch(buttons, app.hints.look.stick) }
+    if app.hints.hidden { app.touch([], false) } else { app.touch(buttons, app.hints.look.stick && app.hints.look.way != "") }
 }
 
 /// What stands on a key.

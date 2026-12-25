@@ -38,7 +38,7 @@ with MoltenVK inside. It is not signed, so macOS asks the player before the firs
 Vulkan driver too, so a change later touches only the setup.
 
 **Web.** A browser with WebGPU, and an address with `https://` or `localhost`. A page that cannot run says why. One finger is the left mouse
-button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hidden Chrome with touch tried it, a real phone did not yet.
+button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hidden Chrome with touch tried it, and Chrome on a phone with Android showed `glow`.
 
 - The same Blood code runs as WebAssembly. `packages/web/page/gpu.js` gives the `gpu` package WebGPU in place of Vulkan, and
   `window.js` gives the page in place of SDL. The game itself does not change.

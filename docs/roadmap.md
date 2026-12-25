@@ -67,7 +67,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
-| Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
+| Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows and takes the shape of the window or the phone (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
 | A land in two dimensions to dig and build in: ground that changes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
 | Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sky, walls that give their colour on (optional) | (none) | `Screen.radiance`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
@@ -201,7 +201,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Games for all people**: menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
 - **More languages**: a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
-- **Phones**: the web page on true phones first, with limits for memory and heat. Then apps for Android and iOS.
+- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Then apps for Android and iOS.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;

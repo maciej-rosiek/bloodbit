@@ -11,7 +11,7 @@ pub struct Screen {
     pub look: geo.Vec2 = geo.Vec2.ZERO
     /// How long it is shown already, in seconds, for things that move by themselves.
     pub time: f32 = 0.0
-    /// Each pixel has the same whole size on the window, with a rim round the picture. False makes the picture as large as the window lets it.
+    /// Each pixel has the same whole size on the window, with a small rim round the picture. Where the rim would be large, as on a phone, and with false, the picture is as large as the window lets it, and the edges of its pixels are a little soft.
     pub whole: bool = true
     bytes: Vec<u8> = []
     light: Vec<f32> = []
@@ -60,6 +60,20 @@ pub fn Screen.resize(mut me: Screen, width: u32, height: u32) -> bool {
     me.sides.clear()
     me.clear(0)
     true
+}
+
+/// Gives the picture the shape of the window, for each turn before the game paints. So many pixels are always in view, and a wide or a tall window shows more beside them: `fit(app, 180, 180)` is 320 x 180 on a computer and about 180 x 330 on a phone that stands.
+pub fn Screen.fit(mut me: Screen, app: bloodbit.App, width: u32, height: u32) {
+    let (wide, tall) = shaped(app.menu.ui.screen.size, geo.vec2(width.to_f32(), height.to_f32()), me.whole)
+    let _ = me.resize(wide, tall)
+}
+
+const LONGEST: f32 = 3.0
+
+fn shaped(window: geo.Vec2, seen: geo.Vec2, whole: bool) -> (u32, u32) {
+    let by = grown(window, seen, whole)
+    let most = std.f32.max(seen.x, seen.y) * LONGEST
+    (geo.clamp(std.f32.floor(window.x / by + 0.01), seen.x, most).to_u32(), geo.clamp(std.f32.floor(window.y / by + 0.01), seen.y, most).to_u32())
 }
 
 fn floor(value: f32) -> i32 { std.f32.floor(value).to_i32() }
@@ -214,8 +228,9 @@ pub fn Screen.follow(mut me: Screen, to: geo.Vec2, seconds: f32, low: geo.Vec2 =
 /// Shakes the picture by so many pixels. It ends by itself.
 pub fn Screen.shake(mut me: Screen, hard: f32) { me.shaking = std.f32.max(me.shaking, hard) }
 
-/// The place of the world below the mouse.
+/// The place of the world below the mouse or the last finger, and the middle of the picture before a phone felt one.
 pub fn Screen.mouse(me: Screen, app: bloodbit.App) -> geo.Vec2 {
+    if app.fingers() && app.input.mouse == geo.Vec2.ZERO { return me.look.round().add(geo.vec2(me.width.to_f32(), me.height.to_f32()).scale(0.5).floor()) }
     let points = app.size()
     let whole = app.menu.ui.screen.size
     let (by, corner) = me.fitted(whole)
@@ -223,30 +238,39 @@ pub fn Screen.mouse(me: Screen, app: bloodbit.App) -> geo.Vec2 {
     at.floor().add(me.look.round())
 }
 
+/// How many pixels of the window one of the picture gets: a whole number, but not where that leaves more than a sixth of the window empty.
+fn grown(window: geo.Vec2, size: geo.Vec2, whole: bool) -> f32 {
+    let by = std.f32.min(window.x / size.x, window.y / size.y)
+    let even = std.f32.floor(by + 0.0001)
+    if whole && even > by * 0.84 { even } else { by }
+}
+
 /// How large a pixel is on the window, and where the picture begins there. The shader has the same arithmetic, with a little more before it rounds: cards divide less exactly, and a hair below a whole number moves the picture by a pixel.
 fn Screen.fitted(me: Screen, whole: geo.Vec2) -> (f32, geo.Vec2) {
     let size = geo.vec2(me.width.to_f32(), me.height.to_f32())
-    let by = std.f32.min(whole.x / size.x, whole.y / size.y)
-    if me.whole && by >= 1.0 { by = std.f32.floor(by) }
+    let by = grown(whole, size, me.whole)
     (by, whole.sub(size.scale(by)).scale(0.5).floor())
 }
 
 const LOOK: str = "shader_type spatial;
 render_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, depth_test_disabled, cull_disabled;
-uniform sampler2D picture : source_color, filter_nearest, repeat_disable;
+uniform sampler2D picture : source_color, filter_linear, repeat_disable;
 uniform vec2 size;
 uniform float whole;
 void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.5, 1.0); }
 void fragment() {
     float by = min(VIEWPORT_SIZE.x / size.x, VIEWPORT_SIZE.y / size.y);
-    if (whole > 0.5 && by > 0.9999) by = floor(by + 0.0001);
-    vec2 at = (SCREEN_UV * VIEWPORT_SIZE - floor((VIEWPORT_SIZE - size * by) * 0.5 + 0.01) + 0.01) / by / size;
+    float even = floor(by + 0.0001);
+    if (whole > 0.5 && even > by * 0.84) by = even;
+    vec2 spot = (SCREEN_UV * VIEWPORT_SIZE - floor((VIEWPORT_SIZE - size * by) * 0.5 + 0.01)) / by;
+    vec2 edge = floor(spot + 0.5);
+    vec2 at = spot / size;
     float inside = step(0.0, at.x) * step(0.0, at.y) * step(at.x, 1.0) * step(at.y, 1.0);
-    ALBEDO = texture(picture, at).rgb * inside;
+    ALBEDO = texture(picture, (edge + clamp((spot - edge) * max(by * 1.02, 1.0), -0.5, 0.5)) / size).rgb * inside;
 }
 "
 
-/// Puts the picture on the window, as large as whole pixels fit. The last call of a turn.
+/// Puts the picture on the window. The last call of a turn.
 pub fn Screen.show(mut me: Screen, mut app: bloodbit.App) {
     me.beat += 1
     me.time += app.seconds

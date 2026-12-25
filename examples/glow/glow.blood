@@ -21,6 +21,9 @@ struct Cellar {
     sunny: bool = true
     hard: bool = false
     thrown: u64 = 0
+    /// The left upper corner of the lava, and the size of the picture that the room is for.
+    lava: geo.Vec2 = geo.Vec2.ZERO
+    built: geo.Vec2i = geo.Vec2i.ZERO
 }
 
 fn at(x: f32, y: f32) -> geo.Vec2 { geo.vec2(x, y) }
@@ -28,31 +31,57 @@ fn box(width: f32, height: f32) -> flat.Shape { flat.Shape.Box { size: at(width,
 
 fn Cellar.wall(mut me: Cellar, x: f32, y: f32, width: f32, height: f32, colour: u32) { me.things.push(Thing { body: me.space.add(box(width, height), at(x + width * 0.5, y + height * 0.5)), colour }) }
 
+/// Builds the room in the size of the picture: a wide one, or a tall one for a phone that stands.
 fn Cellar.fresh(mut me: Cellar) {
-    me.wall(-40.0, -40.0, 52.0, 260.0, RED)
-    me.wall(308.0, -40.0, 52.0, 260.0, GREEN)
-    me.wall(12.0, 164.0, 178.0, 40.0, STONE)
-    me.wall(236.0, 164.0, 72.0, 40.0, STONE)
-    me.wall(190.0, 174.0, 46.0, 30.0, 0x5a3a3a)
+    let (wide, tall) = (me.screen.width.to_f32(), me.screen.height.to_f32())
+    let narrow = wide < 300.0
+    let floor = tall - if narrow { 50.0 } else { 16.0 }
+    let hole = if narrow { 66.0 } else { 190.0 }
+    me.space = flat.Space {}
+    me.things.clear()
+    me.ropes.clear()
+    me.hand = flat.Link.NONE
+    me.thrown = 0
+    me.lava = at(hole, floor + 5.0)
+    me.built = geo.vec2i(me.screen.width, me.screen.height)
+    me.wall(-40.0, -40.0, 52.0, tall + 80.0, RED)
+    me.wall(wide - 12.0, -40.0, 52.0, tall + 80.0, GREEN)
+    me.wall(12.0, floor, hole - 12.0, 90.0, STONE)
+    me.wall(hole + 46.0, floor, wide - hole - 58.0, 90.0, STONE)
+    me.wall(hole, floor + 10.0, 46.0, 80.0, 0x5a3a3a)
     me.wall(12.0, -40.0, 44.0, 52.0, STONE)
-    me.wall(110.0, -40.0, 198.0, 52.0, STONE)
-    me.wall(120.0, 100.0, 60.0, 6.0, STONE)
-    me.wall(146.0, 106.0, 8.0, 58.0, STONE)
-    for (x, long) in [(170.0f32, 46.0f32), (268.0, 60.0)] {
-        let lamp = me.space.add(flat.Shape.Ball { radius: 4.0 }, at(x + 14.0, 12.0 + long), heavy: 1.0)
-        me.things.push(Thing { body: lamp, colour: LAMP, round: 4.0 })
-        me.ropes.push(me.space.rope(lamp, flat.Body.NONE, at(x + 14.0, 8.0 + long), at(x, 12.0)))
+    me.wall(110.0, -40.0, wide - 122.0, 52.0, STONE)
+    let shelf = floor - 64.0
+    if narrow {
+        me.wall(12.0, shelf, 50.0, 6.0, STONE)
+        me.wall(wide - 72.0, shelf - 74.0, 60.0, 6.0, STONE)
+        for (x, y, long) in [(136.0f32, 12.0f32, 60.0f32), (124.0, shelf - 68.0, 44.0)] { me.lamp(x, y, long) }
+        for (x, y) in [(20.0f32, -7.0f32), (34.0, -7.0), (27.0, -20.5), (142.0, -7.0), (156.0, -7.0), (149.0, -20.5)] { me.crate_(x, floor + y) }
+        for x in [24.0f32, 40.0] { me.crate_(x, shelf - 7.0) }
+        for x in [134.0f32, 150.0] { me.crate_(x, shelf - 81.0) }
+        return
     }
-    for (x, y) in [(60.0f32, 157.0f32), (76.0, 157.0), (68.0, 143.5), (108.0, 157.0), (130.0, 93.0), (145.0, 93.0), (138.0, 79.5), (252.0, 157.0), (280.0, 157.0), (287.0, 143.5)] {
-        me.things.push(Thing { body: me.space.add(box(13.0, 13.0), at(x, y), heavy: 1.0), colour: [0xc9a26bu32, 0xd9c08a, 0x9fb4c8][me.things.len() % 3] })
-    }
+    me.wall(120.0, shelf, 60.0, 6.0, STONE)
+    me.wall(146.0, shelf + 6.0, 8.0, 58.0, STONE)
+    for (x, long) in [(170.0f32, 46.0f32), (268.0, 60.0)] { me.lamp(x, 12.0, long) }
+    for (x, y) in [(60.0f32, -7.0f32), (76.0, -7.0), (68.0, -20.5), (108.0, -7.0), (130.0, -71.0), (145.0, -71.0), (138.0, -84.5), (252.0, -7.0), (280.0, -7.0), (287.0, -20.5)] { me.crate_(x, floor + y) }
+}
+
+fn Cellar.lamp(mut me: Cellar, x: f32, y: f32, long: f32) {
+    let lamp = me.space.add(flat.Shape.Ball { radius: 4.0 }, at(x + 14.0, y + long), heavy: 1.0)
+    me.things.push(Thing { body: lamp, colour: LAMP, round: 4.0 })
+    me.ropes.push(me.space.rope(lamp, flat.Body.NONE, at(x + 14.0, y + long - 4.0), at(x, y)))
+}
+
+fn Cellar.crate_(mut me: Cellar, x: f32, y: f32) {
+    me.things.push(Thing { body: me.space.add(box(13.0, 13.0), at(x, y), heavy: 1.0), colour: [0xc9a26bu32, 0xd9c08a, 0x9fb4c8][me.things.len() % 3] })
 }
 
 fn Cellar.play(mut me: Cellar, mut app: bloodbit.App) {
     let mouse = me.screen.mouse(app)
     if app.input.clicked(.Left) { me.hand = me.space.grab(me.space.under(mouse, spare: 3.0), mouse) }
     if app.input.button(.Left) { me.space.drag(me.hand, mouse) } else { me.space.cut(me.hand) }
-    if app.input.clicked(.Right) && me.thrown < 12 {
+    if app.input.did("throw") && me.thrown < 12 {
         let colour = [0x6fc8ffu32, 0xff7ac0, 0x9dff7a][me.thrown % 3]
         me.things.push(Thing { body: me.space.add(flat.Shape.Ball { radius: 3.0 }, mouse, heavy: 0.5, bounce: 0.7, speed: at(app.chance.single() * 160.0 - 80.0, -60.0)), colour, round: 3.0 })
         me.thrown += 1
@@ -64,7 +93,7 @@ fn Cellar.play(mut me: Cellar, mut app: bloodbit.App) {
 
 fn Cellar.paint(mut me: Cellar) {
     me.screen.clear(0xcfc8c4)
-    for y in 0i32..23 { for x in 0i32..21 { me.screen.rect(at((x * 16 - y % 2 * 8).to_f32(), (y * 8).to_f32()), at(15.0, 7.0), if (x * 7 + y * 5) % 6 == 0 { 0xb9b2b0 } else { 0xc4bdba }) } }
+    for y in 0..me.screen.height / 8 + 1 { for x in 0..me.screen.width / 16 + 1 { me.screen.rect(at((x * 16 - y % 2 * 8).to_f32(), (y * 8).to_f32()), at(15.0, 7.0), if (x * 7 + y * 5) % 6 == 0 { 0xb9b2b0 } else { 0xc4bdba }) } }
     for link in me.ropes { let (one, other) = me.space.ends(link); me.screen.line(one, other, 0x6b5a48) }
     for thing in me.things {
         let corners = me.space.outline(thing.body)
@@ -72,12 +101,12 @@ fn Cellar.paint(mut me: Cellar) {
         me.screen.shape(corners, thing.colour)
         me.screen.wall(corners)
     }
-    let lava = [at(190.0, 169.0), at(236.0, 169.0), at(236.0, 174.0), at(190.0, 174.0)]
+    let lava = [me.lava, me.lava.add(at(46.0, 0.0)), me.lava.add(at(46.0, 5.0)), me.lava.add(at(0.0, 5.0))]
     me.screen.shape(lava, 0xffffff)
     let flicker = geo.sin(me.screen.time * 3.0) * 1.5
     if me.hard {
         for thing in me.things { if thing.round > 0.0 { me.screen.light(me.space.at(thing.body), thing.round * 22.0, thing.colour) } }
-        me.screen.light(at(213.0, 170.0), 60.0 + flicker, LAVA)
+        me.screen.light(me.lava.add(at(23.0, 1.0)), 60.0 + flicker, LAVA)
         me.screen.light(at(83.0, 4.0), 150.0, 0xa8ccff, me.day)
         me.screen.dark(0x14121f)
         return
@@ -93,18 +122,22 @@ impl bloodbit.Game for Cellar {
     fn start(mut app: bloodbit.App) -> Cellar {
         app.action("sky", "Sky", keys: [.Space], pad: [.South])
         app.action("hard", "Hard light", keys: [.L], pad: [.North])
+        app.action("throw", "Throw", mouse: [.Right], pad: [.East])
         let me = Cellar { screen: pixel.screen(mut app, 320, 180) }
         me.screen.soak = 12.0
+        me.screen.fit(app, 180, 180)
         me.fresh()
         me
     }
 
     fn turn(mut me: Cellar, mut app: bloodbit.App) {
+        me.screen.fit(app, 180, 180)
+        if me.built != geo.vec2i(me.screen.width, me.screen.height) { me.fresh() }
         me.play(mut app)
         for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }
         me.paint()
         me.screen.over()
-        me.screen.say("drag   right: throw", at(118.0, 2.0), shade: .Some(pixel.INK[0]))
+        me.screen.say("drag", at(118.0, 2.0), shade: .Some(pixel.INK[0]))
         me.screen.show(mut app)
     }
 }
