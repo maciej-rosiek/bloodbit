@@ -86,6 +86,7 @@ struct Reading {
     void layer(Material& to, Slot slot, const cgltf_texture_view& view, int channel, bool inverted);
     void materials();
     void part(const cgltf_mesh& mesh, const cgltf_primitive& primitive);
+    void shapes(const cgltf_mesh& mesh, const cgltf_primitive& primitive, Part& to);
     void nodes();
     void skins();
     void clips();
@@ -256,7 +257,6 @@ void Reading::part(const cgltf_mesh& mesh, const cgltf_primitive& primitive) {
     if (corners == 0) return;
     if (corners > MOST_CORNERS) throw Failure("more than 20 million corners");
     to.corners.resize(corners);
-    if (primitive.targets_count > 0) raw.note("left out shapes that a mesh changes into (morph targets)");
     for (cgltf_size a = 0; a < primitive.attributes_count; a++) {
         const cgltf_attribute& attribute = primitive.attributes[a];
         const size_t wide = cgltf_num_components(attribute.data->type);
@@ -310,8 +310,32 @@ void Reading::part(const cgltf_mesh& mesh, const cgltf_primitive& primitive) {
             }
         }
     }
+    if (primitive.targets_count > 0) shapes(mesh, primitive, to);
     raw.parts.push_back(std::move(to));
     parts[&primitive] = int(raw.parts.size()) - 1;
+}
+
+void Reading::shapes(const cgltf_mesh& mesh, const cgltf_primitive& primitive, Part& to) {
+    const size_t corners = to.corners.size(), count = primitive.targets_count;
+    if (count > MOST_SHAPES || count * corners * 6 > MOST_MOVES) { raw.note("left out the shapes of a mesh: there are too many"); return; }
+    if (primitive.has_draco_mesh_compression) { raw.note("left out the shapes of a mesh that Draco packed"); return; }
+    std::vector<float> whole(count * corners * 6, 0.0f);
+    std::vector<std::string> names;
+    for (size_t s = 0; s < count; s++) {
+        names.push_back(named(s < mesh.target_names_count ? mesh.target_names[s] : nullptr, "shape " + std::to_string(s + 1)));
+        const cgltf_morph_target& target = primitive.targets[s];
+        for (cgltf_size a = 0; a < target.attributes_count; a++) {
+            const cgltf_attribute& attribute = target.attributes[a];
+            const size_t first = attribute.type == cgltf_attribute_type_position ? 0 : 3;
+            if (attribute.type != cgltf_attribute_type_position && attribute.type != cgltf_attribute_type_normal) continue;
+            check_accessor(*attribute.data, corners);
+            if (cgltf_num_components(attribute.data->type) != 3) throw Failure("a shape has lists that do not fit");
+            std::vector<float> values(corners * 3);
+            if (cgltf_accessor_unpack_floats(attribute.data, values.data(), values.size()) != values.size()) throw Failure("a shape has no bytes");
+            for (size_t i = 0; i < corners; i++) std::copy_n(&values[i * 3], 3, &whole[(s * corners + i) * 6 + first]);
+        }
+    }
+    to.shape(names, whole);
 }
 
 void split(const float* m, Node& to) {
@@ -405,14 +429,18 @@ void Reading::clips() {
                 case cgltf_animation_path_type_translation: track.path = Path::Place; break;
                 case cgltf_animation_path_type_rotation: track.path = Path::Turn; break;
                 case cgltf_animation_path_type_scale: track.path = Path::Size; break;
-                default: raw.note("left out animations of shapes (morph targets)"); continue;
+                case cgltf_animation_path_type_weights: track.path = Path::Shape; break;
+                default: continue;
             }
             const cgltf_animation_sampler& sampler = *channel.sampler;
-            const size_t wide = track.path == Path::Turn ? 4 : 3, count = sampler.input->count;
+            const cgltf_mesh* mesh = channel.target_node->mesh;
+            const size_t shapes = track.path == Path::Shape && mesh && mesh->primitives_count > 0 ? mesh->primitives[0].targets_count : 0;
+            if (track.path == Path::Shape && (shapes == 0 || shapes > MOST_SHAPES)) continue;
+            const size_t wide = track.path == Path::Shape ? shapes : track.path == Path::Turn ? 4 : 3, count = sampler.input->count;
             const bool curved = sampler.interpolation == cgltf_interpolation_type_cubic_spline;
             if (count == 0) continue;
-            keys += count;
-            if (keys > MOST_KEYS || sampler.output->count != count * (curved ? 3 : 1) || cgltf_num_components(sampler.output->type) != wide) throw Failure("an animation has lists that do not fit");
+            keys += count * (shapes ? shapes : 1);
+            if (keys > MOST_KEYS || sampler.output->count != count * (curved ? 3 : 1) * (shapes ? shapes : 1) || cgltf_num_components(sampler.output->type) != (shapes ? 1 : wide)) throw Failure("an animation has lists that do not fit");
             std::vector<float> times(count), values(count * wide * (curved ? 3 : 1));
             if (cgltf_accessor_unpack_floats(sampler.input, times.data(), count) != count || cgltf_accessor_unpack_floats(sampler.output, values.data(), values.size()) != values.size()) throw Failure("an animation has no bytes");
             track.steps = sampler.interpolation == cgltf_interpolation_type_step;
@@ -436,7 +464,12 @@ void Reading::clips() {
                 }
             }
             to.length = std::max(to.length, track.times.back());
-            to.tracks.push_back(std::move(track));
+            for (size_t s = 0; s < shapes; s++) {
+                Track one{track.node, track.path, int(s), track.steps, track.times, {}};
+                for (size_t at = 0; at < track.times.size(); at++) one.values.push_back(track.values[at * shapes + s]);
+                to.tracks.push_back(std::move(one));
+            }
+            if (shapes == 0) to.tracks.push_back(std::move(track));
         }
         if (!to.tracks.empty()) raw.clips.push_back(std::move(to));
     }

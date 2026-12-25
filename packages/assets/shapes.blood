@@ -1,0 +1,92 @@
+/// What a mesh changes into: a smile, a blink, a clenched fist.
+namespace assets
+
+/// The shapes of a body. A corner that they move has its number, from 1, in the first part of its second uv. `numbers` has six for each of these corners and
+/// each shape, one shape after the other: how the place moves, and how the normal does.
+pub struct Moves { pub names: Vec<str> = [], pub corners: u32 = 0, pub numbers: Vec<f32> = [] }
+
+/// Where the number of a moved corner lies in the numbers of a corner.
+pub const MOVED: u64 = 9
+pub const MOST_SHAPES: u64 = 256
+
+/// How much a shape of a limb has a say over time: 0 nothing, 1 all of it.
+pub struct Face { pub limb: u32, pub shape: u32, pub steps: bool = false, pub times: Vec<f32> = [], pub values: Vec<f32> = [] }
+
+pub fn Face.fits(face: Face) -> bool {
+    if face.times.len() == 0 || face.values.len() != face.times.len() { return false }
+    for i in 1..face.times.len() { if face.times[i] < face.times[i - 1] { return false } }
+    true
+}
+
+pub fn Face.at(face: Face, time: f32) -> f32 {
+    let last = face.times.len() - 1
+    if time <= face.times[0] { return face.values[0] }
+    if time >= face.times[last] { return face.values[last] }
+    let low: u64 = 0
+    let high = last
+    while high - low > 1 { let middle = (low + high) / 2; if face.times[middle] <= time { low = middle } else { high = middle } }
+    let span = face.times[high] - face.times[low]
+    if face.steps || span <= 0.0 { face.values[low] } else { geo.mix(face.values[low], face.values[high], (time - face.times[low]) / span) }
+}
+
+/// Turns and stretches the moves of one corner, for a tool that puts the corners elsewhere.
+pub fn Moves.turn(mut moves: Moves, corner: u32, place: geo.Basis, normal: geo.Basis) {
+    for s in 0..moves.names.len() {
+        let at = (s * moves.corners.to_u64() + corner.to_u64()) * 6
+        let a = place.apply(geo.vec3(moves.numbers[at], moves.numbers[at + 1], moves.numbers[at + 2]))
+        let b = normal.apply(geo.vec3(moves.numbers[at + 3], moves.numbers[at + 4], moves.numbers[at + 5]))
+        for (k, value) in [(0u64, a.x), (1, a.y), (2, a.z), (3, b.x), (4, b.y), (5, b.z)] { moves.numbers[at + k] = value }
+    }
+}
+
+fn Model.has_shapes(model: Model) -> bool { for body in model.bodies { if body.moves.names.len() > 0 { return true } }; false }
+
+fn Model.write_shapes(model: Model, mut pen: Pen) {
+    for body in model.bodies {
+        pen.whole(body.moves.names.len().to_u32())
+        for name in body.moves.names { pen.text(name) }
+        pen.whole(body.moves.corners)
+        pen.numbers(body.moves.numbers)
+    }
+    for clip in model.clips {
+        pen.whole(clip.faces.len().to_u32())
+        for face in clip.faces { pen.whole(face.limb); pen.whole(face.shape); pen.yes(face.steps); pen.numbers(face.times); pen.numbers(face.values) }
+    }
+}
+
+fn Scan.shapes(mut scan: Scan, mut model: Model) fails { Broken } {
+    for i in 0..model.bodies.len() {
+        let moves = Moves {}
+        for _ in 0..scan.count(4)? { moves.names.push(scan.text()?) }
+        moves.corners = scan.whole()?
+        moves.numbers = scan.numbers()?
+        if moves.names.len() > MOST_SHAPES || moves.numbers.len() != moves.names.len() * moves.corners.to_u64() * 6 { fail Broken { what: "the shapes of a mesh have lists that do not fit" } }
+        let mesh = model.bodies[i].mesh
+        for c in 0..mesh.corners().to_u64() { let number = mesh.numbers[c * stage.CORNER + MOVED]; if moves.names.len() > 0 && !(number >= 0.0 && number <= moves.corners.to_f32()) { fail Broken { what: "a shape moves a corner that is not there" } } }
+        model.bodies[i].moves = move moves
+    }
+    for i in 0..model.clips.len() {
+        for _ in 0..scan.count(20)? {
+            let face = Face { limb: scan.link_to(model.limbs.len())?, shape: scan.whole()?, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
+            if !face.fits() || face.shape.to_u64() >= MOST_SHAPES { fail Broken { what: "a clip has lists that do not fit" } }
+            model.clips[i].faces.push(move face)
+        }
+    }
+}
+
+/// Gives all corners to the first bone, for a mesh that has shapes but no skeleton.
+pub fn hang_on_one(mut mesh: stage.Mesh) {
+    let packed = pack_bones([0, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+    for i in 0..mesh.corners().to_u64() { for (k, value) in [(11u64, packed.x), (12, packed.y), (13, packed.z), (14, packed.w)] { mesh.numbers[i * stage.CORNER + k] = value } }
+}
+
+/// How far the shapes move each corner at most.
+pub fn Moves.reaches(moves: Moves) -> Vec<geo.Vec3> {
+    let far: Vec<geo.Vec3> = Vec.filled(moves.corners.to_u64(), geo.Vec3.ZERO)
+    for i in 0..moves.numbers.len() / 6 {
+        let corner = i % moves.corners.to_u64()
+        let way = geo.vec3(moves.numbers[i * 6], moves.numbers[i * 6 + 1], moves.numbers[i * 6 + 2])
+        far[corner] = far[corner].max(way.max(way.neg()))
+    }
+    far
+}

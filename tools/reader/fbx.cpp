@@ -154,7 +154,14 @@ std::vector<int> Reading::parts(const ufbx_node& node) {
     const ufbx_mesh& mesh = *node.mesh;
     if (mesh.num_vertices > MOST_CORNERS || mesh.num_triangles > MOST_CORNERS) throw Failure("more than 20 million corners");
     const ufbx_skin_deformer* deformer = mesh.skin_deformers.count > 0 ? mesh.skin_deformers.data[0] : nullptr;
-    if (mesh.blend_deformers.count > 0) raw.note("left out shapes that a mesh changes into (morph targets)");
+    std::vector<std::string> names;
+    std::vector<const ufbx_blend_shape*> shapes;
+    for (const ufbx_blend_deformer* blend : mesh.blend_deformers) for (const ufbx_blend_channel* channel : blend->channels) {
+        if (!channel->target_shape) continue;
+        names.push_back(named(channel->name, "shape " + std::to_string(names.size() + 1)));
+        shapes.push_back(channel->target_shape);
+    }
+    if (shapes.size() > MOST_SHAPES || shapes.size() * mesh.num_vertices * 6 > MOST_MOVES) { raw.note("left out the shapes of a mesh: there are too many"); names.clear(); shapes.clear(); }
     std::vector<uint32_t> corners_of_face(std::max<size_t>(mesh.max_face_triangles, 1) * 3);
     for (const ufbx_mesh_part& from : mesh.material_parts) {
         if (from.num_triangles == 0) continue;
@@ -188,6 +195,7 @@ std::vector<int> Reading::parts(const ufbx_node& node) {
                     for (int k = 0; k < 4; k++) corner.colour[k] = float(colour.v[k]);
                 }
                 const uint32_t vertex = mesh.vertex_indices.data[at];
+                if (!shapes.empty()) corner.apart = float(vertex + 1);
                 if (deformer && vertex < deformer->vertices.count) {
                     const ufbx_skin_vertex& skinned = deformer->vertices.data[vertex];
                     if (skinned.num_weights > 4) raw.note("only the first 4 bones move a corner");
@@ -206,6 +214,23 @@ std::vector<int> Reading::parts(const ufbx_node& node) {
         const size_t kept = ufbx_generate_indices(&stream, 1, to.indices.data(), to.indices.size(), nullptr, &error);
         if (error.type != UFBX_ERROR_NONE) throw Failure("its corners cannot be numbered");
         to.corners.resize(kept);
+        if (!shapes.empty()) {
+            if (shapes.size() * kept * 6 > MOST_MOVES) throw Failure("its shapes move too many corners");
+            std::vector<float> whole(shapes.size() * kept * 6, 0.0f);
+            for (size_t s = 0; s < shapes.size(); s++) {
+                std::vector<int64_t> place(mesh.num_vertices, -1);
+                for (size_t k = 0; k < shapes[s]->num_offsets; k++) if (shapes[s]->offset_vertices.data[k] < place.size()) place[shapes[s]->offset_vertices.data[k]] = int64_t(k);
+                for (size_t i = 0; i < kept; i++) {
+                    const int64_t k = place[size_t(to.corners[i].apart) - 1];
+                    if (k < 0) continue;
+                    for (int c = 0; c < 3; c++) {
+                        whole[(s * kept + i) * 6 + size_t(c)] = float(shapes[s]->position_offsets.data[k].v[c]);
+                        if (size_t(k) < shapes[s]->normal_offsets.count) whole[(s * kept + i) * 6 + 3 + size_t(c)] = float(shapes[s]->normal_offsets.data[k].v[c]);
+                    }
+                }
+            }
+            to.shape(names, whole);
+        }
         raw.parts.push_back(std::move(to));
         made.push_back(int(raw.parts.size()) - 1);
     }

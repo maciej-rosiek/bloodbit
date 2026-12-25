@@ -1,0 +1,139 @@
+/// The shapes of a model: a smile, a blink, a clenched fist.
+namespace bloodbit
+
+/// One mesh on one limb that has shapes: from which feature its shapes count, and where the moves of the mesh begin in the picture of the model.
+@derive(Copy) struct Mask { first: u64, count: u64, start: u64, corners: u64 }
+
+/// A shape of a limb. All meshes of the limb have the same ones.
+struct Feature { name: str, limb: u32, shape: u32 }
+
+struct Features { list: Vec<Feature> = [], masks: Vec<Mask> = [] }
+
+/// What the shapes of a puppet do: `played` comes from the clips, `shown` from the game on its way to `goals`.
+struct Mimic { played: Vec<f32> = [], shown: Vec<f32> = [], goals: Vec<f32> = [], speeds: Vec<f32> = [], firsts: Vec<u32> = [] }
+
+/// So many shapes can have a say in one mesh at a time.
+const MOST_ACTIVE: u64 = 12
+const MOVES_ACROSS: u64 = 1024
+
+fn Features.still(features: Features) -> Mimic {
+    let none: Vec<f32> = Vec.filled(features.list.len(), 0.0)
+    Mimic { played: none.clone(), shown: none.clone(), goals: none.clone(), speeds: none.clone() }
+}
+
+fn Mimic.advance(mut mimic: Mimic, seconds: f32) {
+    for i in 0..mimic.shown.len() {
+        let step = mimic.speeds[i] * seconds
+        mimic.shown[i] = if mimic.shown[i] < mimic.goals[i] { std.f32.min(mimic.shown[i] + step, mimic.goals[i]) } else { std.f32.max(mimic.shown[i] - step, mimic.goals[i]) }
+    }
+}
+
+/// Lists the shapes of a model and gives their moves to one picture, two pixels for each corner and shape.
+fn Scene.features_of(mut me: Scene, mut model: assets.Model, mut kit: Kit) -> Option<Texture> {
+    let features = Features {}
+    let starts: Vec<u64> = []
+    let bytes: Vec<u8> = []
+    for i in 0..model.bodies.len() {
+        starts.push(bytes.len() / 8)
+        let numbers = std.mem.take(mut model.bodies[i].moves.numbers)
+        for k in 0..numbers.len() {
+            let half = signed_half(numbers[k])
+            bytes.push((half & 255).to_u8())
+            bytes.push((half >> 8).to_u8())
+            if k % 3 == 2 { bytes.push(0); bytes.push(0) }
+        }
+    }
+    if bytes.len() == 0 { return .None }
+    for i in 0..model.limbs.len() {
+        if model.limbs[i].skeleton is .None { continue }
+        let first = features.list.len()
+        for body in model.limbs[i].bodies {
+            let moves = model.bodies[body.to_u64()].moves
+            if moves.names.len() == 0 { continue }
+            for shape in features.list.len() - first..moves.names.len() { features.list.push(Feature { name: moves.names[shape].clone(), limb: i.to_u32(), shape: shape.to_u32() }) }
+            features.masks.push(Mask { first, count: moves.names.len(), start: starts[body.to_u64()], corners: moves.corners.to_u64() })
+        }
+    }
+    kit.features = move features
+    let height = (bytes.len() / 8 + MOVES_ACROSS - 1) / MOVES_ACROSS
+    while bytes.len() < height * MOVES_ACROSS * 8 { bytes.push(0) }
+    let texture = me.texture(Pixels { width: MOVES_ACROSS.to_u32(), height: height.to_u32(), bytes, wide: true })
+    kit.textures.push(texture)
+    .Some(texture)
+}
+
+/// How much each shape has a say by the clips that play.
+fn Kit.faces_of(kit: Kit, players: [Player], whole: f32) -> Vec<f32> {
+    let values: Vec<f32> = Vec.filled(kit.features.list.len(), 0.0)
+    if values.len() == 0 { return values }
+    for player in players {
+        let clip = kit.model.clips[player.clip]
+        for face in clip.faces {
+            if player.part is .Some(part) { if !kit.carries(part, face.limb) { continue } }
+            for i in 0..values.len() {
+                if kit.features.list[i].limb != face.limb || kit.features.list[i].shape != face.shape { continue }
+                let value = face.at(player.time)
+                values[i] = if player.part is .Some(_) { geo.mix(values[i], value, player.share) } else { values[i] + value * player.share / std.f32.max(whole, 1.0) }
+            }
+        }
+    }
+    values
+}
+
+fn Kit.carries(kit: Kit, part: u32, limb: u32) -> bool {
+    let at = limb
+    while true { if at == part { return true }; at = kit.model.limbs[at.to_u64()].parent ?? return false }
+    false
+}
+
+/// Puts the shapes that have a say behind the numbers of the bones: six pairs for a bone, where the moves begin and how much they count.
+fn Scene.push_shapes(mut me: Scene, puppet: u64, mut numbers: Vec<f32>) {
+    let mimic = std.mem.replace(mut me.puppets[puppet].mimic, Mimic {})
+    mimic.firsts.clear()
+    for mask in me.kits[me.puppets[puppet].model.index.to_u64()].features.masks {
+        let active: Vec<(f32, f32)> = []
+        for i in 0..mask.count {
+            let share = geo.clamp(mimic.played[mask.first + i] + mimic.shown[mask.first + i], -1.0, 1.0)
+            if std.f32.abs(share) > 0.001 { active.push(((mask.start + i * mask.corners * 2).to_f32(), share)) }
+        }
+        if active.len() == 0 { mimic.firsts.push(0); continue }
+        if active.len() > MOST_ACTIVE { active.sort_by({ (a: (f32, f32), b: (f32, f32)) -> std.Ordering => if std.f32.abs(a.1) > std.f32.abs(b.1) { .Less } else if std.f32.abs(a.1) < std.f32.abs(b.1) { .Greater } else { .Equal } }) }
+        mimic.firsts.push((numbers.len() / 12 + 1).to_u32())
+        for i in 0..MOST_ACTIVE { let (start, share): (f32, f32) = if i < active.len() { active[i] } else { (0.0, 0.0) }; numbers.push(start); numbers.push(share) }
+    }
+    me.puppets[puppet].mimic = move mimic
+}
+
+/// Where the shapes of a node are in the picture of all bones, from 1; 0 when none has a say.
+fn Scene.shapes_at(me: Scene, strings: Strings) -> f32 {
+    let mask = strings.mask ?? return 0.0
+    let firsts = me.puppets[strings.puppet.to_u64()].mimic.firsts
+    if mask.to_u64() < firsts.len() { firsts[mask.to_u64()].to_f32() } else { 0.0 }
+}
+
+/// The names of the shapes of a model (shape keys, morph targets), each one once.
+pub fn Scene.faces(me: Scene, node: Node) -> Vec<str> {
+    let puppet = me.puppet_of(node) ?? return []
+    let names: Vec<str> = []
+    for one in me.kits[me.puppets[puppet].model.index.to_u64()].features.list { if !names.contains(one.name) { names.push(one.name.clone()) } }
+    names
+}
+
+/// Moves a shape of the model to `share` in so many seconds: 0 is not there, 1 is all of it. It adds to what the clips do.
+/// A mouth that speaks sets it in every frame with 0 seconds.
+pub fn Scene.face(mut me: Scene, node: Node, shape: str, share: f32, seconds: f32 = 0.15) {
+    if me.waiting(node) { me.asked_faces.push((node, shape.clone(), share)); return }
+    let puppet = me.puppet_of(node) ?? return
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let found = false
+    for i in 0..me.kits[kit].features.list.len() {
+        if me.kits[kit].features.list[i].name != shape { continue }
+        found = true
+        me.puppets[puppet].mimic.goals[i] = share
+        if seconds <= 0.0 { me.puppets[puppet].mimic.shown[i] = share } else { me.puppets[puppet].mimic.speeds[i] = std.f32.abs(share - me.puppets[puppet].mimic.shown[i]) / seconds }
+    }
+    if found { return }
+    let known = ""
+    for name in me.faces(node) { known = if known == "" { name.clone() } else { "$known, $name" } }
+    me.trouble("no shape \"$shape\"; the model has: ${if known == "" { "none" } else { known }}")
+}

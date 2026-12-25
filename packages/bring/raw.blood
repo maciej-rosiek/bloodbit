@@ -27,7 +27,7 @@ pub struct RawMaterial {
 /// The numbers of one corner: place 3, normal 3, uv 2, second uv 2, colour 4, bones 4, shares 4.
 const RAW_CORNER: u64 = 22
 
-pub struct RawPart { name: str = "part", material: Option<u32> = Option.None, normals: bool = false, uvs: bool = false, colours: bool = false, skinned: bool = false, numbers: Vec<f32> = [], indices: Vec<u32> = [] }
+pub struct RawPart { name: str = "part", material: Option<u32> = Option.None, normals: bool = false, uvs: bool = false, colours: bool = false, skinned: bool = false, numbers: Vec<f32> = [], indices: Vec<u32> = [], moved: Vec<u32> = [], moves: assets.Moves = assets.Moves {} }
 
 pub struct RawNode { name: str = "", parent: Option<u32> = Option.None, skin: Option<u32> = Option.None, at: geo.Vec3 = geo.Vec3.ZERO, turn: geo.Quat = geo.Quat {}, size: geo.Vec3 = geo.Vec3.ONE, parts: Vec<u32> = [] }
 
@@ -82,6 +82,16 @@ fn read_part(mut scan: assets.Scan, materials: u64) -> RawPart fails { assets.Br
     made.numbers = scan.bits(corners * RAW_CORNER)?
     made.indices = scan.wholes()?
     for index in made.indices { if index.to_u64() >= corners { fail assets.Broken { what: "a triangle names a corner that is not there" } } }
+    made.moved = scan.wholes()?
+    for index in made.moved { if index.to_u64() >= corners { fail assets.Broken { what: "a shape moves a corner that is not there" } } }
+    made.moves.corners = made.moved.len().to_u32()
+    for _ in 0..scan.count(8)? {
+        made.moves.names.push(scan.text()?)
+        let numbers = scan.numbers()?
+        if numbers.len() != made.moved.len() * 6 { fail assets.Broken { what: "the shapes of a mesh have lists that do not fit" } }
+        for number in numbers { made.moves.numbers.push(number) }
+    }
+    if made.moves.names.len() > assets.MOST_SHAPES { fail assets.Broken { what: "a mesh has more than 256 shapes" } }
     made
 }
 
@@ -93,7 +103,7 @@ fn read_node(mut scan: assets.Scan, nodes: u64, parts: u64) -> RawNode fails { a
 
 fn Raw.read(move bytes: Vec<u8>) -> Raw fails { assets.Broken } {
     let scan = assets.Scan { bytes }
-    scan.sign("bloodraw", 1)?
+    scan.sign("bloodraw", 2)?
     let raw = Raw {}
     for _ in 0..scan.count(8)? { let name = scan.text()?; raw.facts.push((name, scan.text()?)) }
     for _ in 0..scan.count(4)? { raw.notes.push(scan.text()?) }
@@ -120,7 +130,15 @@ fn Raw.read(move bytes: Vec<u8>) -> Raw fails { assets.Broken } {
         let clip = assets.Clip { name: scan.text()?, length: scan.number()? }
         for _ in 0..scan.count(20)? {
             let limb = named(scan.signed()?, nodes)? ?? 0
-            let track = assets.Track { limb, path: scan.path()?, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
+            let path = scan.whole()?
+            let shape = scan.whole()?
+            if path == 3 {
+                let face = assets.Face { limb, shape, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
+                if face.fits() && face.shape.to_u64() < assets.MOST_SHAPES { clip.faces.push(move face) }
+                continue
+            }
+            let path: assets.Path = match path { 0 => .Place, 1 => .Turn, 2 => .Size, _ => fail assets.Broken { what: "a clip moves something unknown" } }
+            let track = assets.Track { limb, path, steps: scan.yes()?, times: scan.numbers()?, values: scan.numbers()? }
             if !track.fits() { raw.note("left out a broken track of the clip \"${clip.name}\""); continue }
             clip.tracks.push(move track)
         }

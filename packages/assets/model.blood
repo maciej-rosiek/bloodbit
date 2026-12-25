@@ -2,7 +2,8 @@
 namespace assets
 
 const SIGN: str = "bloodbit"
-const VERSION: u32 = 1
+/// Files with shapes have the second version, all others the first.
+const VERSION: u32 = 2
 
 /// A picture with its smaller copies, the largest first. `packed`: a quarter of the room (BC3), else four bytes for each pixel.
 pub struct Sheet { pub name: str, pub width: u32, pub height: u32, pub packed: bool, pub copies: Vec<Vec<u8>> }
@@ -28,7 +29,7 @@ pub struct Surface {
 }
 
 /// Corners and triangles with one material. A corner that bones move keeps them in its custom numbers, see `pack_bones`.
-pub struct Body { pub name: str, pub mesh: stage.Mesh, pub surface: u32 }
+pub struct Body { pub name: str, pub mesh: stage.Mesh, pub surface: u32, pub moves: Moves = Moves {} }
 
 pub struct Limb {
     pub name: str = ""
@@ -103,7 +104,7 @@ fn Scan.transform(mut scan: Scan) -> geo.Transform fails { Broken } {
 pub fn Model.write(model: Model) -> Vec<u8> {
     let pen = Pen {}
     pen.bytes.push_str(SIGN)
-    pen.whole(VERSION)
+    pen.whole(if model.has_shapes() { 2 } else { 1 })
     pen.whole(model.sheets.len().to_u32())
     for sheet in model.sheets {
         pen.text(sheet.name)
@@ -150,6 +151,7 @@ pub fn Model.write(model: Model) -> Vec<u8> {
     }
     pen.whole(model.clips.len().to_u32())
     for clip in model.clips { clip.write(mut pen) }
+    if model.has_shapes() { model.write_shapes(mut pen) }
     pen.bytes.into_vec()
 }
 
@@ -222,7 +224,7 @@ fn Scan.limb(mut scan: Scan, before: u64, bodies: u64, skeletons: u64) -> Limb f
 /// Reads what `write` made. Each number that names a part is checked, so a broken file fails here and nowhere else.
 pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
     let scan = Scan { bytes }
-    scan.sign(SIGN, VERSION)?
+    let version = scan.sign_of(SIGN, VERSION)?
     let model = Model {}
     for _ in 0..scan.count(20)? { model.sheets.push(scan.sheet()?) }
     for _ in 0..scan.count(80)? { model.surfaces.push(scan.surface(model.sheets.len())?) }
@@ -236,6 +238,7 @@ pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
     for i in 0..scan.count(52)? { model.limbs.push(scan.limb(i, model.bodies.len(), model.skeletons.len())?) }
     for skeleton in model.skeletons { for bone in skeleton.bones { if bone.to_u64() >= model.limbs.len() { fail Broken { what: "it names a part that is not there" } } } }
     for _ in 0..scan.count(12)? { model.clips.push(scan.clip(model.limbs.len())?) }
+    if version == 2 { scan.shapes(mut model)? }
     model
 }
 
@@ -243,6 +246,6 @@ pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
 pub fn Model.memory(model: Model) -> u64 {
     let sum: u64 = 0
     for sheet in model.sheets { for copy in sheet.copies { sum += copy.len() } }
-    for body in model.bodies { sum += body.mesh.numbers.len() * 4 + body.mesh.indices.len() * 4 }
+    for body in model.bodies { sum += body.mesh.numbers.len() * 4 + body.mesh.indices.len() * 4 + body.moves.numbers.len() / 6 * 16 }
     sum
 }

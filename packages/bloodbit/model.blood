@@ -22,7 +22,7 @@ pub struct Act {
     pub travels: bool = false
 }
 
-struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new() }
+struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), features: Features = Features {} }
 
 /// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
 struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None }
@@ -31,10 +31,10 @@ struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f
 @derive(Copy) struct Passed { clip: u64, from_: f32, to: f32, rounds: f32, share: f32 }
 
 /// A node that shows a model, and the nodes of its limbs.
-struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glance: Option<Glance> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], rises: Option<Rises> = Option.None }
+struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glance: Option<Glance> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], rises: Option<Rises> = Option.None, mimic: Mimic = Mimic {} }
 
 /// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
-@derive(Copy, std.Show) struct Strings { puppet: u32, skeleton: u32 }
+@derive(Copy, std.Show) struct Strings { puppet: u32, skeleton: u32, mask: Option<u32> = Option.None }
 
 pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model {
     let kit = Kit {}
@@ -54,6 +54,8 @@ pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model {
             if kit.skinned[surface] is .None { kit.skinned[surface] = .Some(me.bone_material(standard_of(model.surfaces[surface], kit.textures))) }
         }
     }
+    let moves = me.features_of(mut model, mut kit)
+    if moves is .Some(texture) { for one in kit.skinned { if one is .Some(material) { me.skins[material.index.to_u64()].pictures.push(("moves", texture)) } } }
     for i in 0..model.bodies.len() { kit.geometries.push(me.geometry(std.mem.replace(mut model.bodies[i].mesh, stage.Mesh {}))) }
     kit.model = move model
     let (index, age) = me.kit_places.take()
@@ -84,6 +86,7 @@ fn Scene.dress(mut me: Scene, node: Node, model: Model) {
     let kit = std.mem.replace(mut me.kits[model.index.to_u64()], Kit {})
     let puppet = me.free_puppets.pop() ?? me.puppets.len().to_u32()
     let limbs: Vec<Node> = []
+    let mask: u32 = 0
     for limb in kit.model.limbs {
         let made = me.group()
         me.entries[made.index.to_u64()].name = limb.name.clone()
@@ -96,12 +99,16 @@ fn Scene.dress(mut me: Scene, node: Node, model: Model) {
             let material = if limb.skeleton is .Some(_) { kit.skinned[one.surface.to_u64()] ?? kit.materials[one.surface.to_u64()] } else { kit.materials[one.surface.to_u64()] }
             let shape = me.mesh(kit.geometries[body.to_u64()], material: material)
             me.entries[shape.index.to_u64()].name = limb.name.clone()
-            if limb.skeleton is .Some(skeleton) { me.entries[shape.index.to_u64()].strings = .Some(Strings { puppet, skeleton }) }
+            if limb.skeleton is .Some(skeleton) {
+                let shaped = one.moves.names.len() > 0
+                me.entries[shape.index.to_u64()].strings = .Some(Strings { puppet, skeleton, mask: if shaped { .Some(mask) } else { .None } })
+                if shaped { mask += 1 }
+            }
             let _ = me.attach(shape, made)
         }
         limbs.push(made)
     }
-    put_at(mut me.puppets, puppet, Puppet { node, model, limbs })
+    put_at(mut me.puppets, puppet, Puppet { node, model, limbs, mimic: kit.features.still() })
     me.entries[node.index.to_u64()].puppet = .Some(puppet)
     me.kits[model.index.to_u64()] = move kit
 }
@@ -234,6 +241,7 @@ fn Scene.waiting(me: Scene, node: Node) -> bool { me.alive(node) && me.entries[n
 /// Moves the clips on by some seconds, and the limbs with them.
 fn Scene.advance_models(mut me: Scene, seconds: f32) {
     for i in 0..me.puppets.len() {
+        me.puppets[i].mimic.advance(seconds)
         if me.puppets[i].players.len() == 0 || me.puppet_of(me.puppets[i].node) is .None { continue }
         if me.puppets[i].paces is .Some(paces) { if paces.flies { me.puppets[i].paces = .Some(Paces { away: paces.away + seconds, ..paces.clone() }) } }
         let after: Vec<str> = []
@@ -286,6 +294,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         whole += player.share
         assets.mix_stands(mut stands, own, player.share / whole)
     }
+    me.puppets[puppet].mimic.played = kit.faces_of(me.puppets[puppet].players, whole)
     if whole > 0.0 && whole < 1.0 {
         let mixed = rest.clone()
         assets.mix_stands(mut mixed, stands, whole)
@@ -338,6 +347,7 @@ fn Scene.bone_numbers(mut me: Scene) -> Vec<f32> {
         let kit = me.puppets[i].model.index.to_u64()
         if me.kits[kit].model.skeletons.len() == 0 || !me.shown(me.puppets[i].node) { continue }
         let places = me.limb_places(i)
+        me.push_shapes(i, mut numbers)
         for skeleton in me.kits[kit].model.skeletons {
             me.puppets[i].firsts.push((numbers.len() / 12).to_u32())
             for k in 0..skeleton.bones.len() {

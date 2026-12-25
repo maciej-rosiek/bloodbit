@@ -16,9 +16,19 @@ constexpr uint64_t MOST_NODES = 100'000;
 constexpr uint64_t MOST_PICTURES = 512;
 constexpr uint32_t MOST_SIDE = 16384;
 constexpr uint64_t MOST_KEYS = 20'000'000;
+constexpr uint64_t MOST_SHAPES = 256;
+constexpr uint64_t MOST_MOVES = 60'000'000;
 
 struct Corner {
     float place[3]{}, normal[3]{}, uv[2]{}, uv2[2]{}, colour[4]{1, 1, 1, 1}, joints[4]{}, weights[4]{};
+    /// Corners of one place that shapes move in different ways stay apart by this number. It is not written.
+    float apart = 0;
+};
+
+/// What a mesh changes into: for each corner in `Part::moved` how its place and its normal move.
+struct Shape {
+    std::string name;
+    std::vector<float> moves;
 };
 
 struct Part {
@@ -27,6 +37,11 @@ struct Part {
     bool normals = false, uvs = false, colours = false, skinned = false;
     std::vector<Corner> corners;
     std::vector<uint32_t> indices;
+    std::vector<uint32_t> moved;
+    std::vector<Shape> shapes;
+
+    /// `whole` holds six numbers for each corner and each shape. Only corners that move are kept.
+    void shape(const std::vector<std::string>& names, const std::vector<float>& whole);
 };
 
 struct Picture {
@@ -71,11 +86,12 @@ struct Skin {
     std::vector<float> inverse;
 };
 
-enum class Path : uint32_t { Place, Turn, Size };
+enum class Path : uint32_t { Place, Turn, Size, Shape };
 
 struct Track {
     int node = 0;
     Path path = Path::Place;
+    int shape = 0;
     bool steps = false;
     std::vector<float> times, values;
 };

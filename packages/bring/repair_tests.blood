@@ -67,8 +67,37 @@ test "raw files with wrong bytes fail" (seed: u64) {
     let luck = geo.Chance.new(seed.to_i32())
     let pen = assets.Pen {}
     pen.bytes.push_str("bloodraw")
-    pen.whole(1)
+    pen.whole(2)
     for _ in 0..200 { pen.whole(luck.below(9).to_u32()) }
     let read = try Raw.read(pen.bytes.into_vec())
     if read is .Ok(raw) { for part in raw.parts { for index in part.indices { assert index.to_u64() * RAW_CORNER < part.numbers.len() } } }
+}
+
+test "a mesh with shapes keeps them in metres, gets one bone, and a file of it comes back" {
+    let raw = a_raw()
+    raw.parts[0].moved = [0, 5]
+    raw.parts[0].moves = assets.Moves { names: ["thick"], corners: 2, numbers: [100.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 50.0, 0.0, 0.0, 1.0, 0.0] }
+    raw.clips[0].faces.push(assets.Face { limb: 0, shape: 0, times: [1.0, 2.0], values: [0.0, 1.0] })
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { raw.finish(Wish { scale: 0.01, guess: false })? }
+    let back = assets.Model.read(made.model.write())?
+    let body = back.bodies[0]
+    assert body.moves.names == ["thick"] && std.f32.abs(body.moves.numbers[0] - 1.0) < 0.001 && std.f32.abs(body.moves.numbers[7] - 0.5) < 0.001 && body.moves.numbers[10] == 1.0
+    let found = [0u64, 0, 0]
+    for i in 0..body.mesh.corners().to_u64() { found[body.mesh.numbers[i * stage.CORNER + assets.MOVED].to_u64()] += 1 }
+    assert found[1] > 0 && found[2] > 0 && found[0] > 0
+    assert back.skeletons.len() == 1 && back.limbs[back.skeletons[0].bones[0].to_u64()].name == "child"
+    assert back.clips[0].faces.len() == 1 && std.f32.abs(back.clips[0].faces[0].at(0.5) - 0.5) < 0.001
+    assert body.mesh.high.x - body.mesh.low.x > 1.9
+}
+
+test "a damaged model with shapes is refused or whole" (seed: u64) {
+    let raw = a_raw()
+    raw.parts[0].moved = [0]
+    raw.parts[0].moves = assets.Moves { names: ["thick"], corners: 1, numbers: [1.0, 0.0, 0.0, 0.0, 0.0, 0.0] }
+    let made = provide { std.sys.Host, std.tasks.PoolTasks } { raw.finish(Wish { levels: false })? }
+    let bytes = made.model.write()
+    let luck = geo.Chance.new(seed.to_i32())
+    for _ in 0..4 { let at = bytes.len() - 1 - luck.below(std.num.min(bytes.len() - 1, 400).to_i32()).to_u64(); bytes[at] = luck.below(256).to_u8() }
+    let read = try assets.Model.read(bytes)
+    if read is .Ok(model) { for body in model.bodies { assert body.moves.numbers.len() == body.moves.names.len() * body.moves.corners.to_u64() * 6 } }
 }

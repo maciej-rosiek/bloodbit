@@ -85,6 +85,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Clips that move their figure over the ground, steps of the feet, moments of a clip with a name | (own code) | `scene.moved`, `scene.stepped`, `scene.mark`, `scene.marked`, `examples/trek` |
 | Clips of one figure for another one, whatever the names of the bones, the size and the stand | (Mixamo, a website) | `tools/bit add run.fbx --onto hero`, [assets.md](assets.md), `examples/hero` |
 | Capes, hair and tails that swing; a character that falls together and gets up again | (own code, a physics library) | `scene.sway`, `tools/bit add --loose Cape`, `scene.fall`, `scene.limp`, `scene.rise`, `examples/trek` |
+| Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
@@ -132,10 +133,9 @@ contains nothing of them, and the engine measures while the game sets the limits
 formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another animal**: `--onto` knows persons only.
-2. **Shape keys** (morph targets): `add` leaves them out and says so.
-3. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
-4. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
-5. **Poly Pizza**: its API needs a key, and a person must read its terms first.
+2. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
+3. **`bloodbit-read` ready to download**, so that `add` needs no C++ compiler. It was built on Linux only.
+4. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows on a true card
 
@@ -171,7 +171,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): automatic rigging, loose parts.
 - **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
 - **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.

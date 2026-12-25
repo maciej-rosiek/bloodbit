@@ -172,6 +172,7 @@ fn Raw.take_clips(mut raw: Raw, mut model: assets.Model, limb_of: [u32], scale: 
         names.insert(made.name.clone())
         let first: f32 = 1e30
         for track in clip.tracks { first = std.f32.min(first, track.times[0]) }
+        for face in clip.faces { first = std.f32.min(first, face.times[0]) }
         for track in clip.tracks {
             let whole = track.clone()
             whole.limb = limb_of[track.limb.to_u64()]
@@ -182,7 +183,17 @@ fn Raw.take_clips(mut raw: Raw, mut model: assets.Model, limb_of: [u32], scale: 
             made.length = std.f32.max(made.length, whole.times[whole.times.len() - 1])
             if !still(whole, model.limbs[whole.limb.to_u64()]) { made.tracks.push(thinned(whole)) }
         }
-        if made.tracks.len() == 0 { lost += 1; continue }
+        for face in clip.faces {
+            let whole = face.clone()
+            whole.limb = limb_of[face.limb.to_u64()]
+            let moves = false
+            for value in whole.values { if std.f32.abs(value) > 0.001 { moves = true } }
+            if whole.limb == NONE || !moves { continue }
+            for i in 0..whole.times.len() { whole.times[i] -= first }
+            made.length = std.f32.max(made.length, whole.times[whole.times.len() - 1])
+            made.faces.push(whole)
+        }
+        if made.tracks.len() == 0 && made.faces.len() == 0 { lost += 1; continue }
         model.clips.push(move made)
     }
     if left > 0 { raw.note("left out $left clip(s) that nobody asked for") }
@@ -209,13 +220,15 @@ fn hold_clips(mut model: assets.Model) {
                 let mesh = model.bodies[body.to_u64()].mesh
                 let boxes: Vec<Span> = []
                 for _ in skeleton.bones { boxes.push(Span {}) }
+                let reaches = model.bodies[body.to_u64()].moves.reaches()
                 for i in 0..mesh.corners().to_u64() {
                     let at = i * stage.CORNER
+                    let reach = if reaches.len() > 0 && mesh.numbers[at + assets.MOVED] > 0.0 { reaches[mesh.numbers[at + assets.MOVED].to_u64() - 1] } else { geo.Vec3.ZERO }
                     let place = geo.vec3(mesh.numbers[at], mesh.numbers[at + 1], mesh.numbers[at + 2])
                     for k in 0..2u64 {
                         let bones = mesh.numbers[at + 11 + k].to_u32()
                         let shares = mesh.numbers[at + 13 + k].to_u32()
-                        for (bone, share) in [(bones % 1024, shares % 256), (bones / 1024, shares / 256)] { if share > 0 && bone.to_u64() < boxes.len() { boxes[bone.to_u64()].hold(place) } }
+                        for (bone, share) in [(bones % 1024, shares % 256), (bones / 1024, shares / 256)] { if share > 0 && bone.to_u64() < boxes.len() { boxes[bone.to_u64()].hold(place.sub(reach)); boxes[bone.to_u64()].hold(place.add(reach)) } }
                     }
                 }
                 let span = Span {}
@@ -299,6 +312,8 @@ pub fn Raw.finish(move raw: Raw, wish: Wish) -> Made needs { std.tasks.Tasks } f
             lost += broken
             if !part.normals { made_normals = true }
             if mesh.empty() { continue }
+            let moves = part.moves.clone()
+            for i in 0..moves.numbers.len() { if i % 6 < 3 { moves.numbers[i] *= scale } }
             if !skinned { for i in 0..mesh.corners().to_u64() { for k in 11..15u64 { mesh.numbers[i * stage.CORNER + k] = 0.0 } } }
             if wish.levels && mesh.indices.len() / 3 > LEAST_TRIANGLES {
                 let stretch = if skinned { 1.0 } else { most_stretch(places[at.to_u64()]) }
@@ -306,10 +321,19 @@ pub fn Raw.finish(move raw: Raw, wish: Wish) -> Made needs { std.tasks.Tasks } f
             }
             if part.material is .None && bare is .None { bare = .Some(model.surfaces.len().to_u32()); model.surfaces.push(assets.Surface { name: "plain", roughness: 0.7 }) }
             let body = model.bodies.len().to_u32()
-            model.bodies.push(assets.Body { name: part.name.clone(), mesh, surface: part.material ?? bare ?? 0 })
+            model.bodies.push(assets.Body { name: part.name.clone(), mesh, surface: part.material ?? bare ?? 0, moves })
             bodies.insert((number, skinned), body)
             model.limbs[limb].bodies.push(body)
         }
+    }
+    for limb in 1..model.limbs.len() {
+        if model.limbs[limb].skeleton is .Some(_) { continue }
+        let shaped = false
+        for body in model.limbs[limb].bodies { if model.bodies[body.to_u64()].moves.names.len() > 0 { shaped = true } }
+        if !shaped { continue }
+        for body in model.limbs[limb].bodies { assets.hang_on_one(mut model.bodies[body.to_u64()].mesh) }
+        model.limbs[limb].skeleton = .Some(model.skeletons.len().to_u32())
+        model.skeletons.push(assets.Skeleton { bones: [limb.to_u32()], rest: [geo.Transform {}] })
     }
     if lost > 0 { raw.note("left out $lost triangle(s) without a surface") }
     if made_normals { raw.note("made normals, the file has none") }

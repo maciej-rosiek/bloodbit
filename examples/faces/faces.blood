@@ -1,0 +1,51 @@
+/// Three robots on a stage, each with another mood. `scene.face` moves the shapes of their faces, over the clips of their bodies.
+/// 1 angry, 2 surprised, 3 sad, 4 calm. Nobody touches the keys: the moods go round by themselves.
+namespace faces
+
+struct Mood { shape: str, clip: str, light: u32 }
+
+const MOODS: [Mood; 3] = [Mood { shape: "Angry", clip: "No", light: 0xff5a3c }, Mood { shape: "Surprised", clip: "Wave", light: 0xffd23c }, Mood { shape: "Sad", clip: "Idle", light: 0x4c86ff }]
+const CALM: u64 = 3
+const ROUND: f32 = 4.0
+
+struct Faces { robots: Vec<bloodbit.Node> = [], lamps: Vec<bloodbit.Node> = [], moods: Vec<u64> = [], turns: u64 = 0, chosen: bool = false }
+
+fn Faces.feel(mut me: Faces, mut app: bloodbit.App, robot: u64, mood: u64) {
+    me.moods[robot] = mood
+    for i in 0..MOODS.len { app.scene.face(me.robots[robot], MOODS[i].shape, if i == mood { 1.0 } else { 0.0 }, 0.35) }
+    app.scene.play(me.robots[robot], if mood < MOODS.len { MOODS[mood].clip } else { "Yes" }, bloodbit.Act { fade: 0.4 })
+    app.scene.tint(me.lamps[robot], if mood < MOODS.len { MOODS[mood].light } else { 0xffffff })
+}
+
+impl bloodbit.Game for Faces {
+    fn start(mut app: bloodbit.App) -> Faces {
+        app.scene.camera(at: .{ y: 1.5, z: 4.9 }, to: .{ y: 0.95 }, angle: 34.0)
+        app.scene.sun(at: .{ x: 2.0, y: 5.0, z: 6.0 }, colour: 0xfff0dd, energy: 1.7)
+        app.scene.sky = .Some(.{ top: 0x1b2036, horizon: 0x39415f, ground: 0x191c2a, energy: 0.7 })
+        app.scene.box(40.0, 0.2, 40.0, at: .{ y: -0.3 }, colour: 0x272c42)
+        let me = Faces { moods: [CALM, CALM, CALM] }
+        for i in 0..MOODS.len {
+            let x = (i.to_f32() - 1.0) * 1.55
+            app.scene.cylinder(0.72, 0.2, at: .{ x, y: -0.1 }, colour: 0x596289)
+            me.lamps.push(app.scene.cylinder(0.74, 0.05, at: .{ x, y: -0.1 }, material: app.scene.material(unlit: true)))
+            let robot = app.model("examples/faces/robot.model", at: .{ x }, turn: .{ y: bloodbit.PI - x * 0.2 })
+            me.robots.push(robot)
+            me.feel(mut app, i, i)
+        }
+        app.hints(true)
+        for (key, name, words) in [(bloodbit.Key.One, "angry", "Angry"), (.Two, "surprised", "Surprised"), (.Three, "sad", "Sad"), (.Four, "calm", "Calm")] { app.action(name, words, keys: [key]) }
+        me
+    }
+
+    fn turn(mut me: Faces, mut app: bloodbit.App) {
+        for (name, mood) in [("angry", 0u64), ("surprised", 1), ("sad", 2), ("calm", CALM)] {
+            if app.input.did(name) { me.chosen = true; for i in 0..me.robots.len() { me.feel(mut app, i, mood) } }
+        }
+        let turns = (app.time / ROUND).to_u64()
+        if me.chosen || turns == me.turns { return }
+        me.turns = turns
+        for i in 0..me.robots.len() { me.feel(mut app, i, (i + turns) % MOODS.len) }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Faces>() } }

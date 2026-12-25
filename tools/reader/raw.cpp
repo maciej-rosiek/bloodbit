@@ -89,10 +89,30 @@ struct Pen {
 };
 }
 
+void Part::shape(const std::vector<std::string>& names, const std::vector<float>& whole) {
+    const size_t count = corners.size();
+    for (size_t i = 0; i < count; i++) {
+        bool moves = false;
+        for (size_t s = 0; s < names.size(); s++) for (size_t k = 0; k < 6; k++) {
+            const float value = whole[(s * count + i) * 6 + k];
+            if (!std::isfinite(value)) throw Failure("a shape has numbers that are none");
+            moves = moves || std::abs(value) > 1e-6f;
+        }
+        if (moves) moved.push_back(uint32_t(i));
+    }
+    if (moved.empty()) return;
+    for (size_t s = 0; s < names.size(); s++) {
+        Shape made{names[s], {}};
+        made.moves.reserve(moved.size() * 6);
+        for (uint32_t i : moved) made.moves.insert(made.moves.end(), &whole[(s * count + i) * 6], &whole[(s * count + i) * 6] + 6);
+        shapes.push_back(std::move(made));
+    }
+}
+
 void write_raw(const Raw& raw, const fs::path& path) {
     Pen pen;
     pen.raw("bloodraw", 8);
-    pen.whole(1u);
+    pen.whole(2u);
     pen.list(raw.facts, [&](const auto& fact) { pen.text(fact.first); pen.text(fact.second); });
     pen.list(raw.notes, [&](const std::string& note) { pen.text(note); });
     pen.yes(raw.unit_known);
@@ -134,6 +154,8 @@ void write_raw(const Raw& raw, const fs::path& path) {
             pen.numbers(corner.weights);
         });
         pen.list(one.indices, [&](uint32_t index) { pen.whole(index); });
+        pen.list(one.moved, [&](uint32_t index) { pen.whole(index); });
+        pen.list(one.shapes, [&](const Shape& shape) { pen.text(shape.name); pen.numbers(shape.moves); });
     });
     pen.list(raw.nodes, [&](const Node& one) {
         pen.text(one.name);
@@ -154,6 +176,7 @@ void write_raw(const Raw& raw, const fs::path& path) {
         pen.list(one.tracks, [&](const Track& track) {
             pen.whole(track.node);
             pen.whole(uint32_t(track.path));
+            pen.whole(track.shape);
             pen.yes(track.steps);
             pen.numbers(track.times);
             pen.numbers(track.values);
