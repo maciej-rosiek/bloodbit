@@ -23,10 +23,12 @@ pub fn Scene.cast(me: Scene, ray: geo.Ray) -> Option<Hit> {
         if !me.geometry_places.has(geometry.index, geometry.age) { continue }
         let node = Node { index: i.to_u32(), age: me.entries[i].age }
         if !me.shown(node) { continue }
-        let place = me.world(node)
+        let place = me.shape_place(node)
         if place.basis.determinant() == 0.0 { continue }
         let near = if best is .Some(hit) { hit.distance } else { std.f32.INFINITY }
-        if meets_mesh(me.geometries[geometry.index.to_u64()], line.seen_from(place), near) is .Some(met) {
+        let mesh = me.geometries[geometry.index.to_u64()]
+        let met = if me.entries[i].strings is .Some(_) { meets_room(mesh, line.seen_from(place), near) } else { meets_mesh(mesh, line.seen_from(place), near) }
+        if met is .Some(met) {
             let normal = place.basis.inverse().transposed().apply(met.normal).normalized()
             best = .Some(Hit { node, at: line.at(met.distance), normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, distance: met.distance })
         }
@@ -35,6 +37,13 @@ pub fn Scene.cast(me: Scene, ray: geo.Ray) -> Option<Hit> {
 }
 
 @derive(Copy, std.Show) struct Met { distance: f32, normal: geo.Vec3 }
+
+/// The triangles of a skin are only on the graphics card where the bones want them, so the line meets the box round them.
+fn meets_room(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
+    if mesh.empty() { return .None }
+    let distance = ray.meets_box(geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }) ?? return .None
+    if distance > before { .None } else { .Some(Met { distance, normal: ray.way.neg() }) }
+}
 
 fn meets_mesh(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
     if mesh.empty() { return .None }

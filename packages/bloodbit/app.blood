@@ -21,8 +21,7 @@ pub struct App {
     pub seconds: f32 = 0.0
     pub time: f32 = 0.0
     shown: Shown = Shown {}
-    /// Pictures that the loop still has to read.
-    wanted: Vec<(Texture, str)> = []
+    files: Files = Files {}
     caught: bool = false
     was_caught: bool = false
     place: Place = Place {}
@@ -32,6 +31,9 @@ pub struct App {
 pub fn App.size(app: App) -> geo.Vec2 { app.menu.ui.screen.size.scale(1.0 / app.menu.ui.screen.scale) }
 
 pub fn App.aspect(app: App) -> f32 { app.menu.ui.screen.size.x / app.menu.ui.screen.size.y }
+
+/// The words behind the name of the program when it was started.
+pub fn App.words(app: App) -> Vec<str> { app.menu.ui.screen.words.clone() }
 
 /// The line from the camera through the mouse.
 pub fn App.ray(app: App) -> geo.Ray {
@@ -47,23 +49,6 @@ pub fn App.catch_mouse(mut app: App, yes: bool) { app.caught = yes }
 pub fn App.mouse_caught(app: App) -> bool { app.caught }
 
 pub fn App.quit(mut app: App) { app.menu.ui.closing = .Some(0) }
-
-/// The picture of a file (PNG, JPEG, WebP or SVG), read before the next frame. A file that is not there gives a white one.
-pub fn App.texture(mut app: App, path: str) -> Texture {
-    let texture = app.scene.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 255] })
-    app.wanted.push((texture, path.clone()))
-    texture
-}
-
-fn App.read_pictures(mut app: App) needs { engine.Os } {
-    for (texture, path) in std.mem.take(mut app.wanted) {
-        let image = app.menu.ui.image_load_from_file(app.place.file(path))
-        if image == 0 { std.sys.Stdio.eprintln("no picture $path"); continue }
-        app.menu.ui.image_convert(image, engine.RGBA8)
-        app.scene.textures[texture.index.to_u64()] = Pixels { width: app.menu.ui.image_get_width(image).to_u32(), height: app.menu.ui.image_get_height(image).to_u32(), bytes: app.menu.ui.image_get_data(image) }
-        app.menu.ui.godot_object_dispose(image)
-    }
-}
 
 fn App.feel(mut app: App, event: window.Event, used: bool) {
     match event {
@@ -87,7 +72,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     let app = new_app(wish, place)
     machine.meet(mut app.menu.ui)?
     app.chance = geo.Chance.new(machine.seed())
-    let game = G.start(mut app)
+    let game = begin_game<G>(mut app, wish)
     machine.start_clock()
     Play { app: move app, machine: move machine, game: move game }
 }
@@ -119,7 +104,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     turn(mut play.game, mut play.app)
     play.app.menu.ui.turn(seconds)
     play.machine.exchange(lines, mut play.app.menu.ui)
-    play.app.read_pictures()
+    play.app.read_files()
     play.app.menu.read_pictures(play.app.place)
     play.app.read_sounds()
     let notes = play.app.sounds.notes(play.app.scene, play.app.menu.ui.screen.frames)
@@ -147,7 +132,7 @@ fn compile_shaders<G: Game>(folder: str) needs { engine.Os, std.sys.Env } fails 
     let app = new_app(wish, place)
     app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
     app.menu.ui.resized()
-    let _ = G.start(mut app)
+    let _ = begin_game<G>(mut app, wish)
     app.scene.set_stage(mut app.shown, mut app.menu.ui.stage)
     for text in ready_texts() { let _ = app.menu.ui.stage.look(text) }
     let _ = app.menu.ui.stage.look(SKY)

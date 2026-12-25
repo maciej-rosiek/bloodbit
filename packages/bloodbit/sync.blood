@@ -21,6 +21,10 @@ struct Shown {
     /// The lowest and the highest place of what is not in the scene.
     low: f32 = std.f32.INFINITY
     high: f32 = std.f32.NEG_INFINITY
+    /// The picture with all bones, how many rows it has, and what is in it.
+    bones: Option<u32> = Option.None
+    bone_rows: u64 = 0
+    bone_numbers: Vec<f32> = []
 }
 
 @derive(Copy, std.Show) struct GivenSkin { made: u32, version: u32, age: u32 }
@@ -67,9 +71,33 @@ fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         if old == age { continue }
         if old % 2 == 0 { to.drop_picture(made) }
         let bytes = std.mem.take(mut me.textures[i].bytes)
+        let copies = std.mem.take(mut me.textures[i].copies)
         let pixels = me.textures[i]
-        shown.pictures[i] = (if age % 2 == 0 { to.picture(stage.Picture { width: pixels.width, height: pixels.height, layers: [move bytes], mips: true }) } else { 0 }, age)
+        let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: true, packed: pixels.packed }
+        if copies.len() > 0 { picture.ready = [move copies] } else { picture.layers = [move bytes] }
+        shown.pictures[i] = (if age % 2 == 0 { to.picture(move picture) } else { 0 }, age)
     }
+}
+
+/// All bones are in one picture of 256 bones a row, so that models with one shape are drawn together.
+fn Scene.give_bones(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    let numbers = me.bone_numbers()
+    if numbers.len() == 0 || numbers == shown.bone_numbers { return }
+    let rows = std.num.max((numbers.len() / 12 + 255) / 256, 1)
+    let whole = shown.bone_rows
+    if rows > whole { whole = 4; while whole < rows { whole *= 2 } }
+    let pen = assets.Pen {}
+    for number in numbers { pen.number(number) }
+    let bytes = pen.bytes.into_vec()
+    while bytes.len() < whole * 768 * 16 { bytes.push(0) }
+    if whole > shown.bone_rows || shown.bones is .None {
+        if shown.bones is .Some(old) { to.drop_picture(old) }
+        let made = to.picture(stage.Picture { width: 768, height: whole.to_u32(), pixels: .Rgba32, layers: [move bytes] })
+        shown.bones = .Some(made)
+        shown.bone_rows = whole
+        for i in 0..std.num.min(me.skins.len(), shown.materials.len()) { if me.skins[i].bones && shown.materials[i].age % 2 == 0 { to.set_picture(shown.materials[i].made, "bones", .Some(made)) } }
+    } else if shown.bones is .Some(old) { to.repaint(old, 0, move bytes) }
+    shown.bone_numbers = move numbers
 }
 
 fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
@@ -83,7 +111,7 @@ fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
             to.drop_mesh(made)
         }
         shown.meshes[i] = (if age % 2 == 0 { to.mesh(me.geometries[i].clone()) } else { 0 }, age)
-        if age % 2 == 0 && me.geometries[i].full() >= MANY_INDICES { to.want_levels(shown.meshes[i].0) }
+        if age % 2 == 0 && me.geometries[i].full() >= MANY_INDICES && me.geometries[i].levels.len() == 0 { to.want_levels(shown.meshes[i].0) }
     }
     for i in std.mem.take(mut me.reshaped) {
         let (made, age) = shown.meshes[i.to_u64()]
@@ -106,8 +134,18 @@ fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
         if to.materials[made.to_u64()].look != look || shown.materials[i].age != age { to.change_look(made, look) }
         for (name, numbers) in skin.numbers { to.set(made, name, numbers) }
         for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
+        if skin.bones { to.set_picture(made, "bones", shown.bones) }
         shown.materials[i] = GivenSkin { made, version: skin.version, age }
     }
+}
+
+/// Where the bones of a node begin in the picture of all bones.
+fn Scene.first_bone(me: Scene, one: Entry) -> geo.Vec4 {
+    if one.strings is .Some(strings) {
+        let firsts = me.puppets[strings.puppet.to_u64()].firsts
+        if strings.skeleton.to_u64() < firsts.len() { return geo.vec4(firsts[strings.skeleton.to_u64()].to_f32(), 0.0, 0.0, 0.0) }
+    }
+    geo.Vec4.ZERO
 }
 
 struct Found { numbers: Vec<Vec<f32>> = [], lamps: Vec<stage.Lamp> = [], sun: Option<stage.Sun> = Option.None }
@@ -130,7 +168,7 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
                 made
             }
             while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
-            stage.push_instance(mut found.numbers[at], place, one.tint.to_linear(), geo.Vec4.ZERO)
+            stage.push_instance(mut found.numbers[at], if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { place }, one.tint.to_linear(), me.first_bone(one))
         }
         .Light(light) => {
             let way = place.basis.z.neg().normalized()
@@ -170,6 +208,7 @@ fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.give_textures(mut shown, mut to)
+    me.give_bones(mut shown, mut to)
     me.give_geometries(mut shown, mut to)
     me.give_materials(mut shown, mut to)
     me.give_clouds(mut shown, mut to)

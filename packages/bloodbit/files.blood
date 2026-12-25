@@ -1,0 +1,113 @@
+/// Models, materials and pictures that `bloodbit add` made. A game names them, and the loop reads them.
+namespace bloodbit
+
+/// What the loop still has to read, and the models that it read.
+struct Files { pictures: Vec<(Texture, str)> = [], models: Vec<(Node, str)> = [], materials: Vec<(Material, str, f32)> = [], known: std.Map<str, Model> = std.Map.new() }
+
+/// A node with the model of a file: `app.model("fox")` shows `assets/fox.model`. The place and the turn of the node are yours.
+/// In `start` the model is whole. In `turn` it is there from the next frame on, and clips can be asked for at once.
+pub fn App.model(mut app: App, name: str) -> Node {
+    let path = asset(name, "model")
+    if app.files.known.lookup(path) is .Some(model) { return app.scene.model(model) }
+    let node = app.scene.group()
+    app.scene.entries[node.index.to_u64()].waits = true
+    app.files.models.push((node, path))
+    node
+}
+
+/// A material with all its pictures: `app.material("bricks")` reads `assets/bricks.material`. `repeat` says how often they go across and down the mesh.
+pub fn App.material(mut app: App, name: str, repeat: f32 = 1.0) -> Material {
+    let material = app.scene.material(Standard {})
+    app.files.materials.push((material, asset(name, "material"), repeat))
+    material
+}
+
+/// The picture of a file (PNG, JPEG, WebP or SVG), read before the next frame. A file that is not there gives a white one.
+/// A name without an ending is one that `bloodbit add` made: `assets/NAME.picture`.
+pub fn App.texture(mut app: App, path: str) -> Texture {
+    let texture = app.scene.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 255] })
+    app.files.pictures.push((texture, asset(path, "picture")))
+    texture
+}
+
+/// A name without an ending is a file in the folder `assets`.
+fn asset(name: str, kind: str) -> str { if name.contains(".") { name.clone() } else { "assets/$name.$kind" } }
+
+fn App.read_model(app: App, path: str) -> Option<assets.Model> needs { std.sys.Fs, std.sys.Stdio } {
+    let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no file $path"); return .None }
+    try { .Some(assets.Model.read(move bytes)?) } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$path cannot be read: $what"); .None } }
+}
+
+/// What stands where a model is missing: a pink box that nobody overlooks.
+fn missing_model() -> assets.Model {
+    let pink = geo.rgb(1.0, 0.0, 0.8)
+    assets.Model {
+        surfaces: [assets.Surface { name: "missing", colour: pink, unlit: true }]
+        bodies: [assets.Body { name: "missing", mesh: stage.box(geo.vec3(1.0, 1.0, 1.0)), surface: 0 }]
+        limbs: [assets.Limb { name: "missing", at: geo.vec3(0.0, 0.5, 0.0), bodies: [0] }]
+    }
+}
+
+fn App.know_model(mut app: App, path: str) -> Model needs { std.sys.Fs, std.sys.Stdio } {
+    if app.files.known.lookup(path) is .Some(model) { return model }
+    let model = app.scene.keep_model(app.read_model(path) ?? missing_model())
+    app.files.known.insert(path.clone(), model)
+    model
+}
+
+/// Reads all that the game asked for since the last frame.
+fn App.read_files(mut app: App) needs { engine.Os } {
+    for (node, path) in std.mem.take(mut app.files.models) {
+        let model = app.know_model(path)
+        if !app.scene.alive(node) { continue }
+        app.scene.dress(node, model)
+        app.scene.entries[node.index.to_u64()].waits = false
+    }
+    for (node, clip, act) in std.mem.take(mut app.scene.asked) { if app.scene.alive(node) { app.scene.play(node, clip, act) } }
+    for (material, path, repeat) in std.mem.take(mut app.files.materials) {
+        let model = app.read_model(path) ?? continue
+        if model.surfaces.len() == 0 { continue }
+        let textures: Vec<Texture> = []
+        for sheet in model.sheets { textures.push(app.scene.texture(Pixels { width: sheet.width, height: sheet.height, copies: sheet.copies.clone(), packed: sheet.packed })) }
+        let standard = standard_of(model.surfaces[0], textures)
+        standard.repeat = geo.vec2(repeat, repeat)
+        app.scene.change(material, standard)
+    }
+    for (texture, path) in std.mem.take(mut app.files.pictures) { if path.ends_with(".picture") { app.read_picture(texture, path) } else { app.load_picture(texture, path) } }
+    for words in std.mem.take(mut app.scene.troubles) { std.sys.Stdio.eprintln(words) }
+}
+
+fn App.read_picture(mut app: App, texture: Texture, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    let model = app.read_model(path) ?? return
+    if model.sheets.len() == 0 { return }
+    let copies = std.mem.take(mut model.sheets[0].copies)
+    app.scene.textures[texture.index.to_u64()] = Pixels { width: model.sheets[0].width, height: model.sheets[0].height, copies: move copies, packed: model.sheets[0].packed }
+}
+
+fn App.load_picture(mut app: App, texture: Texture, path: str) needs { engine.Os } {
+    let image = app.menu.ui.image_load_from_file(app.place.file(path))
+    if image == 0 { std.sys.Stdio.eprintln("no picture $path"); return }
+    app.menu.ui.image_convert(image, engine.RGBA8)
+    app.scene.textures[texture.index.to_u64()] = Pixels { width: app.menu.ui.image_get_width(image).to_u32(), height: app.menu.ui.image_get_height(image).to_u32(), bytes: app.menu.ui.image_get_data(image) }
+    app.menu.ui.godot_object_dispose(image)
+}
+
+/// Runs `start`. It cannot read files, so when it asks for models it runs once more with them, on a new and empty game.
+fn begin_game<G: Game>(mut app: App, wish: Window) -> G needs { engine.Os, std.sys.Env } {
+    let paths: Vec<str> = []
+    let chance = app.chance.clone()
+    let game = G.start(mut app)
+    while true {
+        let count = paths.len()
+        for (_, path) in app.files.models { if !paths.contains(path) { paths.push(path.clone()) } }
+        if paths.len() == count || count > 1000 { return game }
+        let fresh = new_app(wish, app.place)
+        fresh.menu.ui.screen = app.menu.ui.screen.clone()
+        fresh.menu.ui.resized()
+        fresh.chance = chance.clone()
+        for path in paths { let _ = fresh.know_model(path) }
+        app = move fresh
+        game = G.start(mut app)
+    }
+    game
+}

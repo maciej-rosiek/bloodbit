@@ -44,6 +44,19 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
   picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
 
+## Models and other assets
+
+- `tools/bit add fox.glb` (your own game: `bloodbit/tools/bit add fox.glb`) reads a downloaded file, repairs it and writes `assets/fox.model`.
+  It answers with the size in metres, the clips, the names of the limbs, the licence, what it changed, and a picture in `.cache/look`.
+  Look at it: a wrong front needs `--front`, a wrong size `--height`. `tools/bit add --help` shows all words, [`docs/assets.md`](docs/assets.md) all formats.
+- `let fox = app.model("fox")` shows it. In `start` the model is whole. For that the engine runs `start` a second time when a game asks for models.
+- `app.scene.play(fox, "Run")` plays a clip and fades the old one out. `bloodbit.Act { once: true, then: "Run" }` plays it one time,
+  `part: "chest"` moves only that limb and what it carries, and `app.scene.blend(fox, "Walk", "Run", 0.4)` keeps two clips in step.
+- `app.scene.find(fox, "Head")` gives a limb as a node: hide it, or attach a sword to it. A turn that `turn` gives to a limb counts over the clip.
+- `app.material("bricks", 20.0)` is a material with all its pictures, 20 times over the mesh. `app.texture("sign")` is a picture that `add` made.
+- Beside each asset lies a text file with author, licence and address. `add` writes them all into `assets/CREDITS.txt`, which goes into the finished game.
+- The files of other tools are read only by `bloodbit-read` (C++, `tools/reader`), a program of its own. A game has no reader but that of its own form.
+
 ## Four systems
 
 A change must work on Linux, Windows, macOS and the web; the CI proves it. A new example comes into the CI by itself.
@@ -79,8 +92,8 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
-`web` (the page of a browser in place of the system), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
-For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
+`web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
+For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
 
 ## Rules

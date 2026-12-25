@@ -1,0 +1,108 @@
+namespace bloodbit
+
+fn a_turn(name: str, limb: u32, length: f32) -> assets.Clip {
+    let quarter = turned(geo.Vec3.BACK, -PI / 2.0)
+    assets.Clip { name: name.clone(), length, tracks: [assets.Track { limb, path: .Turn, steps: false, times: [0.0, length], values: [0.0, 0.0, 0.0, 1.0, quarter.x, quarter.y, quarter.z, quarter.w] }] }
+}
+
+/// An arm of two bones, one metre each, that a skin covers, and a hat on the end of it.
+fn an_arm() -> assets.Model {
+    let skin = stage.Mesh {}
+    for (y, bones, shares) in [(0.0f32, [0u32, 0, 0, 0], [1.0f32, 0.0, 0.0, 0.0]), (1.0, [0, 1, 0, 0], [0.5, 0.5, 0.0, 0.0]), (2.0, [1, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])] { let _ = skin.corner(stage.Corner { place: vec3(0.0, y, 0.0), custom: assets.pack_bones(bones, shares) }) }
+    skin.triangle(0, 1, 2)
+    assets.Model {
+        surfaces: [assets.Surface { name: "skin" }]
+        bodies: [assets.Body { name: "skin", mesh: skin, surface: 0 }, assets.Body { name: "hat", mesh: box(0.2, 0.2, 0.2), surface: 0 }]
+        limbs: [assets.Limb { name: "model", bodies: [0], skeleton: .Some(0) }, assets.Limb { name: "low", parent: .Some(0) }, assets.Limb { name: "high", parent: .Some(1), at: vec3(0.0, 1.0, 0.0), bodies: [1] }]
+        skeletons: [assets.Skeleton { bones: [1, 2], rest: [geo.Transform {}, geo.transform(geo.Transform {}.basis, vec3(0.0, -1.0, 0.0))] }]
+        clips: [a_turn("Bend", 2, 1.0), a_turn("Fall", 1, 2.0)]
+    }
+}
+
+test "two nodes share the shapes of a model and move on their own" {
+    let scene = Scene {}
+    let model = scene.keep_model(an_arm())
+    let one = scene.model(model)
+    let two = scene.model(model)
+    scene.move_to(two, vec3(5.0, 0.0, 0.0))
+    assert scene.geometries.len() == 2 && scene.clips(one).len() == 2
+    scene.play(one, "Fall")
+    scene.advance(2.0 - 0.0000005)
+    let high = scene.find(one, "high") ?? Node.NONE
+    let other = scene.find(two, "high") ?? Node.NONE
+    assert near(scene.world_position(high), vec3(1.0, 0.0, 0.0))
+    assert near(scene.world_position(other), vec3(5.0, 1.0, 0.0))
+    assert scene.playing(one) == "Fall" && scene.playing(two) == ""
+    scene.remove(one)
+    assert scene.find(one, "high") is .None && scene.clips(one).len() == 0
+    let three = scene.model(model)
+    assert scene.puppets.len() == 2 && scene.clips(three).len() == 2
+}
+
+test "clips fade into each other, and one that plays once is followed by the next" {
+    let scene = Scene {}
+    let arm = scene.model(scene.keep_model(an_arm()))
+    let high = scene.find(arm, "high") ?? Node.NONE
+    scene.play(arm, "Bend")
+    scene.advance(0.5)
+    let half = scene.turn(high)
+    assert half.nearly(turned(geo.Vec3.BACK, -PI / 4.0))
+    scene.play(arm, "Fall", Act { fade: 1.0, once: true, then: "Bend" })
+    scene.advance(0.5)
+    assert scene.playing(arm) == "Fall"
+    scene.advance(1.6)
+    assert scene.playing(arm) == "Bend"
+    scene.rest(arm)
+    for _ in 0..60 { scene.advance(0.05) }
+    assert scene.turn(high).nearly(geo.Quat {}) && scene.playing(arm) == ""
+}
+
+test "a clip for one part leaves the others alone" {
+    let scene = Scene {}
+    let arm = scene.model(scene.keep_model(an_arm()))
+    let low = scene.find(arm, "low") ?? Node.NONE
+    let high = scene.find(arm, "high") ?? Node.NONE
+    scene.play(arm, "Fall", Act { start: 1.0, speed: 0.0, part: "high", fade: 0.0 })
+    assert scene.turn(low).nearly(geo.Quat {})
+    scene.play(arm, "Bend", Act { start: 0.5, speed: 0.0, part: "high", fade: 0.0 })
+    scene.advance(0.01)
+    assert scene.turn(low).nearly(geo.Quat {}) && scene.turn(high).nearly(turned(geo.Vec3.BACK, -PI / 4.0))
+}
+
+test "a blend of two clips stays in step and does not jump" {
+    let scene = Scene {}
+    let arm = scene.model(scene.keep_model(an_arm()))
+    scene.blend(arm, "Bend", "Fall", 0.0)
+    scene.advance(0.5)
+    scene.blend(arm, "Bend", "Fall", 0.5)
+    let phases: Vec<f32> = []
+    for player in scene.puppets[0].players { phases.push(player.time / scene.length(0, player.clip)) }
+    assert phases.len() == 2 && std.f32.abs(phases[0] - 0.5) < 0.01 && std.f32.abs(phases[1] - 0.5) < 0.01
+    scene.advance(0.3)
+    scene.blend(arm, "Bend", "Fall", 0.5)
+    let whole: f32 = 0.0
+    for player in scene.puppets[0].players { whole += player.share }
+    assert std.f32.abs(whole - 1.0) < 0.01
+}
+
+test "the card gets the bones of all models, and a wrong name is told once" {
+    let scene = Scene {}
+    let shown = Shown {}
+    let to = stage.Stage {}
+    let model = scene.keep_model(an_arm())
+    let one = scene.model(model)
+    let two = scene.model(model)
+    scene.play(two, "Fall", Act { start: 2.0 - 0.0000005, speed: 0.0, fade: 0.0 })
+    scene.set_stage(mut shown, mut to)
+    let numbers = scene.bone_numbers()
+    assert numbers.len() == 4 * 12
+    assert near(vec3(numbers[36] * 0.0 + numbers[37] * 2.0 + numbers[39], numbers[41] * 2.0 + numbers[43], 0.0), vec3(2.0, 0.0, 0.0))
+    assert shown.bones is .Some(_) && shown.bone_rows == 4
+    assert near(scene.room(one).size, vec3(0.2, 2.0, 0.2).add(vec3(0.0, 0.0, 0.0)))
+    scene.play(one, "Jump")
+    scene.play(one, "Jump")
+    assert scene.troubles.len() == 1 && scene.troubles[0].contains("Bend, Fall")
+    scene.free_model(model)
+    scene.set_stage(mut shown, mut to)
+    assert scene.clips(one).len() == 0
+}

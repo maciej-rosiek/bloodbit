@@ -108,7 +108,8 @@ Blood needs more code than C# or JavaScript for the same thing, and more code co
 
 ## Assets from online platforms
 
-An agent finds an asset online and brings it into a game with one command. This comes together with glTF.
+An agent finds an asset online and brings it into a game with one command. `tools/bit add` takes a file and does 2, 3, 6 and 7 for the
+formats in [`docs/assets.md`](assets.md); addresses, ids and the search come next.
 
 1. **`bloodbit add <address, id or file>`** downloads, checks, converts, and writes one internal form that loads fast. It answers in text:
    size in metres, triangles, materials, animations, memory, licence, what it changed or left out, and one small sheet of previews.
@@ -131,13 +132,11 @@ An agent finds an asset online and brings it into a game with one command. This 
 
 ## Missing, by value for a small game
 
-1. **glTF and GLB**: meshes, materials and nodes from Blender. The material already has the layout of glTF for its pictures.
-   See "Assets from online platforms".
-3. **Animation**: keyframes for nodes, then skins with bones. A mixer that blends two clips.
+1. **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 5. **Collisions**: ball, box and capsule against each other and against meshes; a character that walks on ground and slides along walls.
 6. **Fixed time steps** for the rules of a game, apart from the frames.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
-12. **Assets made ready once**: compressed textures, prepared meshes, and loading while the game runs.
+12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
 14. **Shadows of the sun in steps** (cascades), sharp near and far at once.
 15. **Faster picking** for large meshes: today a line tries every triangle of each mesh whose box it meets.

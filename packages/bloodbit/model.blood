@@ -1,0 +1,350 @@
+/// Models with their limbs, and the clips that move them.
+namespace bloodbit
+
+/// A model that the scene keeps. Any number of nodes can show it, and they share its shapes and pictures.
+@derive(Copy, Eq, Hash) pub struct Model { index: u32, age: u32 }
+
+/// How a clip plays.
+pub struct Act {
+    pub speed: f32 = 1.0
+    /// So many seconds until it has the whole say, and the clip before it none.
+    pub fade: f32 = 0.2
+    /// Plays one time and stays at the end; `then` names the clip that comes after it.
+    pub once: bool = false
+    pub then: str = ""
+    /// Moves only this limb and what it carries, over the clip of the whole model: a hand that waves while the legs run.
+    pub part: str = ""
+    /// How much it moves the limbs, from 0 to 1.
+    pub weight: f32 = 1.0
+    /// Where it begins, in seconds.
+    pub start: f32 = 0.0
+}
+
+struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [] }
+
+/// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
+struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false }
+
+/// A node that shows a model, and the nodes of its limbs.
+struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [] }
+
+/// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
+@derive(Copy) struct Strings { puppet: u32, skeleton: u32 }
+
+pub fn Scene.keep_model(mut me: Scene, move model: assets.Model) -> Model {
+    let kit = Kit {}
+    for i in 0..model.sheets.len() {
+        let copies = std.mem.take(mut model.sheets[i].copies)
+        let sheet = model.sheets[i]
+        kit.textures.push(me.texture(Pixels { width: sheet.width, height: sheet.height, bytes: [], copies: move copies, packed: sheet.packed }))
+    }
+    for surface in model.surfaces {
+        kit.materials.push(me.material(standard_of(surface, kit.textures)))
+        kit.skinned.push(.None)
+    }
+    for limb in model.limbs {
+        if limb.skeleton is .None { continue }
+        for body in limb.bodies {
+            let surface = model.bodies[body.to_u64()].surface.to_u64()
+            if kit.skinned[surface] is .None { kit.skinned[surface] = .Some(me.bone_material(standard_of(model.surfaces[surface], kit.textures))) }
+        }
+    }
+    for i in 0..model.bodies.len() { kit.geometries.push(me.geometry(std.mem.replace(mut model.bodies[i].mesh, stage.Mesh {}))) }
+    kit.model = move model
+    let (index, age) = me.kit_places.take()
+    put_at(mut me.kits, index, move kit)
+    Model { index, age }
+}
+
+fn given(link: Option<u32>, textures: [Texture]) -> Option<Texture> { if link is .Some(number) { .Some(textures[number.to_u64()]) } else { .None } }
+
+fn standard_of(surface: assets.Surface, textures: [Texture]) -> Standard {
+    Standard {
+        colour: surface.colour, roughness: surface.roughness, metalness: surface.metalness, emission: surface.emission, emission_energy: surface.energy
+        picture: given(surface.picture, textures), normal: given(surface.normal, textures), normal_depth: surface.normal_depth, orm: given(surface.orm, textures), glow: given(surface.glow, textures)
+        clear: surface.clear, cutoff: surface.cutoff, both_sides: surface.both_sides, unlit: surface.unlit, sharp: surface.sharp
+    }
+}
+
+/// A node that shows the model.
+pub fn Scene.model(mut me: Scene, model: Model) -> Node {
+    let node = me.group()
+    me.dress(node, model)
+    node
+}
+
+/// Puts the limbs of a model under a node.
+fn Scene.dress(mut me: Scene, node: Node, model: Model) {
+    if !me.kit_places.has(model.index, model.age) || !me.alive(node) { return }
+    let kit = std.mem.replace(mut me.kits[model.index.to_u64()], Kit {})
+    let puppet = me.free_puppets.pop() ?? me.puppets.len().to_u32()
+    let limbs: Vec<Node> = []
+    for limb in kit.model.limbs {
+        let made = me.group()
+        me.entries[made.index.to_u64()].name = limb.name.clone()
+        me.move_to(made, limb.at)
+        me.turn_to(made, limb.turn)
+        me.size_to(made, limb.size)
+        let _ = me.attach(made, if limb.parent is .Some(parent) { limbs[parent.to_u64()] } else { node })
+        for body in limb.bodies {
+            let one = kit.model.bodies[body.to_u64()]
+            let material = if limb.skeleton is .Some(_) { kit.skinned[one.surface.to_u64()] ?? kit.materials[one.surface.to_u64()] } else { kit.materials[one.surface.to_u64()] }
+            let shape = me.mesh(kit.geometries[body.to_u64()], material)
+            me.entries[shape.index.to_u64()].name = limb.name.clone()
+            if limb.skeleton is .Some(skeleton) { me.entries[shape.index.to_u64()].strings = .Some(Strings { puppet, skeleton }) }
+            let _ = me.attach(shape, made)
+        }
+        limbs.push(made)
+    }
+    put_at(mut me.puppets, puppet, Puppet { node, model, limbs })
+    me.entries[node.index.to_u64()].puppet = .Some(puppet)
+    me.kits[model.index.to_u64()] = move kit
+}
+
+/// Gives the memory back. The nodes that show the model stay, but nothing is seen there.
+pub fn Scene.free_model(mut me: Scene, model: Model) {
+    if !me.kit_places.leave(model.index, model.age) { return }
+    let kit = std.mem.replace(mut me.kits[model.index.to_u64()], Kit {})
+    for one in kit.geometries { me.free_geometry(one) }
+    for one in kit.materials { me.free_material(one) }
+    for one in kit.skinned { if one is .Some(material) { me.free_material(material) } }
+    for one in kit.textures { me.free_texture(one) }
+}
+
+/// The name of a node: limbs of a model have that of the file.
+pub fn Scene.name_of(me: Scene, node: Node) -> str { me.entries[me.row(node)].name.clone() }
+
+/// The first node with this name of all that the node carries.
+pub fn Scene.find(me: Scene, node: Node, name: str) -> Option<Node> {
+    if !me.alive(node) { return .None }
+    let row: Vec<Node> = [node]
+    let at: u64 = 0
+    while at < row.len() {
+        if me.entries[row[at].index.to_u64()].name == name { return .Some(row[at]) }
+        for child in me.entries[row[at].index.to_u64()].children { row.push(child) }
+        at += 1
+    }
+    .None
+}
+
+fn Scene.puppet_of(me: Scene, node: Node) -> Option<u64> {
+    if !me.alive(node) { return .None }
+    let puppet = me.entries[node.index.to_u64()].puppet ?? return .None
+    if me.kit_places.has(me.puppets[puppet.to_u64()].model.index, me.puppets[puppet.to_u64()].model.age) { .Some(puppet.to_u64()) } else { .None }
+}
+
+/// The clips of a model: name and seconds.
+pub fn Scene.clips(me: Scene, node: Node) -> Vec<(str, f32)> {
+    let puppet = me.puppet_of(node) ?? return []
+    let list: Vec<(str, f32)> = []
+    for clip in me.kits[me.puppets[puppet].model.index.to_u64()].model.clips { list.push((clip.name.clone(), clip.length)) }
+    list
+}
+
+/// The number of a clip. An unknown name tells the agent which names there are.
+fn Scene.clip_of(mut me: Scene, puppet: u64, name: str) -> Option<u64> {
+    let clips: [assets.Clip] = me.kits[me.puppets[puppet].model.index.to_u64()].model.clips
+    let known = ""
+    for i in 0..clips.len { if clips[i].name == name { return .Some(i) }; known = if i == 0 { clips[i].name.clone() } else { "$known, ${clips[i].name}" } }
+    me.trouble("no clip \"$name\"; the model has: ${if known == "" { "none" } else { known }}")
+    .None
+}
+
+/// A mistake of the game that the engine can live with. Each one is told once.
+fn Scene.trouble(mut me: Scene, words: str) { if !me.told.contains(words) { me.told.insert(words.clone()); me.troubles.push(words.clone()) } }
+
+/// Plays a clip over and over and fades out the one before it. The same clip once more goes on without a jump.
+pub fn Scene.play(mut me: Scene, node: Node, clip: str, act: Act = Act {}) {
+    if me.waiting(node) { me.asked.push((node, clip.clone(), act.clone())); return }
+    let puppet = me.puppet_of(node) ?? return
+    let number = me.clip_of(puppet, clip) ?? return
+    let part: Option<u32> = .None
+    if act.part != "" {
+        let limbs = me.kits[me.puppets[puppet].model.index.to_u64()].model.limbs
+        for i in 0..limbs.len() { if part is .None && limbs[i].name == act.part { part = .Some(i.to_u32()) } }
+        if part is .None { me.trouble("no limb \"${act.part}\" for the clip \"$clip\""); return }
+    }
+    let first = me.puppets[puppet].players.len() == 0
+    let kept = false
+    for i in 0..me.puppets[puppet].players.len() {
+        let player = me.puppets[puppet].players[i].clone()
+        if player.part != part { continue }
+        if player.clip == number && !act.once && !player.once && !kept {
+            kept = true
+            me.puppets[puppet].players[i] = Player { goal: act.weight, fade: act.fade, speed: act.speed, paired: false, ..player }
+        } else {
+            me.puppets[puppet].players[i].goal = 0.0
+            me.puppets[puppet].players[i].fade = act.fade
+        }
+    }
+    if !kept { me.puppets[puppet].players.push(Player { clip: number, time: act.start, share: if first && part is .None || act.fade <= 0.0 { act.weight } else { 0.0 }, goal: act.weight, fade: act.fade, speed: act.speed, once: act.once, then: act.then.clone(), part }) }
+    me.pose(puppet)
+}
+
+/// Plays two clips in step: `part` 0 is the first one, 1 the second one, and between them both. Walk and run, by the speed of the feet.
+pub fn Scene.blend(mut me: Scene, node: Node, from_: str, to: str, part: f32) {
+    let puppet = me.puppet_of(node) ?? return
+    let a = me.clip_of(puppet, from_) ?? return
+    let b = me.clip_of(puppet, to) ?? return
+    let phase: f32 = 0.0
+    let found = false
+    let say: f32 = 0.0
+    for player in me.puppets[puppet].players { if player.paired && player.goal > 0.0 && (player.clip == a || player.clip == b) { phase = player.time / std.f32.max(me.length(puppet, player.clip), 0.001); say += player.share; found = true } }
+    for i in 0..me.puppets[puppet].players.len() {
+        let player = me.puppets[puppet].players[i].clone()
+        if player.part is .Some(_) { continue }
+        if player.paired && (player.clip == a || player.clip == b) { me.puppets[puppet].players[i].share = 0.0; me.puppets[puppet].players[i].goal = 0.0 } else { me.puppets[puppet].players[i].goal = 0.0 }
+    }
+    me.puppets[puppet].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
+    if !found && me.puppets[puppet].players.len() == 0 { say = 1.0 }
+    let side = std.f32.max(0.0, std.f32.min(part, 1.0))
+    let length = me.length(puppet, a) * (1.0 - side) + me.length(puppet, b) * side
+    for (clip, share) in [(a, 1.0 - side), (b, side)] {
+        let own = me.length(puppet, clip)
+        me.puppets[puppet].players.push(Player { clip, time: phase * own, share: share * std.f32.min(say, 1.0), goal: std.f32.max(share, 0.0001), fade: 0.2, speed: own / std.f32.max(length, 0.001), paired: true })
+    }
+    me.pose(puppet)
+}
+
+fn Scene.length(me: Scene, puppet: u64, clip: u64) -> f32 { me.kits[me.puppets[puppet].model.index.to_u64()].model.clips[clip].length }
+
+/// The clip that has the most say over the whole model.
+pub fn Scene.playing(me: Scene, node: Node) -> str {
+    let puppet = me.puppet_of(node) ?? return ""
+    let most: f32 = -1.0
+    let name = ""
+    for player in me.puppets[puppet].players { if player.part is .None && player.goal > most { most = player.goal; name = me.kits[me.puppets[puppet].model.index.to_u64()].model.clips[player.clip].name.clone() } }
+    name
+}
+
+/// Fades all clips out; the model comes back to how it was made.
+pub fn Scene.rest(mut me: Scene, node: Node, fade: f32 = 0.2) {
+    let puppet = me.puppet_of(node) ?? return
+    for i in 0..me.puppets[puppet].players.len() { me.puppets[puppet].players[i].goal = 0.0; me.puppets[puppet].players[i].fade = fade }
+}
+
+fn Scene.waiting(me: Scene, node: Node) -> bool { me.alive(node) && me.entries[node.index.to_u64()].waits }
+
+/// Moves the clips on by some seconds, and the limbs with them.
+fn Scene.advance_models(mut me: Scene, seconds: f32) {
+    for i in 0..me.puppets.len() {
+        if me.puppets[i].players.len() == 0 || me.puppet_of(me.puppets[i].node) is .None { continue }
+        let after: Vec<str> = []
+        for k in 0..me.puppets[i].players.len() {
+            let player = me.puppets[i].players[k].clone()
+            let length = me.length(i, player.clip)
+            player.time += seconds * player.speed
+            if player.once {
+                if player.time >= length {
+                    player.time = length
+                    if player.goal > 0.0 && player.then != "" { after.push(player.then.clone()); player.then = "" } else if player.part is .Some(_) { player.goal = 0.0 }
+                }
+            } else if length > 0.0 { player.time -= std.f32.floor(player.time / length) * length }
+            let step = if player.fade <= 0.0 { 1.0 } else { seconds / player.fade }
+            player.share = if player.share < player.goal { std.f32.min(player.share + step, player.goal) } else { std.f32.max(player.share - step, player.goal) }
+            me.puppets[i].players[k] = move player
+        }
+        me.puppets[i].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
+        for name in after { me.play(me.puppets[i].node, name) }
+        me.pose(i)
+    }
+}
+
+/// Puts the limbs where the clips want them.
+fn Scene.pose(mut me: Scene, puppet: u64) {
+    let model = me.puppets[puppet].model.index.to_u64()
+    let kit = std.mem.replace(mut me.kits[model], Kit {})
+    let rest: Vec<assets.Stand> = []
+    for limb in kit.model.limbs { rest.push(limb.stand()) }
+    let stands = rest.clone()
+    let whole: f32 = 0.0
+    for player in me.puppets[puppet].players {
+        if player.part is .Some(_) || player.share <= 0.0 { continue }
+        let own = rest.clone()
+        kit.model.clips[player.clip].pose(player.time, mut own)
+        whole += player.share
+        assets.mix_stands(mut stands, own, player.share / whole)
+    }
+    if whole > 0.0 && whole < 1.0 {
+        let mixed = rest.clone()
+        assets.mix_stands(mut mixed, stands, whole)
+        stands = move mixed
+    }
+    for player in me.puppets[puppet].players {
+        if player.part is .Some(part) {
+            let own = stands.clone()
+            kit.model.clips[player.clip].pose(player.time, mut own)
+            let inside: Vec<bool> = Vec.filled(own.len(), false)
+            for i in 0..own.len() {
+                inside[i] = i == part.to_u64() || (if kit.model.limbs[i].parent is .Some(parent) { inside[parent.to_u64()] } else { false })
+                if !inside[i] { own[i] = stands[i] }
+            }
+            assets.mix_stands(mut stands, own, player.share)
+        }
+    }
+    for i in 0..stands.len() {
+        let limb = me.puppets[puppet].limbs[i]
+        if i == 0 || !me.alive(limb) { continue }
+        let at = limb.index.to_u64()
+        me.entries[at].at = stands[i].at
+        me.entries[at].turn = stands[i].turn
+        me.entries[at].stretch = stands[i].size
+    }
+    me.kits[model] = move kit
+}
+
+/// Where the limbs of a puppet are, seen from its node. A limb that the game took away stays at the place of its parent.
+fn Scene.limb_places(me: Scene, puppet: u64) -> Vec<geo.Transform> {
+    let limbs = me.kits[me.puppets[puppet].model.index.to_u64()].model.limbs
+    let places: Vec<geo.Transform> = Vec.with_capacity(limbs.len())
+    for i in 0..limbs.len() {
+        let node = me.puppets[puppet].limbs[i]
+        let above = if limbs[i].parent is .Some(parent) { places[parent.to_u64()] } else { geo.Transform {} }
+        if !me.alive(node) { places.push(above); continue }
+        let one = me.entries[node.index.to_u64()]
+        places.push(above.mul(geo.placed(one.at, one.turn, one.stretch)))
+    }
+    places
+}
+
+/// Three rows of four numbers for each bone of all models that are shown, and where the bones of each of them begin.
+fn Scene.bone_numbers(mut me: Scene) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    for i in 0..me.puppets.len() {
+        me.puppets[i].firsts.clear()
+        if me.puppet_of(me.puppets[i].node) is .None { continue }
+        let kit = me.puppets[i].model.index.to_u64()
+        if me.kits[kit].model.skeletons.len() == 0 || !me.shown(me.puppets[i].node) { continue }
+        let places = me.limb_places(i)
+        for skeleton in me.kits[kit].model.skeletons {
+            me.puppets[i].firsts.push((numbers.len() / 12).to_u32())
+            for k in 0..skeleton.bones.len() {
+                let way = places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k])
+                for number in [way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z] { numbers.push(number) }
+            }
+        }
+    }
+    numbers
+}
+
+/// From where the corners of a node count. Bones have the last word over the corners of a skin, so these count from the whole model.
+fn Scene.shape_place(me: Scene, node: Node) -> geo.Transform { if me.entries[me.row(node)].strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { me.world(node) } }
+
+/// The room that a node takes in the world with all that it carries. A model with bones takes the room of all its clips.
+pub fn Scene.room(me: Scene, node: Node) -> geo.Aabb {
+    let sum: Option<geo.Aabb> = .None
+    let row: Vec<Node> = [node]
+    while row.len() > 0 {
+        let one = row.pop() ?? node
+        if !me.alive(one) { continue }
+        for child in me.entries[one.index.to_u64()].children { row.push(child) }
+        if me.entries[one.index.to_u64()].what is .Mesh { geometry, .. } {
+            if !me.geometry_places.has(geometry.index, geometry.age) { continue }
+            let mesh = me.geometries[geometry.index.to_u64()]
+            if mesh.empty() { continue }
+            let own = geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }.moved(me.shape_place(one))
+            sum = .Some(if sum is .Some(old) { old.merge(own) } else { own })
+        }
+    }
+    sum ?? geo.Aabb { at: if me.alive(node) { me.world_position(node) } else { geo.Vec3.ZERO } }
+}

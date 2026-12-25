@@ -39,7 +39,7 @@ pub const Node.NONE: Node = Node { index: 0, age: 0 }
 
 struct Entry {
     age: u32 = 0
-    /// Only for those who look for mistakes.
+    /// For those who look for mistakes, and for the limbs of models.
     name: str = ""
     alive: bool = false
     parent: Node = Node {}
@@ -53,6 +53,11 @@ struct Entry {
     what: What = What.Group
     /// A geometry and a material that go with this node.
     own: Option<(Geometry, Material)> = Option.None
+    /// The model that this node shows, and the bones that move its corners.
+    puppet: Option<u32> = Option.None
+    strings: Option<Strings> = Option.None
+    /// Its model is not read yet.
+    waits: bool = false
 }
 
 /// The places of a list whose things come and go. A place in use has an even age.
@@ -82,10 +87,17 @@ fn Places.leave(mut me: Places, index: u32, age: u32) -> bool {
 fn put_at<T>(mut list: Vec<T>, index: u32, move thing: T) { if index.to_u64() == list.len() { list.push(move thing) } else { list[index.to_u64()] = move thing } }
 
 /// A material before the renderer has it: the text of its look and what it is given.
-struct Skin { text: str, numbers: Vec<(str, Vec<f32>)> = [], pictures: Vec<(str, Texture)> = [], version: u32 = 1 }
+struct Skin { text: str, numbers: Vec<(str, Vec<f32>)> = [], pictures: Vec<(str, Texture)> = [], version: u32 = 1, bones: bool = false }
 
 /// Red, green, blue and alpha of each pixel, a byte each, from the top left.
-pub struct Pixels { pub width: u32, pub height: u32, pub bytes: Vec<u8> }
+pub struct Pixels {
+    pub width: u32
+    pub height: u32
+    pub bytes: Vec<u8> = []
+    /// The picture and its smaller copies as a tool made them; then `bytes` is empty.
+    copies: Vec<Vec<u8>> = []
+    packed: bool = false
+}
 
 /// The sky: seen behind everything, and its light on all things.
 @derive(Copy, std.Show) pub struct Sky {
@@ -128,6 +140,14 @@ pub struct Scene {
     time: f32 = 0.0
     /// Another view for a picture, instead of that of `eye`.
     guest: Option<stage.Camera> = Option.None
+    kits: Vec<Kit> = []
+    kit_places: Places = Places {}
+    puppets: Vec<Puppet> = []
+    free_puppets: Vec<u32> = []
+    /// Clips for models that are not read yet.
+    asked: Vec<(Node, str, Act)> = []
+    troubles: Vec<str> = []
+    told: std.Set<str> = std.Set.new()
 }
 
 pub fn Scene.alive(me: Scene, node: Node) -> bool { node.age != 0 && node.index.to_u64() < me.entries.len() && me.entries[node.index.to_u64()].alive && me.entries[node.index.to_u64()].age == node.age }
@@ -198,7 +218,10 @@ fn Scene.skin(mut me: Scene, move skin: Skin) -> Material {
 /// Gives the memory back. Nodes that still have the material are not seen any more.
 pub fn Scene.free_material(mut me: Scene, material: Material) { if me.skin_places.leave(material.index, material.age) { me.skins[material.index.to_u64()] = Skin { text: "" } } }
 
-pub fn Scene.material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(), numbers: standard.numbers(), pictures: standard.pictures() }) }
+pub fn Scene.material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(false), numbers: standard.numbers(), pictures: standard.pictures() }) }
+
+/// The same for corners that bones move.
+fn Scene.bone_material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(true), numbers: standard.numbers(), pictures: standard.pictures(), bones: true }) }
 
 /// A material with a look of your own, written in the shading language of Godot.
 pub fn Scene.shader(mut me: Scene, text: str) -> Material { me.skin(Skin { text: text.clone() }) }
@@ -208,7 +231,8 @@ pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
     if !me.skin_places.has(material.index, material.age) { return }
     let at = material.index.to_u64()
     let version = me.skins[at].version + 1
-    me.skins[at] = Skin { text: standard.text(), numbers: standard.numbers(), pictures: standard.pictures(), version }
+    let bones = me.skins[at].bones
+    me.skins[at] = Skin { text: standard.text(bones), numbers: standard.numbers(), pictures: standard.pictures(), version, bones }
 }
 
 /// Gives a look of your own the numbers for one of its uniforms.
@@ -279,6 +303,7 @@ fn Scene.forget(mut me: Scene, node: Node) {
     me.entries[at].alive = false
     if me.entries[at].what is .Particles(cloud) { me.free_material(me.clouds[cloud.to_u64()].material); me.clouds[cloud.to_u64()].alive = false; me.clouds[cloud.to_u64()].numbers = [] }
     if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.free_geometry(own.0); me.free_material(own.1) }
+    if std.mem.replace(mut me.entries[at].puppet, Option.None) is .Some(puppet) { me.puppets[puppet.to_u64()] = Puppet { node: Node.NONE, model: me.puppets[puppet.to_u64()].model, limbs: [] }; me.free_puppets.push(puppet) }
     me.free.push(node.index)
 }
 

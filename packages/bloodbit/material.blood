@@ -30,7 +30,8 @@ fn Standard.pictured(s: Standard) -> bool { s.picture is .Some(_) || s.normal is
 
 /// The look of the material in the shading language of the renderer. There are few of them, so that a game can bring all of them compiled.
 /// With one picture the look reads all four; those that are not given are white and change nothing.
-pub fn Standard.text(s: Standard) -> str {
+/// `bones`: a skeleton moves the corners.
+pub fn Standard.text(s: Standard, bones: bool = false) -> str {
     let filter = if s.sharp { "filter_nearest" } else { "filter_linear_mipmap_anisotropic" }
     let modes = ""
     if s.both_sides { modes = "$modes, cull_disabled" }
@@ -41,11 +42,14 @@ pub fn Standard.text(s: Standard) -> str {
     let lines = "    vec2 at = UV * repeat;\n    vec4 paint = colour * COLOR;\n"
     if pictured { lines = "$lines    paint *= texture(picture, at);\n" }
     lines = "$lines    ALBEDO = paint.rgb;\n    ROUGHNESS = roughness;\n    METALLIC = metalness;\n    EMISSION = emission.rgb * emission.a;\n"
-    if pictured { lines = "$lines    vec3 parts = texture(orm, at).rgb;\n    AO = parts.r;\n    ROUGHNESS *= parts.g;\n    METALLIC *= parts.b;\n    EMISSION *= texture(glow, at).rgb;\n    NORMAL_MAP = texture(bumps, at).rgb;\n    NORMAL_MAP_DEPTH = normal_depth;\n" }
+    if pictured { lines = "$lines    vec3 parts = texture(orm, at).rgb;\n    AO = parts.r;\n    ROUGHNESS *= parts.g;\n    METALLIC *= parts.b;\n    EMISSION *= texture(glow, at).rgb;\n    vec4 bump = texture(bumps, at);\n    vec2 slope = vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0;\n    NORMAL_MAP = vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.0))) * 0.5 + 0.5;\n    NORMAL_MAP_DEPTH = normal_depth;\n" }
     if s.clear { lines = "$lines    ALPHA = paint.a;\n" }
     if s.cutoff > 0.0 { lines = "$lines    if (paint.a < cutoff) discard;\n" }
-    "shader_type spatial;\n${modes}uniform vec4 colour : source_color;\nuniform vec4 emission : source_color;\nuniform vec2 repeat;\nuniform float roughness;\nuniform float metalness;\nuniform float normal_depth;\nuniform float cutoff;\n${names}void fragment() {\n$lines}\n"
+    "shader_type spatial;\n${modes}uniform vec4 colour : source_color;\nuniform vec4 emission : source_color;\nuniform vec2 repeat;\nuniform float roughness;\nuniform float metalness;\nuniform float normal_depth;\nuniform float cutoff;\n$names${if bones { BONES } else { "" }}void fragment() {\n$lines}\n"
 }
+
+/// Moves a corner by its four bones. `assets.pack_bones` says how they lie in the custom numbers of a corner; each bone has three rows in the picture.
+const BONES: str = "uniform sampler2D bones : filter_nearest;\nvec4 bone_row(float bone, int row) { int at = int(bone + 0.5); return texelFetch(bones, ivec2((at % 256) * 3 + row, at / 256), 0); }\nvoid vertex() {\n    vec4 which = vec4(mod(CUSTOM0.x, 1024.0), floor(CUSTOM0.x / 1024.0), mod(CUSTOM0.y, 1024.0), floor(CUSTOM0.y / 1024.0)) + INSTANCE_CUSTOM.x;\n    vec4 shares = vec4(mod(CUSTOM0.z, 256.0), floor(CUSTOM0.z / 256.0), mod(CUSTOM0.w, 256.0), floor(CUSTOM0.w / 256.0)) / 255.0;\n    vec4 x = vec4(0.0);\n    vec4 y = vec4(0.0);\n    vec4 z = vec4(0.0);\n    for (int i = 0; i < 4; i++) {\n        if (shares[i] <= 0.0) continue;\n        x += bone_row(which[i], 0) * shares[i];\n        y += bone_row(which[i], 1) * shares[i];\n        z += bone_row(which[i], 2) * shares[i];\n    }\n    vec4 from = vec4(VERTEX, 1.0);\n    VERTEX = vec3(dot(x, from), dot(y, from), dot(z, from));\n    NORMAL = vec3(dot(x.xyz, NORMAL), dot(y.xyz, NORMAL), dot(z.xyz, NORMAL));\n}\n"
 
 /// The texts of all looks whose shaders differ.
 fn standard_texts() -> Vec<str> {
@@ -53,7 +57,7 @@ fn standard_texts() -> Vec<str> {
     for picture in [Option<Texture>.None, Option<Texture>.Some(Texture { index: 0, age: 0 })] {
         for unlit in [false, true] {
             for clear in [false, true] {
-                for cutoff in [0.0f32, 0.5] { texts.push(Standard { picture, unlit, clear, cutoff }.text()) }
+                for cutoff in [0.0f32, 0.5] { for bones in [false, true] { texts.push(Standard { picture, unlit, clear, cutoff }.text(bones)) } }
             }
         }
     }
