@@ -10,6 +10,8 @@ if [ "$(uname)" = Darwin ]; then
     # The Vulkan of macOS is MoltenVK, a file beside the program.
     sed 's|"libvulkan.1.dylib"|"@executable_path/libMoltenVK.dylib"|' "$work/src/Source/Shared/SharedExternal.h" > "$work/loader.h"
     mv "$work/loader.h" "$work/src/Source/Shared/SharedExternal.h"
+    sed 's|find_package(Vulkan REQUIRED)||' "$work/src/CMakeLists.txt" > "$work/lists.txt"
+    mv "$work/lists.txt" "$work/src/CMakeLists.txt"
 fi
 flags=""
 for folder in $HEADERS; do flags="$flags -I$folder"; done
