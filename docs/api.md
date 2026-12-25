@@ -34,6 +34,7 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers.
 - Light: `scene.light(Light { .. })`, its kind (`Shine`) is `.Directional`, `.Point` or `.Spot`; `scene.set_light` changes it.
 - Camera: `scene.camera(Lens { angle: 60.0 })`, `scene.set_lens`. `scene.eye` is the camera that counts. `scene.seen(place, aspect)` is where a place is in the picture.
+- Surroundings for metal, glass and soft light: `scene.surroundings = .Some(Surroundings { at: .. })` sees the scene from one place, and its `picture` can be a panorama (`app.texture("sky.hdr")`).
 - Whole picture: `scene.sky`, `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
 - Movement: `scene.tween(node, .Move(place), Motion { seconds: 0.5, ease: .Back })`. A `Change` is `.Move`, `.Turn`, `.Size` or `.Tint`. `Ease` is `.Linear`, `.In`, `.Out`,
   `.InOut`, `.Back`, `.Bounce` or `.Elastic`, `Repeat` is `.Once`, `.Again` or `.BackAndForth`. `scene.stop(node)` ends it, `scene.tweening(node)` asks.
