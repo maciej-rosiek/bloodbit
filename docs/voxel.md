@@ -1,0 +1,68 @@
+# Voxels and destruction (package `voxel`)
+
+The package is optional: a game that does not name `voxel` in its `package.blood` has none of its code.
+
+## A world that breaks
+
+```blood
+fn start(mut app: bloodbit.App) -> Yard {
+    let land = voxel.Grid.new(voxel.spot(288, 96, 288))                                  // counted in voxels, y is up
+    let brick = land.paint(voxel.Paint { colour: bloodbit.hex(0xb5563c) })               // a number from 1 to 255; 0 is air
+    let _ = land.fill(voxel.spot(20, 0, 20), voxel.spot(80, 40, 23), brick)              // a box, both corners included
+    Yard { world: voxel.World.new(mut app.scene, move land, 0.1) }                       // a voxel is 0.1 m
+}
+
+fn turn(mut game: Yard, mut app: bloodbit.App) {
+    if app.input.clicked(.Left) { if game.world.cast(app.scene, app.ray()) is .Some(met) {
+        let _ = game.world.hit(mut app.scene, met.struck.at, 0.6, 5.0)                      // a hole of 0.6 m, and a push for what comes loose
+    } }
+    game.world.fall(mut app.scene, app.seconds)
+    game.world.plan(app.scene, app.scene.position(app.scene.eye))
+}
+
+// The meshes come from all threads, in the same frame as the change.
+fn shapes(game: Yard) -> u64 { game.world.shapes() }
+fn shape(game: Yard, number: u64) -> stage.Mesh { game.world.shape(number) }
+fn shaped(mut game: Yard, mut app: bloodbit.App, move meshes: Vec<stage.Mesh>) { game.world.shaped(mut app.scene, move meshes) }
+```
+
+`examples/breach` is the whole game. `world.show(mut app.scene, eye)` does the work of `plan` and the three functions on one thread.
+
+- What touches the floor of the ground grid (`y` = 0) stands. After a hit, what has no way to the floor falls as a part of its own.
+- `world.parts` are the loose parts. `hit_part` breaks one, `drop` adds one from a grid, `remove` takes one away.
+- `gravity`, `brittle` (the speed in m/s from which a part cracks), `dust` (parts with fewer voxels vanish), `most_parts` and `most_meshes` are yours to set.
+- `voxel.Model` is a grid in the scene without falling parts: `Model.new`, `model.show(mut app.scene, eye, most)`, `model.cast`. `examples/valley` uses it.
+- `Grid`: `get`, `set`, `fill`, `fill_ball`, `cut`, `cut_ball`, `put` (one grid into another), `cast`, `break_off`, `split`, `save`, `Grid.load`, `hash`.
+  A grid is plain data. The same calls give the same hash on all systems.
+
+## How it works
+
+- A grid has chunks of 32 x 32 x 32 voxels, one byte each. A chunk with only one paint has no bytes.
+- `weave.blood` joins equal faces to large rectangles, with a soft shade in the corners. Chunks with many triangles have two coarser levels.
+  Only changed chunks get a new mesh, the nearest ones first.
+- `loose.blood` finds what came loose. It looks at upright runs of voxels, the lowest first, so it can stop early when a piece still stands.
+- `fall.blood` is a small fall, not a physics engine: `Motion.step(body, ground, gravity, seconds)` moves one part and lets it touch the ground grid with
+  up to 64 of its corners. The bodies of [#11](https://github.com/maciej-rosiek/bloodbit/issues/11) can take the place of this one function.
+
+## Limits
+
+- Loose parts do not push each other. They lie in each other where they meet.
+- Clear voxels (glass) are not possible: each voxel hides what is behind it.
+- A side of a grid has at most 4096 voxels, a grid at most 255 paints.
+- In a browser there is one thread, so a `World` makes at most 16 meshes in a frame there. The rest follows in the next frames.
+
+## What it costs
+
+Measured on a Ryzen 7 5700X (16 threads) and an RTX 3070 while other programs kept all threads busy: `blood build valley.measure.main --release -o dist/measure`.
+
+| Work | Mean | Best |
+| --- | --- | --- |
+| Mesh of a chunk, with its coarse levels | 0.41 ms | 0.06 ms |
+| A hit of 12 voxels across in a land of 512 x 128 x 512, with the search for loose parts | 0.19 ms | 0.05 ms |
+| Its new meshes (at most 9 chunks), on one thread | 2.5 ms | 0.6 ms |
+| A step of 200 loose parts | 2.9 ms | 0.9 ms |
+| A line across the whole land | 0.006 ms | |
+| Save and load of the land, 17 million voxels in 17 MB | 31 ms and 20 ms | 30 ms and 18 ms |
+
+`examples/valley` draws its 512 x 128 x 512 voxels with 103 to 206 frames a second at 1280 x 720, with 1.1 million triangles in 890 draws. The card needs
+0.7 ms for that. `examples/breach` has 215 to 269 frames a second.

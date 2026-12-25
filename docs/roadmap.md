@@ -43,6 +43,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
+| Worlds of voxels, hits that break them, loose parts that fall (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
@@ -143,7 +144,7 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 18. **Lines, text in 3D, decals**, debug drawing.
 19. **Gamepads and touch.**
 20. Bodies with weight and joints (Shallot has them through box3d).
-21. **Voxels and destruction** as an optional package: worlds of voxels as plain data, hits that take them away, loose parts that fall ([#20](https://github.com/maciej-rosiek/bloodbit/issues/20)).
+21. **Voxels**: files of MagicaVoxel, meshes turned into voxels, clear voxels, loose parts that push each other ([#20](https://github.com/maciej-rosiek/bloodbit/issues/20)).
 
 ## Large goals
 
