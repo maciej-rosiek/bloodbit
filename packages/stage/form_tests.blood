@@ -1,0 +1,52 @@
+namespace stage
+
+fn near(a: geo.Vec4, b: geo.Vec4, most: f32) -> bool {
+    std.f32.abs(a.x - b.x) <= most && std.f32.abs(a.y - b.y) <= most && std.f32.abs(a.z - b.z) <= most && std.f32.abs(a.w - b.w) <= most
+}
+
+test "numbers of 16 bits are those of IEEE 754" {
+    for (value, bits) in [(0.0f32, 0u32), (1.0, 0x3C00), (-2.0, 0xC000), (0.5, 0x3800), (65504.0, 0x7BFF), (100000.0, 0x7BFF), (0.00006103515625, 0x0400), (0.000000059604645, 0x0001), (0.1, 0x2E66), (0.33333334, 0x3555), (1.0004883, 0x3C00), (1.0014648, 0x3C02)] {
+        assert half(value) == bits
+    }
+    for bits in 0..0x7C00u32 { assert half(from_half(bits)) == bits && half(from_half(bits | 0x8000)) == bits | 0x8000 }
+}
+
+test "a mesh without a second uv gets corners of 36 bytes and loses nothing that a picture shows" {
+    let full = ball(1.0, 2.0, 24, 12)
+    let small = full.clone()
+    small.squeeze()
+    assert small.form == .Plain && small.numbers.len() * 4 == full.corners().to_u64() * 36 && small.corners() == full.corners()
+    for i in 0..full.corners() {
+        assert small.place(i) == full.place(i) && small.uvs(i) == full.uvs(i) && small.light(i) == full.light(i) && small.custom(i) == geo.vec4(0.0, 0.0, 0.0, 0.0)
+        assert small.normal(i).sub(full.normal(i)).length() < 0.00005
+    }
+}
+
+test "a mesh keeps the full form when the small one would lose something" {
+    for corner in [Corner { uv2: geo.vec2(0.0, 0.5) }, Corner { custom: geo.vec4(0.0, 0.0, 0.0, 1.0) }, Corner { normal: geo.vec3(0.0, 2.0, 0.0) }] {
+        let mesh = box(geo.Vec3.ONE)
+        let _ = mesh.corner(corner)
+        mesh.squeeze()
+        assert mesh.form == .Full && mesh.corners() == 25
+    }
+}
+
+test "the half form has all fields, with three digits" {
+    let mesh = Mesh { form: .Half }
+    let corner = Corner { place: geo.vec3(4095.125, -3.0, 0.1), normal: geo.vec3(0.0, 0.0, -1.0), uv: geo.vec2(0.9, 0.0), uv2: geo.vec2(12.0, 0.4), custom: geo.vec4(0.012, 0.27, 0.95, 1.0) }
+    let _ = mesh.corner(Corner {})
+    let _ = mesh.corner(corner)
+    assert mesh.numbers.len() == 18 && mesh.corners() == 2 && mesh.high.x == 4095.125
+    assert mesh.place(1) == corner.place && mesh.normal(1) == corner.normal && mesh.light(1) == geo.Colour.WHITE.packed()
+    assert near(mesh.uvs(1), geo.vec4(0.9, 0.0, 12.0, 0.4), 0.0005) && near(mesh.custom(1), corner.custom, 0.0005)
+}
+
+test "a joined mesh keeps its own form" {
+    let small = box(geo.Vec3.ONE)
+    small.squeeze()
+    let mesh = box(geo.Vec3.ONE)
+    mesh.join(small, geo.placed(geo.vec3(5.0, 0.0, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    assert mesh.form == .Full && mesh.corners() == 48 && mesh.high.x == 5.5
+    small.join(box(geo.Vec3.ONE), geo.Transform.IDENTITY)
+    assert small.form == .Plain && small.corners() == 48 && small.normal(30) == mesh.normal(6)
+}

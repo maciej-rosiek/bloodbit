@@ -1,0 +1,59 @@
+/// How the corners of a mesh lie in its numbers. The smaller forms need 36 bytes for a corner, in main memory and on the card, and the full one 60.
+namespace stage
+
+/// What a mesh keeps for each corner, and how exactly.
+@derive(Copy, Eq, std.Show) pub enum Form {
+    /// Place 3, normal 3, colour 1 (four bytes of light, not of the screen), uv 2, second uv 2, custom 4.
+    Full
+    /// Without a second uv and custom numbers: place 3, normal 2 (16 bits for a number), colour 1, uv 2, and a zero. `Mesh.squeeze` makes it.
+    Plain
+    /// Has all, but less exact: place 3, normal 1 (8 bits for a number), colour 1, uv 1, second uv 1, custom 2 (16 bits for a number). For flat sides and numbers that need three digits.
+    Half
+}
+
+/// The numbers of one corner.
+pub fn Form.size(form: Form) -> u64 { if form == .Full { CORNER } else { 9 } }
+
+fn signed(value: f32, most: f32) -> i32 { std.f32.round_ties_even(geo.clamp(value, -1.0, 1.0) * most).to_i32() }
+
+fn two_signed(x: f32, y: f32) -> f32 { std.f32.from_bits((signed(x, 32767.0) & 0xFFFF).to_u32() | (signed(y, 32767.0) & 0xFFFF).to_u32() << 16) }
+fn from_two_signed(number: f32) -> geo.Vec2 {
+    let bits = number.to_bits()
+    geo.vec2(with_sign((bits & 0xFFFF).to_i32(), 65536).to_f32() / 32767.0, with_sign((bits >> 16).to_i32(), 65536).to_f32() / 32767.0)
+}
+
+fn four_signed(way: geo.Vec3) -> f32 { std.f32.from_bits((signed(way.x, 127.0) & 0xFF).to_u32() | (signed(way.y, 127.0) & 0xFF).to_u32() << 8 | (signed(way.z, 127.0) & 0xFF).to_u32() << 16) }
+fn from_four_signed(number: f32) -> geo.Vec3 {
+    let bits = number.to_bits()
+    geo.vec3(with_sign((bits & 0xFF).to_i32(), 256).to_f32() / 127.0, with_sign((bits >> 8 & 0xFF).to_i32(), 256).to_f32() / 127.0, with_sign((bits >> 16 & 0xFF).to_i32(), 256).to_f32() / 127.0)
+}
+
+/// The number with a sign that the lowest bits of `value` mean, when there are `whole` such numbers.
+fn with_sign(value: i32, whole: i32) -> i32 { if value * 2 >= whole { value - whole } else { value } }
+
+/// The largest number of 16 bits.
+const HALF_MOST: f32 = 65504.0
+/// Below this the numbers of 16 bits have steps of the same size.
+const HALF_LEAST: f32 = 0.00006103515625
+const HALF_STEPS: f32 = 16777216.0
+
+/// The nearest number of 16 bits (IEEE 754), as its bits.
+fn half(value: f32) -> u32 {
+    let sign = value.to_bits() >> 16 & 0x8000
+    let much = std.f32.abs(value)
+    if !(much < HALF_MOST) { return sign | 0x7BFF }
+    if much < HALF_LEAST { return sign | std.f32.round_ties_even(much * HALF_STEPS).to_u32() }
+    let bits = much.to_bits() - 0x38000000
+    let rest = bits & 0x1FFF
+    let short = bits >> 13
+    sign | (if rest > 0x1000 || rest == 0x1000 && short & 1 == 1 { short + 1 } else { short })
+}
+
+fn from_half(bits: u32) -> f32 {
+    let much = bits & 0x7FFF
+    let value = if much < 0x400 { much.to_f32() / HALF_STEPS } else { std.f32.from_bits((much << 13) + 0x38000000) }
+    if bits & 0x8000 != 0 { -value } else { value }
+}
+
+fn two_halves(x: f32, y: f32) -> f32 { std.f32.from_bits(half(x) | half(y) << 16) }
+fn from_two_halves(number: f32) -> geo.Vec2 { geo.vec2(from_half(number.to_bits() & 0xFFFF), from_half(number.to_bits() >> 16)) }

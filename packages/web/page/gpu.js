@@ -32,7 +32,7 @@ const FORMATS = {
 };
 const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
 const LIGHT_VIEWS = { rgba8unorm: "rgba8unorm-srgb", "bc3-rgba-unorm": "bc3-rgba-unorm-srgb" };
-const ATTRIBUTES = { 11: "unorm8x4", 31: "uint32", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
+const ATTRIBUTES = { 11: "unorm8x4", 13: "snorm8x4", 25: "float16x2", 27: "snorm16x4", 30: "float16x4", 31: "uint32", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
 const COMPARES = { 1: "always", 2: "never", 3: "equal", 4: "not-equal", 5: "less", 6: "less-equal", 7: "greater", 8: "greater-equal" };
 const FACTORS = ["zero", "one", "src", "one-minus-src", "dst", "one-minus-dst", "src-alpha", "one-minus-src-alpha", "dst-alpha", "one-minus-dst-alpha"];
 const EDGES = ["repeat", "mirror-repeat", "clamp-to-edge"];

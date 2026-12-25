@@ -294,7 +294,8 @@ pub fn Device.group(mut device: Device, layout: GroupLayout, bounds: [Bound]) ->
 
 pub fn Device.free_group(mut device: Device, group: Group) { device.dig(.Set(group.layout, group.set)) }
 
-@derive(Copy) pub enum Field { Number, Pair, Triple, Quad, Bytes, Signed, Count }
+/// `SignedBytes` are four numbers from -1 to 1 in four bytes, `SignedQuad` four in eight. `HalfPair` and `HalfQuad` have 16 bits for a number.
+@derive(Copy) pub enum Field { Number, Pair, Triple, Quad, Bytes, Signed, Count, SignedBytes, SignedQuad, HalfPair, HalfQuad }
 
 fn Field.number(field: Field) -> u8 {
     match field {
@@ -305,20 +306,24 @@ fn Field.number(field: Field) -> u8 {
         .Bytes => 11,
         .Signed => 32,
         .Count => 31,
+        .SignedBytes => 13,
+        .SignedQuad => 27,
+        .HalfPair => 25,
+        .HalfQuad => 30,
     }
 }
 
 fn Field.size(field: Field) -> u32 {
     match field {
-        .Number | .Bytes | .Signed | .Count => 4,
-        .Pair => 8,
+        .Number | .Bytes | .Signed | .Count | .SignedBytes | .HalfPair => 4,
+        .Pair | .SignedQuad | .HalfQuad => 8,
         .Triple => 12,
         .Quad => 16,
     }
 }
 
-/// How a buffer of vertices or of instances is read. `more`: the bytes between the last field and the next record.
-pub struct Record { pub fields: Vec<Field>, pub instance: bool = false, pub more: u32 = 0 }
+/// How a buffer of vertices or of instances is read. `more`: the bytes between the last field and the next record. `again`: a last field that reads the same bytes as the one before it.
+pub struct Record { pub fields: Vec<Field>, pub instance: bool = false, pub more: u32 = 0, pub again: Option<Field> = Option.None }
 
 @derive(Copy, Eq) pub enum Blend { None, Over, Premultiplied, Add, Multiply }
 
@@ -358,21 +363,25 @@ pub struct PipelineShape {
 
 pub fn Device.free_pipeline(mut device: Device, pipeline: Pipeline) { device.dig(.Pipeline(pipeline.raw)) }
 
-pub fn Device.pipeline(device: Device, shape: PipelineShape) -> Pipeline needs { Native, std.Unsafe } fails { Error } {
+pub fn Device.pipeline(device: Device, shape: PipelineShape) -> Pipeline needs { Native, std.Unsafe } fails { Error } { device.pipeline_with(shape, shape.records)? }
+
+/// The same with other records than those of the shape.
+pub fn Device.pipeline_with(device: Device, shape: PipelineShape, records: [Record]) -> Pipeline needs { Native, std.Unsafe } fails { Error } {
     let loan = Loan {}
     defer loan.give_back()
     let attributes: Vec<AttributeDesc> = []
     let streams: Vec<StreamDesc> = []
     let strides: [u32; 4] = [0, 0, 0, 0]
-    for i in 0..shape.records.len() {
+    for i in 0..records.len() {
         let offset: u32 = 0
-        for field in shape.records[i].fields {
+        for field in records[i].fields {
             attributes.push(AttributeDesc { location: attributes.len().to_u32(), offset, format: field.number(), stream: i.to_u16() })
             offset += field.size()
         }
-        offset += shape.records[i].more
+        if records[i].again is .Some(field) { attributes.push(AttributeDesc { location: attributes.len().to_u32(), offset: offset - field.size(), format: field.number(), stream: i.to_u16() }) }
+        offset += records[i].more
         strides[i] = offset
-        streams.push(StreamDesc { slot: i.to_u16(), instance: if shape.records[i].instance { 1 } else { 0 }, stride: offset.to_u16() })
+        streams.push(StreamDesc { slot: i.to_u16(), instance: if records[i].instance { 1 } else { 0 }, stride: offset.to_u16() })
     }
     let stages: Vec<StageDesc> = [StageDesc { stage: 2, code: shape.vertex.at, size: shape.vertex.size }]
     if shape.fragment is .Some(fragment) { stages.push(StageDesc { stage: 128, code: fragment.at, size: fragment.size }) }

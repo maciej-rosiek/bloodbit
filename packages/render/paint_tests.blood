@@ -61,6 +61,26 @@ fn keeps_corners_on_the_card(mut renderer: Renderer, mut scene: stage.Stage) nee
     assert renderer.look_at_two(mut scene)?.1 == [0u8, 255, 0]
 }
 
+/// A shader that shows the light of the corners, both uvs and the custom numbers gives the same picture for each form, also when one look has all of them.
+fn paints_each_form(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nvarying vec4 all;\nvoid vertex() { all = vec4(UV.x + UV2.y, CUSTOM0.g + CUSTOM0.a, NORMAL.z, COLOR.r); }\nvoid fragment() { ALBEDO = all.rgb * all.a; }\n")
+    let material = scene.material(look)
+    let seen: Vec<[u8; 3]> = []
+    for (form, extra) in [(stage.Form.Full, true), (.Half, true), (.Full, false), (.Plain, false)] {
+        let mesh = stage.Mesh { form }
+        for (x, y) in [(-1.0f32, -1.0f32), (-1.0, 1.0), (1.0, 1.0), (1.0, -1.0)] {
+            let _ = mesh.corner(stage.Corner { place: geo.vec3(x, y, 0.0), normal: geo.vec3(0.0, 0.0, 1.0), uv: geo.vec2(0.25, 0.5), uv2: if extra { geo.vec2(0.0, 0.25) } else { geo.Vec2 {} }, custom: if extra { geo.vec4(0.0, 0.25, 0.0, 0.5) } else { geo.Vec4 {} } })
+        }
+        mesh.triangle(0, 1, 2)
+        mesh.triangle(0, 2, 3)
+        let thing = scene.still(move mesh, material)
+        seen.push(renderer.look_at_two(mut scene)?.0)
+        scene.show(thing, false)
+    }
+    assert seen[0] == seen[1] && seen[2] == seen[3] && seen[0] != seen[2]
+    assert seen[0][0] > 100 && seen[0][1] > seen[0][0] && seen[0][2] == 255 && seen[2][1] == 0
+}
+
 fn tells_of_a_wrong_shader(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nvoid fragment() {\n    ALBEDO = colour_that_is_not_there;\n}\n")
     let material = scene.material(look)
@@ -138,6 +158,9 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         keeps_corners_on_the_card(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        paints_each_form(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)
         tells_of_a_wrong_shader(mut renderer, mut scene)?

@@ -34,6 +34,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Turns are angles in radians round x, y and z: `turn: .{ y: 1.5 }`. For a turn as a quaternion: `euler(x, y, z)`, `turned(axis, angle)`. `around(angle, radius, y)` is a place on a circle. Numbers: `PI`, `TAU`, `sin`, `cos`, `mix`, `clamp`, `radians`, `degrees`.
 - Triangles of a shape, for `scene.geometry`, `scene.add` and `scene.stamp`: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `quad`, and `mesh()` for triangles of your own:
   `mesh.facet(a, b, c, geo.hex(0x4f8fc0))` is a flat triangle, `mesh.quad` a flat face, and `mesh.corner(stage.Corner { place, normal, colour, uv })` with `mesh.triangle` gives smooth ones. `tools/bit api Mesh` has all.
+  Read a corner with `mesh.place(i)`, `normal`, `light`, `uvs` and `custom`, not from `numbers`: the scene gives a mesh a smaller `stage.Form` when nothing is lost.
 
 ## app.scene
 

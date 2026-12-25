@@ -17,16 +17,20 @@ struct Program {
     /// Paints the motion of each pixel too.
     moving: bool
     sifted: Sifted
-    solid: gpu.Pipeline
-    shadow: Option<gpu.Pipeline> = Option.None
+    /// How the solid picture and the shadow are drawn; the records of the corners are missing.
+    solid: gpu.PipelineShape
+    shadow: Option<gpu.PipelineShape> = Option.None
 }
+
+/// The pipelines of a program for one form of the corners.
+@derive(Copy) struct Made { solid: gpu.Pipeline, shadow: Option<gpu.Pipeline> = Option.None }
 
 @derive(Copy) struct Skin { group: gpu.Group, numbers: gpu.Buffer, version: u32, view: u32 }
 
 @derive(Copy) struct Shown { picture: gpu.Picture, version: u32, made: u32 }
 
 /// What the card holds of a mesh.
-@derive(Copy) struct Shape { corners: gpu.Buffer, indices: gpu.Buffer, version: u32 }
+@derive(Copy) struct Shape { form: stage.Form, corners: gpu.Buffer, indices: gpu.Buffer, version: u32 }
 
 /// What the card holds of a thing.
 @derive(Copy) struct Held {
@@ -97,6 +101,8 @@ pub struct Renderer {
     blank: gpu.Picture
     blank_array: gpu.Picture
     programs: Vec<Option<Program>> = []
+    /// For each program its pipelines, once a mesh has the form.
+    made: Vec<[Option<Made>; 3]> = []
     /// What is wrong with the shaders of the game, and how much of that somebody took.
     complaints: Vec<str> = []
     told: u64 = 0
@@ -199,10 +205,11 @@ pub fn Renderer.take_quality(mut me: Renderer, quality: Quality) needs { gpu.Nat
 }
 
 fn Renderer.drop_program(mut me: Renderer, at: u64) {
-    if me.programs[at] is .Some(program) {
-        me.device.free_pipeline(program.solid)
-        if program.shadow is .Some(shadow) { me.device.free_pipeline(shadow) }
-    }
+    for one in me.made[at] { if one is .Some(made) {
+        me.device.free_pipeline(made.solid)
+        if made.shadow is .Some(shadow) { me.device.free_pipeline(shadow) }
+    } }
+    me.made[at] = [.None, .None, .None]
     me.programs[at] = .None
 }
 
@@ -219,8 +226,37 @@ pub fn Renderer.brighten(mut me: Renderer, much: f32) { me.brightness = much }
 
 fn flat_of(flat: stage.Flat) -> gpu.Flat { match flat { .Plain => .Plain, .Array => .Array } }
 
-fn records() -> Vec<gpu.Record> {
-    [gpu.Record { fields: [.Triple, .Triple, .Bytes, .Pair, .Pair, .Quad] }, gpu.Record { fields: [.Count], instance: true }]
+/// The corners as `stage.Form` lays them. The zero at the end of a plain one is its second uv and its custom numbers.
+fn records(form: stage.Form) -> Vec<gpu.Record> {
+    let corner = match form {
+        .Full => gpu.Record { fields: [.Triple, .Triple, .Bytes, .Pair, .Pair, .Quad] },
+        .Plain => gpu.Record { fields: [.Triple, .SignedQuad, .Bytes, .Pair, .HalfPair], again: .Some(.Bytes) },
+        .Half => gpu.Record { fields: [.Triple, .SignedBytes, .Bytes, .HalfPair, .HalfPair, .HalfQuad] },
+    }
+    [corner, gpu.Record { fields: [.Count], instance: true }]
+}
+
+fn place_of(form: stage.Form) -> u64 { match form { .Full => 0, .Plain => 1, .Half => 2 } }
+
+fn Renderer.pipeline(me: Renderer, look: u32, form: stage.Form, for_shadow: bool) -> Option<gpu.Pipeline> {
+    let made = me.made[look.to_u64()][place_of(form)] ?? return .None
+    .Some(if for_shadow { made.shadow ?? made.solid } else { made.solid })
+}
+
+/// Makes the pipelines that the shown things need for the forms of their meshes.
+fn Renderer.sync_forms(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    for thing in scene.things {
+        if !thing.shown || thing.instances.len() == 0 { continue }
+        let form = (me.shapes[thing.mesh.to_u64()] ?? continue).form
+        let look = scene.materials[thing.material.to_u64()].look.to_u64()
+        if me.made[look][place_of(form)] is .Some(_) { continue }
+        if me.programs[look] is .Some(program) {
+            let corners = if scene.looks[look].canvas { program.solid.records } else { records(form) }
+            let made = Made { solid: me.device.pipeline_with(program.solid, corners)? }
+            if program.shadow is .Some(shadow) { made.shadow = .Some(me.device.pipeline_with(shadow, corners)?) }
+            me.made[look][place_of(form)] = .Some(made)
+        }
+    }
 }
 
 fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving: bool) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -237,8 +273,7 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving
     let (solid_vertex, fragment) = if moving { (me.device.shader(code.moving().corners())?, me.device.shader(code.moving().pixels())?) } else { (vertex, me.device.shader(code.pixels())?) }
     if look.canvas {
         let flat = me.device.layout([me.frame_layout.slots(), layout.slots(), me.printer.layout.slots()])?
-        let solid = me.device.pipeline(flat_shape(flat, vertex, fragment))?
-        return Program { layout: move layout, moving, sifted: sifted(look), solid }
+        return Program { layout: move layout, moving, sifted: sifted(look), solid: flat_shape(flat, vertex, fragment) }
     }
     let blend = match look.blend {
         .Solid => gpu.Blend.None,
@@ -246,24 +281,23 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving
         .Add => gpu.Blend.Add,
         .Multiply => gpu.Blend.Multiply,
     }
-    let solid = me.device.pipeline(gpu.PipelineShape {
+    let solid = gpu.PipelineShape {
         layout: whole
         vertex: solid_vertex
         fragment: .Some(fragment)
-        records: records()
         targets: if blended { [gpu.Format.Rgba16] } else if moving { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf] } else { [gpu.Format.Rgba16, gpu.Format.Rgba8] }
         blend
         depth: if look.through && blended { .Ignore } else if look.through { .WriteAlways } else if blended || !look.depth_kept { .Test } else { .Write }
         samples: me.quality.samples
         sides: if look.both_sides { .Both } else { .Front }
-    })?
-    let shadow: Option<gpu.Pipeline> = Option.None
+    }
+    let shadow: Option<gpu.PipelineShape> = Option.None
     if !blended && look.shadow {
         let holes: Option<gpu.Shader> = Option.None
         if code.holes() is .Some(source) { holes = .Some(me.device.shader(source)?) }
-        shadow = .Some(me.device.pipeline(gpu.PipelineShape { layout: whole, vertex, fragment: holes, records: records(), depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })?)
+        shadow = .Some(gpu.PipelineShape { layout: whole, vertex, fragment: holes, depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })
     }
-    Program { layout: move layout, moving, sifted: sifted(look), solid, shadow }
+    Program { layout: move layout, moving, sifted: sifted(look), solid: move solid, shadow: move shadow }
 }
 
 fn Renderer.sampler_of(mut me: Renderer, slot: stage.TextureSlot) -> gpu.Sampler needs { gpu.Nri } fails { gpu.Error } {
@@ -326,7 +360,7 @@ pub fn Renderer.new_complaints(mut me: Renderer) -> Vec<str> {
 }
 
 fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    while me.programs.len() < scene.looks.len() { me.programs.push(.None) }
+    while me.programs.len() < scene.looks.len() { me.programs.push(.None); me.made.push([.None, .None, .None]) }
     for i in 0..scene.materials.len() {
         let material = scene.materials[i]
         if i >= me.skins.len() { me.skins.push(.None) }
@@ -348,6 +382,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
                     me.program(look.loud(), scene.globals, moving)?
                 }
             }
+            if look.canvas { me.made[index][place_of(.Full)] = .Some(Made { solid: me.device.pipeline(program.solid)? }) }
             me.programs[index] = .Some(move program)
         }
         let on_view = false
@@ -407,7 +442,7 @@ fn Renderer.sync_shape(mut me: Renderer, scene: stage.Stage, at: u64) needs { gp
     if kept is .None { me.device.write_floats(corners, 0, mesh.numbers); me.loaded.push(at.to_u32()) }
     me.device.write_numbers(indices, 0, mesh.indices)
     me.device.unload()?
-    me.shapes[at] = .Some(Shape { corners, indices, version: mesh.version })
+    me.shapes[at] = .Some(Shape { form: mesh.form, corners, indices, version: mesh.version })
 }
 
 /// Frees what the card holds of meshes that are gone.
@@ -611,15 +646,15 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
     let near: Vec<i64> = Vec.filled(scene.things.len(), 0)
     if blended { for i in order { if me.held[i.to_u64()] is .Some(held) { if held.room.size.y < EVERYWHERE { near[i.to_u64()] = -(held.room.middle().sub(eye).dot(ahead) * 1000.0).to_i64() } } } }
     order.sort_by_key { i => (scene.materials[scene.things[i.to_u64()].material.to_u64()].order, near[i.to_u64()], scene.materials[scene.things[i.to_u64()].material.to_u64()].rank, i) }
-    let last: u32 = 0xffffffff
+    let last = (0xffffffffu32, stage.Form.Full)
     let last_material: u32 = 0xffffffff
     for i in order {
         let thing = scene.things[i.to_u64()]
         let look = scene.materials[thing.material.to_u64()].look
-        if me.held[i.to_u64()] is .Some(held) && me.shapes[thing.mesh.to_u64()] is .Some(shape) && me.skins[thing.material.to_u64()] is .Some(skin) && me.programs[look.to_u64()] is .Some(program) {
-            if look != last {
-                pass.pipeline(if for_shadow { program.shadow ?? program.solid } else { program.solid })
-                last = look
+        if me.held[i.to_u64()] is .Some(held) && me.shapes[thing.mesh.to_u64()] is .Some(shape) && me.skins[thing.material.to_u64()] is .Some(skin) && me.pipeline(look, shape.form, for_shadow) is .Some(pipeline) {
+            if (look, shape.form) != last {
+                pass.pipeline(pipeline)
+                last = (look, shape.form)
             }
             if thing.material != last_material {
                 pass.group(1, skin.group)
@@ -670,6 +705,7 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     me.sync_around(scene)?
     me.sync_tint(scene)?
     me.sync_materials(scene)?
+    me.sync_forms(scene)?
     let looks = me.write_frame(scene, width, height)
     let seen = Sight { sides: sides_of(looks) }
     me.drawn_calls = 0
