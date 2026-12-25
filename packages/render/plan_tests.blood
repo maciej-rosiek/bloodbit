@@ -44,3 +44,33 @@ test "bloom goes down to small pictures and back, and corners are dark before th
     assert Image.Glow(5).size((1280, 720), (1280, 720), (1280, 720)) == (20, 11)
     assert Image.Glow(5).size((3, 1), (3, 1), (3, 1)) == (1, 1)
 }
+
+test "sampled lights read last frame before replacing it and add diffuse light before glass" {
+    for samples in [1u32, 4] {
+        let plan = Wish { sampled: true, samples }.plan()
+        assert names(plan) == "solid, flatten, flatten motion, sample lights, keep light, filter light, blended, tone"
+        let available: Vec<Image> = [.OldReservoir, .OldEstimate, .OldGuide]
+        for part in plan.parts {
+            for read in part.reads { if read is .Image(image) { assert available.contains(image) && !part.paints.contains(image) } }
+            for image in part.paints { available.push(image) }
+        }
+        assert plan.has(.Albedo) && plan.has(.Motion)
+        assert !Wish { sampled: true, samples, view: .Depth }.plan().has(.Albedo)
+        assert !Wish { samples, motion_blur: true }.plan().has(.OldReservoir)
+    }
+}
+
+test "rays replace the raster passes and keep their own history" {
+    let plan = Wish { rays: RayRoom { copies: 64 }, samples: 4, sampled: true, sun_shadow: true, motion_blur: true }.plan()
+    assert names(plan) == "trace rays, gather rays, resolve rays, resolve rays, resolve rays, tone"
+    assert plan.has(.OldTraceLight) && plan.has(.TraceGuide) && !plan.has(.Depth)
+    assert !Wish { rays: RayRoom { copies: 64 }, view: .Depth }.plan().has(.TraceGuide)
+}
+
+test "only the native ray pass binds an acceleration structure" {
+    let native = Wish { rays: RayRoom { copies: 64 }, hardware: true }.plan()
+    let portable = Wish { rays: RayRoom { copies: 64 } }.plan()
+    assert names(native) == "hardware rays, gather rays, resolve rays, resolve rays, resolve rays, tone"
+    assert native.parts[0].reads[6] == .World && native.parts[0].define == "HARDWARE_RAYS"
+    assert !native.parts[1].reads.contains(.World) && !portable.parts[0].reads.contains(.World)
+}

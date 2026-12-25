@@ -55,6 +55,34 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Shaders: `scene.shader(text)` is a material from a shader in the language of Godot. `scene.give(material, "speed", [2.0])` and
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers, and `scene.repaint(texture, bytes)` gives it others, also in every frame.
   `render_mode stands_still` says that a corner stays in its place in the world, however `vertex()` comes to it: then motion blur does not smear it when the node is used for another place.
+- For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
+  `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
+  Move them in place so their indices stay the same. Clear the list to remove the passes. They add diffuse light to opaque surfaces. Shadows use the depth in the picture,
+  so objects outside the view and hidden surfaces can leak light. Each pixel tries eight lamps and reconsiders the previous winner. Motion, depth and normals guide reuse.
+  The filter averages up to twelve frames of weight and can lag rapid changes. Set `app.scene.filter_light = false` for raw samples and to clear history.
+  [Relight](../examples/relight/relight.blood) switches with **1**. These lighting demos can freeze slower devices.
+- Set `app.scene.ray_tracing = true` to trace the whole picture on Vulkan or WebGPU. [Rays](../examples/rays/rays.blood) shows a mirror, glass and a shadow from outside the view.
+  Drag to orbit, press **1** to toggle filtering, **2** to hide the overhead shade, **3** to let a ball roll or **4** to let a knight walk. Save work first on mobile or slower machines. Start at a small resolution.
+  On native Vulkan, NRI ray-query support (tier 2 or higher) selects hardware acceleration automatically. WebGPU and other devices use a tree built in Blood.
+  Run with `BLOODBIT_MEASURE=1` to see `hardware rays` or `trace rays` in the GPU timings. Set `BLOODBIT_SOFTWARE_RAYS=1` before launch to force portable traversal.
+  Each different mesh is stored once, with a tree of its own, and all its copies share it: up to 700,000 triangles in all different meshes together, and up to 65,536 copies.
+  Models play their clips, and faces, capes and dolls move too, also in mirrors and shadows. The card moves the triangles of each such model for the rays in each picture where a bone moves (0.3 ms for
+  three knights on an RTX 3070), so each copy of a model with bones counts as 1.3 different meshes against the limit.
+  A thing that moves costs only its copies. `scene.reshape` builds the tree of that mesh again, so change large shapes rarely.
+  A GPU shader traces up to six hits per pixel, with the sun and up to 320 ordinary and sampled lamps combined.
+  Light from the pictures before follows each thing and the camera. A still view gathers up to 512 pictures, a moving camera 64 (fewer on smooth surfaces, because their shine moves with the eye), and a moving thing or lamp 10, so light that
+  changes fast comes a little late. What mirrors and glass show keeps 8 pictures while something moves, so it has more noise then. With samples on, the edges get SMAA. `Gathered` and `Learned` count as `Sharpened` with rays.
+  `app.scene.filter_light = false` disables accumulation and smoothing. Debug views still use rasterisation.
+  Rays read all of `bloodbit.Standard`: colour, `picture`, `normal`, `orm` and `glow` with `repeat` and `sharp`, `emission`, `metalness`, `roughness`, `unlit`, and the colours of corners.
+  The sun and lamps give rough metal its light, and all surfaces and glass their shine, with the same formula as without rays. Smooth surfaces also mirror what is around them.
+  Rays go through the holes of `cutoff`, and with `clear: true` through a picture as far as its alpha says, also for shadows. `alpha` without a picture is glass that bends light. The sky may be a picture.
+  The card keeps the pictures of all traced materials in one size, that of the largest (at most 2048 pixels, all together 192 MB, 256 pictures), so one very large picture makes the others smaller when there are many.
+  A shader of your own gives only the textures and numbers that have the names of `Standard`. Rays skip fog, decals, motion blur and screen-space occlusion.
+- For a still picture, `let light = scene.direct(256, 144, lamps)` traces white diffuse surfaces from the camera on the CPU. Give it a list of point lights
+  (`Light` with world-space `at`, `colour`, `energy`, `reach` and `shadow`). It uses the geometry of `scene.cast`. All visible meshes block rays, even glass.
+  It ignores materials, sky and scene lights. Each pixel takes `samples` (default 2), each choosing one of `tries` random candidates (8) by brightness. The same `seed` (1) repeats the picture.
+  `Direct.pixels(0)` gives the raw estimate. `light.pixels()` filters it in three passes (up to five) using depth, normals, object and noise estimates.
+  Both return opaque sRGB bytes with light above white clipped. Use `scene.texture(light.pixels())` as in [direct](../examples/direct/direct.blood).
 - Light: `scene.sun(at: ..)` shines from there to `to`, `scene.lamp(at: .., reach: 8.0)` shines all round, `scene.spot(at: .., to: .., angle: 0.4)` is a cone. All take the
   labels of `Light`: `colour`, `energy`, `shadow`, `reach`, `parent`. `scene.set_light` changes it.
 - Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.
@@ -131,3 +159,9 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.act("jump")` is an action, `trial.click(x, y)` is the mouse. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). For pictures, the state as text and the time of a frame use `tools/bit`, and
 `tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, and late frames.
+
+## Before an expensive demo
+
+`app.menu.native_warning(words)` returns a panel and a start button in a native window. Wait for the click and remove the panel before doing the work.
+It returns `.None` in hidden runs and on the web. For the web, [head.html](../examples/relight/web/head.html) sets a `bloodbit-warning` meta tag.
+Players can skip the demo, cap the longer side at 800 pixels or choose full resolution before the game loads.

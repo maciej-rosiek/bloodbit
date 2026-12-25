@@ -83,7 +83,29 @@ function pageCalls(memory, files, given) {
 
 const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
 
+async function waitForStart(warning) {
+    say("waiting");
+    const dialog = document.createElement("dialog");
+    dialog.id = "start-demo";
+    dialog.innerHTML = `<h1>Before you start</h1><p></p><form method="dialog">
+        <button value="skip" autofocus>Skip demo</button>
+        <button value="low">Start at low resolution</button>
+        <button value="full">Start at full resolution</button></form>`;
+    dialog.querySelector("p").textContent = warning;
+    document.body.append(dialog);
+    dialog.showModal();
+    await new Promise((resolve) => dialog.addEventListener("close", resolve, { once: true }));
+    dialog.remove();
+    if (dialog.returnValue === "low") canvas.dataset.maxSide = "800";
+    return dialog.returnValue === "full" || dialog.returnValue === "low";
+}
+
 async function play() {
+    const warning = document.querySelector('meta[name="bloodbit-warning"]');
+    if (warning && !await waitForStart(warning.content)) {
+        say("skipped", "Demo skipped. You can close this page.");
+        return;
+    }
     say("loading", "Loading");
     const { variables, ...parts } = JSON.parse(document.querySelector("#files").textContent);
     const [card, { module, files }, kept] = await Promise.all([openCard(), readGame(parts), keptFiles()]);

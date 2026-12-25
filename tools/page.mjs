@@ -39,6 +39,6 @@ const head = await readFile(join(folder, "head.html"), "utf8").catch(() => null)
 await rm(join(folder, "head.html"), { force: true });
 const plain = await readFile(join(folder, "index.html"), "utf8");
 const page = head ? plain.replace("<title>bloodbit</title>\n", "").replace("</style>\n", () => `</style>\n${head}`) : plain;
-const early = [code, ...packs].map(({ path }) => `<link rel="preload" as="fetch" crossorigin href="${path}">\n`).join("");
+const early = head?.includes('name="bloodbit-warning"') ? "" : [code, ...packs].map(({ path }) => `<link rel="preload" as="fetch" crossorigin href="${path}">\n`).join("");
 await writeFile(join(folder, "index.html"), page.replace("<script id=\"files\" type=\"application/json\"></script>", `${early}<script id="files" type="application/json">${JSON.stringify({ code, packs, variables })}</script>`));
 console.log(`A first visit loads ${Math.round([code, ...packs].reduce((sum, { size }) => sum + size, 0) / 1024)} KB.`);

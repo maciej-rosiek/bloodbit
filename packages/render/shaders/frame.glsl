@@ -97,13 +97,6 @@ vec3 engine_around_seen(vec3 way, float rough) {
     return mix(engine_around_light(tile, way), engine_around_light(tile + 1, way), level - float(tile));
 }
 
-// The light that comes from a way: a sky over a ground, and rough surfaces see much of it at once.
-vec3 engine_sky_light(vec3 top, vec3 middle, vec3 ground, vec3 way, float rough) {
-    float wide = mix(0.02, 1.0, rough);
-    vec3 above = mix(middle, top, pow(clamp(way.y, 0.0, 1.0), 0.55) * (1.0 - 0.6 * rough));
-    return mix(ground, above, smoothstep(-wide, wide, way.y));
-}
-
 // The colour of the fog in a way of the world, and how much of it lies over so many metres from a height.
 vec3 engine_fog_colour(vec3 way) {
     vec3 sun = mat3(INV_VIEW_MATRIX) * engine_sun_way.xyz;

@@ -1,0 +1,88 @@
+namespace bloodbit
+
+test "one reservoir estimates the sum, independent of the number of tries" {
+    let scene = Scene {}
+    let hit = Hit { node: Node.NONE, at: ZERO, normal: UP, distance: 1.0 }
+    let lamp = Light { at: UP, energy: 0.25, reach: 100.0 }
+    let chance = geo.Chance.new(4)
+    for count in [1u32, 8, 24] {
+        let light = scene.draw_lamp(hit, [lamp, lamp], count, mut chance)
+        assert std.f32.abs(light.r - 0.5) < 0.0001
+    }
+    assert incident(hit, Light { at: DOWN }).r == 0.0
+    assert incident(hit, Light { at: UP, reach: 0.5 }).r == 0.0
+    scene.box(0.5, 0.1, 0.5, at: .{ y: 1.5 })
+    assert scene.draw_lamp(hit, [lamp], 1, mut chance).r > 0.0
+    scene.box(0.5, 0.1, 0.5, at: .{ y: 0.5 })
+    assert scene.draw_lamp(hit, [lamp], 1, mut chance).r == 0.0
+    assert scene.draw_lamp(hit, [Light { at: UP, shadow: false }], 1, mut chance).r > 0.0
+}
+
+test "the filter smooths noise on a surface and keeps edges" {
+    let dark = Sample { node: Node { age: 1 }, normal: UP, depth: 1.0, variance: 1.0 }
+    let bright = dark
+    bright.light = geo.Colour.WHITE
+    let smooth = filtered([dark, bright, dark], 3, 1, 1)
+    assert smooth.light.r > 0.45 && smooth.light.r < 0.6
+    assert smooth.variance < bright.variance
+    dark.variance = 0.0
+    bright.variance = 0.0
+    let missed = filtered([bright, dark, bright], 3, 1, 1, true)
+    assert missed.light.r > 0.4 && missed.variance > 0.0
+    bright.normal = DOWN
+    assert filtered([dark, bright], 2, 0, 1).light.r == 0.0
+    bright.normal = UP
+    bright.depth = 10.0
+    assert filtered([dark, bright], 2, 0, 1).light.r < 0.0001
+    bright.depth = 1.0
+    bright.node = Node { age: 2 }
+    assert filtered([dark, bright], 2, 0, 1).light.r == 0.0
+}
+
+test "a direct picture keeps its raw samples and handles no lights" {
+    let scene = Scene {}
+    scene.camera(at: .{ z: 2.0 }, to: ZERO)
+    scene.quad(4.0, 4.0)
+    let empty = scene.direct(1, 1, []).pixels()
+    assert empty.bytes.len() == 4 && empty.bytes[0] == 0 && empty.bytes[3] == 255
+    let light = scene.direct(1, 1, [Light { at: .{ z: 1.0 }, colour: 0xff0000 }])
+    let clean = light.pixels()
+    let raw = light.pixels(0)
+    assert raw.bytes[0] == 255 && raw.bytes[1] == 0 && clean.bytes[0] == raw.bytes[0]
+}
+
+test "sampled point lights keep their indices and leave normal lamps alone" {
+    let scene = Scene {}
+    let shown = Shown {}
+    let to = stage.Stage {}
+    let _ = scene.lamp(energy: 2.0)
+    for i in 0..300 { scene.sampled_lights.push(Light { at: .{ x: i.to_f32() }, shadow: false }) }
+    scene.set_stage(mut shown, mut to)
+    assert to.lamps.len() == 1 && to.lamps[0].energy == 2.0
+    assert to.sampled_lights.len() == 256 && to.sampled_lights[255].at.x == 255.0
+    assert !to.sampled_lights[0].shadow && to.filter_light
+    scene.sampled_lights[0].at.x = 2.0
+    scene.filter_light = false
+    scene.set_stage(mut shown, mut to)
+    assert to.sampled_lights[0].at.x == 2.0 && !to.filter_light
+    scene.sampled_lights.clear()
+    scene.set_stage(mut shown, mut to)
+    assert to.sampled_lights.len() == 0 && to.lamps.len() == 1
+}
+
+test "rays get the corners back that only the card had" {
+    let scene = Scene {}
+    scene.box(1.0, 1.0, 1.0)
+    let to = stage.Stage {}
+    let shown = Shown {}
+    scene.set_stage(mut shown, mut to)
+    let mesh = to.meshes[shown.meshes[0].0.to_u64()].clone()
+    let _ = to.unload([shown.meshes[0].0])
+    scene.set_stage(mut shown, mut to)
+    assert to.meshes[shown.meshes[0].0.to_u64()].unloaded()
+    scene.ray_tracing = true
+    scene.set_stage(mut shown, mut to)
+    let back = to.meshes[shown.meshes[0].0.to_u64()].clone()
+    assert back.corners() == mesh.corners() && back.version == mesh.version
+    for i in 0..mesh.corners() { assert back.place(i) == mesh.place(i) && back.normal(i) == mesh.normal(i) && back.light(i) == mesh.light(i) }
+}

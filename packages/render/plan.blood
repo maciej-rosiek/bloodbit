@@ -5,6 +5,9 @@ namespace render
 @derive(Copy, Eq, std.Show) pub enum Image {
     SunShadow, LampShadow
     Colour, Normal, Motion, Depth
+    Traced, TraceGuide, OldTraceGuide, Drift, TraceColour
+    TraceLight, OldTraceLight, Moments, OldMoments, SoftTraced, WideTraced
+    Albedo, Reservoir, Estimate, Guide, OldReservoir, OldEstimate, OldGuide
     FlatDepth, FlatNormal, FlatLight, FlatMotion
     Occlusion, SoftOcclusion
     Light, Blurred
@@ -20,6 +23,12 @@ namespace render
     Image(Image)
     /// The colours that `Renderer.grade` made.
     Grades
+    /// Sampled point lights and frame history settings.
+    Lamps
+    /// Triangle data and the optional native acceleration structure.
+    Rays, World
+    /// The pictures of all materials that rays meet, as they are and as light, and the picture of the sky.
+    Pictures, Colours, Tiled, Panorama
     /// The tables of SMAA.
     Area, Search
     Smooth
@@ -51,6 +60,10 @@ pub struct Part {
     /// A look reads what the solid things left on the screen.
     pub looks_read: bool = false
     pub samples: u32 = 1
+    pub hardware: bool = false
+    /// The room for what rays find. No copies keep rasterisation.
+    pub rays: RayRoom = RayRoom {}
+    pub sampled: bool = false
     pub smooth: bool = false
     pub grows: bool = false
     pub growth: stage.Growth = stage.Growth.Sharpened
@@ -74,6 +87,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     if wish.sun_shadow { parts.push(Part { name: "sun shadow", work: .SunShadow, paints: [.SunShadow] }); shadows.push(image(.SunShadow)) }
     if wish.lamp_shadows { parts.push(Part { name: "lamp shadows", work: .LampShadows, paints: [.LampShadow] }); shadows.push(image(.LampShadow)) }
     parts.push(Part { name: "solid", work: .Solid, reads: shadows.clone(), paints: [.Colour, .Normal, .Motion, .Depth] })
+    if wish.sampled && wish.view == .Picture { parts[parts.len() - 1].paints.push(.Albedo) }
     let many = if wish.samples > 1 { "MANY" } else { "" }
     parts.push(Part { name: "flatten", shader: "flatten", define: many.clone(), reads: [image(.Depth), image(.Normal), image(.Colour)], paints: [.FlatDepth, .FlatNormal, .FlatLight] })
     parts.push(Part { name: "flatten motion", shader: "flatten_motion", define: many.clone(), reads: [image(.Depth), image(.Motion), .Numbers], paints: [.FlatMotion] })
@@ -81,6 +95,13 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let dark = then(mut parts, "occlusion", "occlusion", [image(.FlatDepth), image(.FlatNormal), .Numbers], .Occlusion)
         let soft = then(mut parts, "soft occlusion", "occlusion_soft", [image(dark), image(.FlatDepth), .Numbers], .SoftOcclusion)
         parts.push(Part { name: "darken", shader: "occlusion_over", reads: [image(soft), image(.FlatDepth), image(.FlatLight), .Numbers], paints: [.Colour], over: .Multiply })
+    }
+    if wish.sampled && wish.view == .Picture {
+        parts.push(Part { name: "sample lights", shader: "sample_lights",
+            reads: [image(.FlatDepth), image(.FlatNormal), image(.FlatMotion), image(.OldReservoir), image(.OldEstimate), image(.OldGuide), .Lamps, .Numbers],
+            paints: [.Reservoir, .Estimate, .Guide] })
+        parts.push(Part { name: "keep light", shader: "keep_light", reads: [image(.Reservoir), image(.Estimate), image(.Guide), .Lamps], paints: [.OldReservoir, .OldEstimate, .OldGuide] })
+        parts.push(Part { name: "filter light", shader: "filter_light", define: many.clone(), reads: [image(.OldEstimate), image(.FlatDepth), image(.FlatNormal), image(.Albedo), .Lamps, .Numbers], paints: [.Colour], over: .Add })
     }
     let seen = shadows.clone()
     if wish.looks_read { for one in [Image.FlatDepth, .FlatNormal, .FlatLight] { seen.push(image(one)) } }
@@ -96,7 +117,22 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         light = .Gathered
     }
     let small = parts.len()
-    if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
+    if wish.rays.copies > 0 && wish.view == .Picture {
+        parts.clear()
+        parts.push(Part { name: "trace rays", shader: "trace", reads: [.Rays, .Numbers, .Pictures, .Colours, .Tiled, .Panorama], paints: [.Estimate, .TraceGuide, .Drift, .TraceColour] })
+        if wish.hardware {
+            parts[0].name = "hardware rays"
+            parts[0].define = "HARDWARE_RAYS"
+            parts[0].reads.push(.World)
+        }
+        parts.push(Part { name: "gather rays", shader: "gather_rays",
+            reads: [image(.Estimate), image(.TraceGuide), image(.Drift), image(.OldTraceLight), image(.OldTraceGuide), image(.OldMoments), .Rays]
+            paints: [.TraceLight, .Moments] })
+        parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "FIRST", reads: [image(.TraceLight), image(.TraceGuide), .Rays, image(.Moments)], paints: [.Traced, .OldTraceLight, .OldTraceGuide] })
+        parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "SOFT", reads: [image(.Traced), image(.TraceGuide), .Rays, image(.Moments)], paints: [.SoftTraced, .OldMoments] })
+        parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "WIDE", reads: [image(.SoftTraced), image(.TraceGuide), .Rays, image(.TraceColour)], paints: [.WideTraced] })
+        light = .WideTraced
+    } else if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
     if wish.bloom {
         for i in 0..BLOOMS {
             let _ = then(mut parts, "bloom", "bloom_down", [image(if i == 0 { light } else { .Glow(i - 1) }), .Smooth, .Numbers], .Glow(i))

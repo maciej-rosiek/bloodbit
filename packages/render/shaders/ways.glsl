@@ -20,3 +20,26 @@ vec2 engine_pixel_of(vec3 way, float size) {
 
 // Where a way lies in a picture twice as wide as high.
 vec2 engine_panorama_at(vec3 way, float turn) { return vec2(atan(way.x, -way.z) / 6.283185307 + 0.5 + turn, acos(clamp(way.y, -1.0, 1.0)) / 3.141592654); }
+
+// The part of the light that a rough surface throws to the eye, with the GGX shape: how many of its small mirrors point there, and how many of them are free.
+// `square` is the fourth power of the roughness.
+float engine_mirrors(float to_light, float to_eye, float to_half, float square) {
+    float under = to_half * to_half * (square - 1.0) + 1.0;
+    float spread = square / (3.141592654 * under * under);
+    return spread * 0.5 / max(to_light * sqrt(square + (1.0 - square) * to_eye * to_eye) + to_eye * sqrt(square + (1.0 - square) * to_light * to_light), 0.000001);
+}
+
+// How much light from all sides a surface throws back as shine, after Karis; the numbers are those of DFGApprox in three.js (MIT).
+vec3 engine_shine_of(vec3 base, float roughness, float to_eye) {
+    vec4 r = roughness * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
+    float a = min(r.x * r.x, exp2(-9.28 * clamp(to_eye, 0.0, 1.0))) * r.x + r.y;
+    vec2 part = vec2(-1.04, 1.04) * a + r.zw;
+    return base * part.x + part.y;
+}
+
+// The light that comes from a way: a sky over a ground, and rough surfaces see much of it at once.
+vec3 engine_sky_light(vec3 top, vec3 middle, vec3 ground, vec3 way, float rough) {
+    float wide = mix(0.02, 1.0, rough);
+    vec3 above = mix(middle, top, pow(clamp(way.y, 0.0, 1.0), 0.55) * (1.0 - 0.6 * rough));
+    return mix(ground, above, smoothstep(-wide, wide, way.y));
+}

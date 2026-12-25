@@ -1,0 +1,193 @@
+/// Models with bones for rays. A ray meets triangles and not a shader that moves corners, so the card writes the moved triangles of each copy
+/// into the buffer of the rays. The tree keeps its form, and only its boxes change; hardware rays build theirs again.
+namespace render
+
+/// The rows that a triangle takes behind its corners, normals and tree: in the mesh its bones, in a copy its corners on the last picture.
+const BONE_ROWS: u64 = 3
+const BEND_CHUNK: u64 = 64
+/// The numbers of one `Chunk` in `bend.glsl`.
+const BEND: u64 = 8
+const BEND_STEPS: [str; 2] = ["BEND", "BOX"]
+
+/// What the copies of a thing were moved by.
+@derive(Copy, Eq) struct Pose { bones: Layer, moves: Layer, version: u32 }
+
+/// The moved triangles of all copies of a thing, one copy behind the other.
+struct Bent {
+    mesh: u32
+    mesh_version: u32
+    count: u64
+    first: u64
+    /// The rows of one copy.
+    rows: u64
+    trees: Vec<gpu.Tree> = []
+    /// Nothing when the thing was not on the last picture.
+    pose: Option<Pose> = .None
+    /// It moved on the last picture, so its old corners change once more.
+    moved: bool = false
+}
+
+/// The work for the models that share their pictures of bones and shapes.
+struct BendSet { bones: Layer, moves: Layer, table: Store = Store {}, group: Option<gpu.Group> = .None, chunks: Vec<u32> = [] }
+
+struct Bender { layout: gpu.GroupLayout, bend: gpu.Computer, box: gpu.Computer }
+
+fn bones_slot(look: stage.Look) -> Option<u64> { for i in 0..look.textures.len() { if look.textures[i].name == "bones" { return .Some(i) } }; .None }
+
+fn bony(scene: stage.Stage, thing: stage.Thing) -> bool { bones_slot(scene.looks[scene.materials[thing.material.to_u64()].look.to_u64()]) is .Some(_) }
+
+/// So many rows a copy needs beside its corners, normals and tree.
+fn bent_rows(triangles: u64) -> u64 { triangles * BONE_ROWS + (triangles + BEND_CHUNK - 1) / BEND_CHUNK * 2 }
+
+/// The bones of a corner, three of the four shares, and which corner its shapes move. The shares are 255 together, so the last one is known.
+fn bone_row(mesh: stage.Mesh, corner: u32) -> [f32; 4] {
+    let bones = mesh.custom(corner)
+    [bones.x, bones.y, bones.z + (bones.w.to_u32() % 256).to_f32() * 65536.0, mesh.uvs(corner).z]
+}
+
+fn RayScene.drop_bent(mut rays: RayScene, mut device: gpu.Device, at: u64) {
+    if std.mem.take(mut rays.bent[at]) is .Some(old) {
+        for tree in old.trees { device.free_tree(tree) }
+        rays.shelf.give(old.first - rays.room.first(), old.rows * old.count)
+    }
+}
+
+/// Gives each thing with bones its own rows. False when they do not fit between the others.
+fn RayScene.sync_bent(mut rays: RayScene, scene: stage.Stage) -> bool {
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        if rays.bent[i] is .Some(_) || !traceable(scene, thing) || !bony(scene, thing) { continue }
+        let mesh = rays.meshes[thing.mesh.to_u64()] ?? continue
+        let count = thing.instances.len() / stage.INSTANCE
+        let rows = mesh.end + bent_rows(mesh.triangles)
+        let place = rays.shelf.take(rows * count) ?? return false
+        rays.bent[i] = .Some(Bent { mesh: thing.mesh, mesh_version: mesh.version, count, first: rays.room.first() + place, rows })
+    }
+    true
+}
+
+fn Renderer.layer_now(me: Renderer, picture: Option<u32>) -> Option<Layer> {
+    let picture = picture ?? return .None
+    if picture.to_u64() >= me.pictures.len() { return .None }
+    let shown = me.pictures[picture.to_u64()] ?? return .None
+    .Some(Layer { picture, made: shown.made, version: shown.version })
+}
+
+fn Layer.same_picture(a: Layer, b: Layer) -> bool { a.picture == b.picture && a.made == b.made }
+
+/// The bones and the shapes of a material that the card has now. A model without shapes names its bones twice.
+fn Renderer.pose_of(me: Renderer, scene: stage.Stage, thing: stage.Thing) -> Option<Pose> {
+    let material = scene.materials[thing.material.to_u64()]
+    let look = scene.looks[material.look.to_u64()]
+    let bones = me.layer_now(material.pictures[bones_slot(look) ?? return .None]) ?? return .None
+    let moves = bones
+    for i in 0..look.textures.len() { if look.textures[i].name == "moves" { moves = me.layer_now(material.pictures[i]) ?? bones } }
+    .Some(Pose { bones, moves, version: thing.version })
+}
+
+/// Lets the card move the models that changed. True when one of them is another one than on the last picture.
+fn Renderer.bend(mut me: Renderer, mut rays: RayScene, scene: stage.Stage) -> bool needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let changed: Vec<u64> = []
+    let work = false
+    for i in 0..rays.bends.len() { rays.bends[i].chunks.clear() }
+    for i in 0..rays.bent.len() {
+        let bent = std.mem.take(mut rays.bent[i]) ?? continue
+        let thing = scene.things[i]
+        let pose: Option<Pose> = if thing.shown { me.pose_of(scene, thing) } else { .None }
+        if pose is .Some(now) && rays.meshes[bent.mesh.to_u64()] is .Some(mesh) {
+            let moves = bent.pose != pose
+            if moves { changed.push(i) }
+            if moves || bent.moved {
+                let fresh = bent.pose is .None
+                rays.push_chunks(now, mesh, bent, thing, fresh)
+                bent.moved = moves && !fresh
+                work = true
+            }
+        } else { bent.moved = false }
+        bent.pose = pose
+        rays.bent[i] = .Some(move bent)
+    }
+    if !work { return false }
+    me.device.mark("bones")
+    let bender = std.mem.take(mut me.bender) ?? bender_for(mut me.device, me.texts)?
+    for i in 0..rays.bends.len() {
+        let count = rays.bends[i].chunks.len() / BEND
+        if count == 0 { continue }
+        me.bind_bend(bender, mut rays, i)?
+        let group = rays.bends[i].group ?? continue
+        me.device.write_numbers(rays.bends[i].table.buffer ?? continue, 0, rays.bends[i].chunks)
+        me.device.compute(bender.bend, group, count.to_u32(), 1)
+        if rays.world is .None { me.device.compute(bender.box, group, count.to_u32(), 1) }
+    }
+    me.bender = .Some(move bender)
+    if rays.world is .Some(_) { for i in changed { rays.build_bent(mut me.device, i)? } }
+    changed.len() > 0
+}
+
+fn bender_for(mut device: gpu.Device, texts: Texts) -> Bender needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let layout = device.group_layout([.Written, .Rows, .Exact, .Exact])?
+    let made: Vec<gpu.Computer> = []
+    for step in BEND_STEPS { made.push(device.computer(layout, device.shader(texts.bend(step))?)?) }
+    Bender { layout: move layout, bend: made[0], box: made[1] }
+}
+
+fn RayScene.push_chunks(mut rays: RayScene, pose: Pose, mesh: RayMesh, bent: Bent, thing: stage.Thing, fresh: bool) {
+    let at = rays.bends.len()
+    for i in 0..rays.bends.len() { if rays.bends[i].bones.same_picture(pose.bones) && rays.bends[i].moves.same_picture(pose.moves) { at = i } }
+    if at == rays.bends.len() { rays.bends.push(BendSet { bones: pose.bones, moves: pose.moves }) }
+    for copy in 0..bent.count {
+        let custom = copy * stage.INSTANCE + 16
+        let first: u64 = 0
+        while first < mesh.triangles {
+            for number in [mesh.first, bent.first + copy * bent.rows, mesh.triangles, mesh.end - mesh.triangles * 6] { rays.bends[at].chunks.push(number.to_u32()) }
+            for number in [(thing.instances[custom] + 0.5).to_u32(), (thing.instances[custom + 1] + 0.5).to_u32(), first.to_u32(), if fresh { 1 } else { 0 }] { rays.bends[at].chunks.push(number) }
+            first += BEND_CHUNK
+        }
+    }
+}
+
+/// Makes the table of the chunks larger when it is too small, and names the pictures that the shader reads.
+fn Renderer.bind_bend(mut me: Renderer, bender: Bender, mut rays: RayScene, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let need = rays.bends[at].chunks.len()
+    if rays.bends[at].group is .Some(_) && need <= rays.bends[at].table.room { return }
+    if need > rays.bends[at].table.room {
+        if rays.bends[at].table.buffer is .Some(old) { me.device.free_buffer(old) }
+        let room = need + need / 2
+        rays.bends[at].table = Store { buffer: .Some(me.device.buffer(gpu.ROWS, room * 4)?), room }
+    }
+    let bones = me.pictures[rays.bends[at].bones.picture.to_u64()] ?? return
+    let moves = me.pictures[rays.bends[at].moves.picture.to_u64()] ?? return
+    let table = rays.bends[at].table
+    if rays.bends[at].group is .Some(old) { me.device.free_group(old) }
+    rays.bends[at].group = .Some(me.device.group(bender.layout, [.Written(rays.buffer, rays.room.bytes()), .Rows(table.buffer ?? return, table.room * 4), .View(bones.picture.view), .View(moves.picture.view)])?)
+}
+
+/// Forgets the work for pictures that are gone.
+fn RayScene.drop_bends(mut rays: RayScene, mut device: gpu.Device, pictures: [Option<Shown>]) {
+    let kept: Vec<BendSet> = []
+    let all = std.mem.take(mut rays.bends)
+    while all.len() > 0 {
+        let one = all.pop() ?? break
+        let there = true
+        for layer in [one.bones, one.moves] {
+            let at = layer.picture.to_u64()
+            there = there && at < pictures.len() && (if pictures[at] is .Some(shown) { shown.made == layer.made } else { false })
+        }
+        if there { kept.push(move one); continue }
+        if one.group is .Some(group) { device.free_group(group) }
+        if one.table.buffer is .Some(buffer) { device.free_buffer(buffer) }
+    }
+    rays.bends = move kept
+}
+
+/// Builds the trees of a thing from the corners that the card has just moved.
+fn RayScene.build_bent(mut rays: RayScene, mut device: gpu.Device, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let bent = std.mem.take(mut rays.bent[at]) ?? return
+    if rays.meshes[bent.mesh.to_u64()] is .Some(mesh) {
+        for copy in 0..bent.count {
+            let place = (bent.first + copy * bent.rows) * 16
+            if copy < bent.trees.len() { device.rebuild_tree(bent.trees[copy], rays.buffer, place, mesh.triangles.to_u32()) } else { bent.trees.push(device.tree(rays.buffer, place, mesh.triangles.to_u32(), true)?) }
+        }
+    }
+    rays.bent[at] = .Some(move bent)
+}

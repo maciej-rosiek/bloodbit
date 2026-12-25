@@ -16,6 +16,7 @@ struct View {
     pictures: Vec<(Image, gpu.Picture)> = []
     /// For each part that is a pass over the whole picture.
     steps: Vec<Option<Step>> = []
+    rays: Option<RayScene> = .None
     copy: gpu.Group
     /// The large picture of the last frame is there.
     gathered: bool = false
@@ -26,8 +27,10 @@ fn Image.format(image: Image) -> gpu.Format {
     match image {
         .Occlusion | .SoftOcclusion => .R8,
         .Glow(_) | .Rim(_) | .Colour | .FlatLight | .Light | .Blurred | .Toned | .Soft | .Large | .Bare | .Gathered | .OldGathered | .Facts | .OldFacts => .Rgba16,
-        .Normal | .FlatNormal | .Weights | .Shown => .Rgba8,
-        .Motion | .FlatMotion => .RgHalf,
+        .Traced | .TraceGuide | .OldTraceGuide | .Drift | .TraceColour | .SoftTraced | .WideTraced | .Reservoir | .Estimate | .OldReservoir | .OldEstimate => .Rgba16,
+        .Guide | .OldGuide | .Albedo | .Normal | .FlatNormal | .Weights | .Shown => .Rgba8,
+        .Motion | .FlatMotion | .Moments | .OldMoments => .RgHalf,
+        .TraceLight | .OldTraceLight => .Rgba32,
         .FlatDepth => .R32,
         .Edges => .Rg8,
         .Depth | .SunShadow | .LampShadow => .Depth,
@@ -35,12 +38,12 @@ fn Image.format(image: Image) -> gpu.Format {
 }
 
 /// The solid things paint it, with all samples of each pixel.
-fn Image.many(image: Image) -> bool { image == .Colour || image == .Normal || image == .Motion || image == .Depth }
+fn Image.many(image: Image) -> bool { image == .Colour || image == .Normal || image == .Motion || image == .Albedo || image == .Depth }
 
 fn Image.slot(image: Image, samples: u32) -> gpu.Slot {
     if image == .SunShadow || image == .LampShadow { return .Compared }
     if image.many() { return if samples > 1 { .Many } else { .Exact } }
-    if image == .FlatDepth { .Exact } else { .Plain }
+    if image == .FlatDepth || image == .TraceLight || image == .OldTraceLight { .Exact } else { .Plain }
 }
 
 /// `light`: the size of the light when all things are drawn.
@@ -58,7 +61,7 @@ fn Image.size(image: Image, view: (u32, u32), light: (u32, u32), whole: (u32, u3
 fn smaller(size: (u32, u32), more: u32) -> (u32, u32) { (std.num.max(((size.0 + 1) / 2) >> more, 1), std.num.max(((size.1 + 1) / 2) >> more, 1)) }
 
 fn Read.slot(read: Read, samples: u32) -> gpu.Slot {
-    match read { .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers => .Uniform }
+    match read { .World => .World, .Rays => .Rows, .Pictures | .Colours => .Array, .Panorama => .Plain, .Tiled => .Sampler, .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers | .Lamps => .Uniform }
 }
 
 fn View.picture(view: View, image: Image) -> gpu.Picture {
@@ -66,13 +69,24 @@ fn View.picture(view: View, image: Image) -> gpu.Picture {
     view.pictures[0].1
 }
 
-fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound {
+fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound fails { gpu.Error } {
     match read {
         .Image(image) => .View(view.picture(image).view),
         .Grades => .View(me.grades.view),
         .Area => .View(me.area.view),
         .Search => .View(me.search.view),
         .Smooth => .Sampler(me.smooth),
+        .World => {
+            if view.rays is .Some(rays) && rays.world is .Some(world) { .World(world) } else { fail gpu.Error { message: "no ray acceleration structure" } }
+        }
+        .Rays => {
+            if view.rays is .Some(rays) { .Rows(rays.buffer, view.wish.rays.bytes()) } else { fail gpu.Error { message: "no ray buffer" } }
+        }
+        .Pictures => .View(if view.rays is .Some(rays) && rays.pictures.sheets is .Some(sheets) { sheets.view } else { me.blank_array.view }),
+        .Colours => .Light(if view.rays is .Some(rays) && rays.pictures.sheets is .Some(sheets) { sheets.view } else { me.blank_array.view }),
+        .Panorama => .Light(if view.rays is .Some(rays) && rays.pictures.panorama is .Some(panorama) { panorama.picture.view } else { me.blank.view }),
+        .Tiled => .Sampler(me.tiled),
+        .Lamps => .Uniform(me.sampled, SAMPLED * 4),
         .Numbers => .Uniform(me.screen, SCREEN * 4),
     }
 }
@@ -97,10 +111,14 @@ fn Renderer.painter(mut me: Renderer, part: Part, samples: u32) -> str needs { g
     key
 }
 
-fn Renderer.drop_view(mut me: Renderer) {
+/// Retire the pictures, bindings and acceleration structures of this view.
+pub fn Renderer.drop_view(mut me: Renderer) {
     if std.mem.take(mut me.view) is .Some(old) {
         for (_, picture) in old.pictures { me.device.free_picture(picture) }
         for step in old.steps { if step is .Some(step) { me.device.free_group(step.group) } }
+        if std.mem.take(mut old.rays) is .Some(rays) {
+            rays.free(mut me.device)
+        }
         me.device.free_group(old.copy)
         if old.grower is .Some(grower) { me.device.free_grower(grower) }
     }
@@ -110,6 +128,7 @@ fn Renderer.drop_view(mut me: Renderer) {
 fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     if me.view is .Some(old) { if old.asked == (across, down) && old.wish == wish { return } }
     me.drop_view()
+    me.history = 0
     let scale = std.f32.min(me.quality.scale, 1.0)
     let width = std.num.max((across.to_f32() * scale).to_u32(), 1)
     let height = std.num.max((down.to_f32() * scale).to_u32(), 1)
@@ -122,11 +141,20 @@ fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) ne
     }
     let copy = me.device.group(me.copy_layout, [.View(pictures[0].1.view)])?
     let view = View { asked: (across, down), width, height, wish, plan: move plan, pictures: move pictures, copy, grower: if wish.growth == .Learned { .Some(me.device.grower((width, height), (across, down))?) } else { .None } }
+    if wish.rays.copies > 0 {
+        let usage = if wish.hardware { gpu.ROWS | gpu.BUILD_INPUT } else { gpu.ROWS }
+        let rays = RayScene { buffer: me.device.buffer(usage, wish.rays.bytes())?, room: wish.rays, shelf: Shelf.new(wish.rays.meshes) }
+        if wish.hardware {
+            rays.entries = .Some(me.device.buffer(gpu.BUILD_INPUT, wish.rays.copies * ENTRY * 4)?)
+            rays.world = .Some(me.device.world(wish.rays.copies.to_u32())?)
+        }
+        view.rays = .Some(move rays)
+    }
     for part in view.plan.parts {
         if part.work != .Whole { view.steps.push(.None); continue }
         let key = me.painter(part, wish.samples)?
         let bounds: Vec<gpu.Bound> = []
-        for read in part.reads { bounds.push(me.bound(view, read)) }
+        for read in part.reads { bounds.push(me.bound(view, read)?) }
         if me.painters.get_view(key) is .Some(painter) { view.steps.push(.Some(Step { pipeline: painter.pipeline, group: me.device.group(painter.layout, bounds)? })) }
     }
     me.view = .Some(move view)

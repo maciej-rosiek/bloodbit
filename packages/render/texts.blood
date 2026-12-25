@@ -1,7 +1,7 @@
 /// The texts of all shaders.
 namespace render
 
-const FILES: [str; 37] = ["sieve", "hide", "seeing", "cut", "ways", "around", "bloom_down", "bloom_up", "occlusion", "occlusion_soft", "occlusion_over", "frame", "surface_start", "surface_end", "canvas_start", "canvas_end", "paper", "copy", "whole", "screen", "flatten", "flatten_motion", "finish", "view", "motion_blur", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end", "ffx_a", "ffx_fsr1", "gather", "keep", "stretch"]
+const FILES: [str; 45] = ["trace", "layer", "bend", "gather_rays", "resolve_rays", "sample_lights", "keep_light", "filter_light", "sieve", "hide", "seeing", "cut", "ways", "around", "bloom_down", "bloom_up", "occlusion", "occlusion_soft", "occlusion_over", "frame", "surface_start", "surface_end", "canvas_start", "canvas_end", "paper", "copy", "whole", "screen", "flatten", "flatten_motion", "finish", "view", "motion_blur", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end", "ffx_a", "ffx_fsr1", "gather", "keep", "stretch"]
 
 /// The texts of the shaders by the names of their files, and the tables of SMAA.
 pub struct Texts { files: std.Map<str, str>, smaa_area: Vec<u8>, smaa_search: Vec<u8> }
@@ -23,7 +23,9 @@ const EXTENSION: str = "#extension GL_EXT_samplerless_texture_functions : requir
 fn Texts.part(texts: Texts, part: Part) -> str {
     let text = if part.define == "" { EXTENSION } else { "$EXTENSION#define ${part.define} 1\n" }
     if part.large { text = "$text#define LARGE 1\n" }
+    if part.define == "HARDWARE_RAYS" { text = "$text#extension GL_EXT_ray_query : require\n" }
     for i in 0..part.reads.len() { if part.reads[i] == .Numbers { text = "$text#define NUMBERS $i\n${texts.file("screen")}" } }
+    if part.shader == "trace" { text = "$text#ifdef IN_FRAGMENT\n${texts.file("ways")}#endif\n" }
     if part.shader == "upscale" || part.shader == "sharpen" {
         return "$text#ifdef IN_FRAGMENT\n#define A_GPU 1\n#define A_GLSL 1\n${texts.file("ffx_a")}${texts.file(part.shader)}${texts.file("ffx_fsr1")}${texts.file("${part.shader}_end")}#endif\n"
     }
@@ -42,6 +44,11 @@ fn Texts.sieve(texts: Texts, file: str, step: str, late: bool) -> gpu.Source {
 }
 
 fn Texts.hide(texts: Texts, step: str, many: bool) -> gpu.Source { gpu.Source { stage: .Compute, name: "hide", code: "#define $step 1\n${if many { "#define MANY 1\n" } else { "" }}${texts.file("hide")}" } }
+
+fn Texts.bend(texts: Texts, step: str) -> gpu.Source { gpu.Source { stage: .Compute, name: "bend", code: "$EXTENSION#define $step 1\n${texts.file("bend")}" } }
+
+/// What paints a picture of a material into a layer for the rays.
+fn Texts.layer(texts: Texts) -> str { "$EXTENSION#ifdef IN_FRAGMENT\n${texts.file("layer")}#endif\n" }
 
 /// A step of the picture of the surroundings.
 fn Texts.around(texts: Texts, define: str) -> str { "$EXTENSION#ifdef IN_FRAGMENT\n#define $define 1\n${texts.file("ways")}${texts.file("around")}#endif\n" }
@@ -108,7 +115,8 @@ fn Texts.look(texts: Texts, look: stage.Look, globals: stage.Block) -> LookText 
 fn LookText.corners(text: LookText) -> gpu.Source { gpu.Source { stage: .Vertex, name: "look", code: text.code.clone() } }
 fn LookText.pixels(text: LookText) -> gpu.Source { gpu.Source { stage: .Fragment, name: "look", code: text.code.clone() } }
 
-/// The same with the motion of each pixel.
+/// Write diffuse albedo beside the motion of each pixel.
+fn LookText.sampled(text: LookText) -> LookText { LookText { code: "#define SAMPLED_LIGHTS 1\n${text.code}", holed: text.holed, solid: text.solid } }
 fn LookText.moving(text: LookText) -> LookText { LookText { code: "#define MOTION 1\n${text.code}", holed: text.holed, solid: text.solid } }
 
 /// What the shadow of a look with holes needs.
@@ -132,11 +140,13 @@ pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block) ->
             sources.push(gpu.Source { stage: .Fragment, name: part.shader.clone(), code: texts.part(part) })
         }
     }
+    sources.push(gpu.Source { stage: .Fragment, name: "layer", code: texts.layer() })
     for yes in [false, true] {
         for step in SIEVE_STEPS { sources.push(texts.sieve("sieve", step, yes)) }
         for step in CUT_STEPS { sources.push(texts.sieve("cut", step, yes)) }
         for step in HIDE_STEPS { sources.push(texts.hide(step, yes)) }
     }
+    for step in BEND_STEPS { sources.push(texts.bend(step)) }
     for define in ["FROM_PANORAMA", "FROM_FACES", "SMALLER", "ROUGHER"] { sources.push(gpu.Source { stage: .Fragment, name: "around", code: texts.around(define) }) }
     for look in looks {
         let text = texts.look(look, globals)
@@ -146,6 +156,7 @@ pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block) ->
         if text.solid {
             sources.push(text.moving().corners())
             sources.push(text.moving().pixels())
+            sources.push(text.moving().sampled().pixels())
         }
     }
     sources
@@ -154,8 +165,10 @@ pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block) ->
 /// Wishes that together need every pass over the whole picture.
 fn every_wish() -> Vec<Wish> {
     let wishes: Vec<Wish> = []
+    wishes.push(Wish { rays: RayRoom { copies: 1 } })
+    if !(std.os.target() is .Wasm) { wishes.push(Wish { rays: RayRoom { copies: 1 }, hardware: true }) }
     for samples in [1u32, 4] {
-        wishes.push(Wish { samples, looks_read: true, smooth: true, grows: true, motion_blur: true, bloom: true, occlusion: true })
+        wishes.push(Wish { samples, sampled: true, looks_read: true, smooth: true, grows: true, motion_blur: true, bloom: true, occlusion: true })
         wishes.push(Wish { samples })
         wishes.push(Wish { samples, grows: true, growth: .Stretched })
         for view in [stage.View.Depth, .Normal, .Motion, .Light] { wishes.push(Wish { samples, view }) }

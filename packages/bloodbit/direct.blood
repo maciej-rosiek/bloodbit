@@ -1,0 +1,126 @@
+/// A still picture of diffuse light, traced on the CPU.
+namespace bloodbit
+
+@derive(Copy) struct Sample {
+    node: Node = Node.NONE
+    normal: geo.Vec3 = geo.Vec3.ZERO
+    depth: f32 = 0.0
+    light: geo.Colour = geo.Colour.BLACK
+    variance: f32 = 0.0
+}
+
+/// Linear light and the surfaces it fell on. Ask for pixels with or without the noise filter.
+pub struct Direct { width: u32, height: u32, count: u32, samples: Vec<Sample> }
+
+fn incident(hit: Hit, lamp: Light) -> geo.Colour {
+    let way = lamp.at.sub(hit.at)
+    let square = way.dot(way)
+    let facing = hit.normal.dot(way)
+    if facing <= 0.0 || square < 0.000001 || lamp.reach <= 0.0 || square >= lamp.reach * lamp.reach || lamp.energy <= 0.0 { return geo.Colour.BLACK }
+    let fraction = square / (lamp.reach * lamp.reach)
+    let fade = 1.0 - fraction * fraction
+    geo.hex(lamp.colour).to_linear().scale(lamp.energy * facing * fade * fade / (square * std.f32.sqrt(square)))
+}
+
+/// Uniform proposals, weighted reservoir, then one visibility query for the winner.
+fn Scene.draw_lamp(mut me: Scene, hit: Hit, lamps: [Light], tries: u32, mut chance: geo.Chance) -> geo.Colour {
+    let total: f32 = 0.0
+    let chosen = geo.Colour.BLACK
+    let winner: u64 = 0
+    for _ in 0..tries {
+        let index = chance.below(lamps.len().to_i32()).to_u64()
+        let light = incident(hit, lamps[index])
+        let weight = light.brightness()
+        if weight <= 0.0 { continue }
+        total += weight
+        if chance.single() * total < weight { chosen = light; winner = index }
+    }
+    if total == 0.0 { return geo.Colour.BLACK }
+    if lamps[winner].shadow {
+        let start = hit.at.add(hit.normal.scale(0.0005))
+        let way = lamps[winner].at.sub(start)
+        if me.cast(ray(start, way)) is .Some(blocker) && blocker.distance < way.length() { return geo.Colour.BLACK }
+    }
+    chosen.scale(total * lamps.len().to_f32() / (tries.to_f32() * chosen.brightness()))
+}
+
+/// Trace point lights in world space with the current camera. Each sample tries several lights and casts at most one shadow ray.
+pub fn Scene.direct(mut me: Scene, width: u32, height: u32, lamps: [Light], tries: u32 = 8, samples: u32 = 2, seed: i32 = 1) -> Direct {
+    let chance = geo.Chance.new(seed)
+    let image: Vec<Sample> = []
+    let aspect = width.to_f32() / std.f32.max(1.0, height.to_f32())
+    for y in 0..height {
+        for x in 0..width {
+            let at = vec2((x.to_f32() + 0.5) / width.to_f32(), (y.to_f32() + 0.5) / height.to_f32())
+            let line = me.ray(at, aspect)
+            let hit = me.cast(line) ?? { image.push(Sample {}); continue }
+            let mean = geo.Colour.BLACK
+            let spread: f32 = 0.0
+            if lamps.len() > 0 {
+                for i in 0..samples {
+                    let light = me.draw_lamp(hit, lamps, tries, mut chance)
+                    let delta = light.brightness() - mean.brightness()
+                    mean = mean.lerp(light, 1.0 / (i + 1).to_f32())
+                    spread += delta * (light.brightness() - mean.brightness())
+                }
+            }
+            let variance = if samples > 1 { spread / samples.to_f32() / (samples - 1).to_f32() } else { mean.brightness() * mean.brightness() }
+            image.push(Sample { node: hit.node, normal: hit.normal, depth: hit.distance, light: mean, variance })
+        }
+    }
+    Direct { width, height, count: samples, samples: move image }
+}
+
+fn filtered(input: [Sample], width: u64, index: u64, step: i64, estimate: bool = false) -> Sample {
+    let centre = input[index]
+    if centre.node == Node.NONE { return centre }
+    let sum = geo.Colour.BLACK
+    let weight: f32 = 0.0
+    let spread: f32 = 0.0
+    let second: f32 = 0.0
+    for dy in [-step, 0, step] {
+        let y = (index / width).to_i64() + dy
+        if y < 0 || y >= (input.len() / width).to_i64() { continue }
+        for dx in [-step, 0, step] {
+            let x = (index % width).to_i64() + dx
+            if x < 0 || x >= width.to_i64() { continue }
+            let other = input[y.to_u64() * width + x.to_u64()]
+            if other.node != centre.node || centre.normal.dot(other.normal) < 0.9 { continue }
+            let depth = (other.depth - centre.depth) / (0.03 * centre.depth * step.to_f32() + 0.0001)
+            let change = other.light.brightness() - centre.light.brightness()
+            let noise = 0.0001 + 9.0 * (centre.variance + other.variance)
+            let kernel = (if dx == 0 { 2.0f32 } else { 1.0 }) * (if dy == 0 { 2.0f32 } else { 1.0 })
+            let edge = if estimate { 0.0 } else { change * change / noise }
+            let w = kernel / (1.0 + depth * depth + edge)
+            weight += w
+            sum = sum.add(other.light.scale(w))
+            if estimate { second += w * other.light.brightness() * other.light.brightness() }
+            spread += other.variance * w * w
+        }
+    }
+    let result = centre
+    result.light = sum.scale(1.0 / weight)
+    result.variance = spread / (weight * weight)
+    if estimate {
+        let mean = result.light.brightness()
+        result.variance = std.f32.max(result.variance, (second / weight - mean * mean) * 0.25)
+    }
+    result
+}
+
+/// Zero passes shows the raw estimate. Up to five passes double the spacing each time.
+pub fn Direct.pixels(me: Direct, passes: u32 = 3) -> Pixels {
+    let image = me.samples[0..me.samples.len()].to_vec()
+    let step: i64 = 1
+    for _ in 0..std.num.min(passes, 5) {
+        let next = [filtered(image, me.width.to_u64(), i, step, step == 1 && me.count <= 2) for i in 0..image.len()]
+        image = move next
+        step *= 2
+    }
+    let bytes: Vec<u8> = []
+    for pixel in image {
+        let c = pixel.light.to_shown()
+        for value in [c.r, c.g, c.b, 1.0] { bytes.push(geo.channel(value).to_u8()) }
+    }
+    Pixels { width: me.width, height: me.height, bytes: move bytes, single: true }
+}

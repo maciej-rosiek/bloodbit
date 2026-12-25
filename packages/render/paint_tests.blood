@@ -92,6 +92,252 @@ fn tells_of_a_wrong_shader(mut renderer: Renderer, mut scene: stage.Stage) needs
     assert renderer.new_complaints().is_empty()
 }
 
+fn behind_camera(mut scene: stage.Stage, box: u32, z: f32) {
+    let instances: Vec<f32> = []
+    stage.push_instance(mut instances, geo.placed(geo.vec3(0.0, 0.0, z), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.rgb(1.0, 0.0, 0.0), geo.Vec4 {})
+    scene.set_instances(box, move instances)
+}
+
+fn traces_outside_the_view(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    scene.sun.energy = 0.0
+    scene.lamps.push(stage.Lamp { at: geo.vec3(0.0, 0.0, 6.0), energy: 40.0, reach: 30.0, shadow: true })
+    let look = scene.look("shader_type spatial;\nuniform float metalness;\nuniform float roughness;\nvoid fragment() { ALBEDO = vec3(1.0); }\n")
+    let material = scene.material(look)
+    let _ = scene.still(stage.box(geo.Vec3.ONE), material)
+    let (lit, sky) = renderer.look_at_two(mut scene)?
+    assert lit[0] > 200 && sky == [0u8, 0, 255]
+    assert renderer.view is .Some(view) && view.wish.hardware == renderer.device.ray_queries
+    let plain = scene.look(PLAIN)
+    let red = scene.material(plain)
+    let blocker = scene.still(stage.box(geo.Vec3.ONE), red)
+    behind_camera(mut scene, blocker, 4.5)
+    scene.things[blocker.to_u64()].seen = false
+    assert renderer.look_at_two(mut scene)?.0[0] == 0
+    behind_camera(mut scene, blocker, 8.0)
+    assert renderer.look_at_two(mut scene)?.0 == lit
+    scene.lamps.clear()
+    scene.things[blocker.to_u64()].seen = true
+    scene.set(material, "metalness", [1.0])
+    scene.set(material, "roughness", [0.0])
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 0, 0]
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 0, 0]
+    scene.show(blocker, false)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    scene.remove(blocker)
+    assert renderer.look_at_two(mut scene, 33)?.0 == sky
+}
+
+fn RayMesh.told(mesh: RayMesh) -> (u32, u64, u64) { (mesh.version, mesh.first, if mesh.tree is .Some(tree) { tree.handle } else { 0 }) }
+
+fn Renderer.mesh_told(me: Renderer, mesh: u32) -> (u32, u64, u64) {
+    if me.view is .Some(view) && view.rays is .Some(rays) && rays.meshes[mesh.to_u64()] is .Some(one) { return one.told() }
+    (0, 0, 0)
+}
+
+fn traces_what_moves(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    let white = [255u8, 255, 255]
+    let sky = [0u8, 0, 255]
+    let look = scene.look(PLAIN)
+    let material = scene.material(look)
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    let mesh = scene.things[box.to_u64()].mesh
+    assert renderer.look_at_two(mut scene)? == (white, sky)
+    let made = renderer.mesh_told(mesh)
+    for x in [5.0f32, 0.2, -5.0, 0.0] {
+        let instances: Vec<f32> = []
+        stage.push_instance(mut instances, geo.placed(geo.vec3(x, 0.0, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.rgb(1.0, 1.0, 1.0), geo.Vec4 {})
+        scene.set_instances(box, move instances)
+        assert renderer.look_at_two(mut scene)?.0 == (if std.f32.abs(x) < 1.0 { white } else { sky })
+    }
+    assert renderer.mesh_told(mesh) == made
+    let many: Vec<f32> = []
+    for i in 0..200 { stage.push_instance(mut many, geo.placed(geo.vec3(0.0, 0.0, -i.to_f32()), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.rgb(1.0, 1.0, 1.0), geo.Vec4 {}) }
+    scene.set_instances(box, move many)
+    assert renderer.look_at_two(mut scene)? == (white, sky)
+    let flat: Vec<f32> = []
+    stage.push_instance(mut flat, geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.Vec3.ZERO), geo.rgb(1.0, 1.0, 1.0), geo.Vec4 {})
+    scene.set_instances(box, move flat)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    let mirrored: Vec<f32> = []
+    stage.push_instance(mut mirrored, geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.vec3(-1.0, 1.0, 1.0)), geo.rgb(1.0, 1.0, 1.0), geo.Vec4 {})
+    scene.set_instances(box, move mirrored)
+    assert renderer.look_at_two(mut scene)?.0 == white
+    for size in [0.01f32, 9.0, 1.0] {
+        scene.reshape(box, stage.box(geo.vec3(size, size, 0.1)))
+        assert renderer.look_at_two(mut scene)?.1 == (if size > 2.0 { white } else { sky })
+    }
+    assert renderer.mesh_told(mesh) != made
+    for round in 0..3u32 {
+        let balls: Vec<u32> = []
+        for i in 0..4 { balls.push(scene.still(stage.ball(0.2 + round.to_f32() * 0.1, 0.4, 16, 8 + round * 4), material)) }
+        assert renderer.look_at_two(mut scene)? == (white, sky)
+        for ball in balls { scene.remove(ball) }
+    }
+    scene.remove(box)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+}
+
+/// Two bones and the shapes of one copy as the picture that `BONES` reads: each bone goes to its own place, and one shape has its share.
+fn two_bones(first: geo.Vec3, second: geo.Vec3, share: f32) -> Vec<u8> {
+    let numbers: Vec<f32> = []
+    for at in [first, second] { for number in [1.0f32, 0.0, 0.0, at.x, 0.0, 1.0, 0.0, at.y, 0.0, 0.0, 1.0, at.z] { numbers.push(number) } }
+    for number in [0.0f32, share] { numbers.push(number) }
+    let bytes: Vec<u8> = []
+    for number in numbers { let bits = number.to_bits(); for step in 0..4u32 { bytes.push((bits >> (step * 8) & 255).to_u8()) } }
+    while bytes.len() < 768 * 16 { bytes.push(0) }
+    bytes
+}
+
+fn shaped_copies(places: [geo.Vec3], shapes: f32) -> Vec<f32> {
+    let instances: Vec<f32> = []
+    for at in places { stage.push_instance(mut instances, geo.placed(at, geo.Quat.IDENTITY, geo.Vec3.ONE), geo.rgb(1.0, 1.0, 1.0), geo.vec4(0.0, shapes, 0.0, 0.0)) }
+    instances
+}
+
+fn bends_by_bones(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    let white = [255u8, 255, 255]
+    let sky = [0u8, 0, 255]
+    let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D bones : filter_nearest;\nuniform sampler2D moves : filter_nearest;\nvoid fragment() { ALBEDO = vec3(1.0); }\n")
+    let material = scene.material(look)
+    let still = geo.Vec3.ZERO
+    let far = geo.vec3(5.0, 0.0, 0.0)
+    let bones = scene.picture(stage.Picture { width: 768, height: 1, pixels: .Rgba32, layers: [two_bones(still, far, 0.0)] })
+    // The one shape moves each corner five metres up. 0x4500 is 5 as half a number.
+    let up: Vec<u8> = [if i % 16 == 3 { 0x45u8 } else { 0 } for i in 0..8192u32]
+    let moves = scene.picture(stage.Picture { width: 1024, height: 1, pixels: .Rgba16, layers: [move up] })
+    scene.set_picture(material, "bones", .Some(bones))
+    scene.set_picture(material, "moves", .Some(moves))
+    let mesh = stage.ball(0.5, 1.0, 24, 16)
+    for corner in 0..mesh.numbers.len() / stage.CORNER {
+        let at = corner * stage.CORNER
+        // Half of the second bone, half of the first one, and all corners have the same move.
+        mesh.numbers[at + 9] = 1.0
+        mesh.numbers[at + 11] = 1.0
+        mesh.numbers[at + 13] = 32640.0
+    }
+    mesh.low = geo.vec3(-6.0, -6.0, -6.0)
+    mesh.high = mesh.low.neg()
+    let ball = scene.still(move mesh, material)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    for (first, second, seen) in [(still, still, white), (far, far.neg(), white), (far, far, sky), (geo.vec3(0.4, 0.0, 0.0), still, white)] {
+        scene.repaint(bones, 0, two_bones(first, second, 0.0))
+        assert renderer.look_at_two(mut scene)?.0 == seen
+        assert renderer.look_at_two(mut scene)?.0 == seen
+    }
+    scene.repaint(bones, 0, two_bones(still, still, 1.0))
+    scene.set_instances(ball, shaped_copies([still], 3.0))
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    scene.set_instances(ball, shaped_copies([far, geo.vec3(0.0, -5.0, 0.0)], 3.0))
+    assert renderer.look_at_two(mut scene)?.0 == white
+    scene.set_instances(ball, shaped_copies([far, still, far.neg()], 0.0))
+    assert renderer.look_at_two(mut scene)?.0 == white
+    scene.show(ball, false)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    scene.show(ball, true)
+    assert renderer.look_at_two(mut scene)?.0 == white
+    scene.remove(ball)
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    if renderer.view is .Some(view) && view.rays is .Some(rays) { assert rays.shelf.free.len() == 1 && rays.shelf.free[0].1 == rays.room.meshes } else { assert false }
+}
+
+/// Red on the left and see-through green on the right, in quarters.
+fn two_colours() -> stage.Picture {
+    stage.Picture { width: 4, height: 4, layers: [[if i % 4 == 0 { if i / 4 % 4 < 2 { 255u8 } else { 0 } } else if i % 4 == 1 { if i / 4 % 4 < 2 { 0 } else { 255 } } else if i % 4 == 2 { 0 } else if i / 4 % 4 < 2 { 255 } else { 0 } for i in 0..64]] }
+}
+
+fn beside(mut scene: stage.Stage, box: u32, x: f32) {
+    let instances: Vec<f32> = []
+    stage.push_instance(mut instances, geo.placed(geo.vec3(x, 0.0, 0.0), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.rgb(1.0, 1.0, 1.0), geo.Vec4 {})
+    scene.set_instances(box, move instances)
+}
+
+const PICTURED: str = "shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D picture : source_color, filter_nearest;\nuniform float cutoff;\nuniform vec2 repeat = vec2(1.0);\nvoid fragment() { vec4 paint = texture(picture, UV * repeat); if (paint.a < cutoff) discard; ALBEDO = paint.rgb; }\n"
+
+fn traces_pictures(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    let red = [255u8, 0, 0]
+    let green = [0u8, 255, 0]
+    let sky = [0u8, 0, 255]
+    let look = scene.look(PICTURED)
+    let material = scene.material(look)
+    let picture = scene.picture(two_colours())
+    scene.set_picture(material, "picture", .Some(picture))
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    beside(mut scene, box, 0.25)
+    assert renderer.look_at_two(mut scene)? == (red, sky)
+    beside(mut scene, box, -0.25)
+    assert renderer.look_at_two(mut scene)?.0 == green
+    scene.set(material, "cutoff", [0.5])
+    assert renderer.look_at_two(mut scene)?.0 == sky
+    beside(mut scene, box, 0.25)
+    assert renderer.look_at_two(mut scene)?.0 == red
+    scene.set(material, "repeat", [2.0, 2.0])
+    beside(mut scene, box, -0.125)
+    assert renderer.look_at_two(mut scene)?.0 == red
+    scene.set(material, "repeat", [1.0, 1.0])
+    scene.repaint(picture, 0, Vec.filled(64, 255u8))
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 255, 255]
+    let others: Vec<u32> = []
+    for i in 0..6u32 {
+        let more = scene.material(look)
+        scene.set_picture(more, "picture", .Some(scene.picture(stage.Picture { width: 8 << i, height: 4, layers: [Vec.filled(((8 << i) * 16).to_u64(), 255u8)] })))
+        let one = scene.still(stage.box(geo.Vec3.ONE), more)
+        behind_camera(mut scene, one, 9.0 + i.to_f32())
+        others.push(one)
+    }
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 255, 255]
+    for one in others { scene.remove(one) }
+    scene.set_picture(material, "picture", .None)
+    assert renderer.look_at_two(mut scene)?.0 == [255u8, 255, 255]
+}
+
+/// One lamp gives rough metal and shine the same light with rays and without.
+fn shines_as_without_rays(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.background = geo.Colour.BLACK
+    scene.ambient_energy = 0.0
+    scene.sun.energy = 0.0
+    scene.lamps.push(stage.Lamp { at: geo.vec3(0.9, 0.7, 2.6), energy: 2.0, reach: 30.0, shadow: true })
+    let look = scene.look("shader_type spatial;\nuniform vec4 colour : source_color;\nuniform float metalness;\nuniform float roughness;\nvoid fragment() { ALBEDO = colour.rgb; METALLIC = metalness; ROUGHNESS = roughness; }\n")
+    let material = scene.material(look)
+    scene.set(material, "colour", [0.8, 0.5, 0.2, 1.0])
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    for (metal, rough) in [(1.0f32, 1.0f32), (1.0, 0.6), (0.0, 0.4), (0.0, 0.9), (0.5, 0.5)] {
+        scene.set(material, "metalness", [metal])
+        scene.set(material, "roughness", [rough])
+        scene.ray_tracing = false
+        let plain = renderer.look_at_two(mut scene)?.0
+        scene.ray_tracing = true
+        scene.change_mesh(scene.things[box.to_u64()].mesh, stage.box(geo.Vec3.ONE))
+        let traced = renderer.look_at_two(mut scene)?.0
+        assert plain[0] > 40
+        for i in 0..3u64 { assert std.f32.abs(plain[i].to_f32() - traced[i].to_f32()) <= 3.0 }
+    }
+}
+
+fn Renderer.sky_at(mut me: Renderer, mut scene: stage.Stage, lift: f32) -> [u8; 3] needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.camera.place = geo.placed(geo.Vec3.ZERO, geo.Quat.turned(geo.Vec3.RIGHT, lift), geo.Vec3.ONE)
+    me.look_at_two(mut scene)?.0
+}
+
+fn sees_the_sky(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    scene.ambient_energy = 0.0
+    scene.sky = .Some(stage.Sky { top: geo.rgb(1.0, 0.0, 0.0), middle: geo.rgb(0.0, 1.0, 0.0), ground: geo.rgb(0.0, 0.0, 1.0) })
+    let behind = scene.still(stage.box(geo.Vec3.ONE), scene.material(scene.look(PLAIN)))
+    behind_camera(mut scene, behind, 50.0)
+    for lift in [-0.1f32, -0.7, -1.5] { assert renderer.sky_at(mut scene, lift)? == [0u8, 0, 255] }
+    let high = renderer.sky_at(mut scene, 1.5)?
+    let low = renderer.sky_at(mut scene, 0.1)?
+    assert high[0] > 250 && high[1] < 30 && high[2] == 0
+    assert low[0] > 90 && low[1] > low[0] && low[2] == 0
+    scene.ambient = geo.rgb(0.0, 1.0, 0.0)
+    scene.ambient_energy = 1.0
+    assert renderer.sky_at(mut scene, -0.7)? == [0u8, 255, 255]
+}
+
 fn leaves_no_memory(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     let look = scene.look(PLAIN)
     let material = scene.material(look)
@@ -277,6 +523,62 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         tells_of_a_wrong_shader(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        traces_outside_the_view(mut renderer, mut scene)?
+        if renderer.device.ray_queries {
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_what_moves(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            sees_the_sky(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            bends_by_bones(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_pictures(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            shines_as_without_rays(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            renderer.device.ray_queries = false
+            traces_outside_the_view(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_what_moves(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            sees_the_sky(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            bends_by_bones(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_pictures(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            shines_as_without_rays(mut renderer, mut scene)?
+            renderer.device.ray_queries = true
+        } else {
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_what_moves(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            sees_the_sky(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            bends_by_bones(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            traces_pictures(mut renderer, mut scene)?
+            renderer.forget()
+            scene = a_stage(mut scene)
+            shines_as_without_rays(mut renderer, mut scene)?
+        }
         renderer.forget()
         scene = a_stage(mut scene)
         leaves_no_memory(mut renderer, mut scene)?

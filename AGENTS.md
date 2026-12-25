@@ -35,6 +35,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](docs/sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
+  **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an

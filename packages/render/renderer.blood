@@ -7,6 +7,7 @@ const FRAME: u64 = 1624
 const FRAME_START: u64 = 160
 /// The numbers of `screen.glsl`.
 const SCREEN: u64 = 84
+const SAMPLED: u64 = 4 + 256 * 8
 /// The bytes for the numbers that every look can read.
 const GLOBALS: u64 = 4096
 /// There is room for so many copies at first.
@@ -16,6 +17,7 @@ struct Program {
     layout: gpu.GroupLayout
     /// Paints the motion of each pixel too.
     moving: bool
+    sampled: bool = false
     sifted: Sifted
     /// How the solid picture and the shadow are drawn; the records of the corners are missing.
     solid: gpu.PipelineShape
@@ -104,6 +106,8 @@ pub struct Renderer {
     /// How many pixels the camera moved this picture.
     shift: geo.Vec2 = geo.Vec2 {}
     before: Option<geo.Matrix> = Option.None
+    sampled: gpu.Buffer
+    history: u64 = 0
     screen: gpu.Buffer
     painters: std.Map<str, Painter> = std.Map.new()
     area: gpu.Picture
@@ -115,6 +119,8 @@ pub struct Renderer {
     grades: gpu.Picture
     samplers: std.Map<u32, gpu.Sampler> = std.Map.new()
     smooth: gpu.Sampler
+    /// For pictures that go on beyond their edge.
+    tiled: gpu.Sampler
     blank: gpu.Picture
     blank_array: gpu.Picture
     programs: Vec<Option<Program>> = []
@@ -133,6 +139,7 @@ pub struct Renderer {
     sieve: Option<Sieve> = Option.None
     hidden_by: Option<Hider> = Option.None
     cutter: Option<Cutter> = Option.None
+    bender: Option<Bender> = Option.None
     view: Option<View> = Option.None
     view_version: u32 = 0
     quality: Quality
@@ -193,8 +200,10 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, asked: Quality) 
     let search = device.picture(gpu.TextureShape { width: 64, height: 16, format: .R8 })?
     device.fill(area, 0, 0, texts.smaa_area)
     device.fill(search, 0, 0, texts.smaa_search)
+    let sampled = device.buffer(gpu.UNIFORM, SAMPLED * 4)?
+    let tiled = device.sampler(gpu.SamplerShape { mips: true, wrap: true, anisotropy: 4 })?
     let screen = device.buffer(gpu.UNIFORM, SCREEN * 4)?
-    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], suns: eyes[1..5].to_vec(), compare, shadow, no_shadow, screen, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, blank, blank_array, quality, rows: move rows }
+    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], suns: eyes[1..5].to_vec(), compare, shadow, no_shadow, screen, sampled, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, tiled, blank, blank_array, quality, rows: move rows }
 }
 
 /// Draws from now on with another quality.
@@ -279,7 +288,7 @@ fn Renderer.sync_forms(mut me: Renderer, scene: stage.Stage) needs { gpu.Native,
     }
 }
 
-fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving: bool) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving: bool, sampled: bool) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let slots: Vec<gpu.Slot> = [.Uniform]
     for slot in look.textures {
         slots.push(if slot.flat == .Array { .Array } else { .Plain })
@@ -290,10 +299,10 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving
     let whole = me.device.layout([me.frame_layout.slots(), layout.slots()])?
     let code = me.texts.look(look, globals)
     let vertex = me.device.shader(code.corners())?
-    let (solid_vertex, fragment) = if moving { (me.device.shader(code.moving().corners())?, me.device.shader(code.moving().pixels())?) } else { (vertex, me.device.shader(code.pixels())?) }
+    let (solid_vertex, fragment) = if moving { (me.device.shader(code.moving().corners())?, me.device.shader(if sampled { code.moving().sampled().pixels() } else { code.moving().pixels() })?) } else { (vertex, me.device.shader(code.pixels())?) }
     if look.canvas {
         let flat = me.device.layout([me.frame_layout.slots(), layout.slots(), me.printer.layout.slots()])?
-        return Program { layout: move layout, moving, sifted: sifted(look), solid: flat_shape(flat, vertex, fragment) }
+        return Program { layout: move layout, moving, sampled, sifted: sifted(look), solid: flat_shape(flat, vertex, fragment) }
     }
     let blend = match look.blend {
         .Solid => gpu.Blend.None,
@@ -305,7 +314,7 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving
         layout: whole
         vertex: solid_vertex
         fragment: .Some(fragment)
-        targets: if blended { [gpu.Format.Rgba16] } else if moving { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf] } else { [gpu.Format.Rgba16, gpu.Format.Rgba8] }
+        targets: if blended { [gpu.Format.Rgba16] } else if sampled { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf, gpu.Format.Rgba8] } else if moving { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf] } else { [gpu.Format.Rgba16, gpu.Format.Rgba8] }
         blend
         depth: if look.through && blended { .Ignore } else if look.through { .WriteAlways } else if blended || !look.depth_kept { .Test } else { .Write }
         samples: me.quality.samples
@@ -317,7 +326,7 @@ fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving
         if code.holes() is .Some(source) { holes = .Some(me.device.shader(source)?) }
         shadow = .Some(gpu.PipelineShape { layout: whole, vertex, fragment: holes, depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })
     }
-    Program { layout: move layout, moving, sifted: sifted(look), solid: move solid, shadow: move shadow }
+    Program { layout: move layout, moving, sampled, sifted: sifted(look), solid: move solid, shadow: move shadow }
 }
 
 fn Renderer.sampler_of(mut me: Renderer, slot: stage.TextureSlot) -> gpu.Sampler needs { gpu.Nri } fails { gpu.Error } {
@@ -387,19 +396,20 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         let index = material.look.to_u64()
         let look = scene.looks[index]
         let moving = me.view is .Some(view) && view.plan.has(.Motion) && !look.canvas && look.blend == .Solid
-        if me.programs[index] is .Some(old) && old.moving != moving {
+        let sampled = moving && me.view is .Some(view) && view.plan.has(.Albedo)
+        if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled) {
             me.drop_program(index)
             for k in 0..std.num.min(i, me.skins.len()) { if scene.materials[k].look == material.look { me.drop_skin(k) } }
         }
         if me.programs[index] is .None {
             let program = try {
                 if look.faults.len() > 0 { fail gpu.Error { message: std.text.join(look.faults, "\n") } }
-                me.program(look, scene.globals, moving)?
+                me.program(look, scene.globals, moving, sampled)?
             } catch {
                 gpu.Error { message } => {
                     let words = explained(look, message)
                     if !me.complaints.contains(words) { me.complaints.push(words) }
-                    me.program(look.loud(), scene.globals, moving)?
+                    me.program(look.loud(), scene.globals, moving, sampled)?
                 }
             }
             if look.canvas { me.made[index][place_of(.Full)] = .Some(Made { solid: me.device.pipeline(program.solid)? }) }
@@ -480,6 +490,8 @@ fn Renderer.sweep(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.
 
 /// Frees what the card holds of a stage, before another stage with the same looks takes its place.
 pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
+    me.history = 0
+    if me.view is .Some(view) && view.wish.rays.copies > 0 { me.drop_view() }
     for shape in std.mem.take(mut me.shapes) { if shape is .Some(shape) { me.device.free_buffer(shape.corners); me.device.free_buffer(shape.indices) } }
     me.held.clear()
     me.rows.shelf = Shelf.new(me.rows.half)
@@ -743,22 +755,62 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     for look in scene.looks { for slot in look.textures { if slot.source != .Given { looks_read = true } } }
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
-    Wish { sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), view: scene.effects.view }
+    Wish { rays: ray_room(scene), sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), view: scene.effects.view }
 }
 
 /// Draws the stage as part of the frame that `gpu.Device.start` began. The picture it returns has the size asked for,
 /// with the colours of a screen.
 pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     me.pictures_drawn += 1
-    me.ensure_view(wish_of(scene, me.quality), across, down)?
+    let wish = wish_of(scene, me.quality)
+    wish.hardware = me.device.ray_queries && wish.rays.copies > 0
+    if wish.rays.copies > 0 && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }
+    if wish.rays.copies > 0 && wish.growth.gathers() { wish.growth = .Sharpened }
+    if wish.rays.meshes > MAX_MESH_ROWS || wish.rays.copies > MAX_COPIES { fail gpu.Error { message: "too much for ray tracing: at most 65,536 things, and 700,000 triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
+    if me.view is .Some(old) && wish.rays.copies > 0 && old.wish.hardware == wish.hardware && old.wish.rays.holds(wish.rays) { wish.rays = old.wish.rays }
+    me.ensure_view(wish, across, down)?
     let (width, height, moving) = if me.view is .Some(view) { (view.width, view.height, view.plan.has(.Motion)) } else { (1u32, 1u32, false) }
     me.sweep(scene)
-    me.sync_things(scene, moving)?
+    if wish.rays.copies == 0 { me.sync_things(scene, moving)? }
     me.sync_pictures(scene)?
-    me.sync_lamps(scene)?
+    if wish.rays.copies == 0 { me.sync_lamps(scene)? }
     me.sync_around(scene)?
     me.sync_tint(scene)?
     me.sync_materials(scene)?
+    if wish.rays.copies > 0 {
+        let view = std.mem.take(mut me.view) ?? fail gpu.Error { message: "no ray view" }
+        let shown = view.picture(.Shown)
+        me.drawn_calls = 0
+        me.drawn_triangles = 0
+        me.tally.clear()
+        if scene.covered {
+            me.device.pass([gpu.Paint { view: shown.view, clear: .Some([0.0, 0.0, 0.0, 1.0]) }], .None).end()
+        } else {
+            let aspect = width.to_f32() / height.to_f32()
+            let projection = scene.camera.projection(aspect)
+            let seen = projection.mul(scene.camera.place.inverse().matrix())
+            me.before = .Some(turned_over(me.before ?? seen))
+            me.write_screen(scene, projection, [width.to_f32(), height.to_f32(), across.to_f32(), down.to_f32()], [0.0, 0.0, 0.0, 0.0])
+            me.before = .Some(seen)
+            let rays = std.mem.take(mut view.rays) ?? fail gpu.Error { message: "no ray data" }
+            me.device.mark("ray pictures")
+            me.sync_layers(mut rays, scene)?
+            rays.drop_bends(mut me.device, me.pictures)
+            rays.bring_meshes(mut me.device, scene)?
+            let bent = me.bend(mut rays, scene)?
+            rays.write(mut me.device, scene, seen, bent)
+            let rebind = std.mem.replace(mut rays.pictures.rebind, false)
+            view.rays = .Some(move rays)
+            if rebind { me.bind_rays(mut view)? }
+            for i in 0..view.plan.parts.len() {
+                me.device.mark(view.plan.parts[i].name)
+                me.paint_whole(view, i)
+            }
+        }
+        me.device.mark("menus")
+        me.view = .Some(move view)
+        return shown
+    }
     me.sync_forms(scene)?
     let looks = me.write_frame(scene, width, height)
     let seen = Sight { sides: sides_of(looks) }
@@ -768,6 +820,10 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     me.count_sifted()
     let view = std.mem.take(mut me.view) ?? fail gpu.Error { message: "no view" }
     let shown = view.picture(.Shown)
+    if view.plan.has(.Albedo) && !scene.covered {
+        me.write_sampled(scene)
+        me.history = if scene.filter_light { scene.sampled_lights.len() } else { 0 }
+    } else { me.history = 0 }
     if scene.covered { me.device.pass([gpu.Paint { view: shown.view, clear: .Some([0.0, 0.0, 0.0, 1.0]) }], .None).end() } else {
         let eye = scene.camera.place.origin
         let metres = if scene.camera.perspective { 2.0 * std.f32.tan(geo.radians(scene.camera.size) / 2.0) / height.to_f32() } else { scene.camera.size / height.to_f32() }
@@ -820,6 +876,7 @@ fn Renderer.draw_solid(mut me: Renderer, view: View, scene: stage.Stage, seen: S
     let first = again is .None
     let clears: Vec<(Image, [f32; 4])> = [(.Colour, [sky.r, sky.g, sky.b, 0.0]), (.Normal, [0.5, 0.5, 1.0, 0.0])]
     if view.plan.has(.Motion) { clears.push((.Motion, [0.0, 0.0, 0.0, 0.0])) }
+    if view.plan.has(.Albedo) { clears.push((.Albedo, [0.0, 0.0, 0.0, 0.0])) }
     let paints: Vec<gpu.Paint> = []
     for (image, clear) in clears { paints.push(gpu.Paint { view: view.picture(image).view, clear: if first { .Some(clear) } else { .None } }) }
     let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: view.picture(.Depth).view, clear: first }))

@@ -1,0 +1,160 @@
+/// The pictures of all materials that rays meet, as the layers of one: a ray can hit any of them, and a browser cannot choose between many textures.
+/// The card paints them from the pictures of the renderer, so each of them may have its own size and form.
+namespace render
+
+const LAYER_SIDE: u32 = 2048
+const MOST_LAYERS: u64 = 256
+const LAYER_BYTES: u64 = 192 * 1024 * 1024
+/// The names of the pictures in `Standard`, in the order of the row.
+const PARTS: [str; 4] = ["picture", "bumps", "orm", "glow"]
+
+@derive(Copy, Eq) struct Layer { picture: u32, made: u32, version: u32 }
+
+struct RayPictures {
+    sheets: Option<gpu.Picture> = .None
+    layers: Vec<Option<Layer>> = []
+    /// For each mip level a buffer with its size.
+    sizes: Vec<gpu.Buffer> = []
+    panorama: Option<Shown> = .None
+    /// The copies need other layers, the light may be another one, and the shader needs other pictures.
+    changed: bool = false
+    repainted: bool = false
+    rebind: bool = false
+}
+
+fn RayPictures.free(mut pictures: RayPictures, mut device: gpu.Device) {
+    if pictures.sheets is .Some(sheets) { device.free_picture(sheets) }
+    for size in pictures.sizes { device.free_buffer(size) }
+    pictures.sheets = .None
+    pictures.sizes.clear()
+    pictures.layers.clear()
+}
+
+fn RayPictures.layer_of(pictures: RayPictures, picture: u32) -> Option<u64> {
+    for i in 0..pictures.layers.len() { if pictures.layers[i] is .Some(layer) && layer.picture == picture { return .Some(i) } }
+    .None
+}
+
+/// For each of `PARTS` the picture that the material has.
+fn pictures_of(scene: stage.Stage, material: u32) -> [Option<u32>; 4] {
+    let found: [Option<u32>; 4] = [.None; 4]
+    let one = scene.materials[material.to_u64()]
+    let look = scene.looks[one.look.to_u64()]
+    for i in 0..look.textures.len() {
+        if look.textures[i].flat != .Plain { continue }
+        for k in 0..4u64 { if look.textures[i].name == PARTS[k] { found[k] = one.pictures[i] } }
+    }
+    found
+}
+
+/// For each of `PARTS` its layer, counted from 1. 0 is white.
+fn RayPictures.layers_of(pictures: RayPictures, scene: stage.Stage, material: u32) -> [f32; 4] {
+    let layers: [f32; 4] = [0.0; 4]
+    let found = pictures_of(scene, material)
+    for k in 0..4u64 { if found[k] is .Some(picture) && pictures.layer_of(picture) is .Some(layer) { layers[k] = (layer + 1).to_f32() } }
+    layers
+}
+
+/// The side of the layers and how many there are: as large as the largest picture, as long as all of them fit.
+fn layer_room(largest: u32, count: u64) -> (u32, u64) {
+    let side: u32 = 4
+    while side < largest && side < LAYER_SIDE { side *= 2 }
+    let layers = std.num.min(up_to(4, count), MOST_LAYERS)
+    while layers * side.to_u64() * side.to_u64() * 16 / 3 > LAYER_BYTES { side /= 2 }
+    (side, layers)
+}
+
+/// Brings the pictures that the things need, once they are read, and forgets the others.
+fn Renderer.sync_layers(mut me: Renderer, mut rays: RayScene, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let panorama: Option<Shown> = if scene.around is .Some(around) { me.panorama(around) } else { .None }
+    let same = if panorama is .Some(new) { if rays.pictures.panorama is .Some(old) { old.made == new.made && old.version == new.version } else { false } } else { rays.pictures.panorama is .None }
+    if !same { rays.pictures.panorama = panorama; rays.pictures.rebind = true; rays.pictures.repainted = true }
+
+    let asked: Vec<bool> = Vec.filled(scene.materials.len(), false)
+    let wanted: Vec<Layer> = []
+    let known: Vec<bool> = Vec.filled(me.pictures.len(), false)
+    let largest: u32 = 0
+    for thing in scene.things {
+        if !traceable(scene, thing) || asked[thing.material.to_u64()] { continue }
+        asked[thing.material.to_u64()] = true
+        for found in pictures_of(scene, thing.material) {
+            let picture = found ?? continue
+            let at = picture.to_u64()
+            if at >= me.pictures.len() || known[at] || wanted.len() == MOST_LAYERS { continue }
+            let shown = me.pictures[at] ?? continue
+            known[at] = true
+            wanted.push(Layer { picture, made: shown.made, version: shown.version })
+            largest = std.num.max(largest, std.num.max(shown.picture.shape.width, shown.picture.shape.height))
+        }
+    }
+    if wanted.len() > 0 {
+        let (side, count) = layer_room(largest, std.num.max(wanted.len(), rays.pictures.layers.len()))
+        let fits = if rays.pictures.sheets is .Some(sheets) { sheets.shape.width == side && rays.pictures.layers.len() == count } else { false }
+        if !fits {
+            rays.pictures.free(mut me.device)
+            let mips = stage.copies(side, side, true)
+            rays.pictures.sheets = .Some(me.device.picture(gpu.TextureShape { width: side, height: side, layers: count.to_u32(), mips, format: .Rgba8, flat: .Array, drawn: true })?)
+            rays.pictures.layers = Vec.filled(count, .None)
+            for mip in 0..mips {
+                let size = me.device.buffer(gpu.UNIFORM, 16)?
+                me.device.write_floats(size, 0, [(side >> mip).to_f32(), 0.0, 0.0, 0.0])
+                rays.pictures.sizes.push(size)
+            }
+            rays.pictures.changed = true
+            rays.pictures.rebind = true
+        }
+    }
+    for i in 0..rays.pictures.layers.len() {
+        let old = rays.pictures.layers[i] ?? continue
+        if wanted.any(|one| one.picture == old.picture && one.made == old.made) { continue }
+        rays.pictures.layers[i] = .None
+        rays.pictures.changed = true
+    }
+    for one in wanted {
+        let place = rays.pictures.layer_of(one.picture)
+        if place is .Some(at) && rays.pictures.layers[at] == .Some(one) { continue }
+        let at: u64 = 0
+        if place is .Some(old) { at = old } else {
+            while rays.pictures.layers[at] is .Some(_) { at += 1 }
+            rays.pictures.changed = true
+        }
+        rays.pictures.layers[at] = .Some(one)
+        rays.pictures.repainted = true
+        let shown = me.pictures[one.picture.to_u64()] ?? continue
+        me.device.write_floats(rays.buffer, (RAY_SIZES + at) * 16, [shown.picture.shape.width.to_f32(), shown.picture.shape.height.to_f32(), 0.0, 0.0])
+        me.paint_layer(rays.pictures, shown.picture, at.to_u32())?
+    }
+}
+
+fn Renderer.paint_layer(mut me: Renderer, pictures: RayPictures, from_: gpu.Picture, layer: u32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let sheets = pictures.sheets ?? return
+    let key = "layer"
+    if !me.painters.contains(key) {
+        let layout = me.device.group_layout([.Plain, .Sampler, .Uniform])?
+        let pipeline = whole_pipeline(mut me.device, layout, me.texts, key, me.texts.layer(), [.Rgba8])?
+        me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
+    }
+    for mip in 0..sheets.shape.mips {
+        let onto = me.device.layer(sheets, layer, mip)?
+        if me.painters.get_view(key) is .Some(painter) {
+            let group = me.device.group(painter.layout, [.View(from_.view), .Sampler(me.tiled), .Uniform(pictures.sizes[mip.to_u64()], 16)])?
+            let pass = me.device.pass([gpu.Paint { view: onto }], .None)
+            pass.pipeline(painter.pipeline)
+            pass.group(0, group)
+            pass.draw(3, 1, 0)
+            pass.end()
+            me.device.free_group(group)
+        }
+        me.device.free_view(onto)
+    }
+}
+
+/// Gives the first part of the plan the pictures that are there now.
+fn Renderer.bind_rays(mut me: Renderer, mut view: View) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let key = me.painter(view.plan.parts[0], view.wish.samples)?
+    let bounds: Vec<gpu.Bound> = []
+    for read in view.plan.parts[0].reads { bounds.push(me.bound(view, read)?) }
+    let old = view.steps[0] ?? return
+    me.device.free_group(old.group)
+    if me.painters.get_view(key) is .Some(painter) { view.steps[0] = .Some(Step { pipeline: painter.pipeline, group: me.device.group(painter.layout, bounds)? }) }
+}

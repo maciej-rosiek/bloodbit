@@ -1,0 +1,96 @@
+/// Mirrors, rough metal, glass, pictures and bounced light with automatic hardware ray queries on supported Vulkan cards. May freeze slow devices. Drag to orbit, 1 for raw rays, 2 to remove the unseen shade, 3 to let the red ball roll, 4 to let the knight walk.
+namespace rays
+
+@derive(Copy) struct Rays {
+    warning: Option<(bloodbit.Control, bloodbit.Control)> = .None
+    shade: bloodbit.Node = bloodbit.Node.NONE
+    ball: bloodbit.Node = bloodbit.Node.NONE
+    rolls: bool = false
+    way: f32 = 0.0
+    knight: bloodbit.Node = bloodbit.Node.NONE
+    walks: bool = false
+    round: f32 = 2.2
+}
+
+const HIDDEN: [str; 6] = ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "Round_Shield"]
+
+/// Light and dark tiles with a joint around each.
+fn tiles() -> bloodbit.Pixels {
+    let bytes: Vec<u8> = []
+    for y in 0..64u32 {
+        for x in 0..64u32 {
+            let shade: u8 = if x % 32 == 0 || y % 32 == 0 { 70 } else if (x / 32 + y / 32) % 2 == 0 { 225 } else { 120 }
+            for byte in [shade, shade, shade, 255] { bytes.push(byte) }
+        }
+    }
+    bloodbit.Pixels { width: 64, height: 64, bytes }
+}
+
+/// Bars with holes between them.
+fn lattice() -> bloodbit.Pixels { bloodbit.Pixels { width: 8, height: 8, bytes: [if i % 32 < 8 || i / 32 % 4 < 2 { 255u8 } else { 0 } for i in 0..256] } }
+
+fn build(mut app: bloodbit.App) -> Rays {
+    app.orbit(distance: 7.5, target: .{ y: 1.35 }, lift: 0.17)
+    app.scene.ray_tracing = true
+    app.scene.sky = .None
+    app.scene.background = 0x171f30
+    app.scene.ambient = 0x10121a
+    app.scene.plane(12.0, 14.0, colour: 0xc4c6cf, picture: app.scene.texture(tiles()), repeat: .{ x: 6.0, y: 7.0 }, roughness: 0.3)
+    app.scene.box(9.0, 7.0, 0.2, at: .{ y: 3.5, z: -3.2 }, material: app.material("examples/rays/bricks.material", 4.0))
+    app.scene.box(1.3, 2.2, 0.05, at: .{ x: -3.1, y: 1.1, z: 0.9 }, turn: .{ y: 0.9 }, colour: 0xffc27a, metalness: 1.0, roughness: 0.45, picture: app.scene.texture(lattice()), repeat: .{ x: 2.0, y: 4.0 }, cutoff: 0.5, both_sides: true, sharp: true)
+    for (x, colour) in [(-4.4f32, 0xb93722u32), (4.4, 0x176c83)] {
+        app.scene.box(0.2, 7.0, 10.0, at: .{ x, y: 3.5 }, colour: colour)
+    }
+    app.scene.sphere(1.28, at: .{ x: -1.25, y: 1.28, z: -0.5 }, metalness: 1.0, roughness: 0.05)
+    app.scene.sphere(0.98, at: .{ x: 1.25, y: 0.98, z: 0.55 }, colour: 0x9fe5ff, alpha: 0.22)
+    app.scene.box(1.15, 1.8, 1.15, at: .{ x: 1.95, y: 0.9, z: -1.5 }, turn: .{ y: 0.4 }, colour: 0xe87522)
+    let ball = app.scene.sphere(0.48, at: .{ x: -0.27, y: 0.48, z: 1.28 }, colour: 0xe04123, roughness: 0.15)
+    app.scene.box(5.0, 0.45, 0.1, at: .{ y: 4.1, z: 4.5 }, unlit: true, colour: 0xffddaa)
+    let shade = app.scene.box(1.6, 0.2, 1.4, at: .{ y: 5.2, z: -0.6 })
+    app.scene.lamp(at: .{ x: -1.0, y: 6.5, z: 0.0 }, colour: 0xffe6cc, energy: 45.0)
+    app.scene.lamp(at: .{ x: 3.0, y: 3.2, z: 2.0 }, colour: 0x81ceff, energy: 5.0)
+    let knight = app.model("examples/rays/knight.model")
+    for name in HIDDEN { if app.scene.find(knight, name) is .Some(part) { app.scene.show(part, false) } }
+    app.scene.play(knight, "Walking_A", speed: 0.0, start: 0.2)
+    let rays = Rays { shade, ball, knight }
+    rays.put_knight(mut app)
+    rays
+}
+
+fn Rays.put_knight(me: Rays, mut app: bloodbit.App) {
+    let at = bloodbit.around(me.round, 0.8)
+    app.scene.move_to(me.knight, .{ x: at.x - 1.9, z: at.z + 2.6 })
+    app.scene.turn_to(me.knight, y: -me.round)
+}
+
+impl bloodbit.Game for Rays {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Rays", width: 800, height: 450 } }
+    fn start(mut app: bloodbit.App) -> Rays {
+        let warning = app.menu.native_warning("Ray tracing may freeze a slow computer.\nSave your work before starting.")
+        if warning is .Some(_) { return Rays { warning } }
+        build(mut app)
+    }
+    fn turn(mut me: Rays, mut app: bloodbit.App) {
+        if me.warning is .Some((panel, start)) {
+            if app.clicked(start) { app.menu.remove(panel); me = build(mut app) }
+            return
+        }
+        if app.input.pressed(.One) { app.scene.filter_light = !app.scene.filter_light }
+        if app.input.pressed(.Two) { app.scene.show(me.shade, !app.scene.shown(me.shade)) }
+        if app.input.pressed(.Three) { me.rolls = !me.rolls }
+        if app.input.pressed(.Four) {
+            me.walks = !me.walks
+            app.scene.play(me.knight, "Walking_A", speed: if me.walks { 1.0 } else { 0.0 })
+        }
+        if me.walks {
+            me.round -= app.seconds * 1.4
+            me.put_knight(mut app)
+        }
+        if me.rolls {
+            me.way += app.seconds
+            app.scene.move_to(me.ball, .{ x: bloodbit.sin(me.way) * 2.4 - 0.27, y: 0.48, z: 1.28 + bloodbit.sin(me.way * 2.0) * 0.5 })
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Rays>() } }

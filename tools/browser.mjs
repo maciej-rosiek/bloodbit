@@ -124,6 +124,9 @@ async function look() {
         const state = async () => (await send("Runtime.evaluate", { expression: "document.documentElement.dataset.state" })).result.value;
         const until = async (...wanted) => {
             while (!wanted.includes(await state())) {
+                if (await state() === "waiting") {
+                    await send("Runtime.evaluate", { expression: `document.querySelector('#start-demo button[value="full"]')?.click()` });
+                }
                 if (performance.now() - from > PATIENCE_MS) throw new Error(`The game did not come to its end in ${PATIENCE_MS / 1000} s; it is ${await state()}.`);
                 await nap(50);
             }

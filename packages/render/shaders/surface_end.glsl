@@ -99,6 +99,9 @@ layout(location = 1) out vec4 painted_normal;
 #ifdef MOTION
 // The way since the last picture, as a part of the picture.
 layout(location = 2) out vec2 painted_motion;
+#ifdef SAMPLED_LIGHTS
+layout(location = 3) out vec4 painted_albedo;
+#endif
 #endif
 #endif
 #endif
@@ -201,14 +204,10 @@ void engine_light() {
     float to_half = max(dot(NORMAL, half_way), 0.0);
     // In the picture of the surroundings a small shine would become a bright dot elsewhere.
     float rough = max(ROUGHNESS * ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
-    float square = rough * rough;
-    float under = to_half * to_half * (square - 1.0) + 1.0;
-    float spread = square / (PI * under * under);
-    float seen = 0.5 / max(to_light * sqrt(square + (1.0 - square) * to_eye * to_eye) + to_eye * sqrt(square + (1.0 - square) * to_light * to_light), 0.000001);
     vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
     vec3 shine = base + (1.0 - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
     DIFFUSE_LIGHT += light * (1.0 - shine) * (1.0 - METALLIC) / PI;
-    SPECULAR_LIGHT += light * spread * seen * shine;
+    SPECULAR_LIGHT += light * engine_mirrors(to_light, to_eye, to_half, rough * rough) * shine;
 }
 
 void engine_shine() {
@@ -242,14 +241,6 @@ void engine_lamp(int number) {
         if (more.y >= 0.0) ATTENUATION *= engine_lamplight(int(more.y), more.z, place.xyz, lit_place, lit_normal, away, place.w < 1.5);
     }
     engine_shine();
-}
-
-// Part of the light of the sky that a surface throws back, after Karis; the numbers are those of DFGApprox in three.js (MIT).
-vec3 engine_sky_shine(vec3 base) {
-    vec4 r = ROUGHNESS * vec4(-1.0, -0.0275, -0.572, 0.022) + vec4(1.0, 0.0425, 1.04, -0.04);
-    float a = min(r.x * r.x, exp2(-9.28 * clamp(dot(NORMAL, VIEW), 0.0, 1.0))) * r.x + r.y;
-    vec2 part = vec2(-1.04, 1.04) * a + r.zw;
-    return base * part.x + part.y;
 }
 
 vec3 engine_sky_seen(vec3 way, float rough) {
@@ -342,7 +333,7 @@ void main() {
     for (int i = 0; i < int(engine_counts.x); i++) engine_lamp(i);
 #ifndef NO_AMBIENT
     vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
-    vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_sky_shine(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC)) * AO;
+    vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;
     around = ALBEDO * matt + shine;
     DIFFUSE_LIGHT += matt;
     SPECULAR_LIGHT += shine;
@@ -365,6 +356,16 @@ void main() {
     painted_light.a = clamp(engine_brightness(around) / max(engine_brightness(painted_light.rgb), 0.0001), 0.0, 1.0);
     painted_normal = vec4(NORMAL * 0.5 + 0.5, ROUGHNESS);
 #ifdef MOTION
+#ifdef SAMPLED_LIGHTS
+#ifdef UNSHADED
+    painted_albedo = vec4(0.0);
+#else
+    painted_albedo = vec4(ALBEDO * (1.0 - METALLIC), 1.0);
+#ifndef NO_FOG
+    painted_albedo.rgb *= 1.0 - fog.a;
+#endif
+#endif
+#endif
     painted_motion = (seen_now.xy / seen_now.w - seen_before.xy / seen_before.w) * 0.5;
 #endif
 #endif

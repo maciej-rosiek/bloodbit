@@ -5,6 +5,8 @@ pub const INDICES: u16 = 8
 pub const UNIFORM: u16 = 16
 /// Numbers that shaders read, that `Device.compute` writes, and that tell how much to draw.
 pub const ROWS: u16 = 1
+pub const BUILD_INPUT: u16 = 256
+const SCRATCH: u16 = 64
 pub const WRITTEN: u16 = 2
 pub const DRAWS: u16 = 32
 
@@ -139,7 +141,7 @@ pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs 
     }, mut texture), "a texture of ${shape.width} x ${shape.height}")?
     let seen = view_of(texture, if shape.flat == .Array { 1 } else { 0 }, if depth { 2 } else { 0 }, 0)?
     let view = View { texture, seen, width: shape.width, height: shape.height, depth }
-    if (shape.format == .Rgba8 || shape.format == .Packed) && !shape.drawn {
+    if (shape.format == .Rgba8 || shape.format == .Packed) && (!shape.drawn || shape.flat == .Array) {
         check(Nri.texture_view(TextureViewDesc { texture, kind: if shape.flat == .Array { 1 } else { 0 }, format: (if shape.format == .Packed { Format.PackedLight } else { Format.Srgb8 }).number() }, mut view.light), "a view of a texture")?
     }
     if shape.drawn { view.painted = view_of(texture, if depth { 8 } else { 7 }, 0, 0)? }
@@ -149,6 +151,15 @@ pub fn Device.picture(mut device: Device, shape: TextureShape) -> Picture needs 
     device.takes(texture, shape.bytes())
     Picture { shape, view }
 }
+
+/// One mip level of one layer, to paint on. It goes with `free_view`.
+pub fn Device.layer(device: Device, picture: Picture, layer: u32, mip: u32) -> View needs { Nri } fails { Error } {
+    let painted: u64 = 0
+    check(Nri.texture_view(TextureViewDesc { texture: picture.view.texture, kind: 7, first_mip: mip.to_u16(), mips: 1, first_layer: layer.to_u16(), layers: 1 }, mut painted), "a view of a layer")?
+    View { texture: picture.view.texture, painted, width: std.num.max(picture.shape.width >> mip, 1), height: std.num.max(picture.shape.height >> mip, 1) }
+}
+
+pub fn Device.free_view(mut device: Device, view: View) { device.dig(.View(view.painted)) }
 
 pub fn Device.free_picture(mut device: Device, picture: Picture) {
     let view = picture.view
@@ -194,7 +205,7 @@ pub fn Device.sampler(device: Device, shape: SamplerShape) -> Sampler needs { Nr
 /// What a shader finds at one binding. A browser wants to know more of a texture than Vulkan: `Plain` ones go through a sampler,
 /// `Compared` ones through a comparing sampler, `Exact` ones are read pixel by pixel, and `Many` have more than one sample for each pixel.
 /// `Rows` is a buffer of any size, and `Written` one that `Device.compute` writes.
-@derive(Copy, Eq) pub enum Slot { Uniform, Rows, Written, Plain, Array, Volume, Compared, Exact, Many, Sampler, Comparer }
+@derive(Copy, Eq) pub enum Slot { World, Uniform, Rows, Written, Plain, Array, Volume, Compared, Exact, Many, Sampler, Comparer }
 
 fn Slot.number(slot: Slot) -> u8 {
     let web = std.os.target() is .Wasm
@@ -202,6 +213,7 @@ fn Slot.number(slot: Slot) -> u8 {
         .Sampler => 0,
         .Comparer => if web { 32 } else { 0 },
         .Uniform => 7,
+        .World => 10,
         .Rows => 8,
         .Written => 9,
         .Plain => 2,
@@ -247,7 +259,7 @@ pub fn Device.layout(device: Device, groups: [[Slot]]) -> Layout needs { Native,
 pub fn GroupLayout.slots(layout: GroupLayout) -> [Slot] { layout.slots.view_of() }
 
 /// What is bound to a slot.
-@derive(Copy) pub enum Bound { Uniform(Buffer, u64), Rows(Buffer, u64), Written(Buffer, u64), View(View), Light(View), Sampler(Sampler) }
+@derive(Copy) pub enum Bound { World(World), Uniform(Buffer, u64), Rows(Buffer, u64), Written(Buffer, u64), View(View), Light(View), Sampler(Sampler) }
 
 const POOL_SETS: u32 = 256
 
@@ -257,7 +269,7 @@ fn Device.set_for(mut device: Device, layout: u64) -> u64 needs { Nri } fails { 
     }
     if device.pools.len() == 0 || device.pools[device.pools.len() - 1].left == 0 {
         let raw: u64 = 0
-        check(Nri.pool(device.raw, PoolDesc { sets: POOL_SETS, samplers: POOL_SETS * 16, uniforms: POOL_SETS * 2, structured: POOL_SETS * 2, storage_structured: POOL_SETS, textures: POOL_SETS * 16 }, mut raw), "a pool for bindings")?
+        check(Nri.pool(device.raw, PoolDesc { sets: POOL_SETS, accelerations: if device.ray_queries { POOL_SETS } else { 0 }, samplers: POOL_SETS * 16, uniforms: POOL_SETS * 2, structured: POOL_SETS * 2, storage_structured: POOL_SETS, textures: POOL_SETS * 16 }, mut raw), "a pool for bindings")?
         device.pools.push(Pool { raw, left: POOL_SETS })
     }
     let last = device.pools.len() - 1
@@ -275,6 +287,7 @@ pub fn Device.group(mut device: Device, layout: GroupLayout, bounds: [Bound]) ->
     for i in 0..bounds.len() {
         let raw: u64 = 0
         match bounds[i] {
+            .World(world) => { raw = world.view }
             .Uniform(buffer, size) => {
                 check(Nri.buffer_view(BufferViewDesc { buffer: buffer.raw, size }, mut raw), "a view of a buffer")?
                 device.dig(.View(raw))
@@ -431,3 +444,51 @@ pub fn Device.computer(device: Device, layout: GroupLayout, shader: Shader) -> C
     check(Nri.compute(device.raw, ComputeDesc { layout: layout.alone, stage: StageDesc { stage: COMPUTING, code: shader.at, size: shader.size } }, mut raw), "a computer")?
     Computer { raw, layout: layout.alone }
 }
+
+/// The triangles of one mesh for hardware rays. `handle` is what a copy in a `World` names.
+/// `scratch` is there when the triangles move and the tree is built again and again.
+@derive(Copy) pub struct Tree { raw: u64, pub handle: u64, scratch: Option<Buffer> = .None }
+
+/// Builds the tree in this frame from three corners of four numbers for each triangle.
+pub fn Device.tree(mut device: Device, buffer: Buffer, offset: u64, count: u32, moves: bool = false) -> Tree needs { Nri } fails { Error } {
+    let raw: u64 = 0
+    let handle: u64 = 0
+    let bytes: u64 = 0
+    let size: u64 = 0
+    check(Nri.tree(device.raw, buffer.raw, offset, count, if moves { 1 } else { 0 }, mut raw, mut handle, mut bytes, mut size), "a tree of triangles")?
+    device.takes(raw, bytes)
+    let scratch = device.buffer(SCRATCH, size)?
+    Nri.build_tree(device.turn().draws, raw, buffer.raw, offset, count, scratch.raw)
+    if moves { return Tree { raw, handle, scratch: .Some(scratch) } }
+    device.free_buffer(scratch)
+    Tree { raw, handle }
+}
+
+/// Builds a tree that `moves` again from other corners. `Device.compute` has to write them before, so that no picture reads the old ones any more.
+pub fn Device.rebuild_tree(device: Device, tree: Tree, buffer: Buffer, offset: u64, count: u32) needs { Nri } {
+    if tree.scratch is .Some(scratch) { Nri.build_tree(device.turn().draws, tree.raw, buffer.raw, offset, count, scratch.raw) }
+}
+
+pub fn Device.free_tree(mut device: Device, tree: Tree) {
+    if tree.scratch is .Some(scratch) { device.free_buffer(scratch) }
+    device.dig(.Tree(tree.raw))
+}
+
+/// The copies of all trees and their shader binding.
+@derive(Copy) pub struct World { raw: u64, view: u64 }
+
+pub fn Device.world(mut device: Device, capacity: u32) -> World needs { Nri } fails { Error } {
+    let raw: u64 = 0
+    let view: u64 = 0
+    let bytes: u64 = 0
+    check(Nri.world(device.raw, capacity, mut raw, mut view, mut bytes), "a world for rays")?
+    device.takes(raw, bytes)
+    World { raw, view }
+}
+
+/// Sixteen numbers for each copy: three rows of its place, its number with the mask in the highest byte, the flags, and the handle of its tree.
+pub fn Device.build_world(device: Device, world: World, copies: Buffer, count: u32) needs { Nri } {
+    Nri.build_world(device.turn().draws, world.raw, copies.raw, count)
+}
+
+pub fn Device.free_world(mut device: Device, world: World) { device.dig(.World(world.raw)) }

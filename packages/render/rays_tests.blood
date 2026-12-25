@@ -1,0 +1,123 @@
+namespace render
+
+fn row_of(data: [f32], at: u64) -> geo.Vec3 { geo.vec3(data[at * 4], data[at * 4 + 1], data[at * 4 + 2]) }
+
+fn meets(data: [f32], node: u64, from_: geo.Vec3, way: geo.Vec3, limit: f32) -> bool {
+    let near: f32 = 0.0
+    let far = limit
+    for axis in 0..3i32 {
+        let one = (row_of(data, node).part(axis) - from_.part(axis)) / way.part(axis)
+        let two = (row_of(data, node + 1).part(axis) - from_.part(axis)) / way.part(axis)
+        near = std.f32.max(near, std.f32.min(one, two))
+        far = std.f32.min(far, std.f32.max(one, two))
+    }
+    near <= far
+}
+
+fn hit(data: [f32], triangle: u64, from_: geo.Vec3, way: geo.Vec3, best: f32) -> f32 {
+    let a = row_of(data, triangle * 3)
+    let edge = row_of(data, triangle * 3 + 1).sub(a)
+    let other = row_of(data, triangle * 3 + 2).sub(a)
+    let p = way.cross(other)
+    let det = edge.dot(p)
+    if det == 0.0 { return best }
+    let start = from_.sub(a)
+    let u = start.dot(p) / det
+    let q = start.cross(edge)
+    let v = way.dot(q) / det
+    let far = other.dot(q) / det
+    if u < 0.0 || v < 0.0 || u + v > 1.0 || far <= 0.0 { best } else { std.f32.min(best, far) }
+}
+
+/// How far the ray comes, and how many triangles it met, in the way of `trace.glsl`.
+fn walk(data: [f32], triangles: u64, from_: geo.Vec3, way: geo.Vec3) -> (f32, u64) {
+    let start = triangles * 6
+    let node = start
+    let best: f32 = 1000.0
+    let tried: u64 = 0
+    while node < data.len() / 4 {
+        if !meets(data, node, from_, way, best) { node = start + data[node * 4 + 3].to_u64(); continue }
+        let leaf = data[node * 4 + 7].to_u64()
+        for i in leaf / 8..leaf / 8 + leaf % 8 { best = hit(data, i, from_, way, best); tried += 1 }
+        node += 2
+    }
+    (best, tried)
+}
+
+test "a ray through the tree finds what a slow search finds, and tries few triangles" {
+    let mesh = stage.ball(1.0, 2.0, 48, 24)
+    mesh.join(stage.box(geo.vec3(0.4, 3.0, 0.4)), geo.placed(geo.vec3(1.5, 0.0, 0.3), geo.Quat.IDENTITY, geo.Vec3.ONE))
+    let count = mesh.full().to_u64() / 3
+    let (data, low, high) = mesh_rows(mesh, true)
+    assert data.len() / 4 <= count * TRIANGLE
+    assert low.y == -1.5 && high.y == 1.5
+    let tried: u64 = 0
+    let hits: u64 = 0
+    for i in 0..200 {
+        let turn = i.to_f32() * 0.37
+        let from_ = geo.vec3(geo.cos(turn) * 4.0, geo.sin(turn * 0.7) * 2.0, geo.sin(turn) * 4.0)
+        let way = geo.vec3(0.3 - from_.x, geo.cos(turn * 1.9) - from_.y, 0.21 - from_.z).normalized()
+        let slow: f32 = 1000.0
+        for k in 0..count { slow = hit(data, k, from_, way, slow) }
+        let (fast, some) = walk(data, count, from_, way)
+        assert fast == slow
+        tried += some
+        if fast < 1000.0 { hits += 1 }
+    }
+    assert hits > 100 && tried / 200 < count / 20
+}
+
+test "a mesh with bones keeps them behind its tree, and each of its copies has room of its own" {
+    let mesh = stage.ball(1.0, 2.0, 8, 4)
+    let triangles = mesh.full().to_u64() / 3
+    for corner in 0..mesh.corners().to_u64() {
+        let at = corner * stage.CORNER
+        mesh.numbers[at + 9] = corner.to_f32() + 1.0
+        for (i, number) in [(11u64, 1025.0f32), (12, 3.0), (13, 2570.0), (14, 60430.0)] { mesh.numbers[at + i] = number }
+    }
+    let (plain, _, _) = mesh_rows(mesh, true)
+    let (data, _, _) = mesh_rows(mesh, true, true)
+    assert data.len() == plain.len() + triangles * BONE_ROWS * 4 && data[0..plain.len()] == plain.view_of()
+    let last = data[data.len() - 4..data.len()]
+    assert last[0] == 1025.0 && last[1] == 3.0 && last[2] == 2570.0 + 14.0 * 65536.0 && last[3] >= 1.0 && last[3] <= mesh.corners().to_f32()
+    let scene = stage.Stage { ray_tracing: true }
+    let material = scene.material(scene.look("shader_type spatial;\nuniform sampler2D bones;\nvoid fragment() {}\n"))
+    let ball = scene.still(move mesh, material)
+    let numbers = scene.things[ball.to_u64()].instances.clone()
+    for _ in 0..300 { for i in 0..stage.INSTANCE { numbers.push(numbers[i]) } }
+    scene.set_instances(ball, move numbers)
+    let room = ray_room(scene)
+    assert room.copies >= 301 && room.meshes >= triangles * (6 + BONE_ROWS) * 302
+}
+
+test "many equal boxes still make a tree" {
+    let boxes: Vec<RayBox> = []
+    for i in 0..500 { boxes.push(RayBox { low: geo.Vec3.ZERO, high: geo.Vec3.ONE, at: i }) }
+    let nodes: Vec<f32> = []
+    branch(mut nodes, mut boxes, 0, 500, true, 0)
+    let found: Vec<bool> = Vec.filled(500, false)
+    for i in 0..nodes.len() / 8 { if nodes[i * 8 + 7] > 0.0 { found[nodes[i * 8 + 7].to_u64() - 1] = true } }
+    for one in found { assert one }
+    assert nodes.len() / 4 <= 500 * 4 && nodes[3].to_u64() == nodes.len() / 4
+}
+
+test "the layers for the pictures grow with them, and all of them fit" {
+    assert layer_room(1, 1) == (4, 4)
+    assert layer_room(300, 5) == (512, 8)
+    assert layer_room(9000, 4) == (2048, 4)
+    for count in [1u64, 30, 200, 900] {
+        let (side, layers) = layer_room(4096, count)
+        assert layers <= MOST_LAYERS && layers * side.to_u64() * side.to_u64() * 16 / 3 <= LAYER_BYTES
+    }
+}
+
+test "a corner keeps its colour, and its normal in two numbers" {
+    for packed in [0u32, 0xffffffff, 0x80402010, 0x00ffffff, 0xff000000] {
+        let bits = std.f32.to_bits(kept_colour(packed))
+        assert (bits & 0x7fffff) | ((bits >> 8) & 0x800000) == packed & 0xffffff
+        assert ((bits >> 23) & 0xff) - 64 == packed >> 26
+    }
+    assert folded(geo.vec3(0.0, 0.0, 1.0)) == (0.0, 0.0)
+    assert folded(geo.vec3(0.0, 2.0, 0.0)) == (0.0, 1.0)
+    assert folded(geo.vec3(0.0, 0.0, -1.0)) == (1.0, 1.0)
+}

@@ -113,3 +113,18 @@ fn Renderer.draw_lamp_shadows(mut me: Renderer, scene: stage.Stage, detail: Deta
     }
     pass.end()
 }
+
+/// Camera-space positions and linear colours. A negative radius skips the shadow test.
+fn Renderer.write_sampled(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } {
+    let count = std.num.min(scene.sampled_lights.len(), 256)
+    let view = scene.camera.place.inverse().matrix()
+    let numbers: Vec<f32> = [count.to_f32(), (me.pictures_drawn % 65536).to_f32(), if scene.filter_light && me.history == count { 1.0 } else { 0.0 }, if scene.filter_light { 1.0 } else { 0.0 }]
+    for i in 0..count {
+        let lamp = scene.sampled_lights[i]
+        let at = view.apply(lamp.at.with_w(1.0))
+        let colour = lamp.colour.to_linear().scale(std.f32.max(lamp.energy, 0.0))
+        let reach = std.f32.max(lamp.reach, 0.0)
+        for value in [at.x, at.y, at.z, if lamp.shadow { reach } else { -reach }, colour.r, colour.g, colour.b, 0.0] { numbers.push(value) }
+    }
+    me.device.write_floats(me.sampled, 0, numbers)
+}

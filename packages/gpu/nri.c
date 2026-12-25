@@ -1,4 +1,4 @@
-// NRI gives its functions as tables of pointers; Blood calls C by name. Each function here only passes a call on.
+// NRI gives its functions as tables of pointers; Blood calls C by name.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -7,6 +7,7 @@
 
 #include "Extensions/NRIDeviceCreation.h"
 #include "Extensions/NRIHelper.h"
+#include "Extensions/NRIRayTracing.h"
 #include "Extensions/NRIStreamer.h"
 #include "Extensions/NRISwapChain.h"
 #include "Extensions/NRIUpscaler.h"
@@ -14,6 +15,8 @@
 enum { X11, WAYLAND, WINDOWS, MACOS };
 
 static NriCoreInterface core;
+static NriRayTracingInterface rt;
+static uint32_t queries;
 static NriStreamerInterface streams;
 static NriSwapChainInterface chains;
 static NriUpscalerInterface growers;
@@ -47,16 +50,24 @@ int32_t gpu_open(uint32_t check, char* name, uint64_t name_room, NriDevice** dev
     desc.adapterDesc = &adapters[best];
     desc.enableNRIValidation = check != 0;
     desc.enableGraphicsAPIValidation = check != 0;
-    desc.disableVKRayTracing = true;
+    const char* portable = getenv("BLOODBIT_SOFTWARE_RAYS");
+    desc.disableVKRayTracing = portable && strcmp(portable, "1") == 0;
     desc.callbackInterface.MessageCallback = on_message;
     desc.callbackInterface.AbortExecution = go_on;
     result = nriCreateDevice(&desc, device);
+    if (result == NriResult_UNSUPPORTED && !desc.disableVKRayTracing) {
+        desc.disableVKRayTracing = true;
+        result = nriCreateDevice(&desc, device);
+    }
     if (result != NriResult_SUCCESS) return result;
     result = nriGetInterface(*device, NRI_INTERFACE(NriCoreInterface), &core);
     if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriStreamerInterface), &streams);
     if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriSwapChainInterface), &chains);
     if (result == NriResult_SUCCESS) result = nriGetInterface(*device, NRI_INTERFACE(NriUpscalerInterface), &growers);
     if (result == NriResult_SUCCESS) result = core.GetQueue(*device, NriQueueType_GRAPHICS, 0, queue);
+    queries = result == NriResult_SUCCESS && !desc.disableVKRayTracing &&
+        core.GetDeviceDesc(*device)->tiers.rayTracing >= 2 &&
+        nriGetInterface(*device, NRI_INTERFACE(NriRayTracingInterface), &rt) == NriResult_SUCCESS;
     return result;
 }
 
@@ -261,3 +272,111 @@ uint32_t gpu_learns(NriDevice* device) {
 }
 void gpu_free_grower(NriUpscaler* grower) { growers.DestroyUpscaler(grower); }
 void gpu_grow(NriCommandBuffer* commands, NriUpscaler* grower, const NriDispatchUpscaleDesc* desc) { growers.CmdDispatchUpscale(commands, grower, desc); }
+
+uint32_t gpu_ray_queries(void) { return queries; }
+
+static void ray_barrier(NriCommandBuffer* commands, NriAccessStage before, NriAccessStage after) {
+    NriGlobalBarrierDesc change = {before, after};
+    NriBarrierDesc barrier = {0};
+    barrier.globals = &change;
+    barrier.globalNum = 1;
+    core.CmdBarrier(commands, &barrier);
+}
+
+static const NriAccessStage BUILDS = {NriAccessBits_ACCELERATION_STRUCTURE | NriAccessBits_SCRATCH_BUFFER, NriStageBits_ACCELERATION_STRUCTURE};
+static const NriAccessStage TRACES = {NriAccessBits_ACCELERATION_STRUCTURE_READ, NriStageBits_FRAGMENT_SHADER};
+
+static uint64_t tree_size(const NriAccelerationStructure* tree) { return core.GetBufferDesc(rt.GetAccelerationStructureBuffer(tree))->size; }
+
+static NriBottomLevelGeometryDesc triangles(NriBuffer* buffer, uint64_t offset, uint32_t count) {
+    NriBottomLevelGeometryDesc geometry = {0};
+    geometry.flags = NriBottomLevelGeometryBits_OPAQUE_GEOMETRY;
+    geometry.type = NriBottomLevelGeometryType_TRIANGLES;
+    geometry.triangles.vertexBuffer = buffer;
+    geometry.triangles.vertexOffset = offset;
+    geometry.triangles.vertexNum = 3 * count;
+    geometry.triangles.vertexStride = 16;
+    geometry.triangles.vertexFormat = NriFormat_RGB32_SFLOAT;
+    return geometry;
+}
+
+// The triangles of one mesh, in its own space. When they move, the tree is built often.
+int32_t gpu_tree(NriDevice* device, NriBuffer* buffer, uint64_t offset, uint32_t count, uint32_t moves, NriAccelerationStructure** tree, uint64_t* handle, uint64_t* bytes, uint64_t* scratch) {
+    if (!queries) return NriResult_UNSUPPORTED;
+    NriBottomLevelGeometryDesc geometry = triangles(buffer, offset, count);
+    NriAccelerationStructureDesc desc = {0};
+    desc.type = NriAccelerationStructureType_BOTTOM_LEVEL;
+    desc.flags = moves ? NriAccelerationStructureBits_PREFER_FAST_BUILD : NriAccelerationStructureBits_PREFER_FAST_TRACE;
+    desc.geometryOrInstanceNum = 1;
+    desc.geometries = &geometry;
+    NriResult result = rt.CreatePlacedAccelerationStructure(device, NULL, 0, &desc, tree);
+    if (result != NriResult_SUCCESS) return result;
+    *handle = rt.GetAccelerationStructureHandle(*tree);
+    *bytes = tree_size(*tree);
+    *scratch = rt.GetAccelerationStructureBuildScratchBufferSize(*tree);
+    return NriResult_SUCCESS;
+}
+
+void gpu_build_tree(NriCommandBuffer* commands, NriAccelerationStructure* tree, NriBuffer* buffer, uint64_t offset, uint32_t count, NriBuffer* scratch) {
+    NriBottomLevelGeometryDesc geometry = triangles(buffer, offset, count);
+    NriBuildBottomLevelAccelerationStructureDesc desc = {0};
+    desc.dst = tree;
+    desc.geometries = &geometry;
+    desc.geometryNum = 1;
+    desc.scratchBuffer = scratch;
+    rt.CmdBuildBottomLevelAccelerationStructures(commands, &desc, 1);
+}
+
+void gpu_free_tree(NriAccelerationStructure* tree) { rt.DestroyAccelerationStructure(tree); }
+
+// All copies of all meshes.
+typedef struct {
+    NriAccelerationStructure* tree;
+    NriBuffer* scratch;
+    NriDescriptor* descriptor;
+} RayWorld;
+
+void gpu_free_world(RayWorld* world) {
+    if (world->descriptor) core.DestroyDescriptor(world->descriptor);
+    if (world->tree) rt.DestroyAccelerationStructure(world->tree);
+    if (world->scratch) core.DestroyBuffer(world->scratch);
+    free(world);
+}
+
+int32_t gpu_world(NriDevice* device, uint32_t capacity, RayWorld** out, NriDescriptor** view, uint64_t* bytes) {
+    if (!queries) return NriResult_UNSUPPORTED;
+    RayWorld* world = calloc(1, sizeof(*world));
+    if (!world) return NriResult_OUT_OF_MEMORY;
+    NriAccelerationStructureDesc desc = {0};
+    desc.type = NriAccelerationStructureType_TOP_LEVEL;
+    desc.flags = NriAccelerationStructureBits_PREFER_FAST_TRACE;
+    desc.geometryOrInstanceNum = capacity;
+    NriResult result = rt.CreatePlacedAccelerationStructure(device, NULL, 0, &desc, &world->tree);
+    if (result == NriResult_SUCCESS) {
+        NriBufferDesc data = {0};
+        data.size = rt.GetAccelerationStructureBuildScratchBufferSize(world->tree);
+        data.usage = NriBufferUsageBits_SCRATCH;
+        result = core.CreatePlacedBuffer(device, NULL, NriMemoryLocation_DEVICE, &data, &world->scratch);
+    }
+    if (result == NriResult_SUCCESS) result = rt.CreateAccelerationStructureDescriptor(world->tree, &world->descriptor);
+    if (result != NriResult_SUCCESS) {
+        gpu_free_world(world);
+        return result;
+    }
+    *bytes = tree_size(world->tree) + core.GetBufferDesc(world->scratch)->size;
+    *view = world->descriptor;
+    *out = world;
+    return NriResult_SUCCESS;
+}
+
+void gpu_build_world(NriCommandBuffer* commands, RayWorld* world, NriBuffer* copies, uint32_t count) {
+    ray_barrier(commands, TRACES, BUILDS);
+    ray_barrier(commands, BUILDS, BUILDS);
+    NriBuildTopLevelAccelerationStructureDesc desc = {0};
+    desc.dst = world->tree;
+    desc.instanceNum = count;
+    desc.instanceBuffer = copies;
+    desc.scratchBuffer = world->scratch;
+    rt.CmdBuildTopLevelAccelerationStructures(commands, &desc, 1);
+    ray_barrier(commands, BUILDS, TRACES);
+}

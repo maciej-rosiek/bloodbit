@@ -189,6 +189,13 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_grower: nothing,
         gpu_free_grower: nothing,
         gpu_grow: nothing,
+        gpu_ray_queries: nothing,
+        gpu_tree: () => 4,
+        gpu_build_tree: nothing,
+        gpu_free_tree: nothing,
+        gpu_world: () => 4,
+        gpu_build_world: nothing,
+        gpu_free_world: nothing,
         gpu_open(checked, name, room, to, toQueue) {
             memory.putText(name, room, card.name);
             give(to, device);
@@ -238,7 +245,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
                 mipLevelCount: shape.mips,
                 sampleCount: samplesOf(shape.samples),
                 usage: GPUTextureUsage.TEXTURE_BINDING | (drawn ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.COPY_DST),
-                viewFormats: !drawn && LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
+                viewFormats: (!drawn || shape.layers > 1) && LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
             });
             if (format !== FORMATS[shape.format]) unpacked.add(texture);
             return give(to, texture);
@@ -251,7 +258,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             const view = texture.createView({
                 format: formatOf(wish.format) ?? texture.format,
                 dimension: texture.dimension === "3d" ? "3d" : wish.kind === 1 ? "2d-array" : "2d",
-                ...(painted && { mipLevelCount: 1, arrayLayerCount: 1 }),
+                ...(painted && { baseMipLevel: wish.firstMip, mipLevelCount: 1, baseArrayLayer: wish.firstLayer, arrayLayerCount: 1 }),
             });
             return give(to, { view, binding: view });
         },

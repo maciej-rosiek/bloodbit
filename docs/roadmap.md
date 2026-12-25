@@ -31,6 +31,14 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Physically based material with textures, normal maps, emission | `MeshStandardMaterial` | `Standard` |
 | Unlit, clear and cut out materials | `MeshBasicMaterial`, `transparent`, `alphaTest` | `Standard` |
 | Own shaders | `ShaderMaterial` | `Scene.shader` |
+| GPU sampling of 256 point lights, screen-space shadows, temporal reuse and filtering on Vulkan and WebGPU | — | [relight](../examples/relight/relight.blood), `Scene.sampled_lights` |
+| CPU stills with reservoir sampling of point lights, ray shadows and a variance-guided spatial filter | — | [direct](../examples/direct/direct.blood), `Scene.direct`, `Direct.pixels` |
+| Rays with one tree for each mesh and one over the copies, so that moving things are cheap, and light that follows things and the camera from picture to picture | — | [rays](../examples/rays/rays.blood), key 3 |
+| Rays that read pictures: colours, bumps, roughness, glow, holes, see-through parts, and a picture of the sky | — | [rays](../examples/rays/rays.blood), the wall, the floor and the lattice |
+| Shine on all surfaces and lamps on rough metal with rays, as bright as without rays | — | [rays](../examples/rays/rays.blood), the ball, the floor and the lattice |
+| Models with bones and shapes in rays, moved by the card, with their tree fitted again (or built again for ray queries) | — | [rays](../examples/rays/rays.blood), key 4 |
+| Native Vulkan ray queries through NRI with automatic fallback to shader traversal | — | [rays](../examples/rays/rays.blood), `BLOODBIT_SOFTWARE_RAYS=1` forces the fallback |
+| GPU path tracing on Vulkan and WebGPU with off-screen shadows, reflections, glass, diffuse bounces and progressive filtering | — | [rays](../examples/rays/rays.blood), `Scene.ray_tracing` |
 | Directional, point, spot and ambient light, sky light | `DirectionalLight` ... `HemisphereLight` | `Light`, `Sky` |
 | Shadows for directional, point and spot lights | `castShadow` | `Light.shadow` |
 | Shadows of the sun in up to four steps, sharp near and far at once | `CSM` | by itself, `Light.steps`, `Light.reach` |
@@ -236,6 +244,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 - **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
 - **Ray tracing** and **light from walls** (5 and 4 below): caves that are dark by themselves, sun that comes in through a hole, lamps that colour the rock.
+  Rays do not run the shader of its blocks yet (8 below).
 - **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
 - **Already in the engine, not yet in the game**: `scene.occlusion`, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way,
@@ -290,21 +299,22 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
    - Platforms: probes or screen space on all; rays where 5 works.
    - Small step: a room with one coloured wall, with and without.
    - A way to try: [radiance cascades on surfaces](https://aevyrie.github.io/surface-cascades/), which run in a browser without cards for rays. In two dimensions they work already (`packages/pixel/cascade.blood`).
-5. **Ray tracing** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)): the card asks what a ray hits. Exact shadows, soft ones from large lamps, mirrors that show what is outside of the picture.
-   - First: a structure of the scene for the card, storage buffers. NRI can do it, and `nri.c` switches it off today.
-   - Platforms: Vulkan cards with `VK_KHR_ray_query`. On others shadow maps and screen space stay.
+5. **Ray queries for moving objects and raster shadows** ([#18](https://github.com/maciej-rosiek/bloodbit/issues/18)).
+   - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
+   - The card moves the triangles of models with bones by itself. Still open are ray shadows in the raster renderer, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
    - Small step: the sun shadow of the `lights` example by rays, beside the shadow map.
-6. **Any number of lights with shadows**, also lamps with a surface (windows, tubes, screens). Today 64 lights and 24 shadow pictures are the limit.
+6. **Any number of lights with shadows**, also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
    - Small step: 1,000 lamps in `city`, with the time of the card.
 7. **A filter against noise.** Steps 5, 6 and 8 have few rays for each pixel, so the raw picture is full of dots. The filter uses motion, depth and normals, which the renderer has.
+   - The CPU example uses initial weighted sampling from [ReSTIR](https://research.nvidia.com/labs/rtr/publication/bitterli2020spatiotemporal/) and spatial filtering inspired by [SVGF](https://research.nvidia.com/labs/rtr/publication/schied2017spatiotemporal/). The GPU path reprojects lamp choices and diffuse light and rejects history by surface depth and normal. Still open are sharing reservoirs between neighbours, off-screen visibility for the raster path and specular light reuse. The path tracer also follows each thing and the camera, and its filter is as wide as the noise that is left; mirrors and glass keep few pictures, so they have noise while something moves.
+   - References for the GPU passes include [web-gi’s temporal resampling](https://github.com/nemolize/web-gi/blob/HEAD/src/gi/shaders/restir-di.wgsl) and [WebGPU temporal denoisers](https://pmndrs.github.io/denoiser/docs/guides/realtime-denoisers).
    - The filters of NVIDIA ([NRD](https://github.com/NVIDIA-RTX/NRD)) and its [RTXDI](https://github.com/NVIDIA-RTX/RTXDI) have a licence of their own, not an open one. So we write ours from the published papers.
-8. **Path tracing**: one rule for all light. A ray goes from the eye from thing to thing until it finds a lamp, so shadows, mirrors, glass and light from walls come from the same code.
-   - First as a slow, exact picture: it needs no speed, and it is the measure for steps 4 to 6. An agent compares with it: "this corner is 40 % too dark".
-   - Then while the game runs, on strong cards, with 6 and 7. All others stay on the lower steps.
-   - First: 5. The exact picture can also come from a compute shader with a tree of our own, on all platforms.
-   - Small step: the room of 4, painted exactly, beside the normal picture.
+8. **Path tracing for moving games**: the portable tracer already follows rays from the eye through glass and mirrors and between coloured walls.
+   - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
+   - Models play their clips in it. Still open are fog, shaders of a game, area lights, and the way of what a mirror shows, for less noise in it.
+   - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
 9. **Air, water and skin**: beams of light in fog, clouds, waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
 

@@ -167,7 +167,8 @@ export function windowCalls({ memory, canvas }) {
     let touched = false;
     let clock = { at: -1, since: 0, moved: false };
 
-    const density = () => Math.min(devicePixelRatio, MOST_DENSITY);
+    const maxSide = Number(canvas.dataset.maxSide) || Infinity;
+    const density = () => Math.min(devicePixelRatio, MOST_DENSITY, maxSide / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
     const fingers = new Map();
     let lifted = -Infinity;
 
