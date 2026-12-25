@@ -7,7 +7,7 @@ const PATIENCE: u64 = 120000000000
 const PATIENCE_AT_END: u64 = 5000000000
 
 /// Another number makes all copies new, after a change of what `with_words` writes.
-const FORM: str = "6"
+const FORM: str = "7"
 
 /// `above` has the program that loads a game, for all games. The copy of the sources (`tree`) is of one game: Blood checks everything again when the
 /// packages of a workspace change.
@@ -43,18 +43,18 @@ pub fn Live.stop(me: Live) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } 
     me.drop("pid")
 }
 
-pub fn Live.forget_all(me: Live) needs { std.sys.Fs } { me.drop("tape") }
+pub fn Live.forget_all(me: Live) needs { std.sys.Fs } { me.drop("tape"); me.drop("hidden") }
 
 fn Live.program(me: Live) -> str { if me.cold { "${me.folder}/play${if std.os.target() is .Windows { ".exe" } else { "" }}" } else { "${me.above}/play" } }
 
-/// What `main.blood` of the package `live_GAME` in the copy says: a door to the game for the package `hot`, and a program that needs no library.
-fn Live.door(me: Live, tells: bool) -> str {
-    let teller = if !tells { "{ _ => \"\" }" } else if me.game.crowd { "{ game => \"$${game.rules}\" }" } else { "{ game => \"$$game\" }" }
+/// What `main.blood` of the package `live` says: a door to the game for the package `hot`, and a program that needs no library.
+fn Live.door(me: Live) -> str {
+    let teller = if me.game.crowd { "{ game => \"$${game.rules}\" }" } else { "{ game => \"$$game\" }" }
     let play = "provide { std.sys.Host, std.Unsafe, bloodbit.Machine, sampler.Sampler } { agent.play_on<${me.game.kind}>(mut state) $teller }"
     "namespace live\n\n@export(\"play_on\")\npub fn play_on(mut state: u64) -> i32 { $play }\n\npub fn main() -> u8 { let state: u64 = 0; ($play).to_u8() }\n"
 }
 
-fn Live.prepare(me: Live, tells: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn Live.prepare(me: Live) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("${me.tree}/live")?
     let members: Vec<str> = ["\"live\""]
     for one in me.work.members { if !me.work.is_other_game(one, me.game) { members.push("\"$one\"") } }
@@ -62,7 +62,7 @@ fn Live.prepare(me: Live, tells: bool) needs { std.sys.Fs } fails { std.sys.IoEr
     let toolchain = if between(old, "toolchain: \"", "\"") is .Some(version) { "\n    toolchain: \"$version\"" } else { "" }
     put("${me.tree}/workspace.blood", "Workspace {\n    members: [${std.text.join(members, ", ")}]$toolchain\n}\n")?
     put("${me.tree}/live/package.blood", "Package {\n    name: \"live\"\n    entry: \"live.main\"\n    deps: [Dep { name: \"${me.game.name}\", allow_ffi: true }, Dep { name: \"bloodbit\", allow_ffi: true }, Dep { name: \"sampler\", allow_ffi: true }, Dep { name: \"agent\", allow_ffi: true }]\n    ffi: Ffi { symbols: [\"play_on\"] }\n}\n")?
-    put("${me.tree}/live/main.blood", me.door(tells))?
+    put("${me.tree}/live/main.blood", me.door())?
 }
 
 fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } { if (std.sys.Fs.read_text(path) ?? "") != text { std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? } }
@@ -88,18 +88,36 @@ fn Live.build_program(me: Live, base: u64) -> Option<str> needs { std.sys.Fs, st
 
 /// Builds the game. Gives the words of the compiler when it refuses.
 fn Live.build(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
-    for tells in [true, false] {
-        me.prepare(tells)?
+    let files: Vec<str> = []
+    code_files(me.work.root, me.game.folder, mut files)?
+    let code = me.mark_of_kinds(files)
+    let hidden = hidden_of(me.read("hidden"), code)
+    me.prepare()?
+    for _ in 0..8u32 {
+        for file in files { put("${me.tree}/$file", without_hidden(with_words(std.sys.Fs.read_text("${me.work.root}/$file") ?? continue), hidden))? }
         let words: Vec<str> = if me.cold { ["build", "live.main", "-o", me.program()] } else { ["build", "live.play_on", "--emit", "dylib", "-o", "${me.folder}/${library()}"] }
         if !me.fast { words.push("--dev") }
         let (fine, said) = me.blood(words)?
-        if fine { return .None }
-        if !said.contains("Show") || !tells { return .Some(shortened(said)) }
-        let again = Versions { games: [] }
-        std.sys.Fs.remove_tree("${me.tree}/${me.game.folder}")?
-        copy_folder(me.work.root, me.tree, me.game.folder, false, mut again)?
+        if fine { me.write("hidden", hidden_text(code, hidden))?; return .None }
+        let more = false
+        for one in refused_in(said) { if !hidden.contains(one) { hidden.push(one.clone()); more = true } }
+        if !more { return .Some(shortened(said)) }
     }
-    .None
+    .Some("the fields of the game cannot be shown")
+}
+
+/// Changes when a struct, an enum or an `impl` of the game changes: then other fields can perhaps be shown.
+fn Live.mark_of_kinds(me: Live, files: [str]) -> str needs { std.sys.Fs } {
+    let code = ""
+    for file in files {
+        let text = std.sys.Fs.read_text("${me.work.root}/$file") ?? continue
+        let lines = text.lines()
+        for one in parts_of(file, text) {
+            if one.kind == "impl" { code.push(one.first) }
+            if one.kind == "struct" || one.kind == "enum" { for i in one.above - 1..one.end { code.push(lines[i]) } }
+        }
+    }
+    "${std.hash.xxh64(std.bytes.of_str(code), 0)}"
 }
 
 /// Brings the copy up to date and builds what this game needs of it. `was` are the numbers of the sources that it has now.
@@ -120,7 +138,7 @@ fn Live.renew(me: Live, was: str) -> (str, Option<str>) needs { std.sys.Fs, std.
     if now == was { return (now, .None) }
     let code = now.split(" ")[0..3].to_vec() != was.split(" ")[0..std.num.min(3, was.split(" ").len())].to_vec() || me.cold || me.fast || was.ends_with(" fast")
     if !code { return (now, .None) }
-    me.prepare(true)?
+    me.prepare()?
     let trouble = me.build_program(versions.stamp)?
     (now, if trouble is .Some(_) { trouble } else { me.build()? })
 }

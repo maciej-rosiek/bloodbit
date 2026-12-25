@@ -1,0 +1,92 @@
+/// A field without `std.Show` hides only itself: the struct that holds it says all its other fields, and of this one the type.
+namespace bit
+
+/// A field that cannot be shown: the full name of its struct, its own name, and its type.
+@derive(Eq, std.Show) struct Hidden { owner: str, field: str, kind: str }
+
+/// The names of the fields in the text of a struct.
+fn field_names(text: str) -> Vec<str> {
+    let names: Vec<str> = []
+    let open: u64 = 0
+    let start = true
+    for line in text.lines() {
+        let at: u64 = 0
+        while at < line.len() {
+            let letter = line.byte(at)
+            if line[at..line.len()].starts_with("//") { break }
+            if letter == '"' { at = (line.find_from("\"", at + 1) ?? line.len()) + 1; continue }
+            if open == 1 && start && in_word(letter) {
+                let word = word_at(line, at)
+                at += word.len()
+                if word == "pub" || word == "priv" { continue }
+                start = false
+                if line[at..line.len()].starts_with(":") { names.push(word) }
+                continue
+            }
+            if letter == '{' || letter == '(' || letter == '[' || letter == '<' { open += 1; if open == 1 { start = letter == '{' } }
+            if (letter == '}' || letter == ')' || letter == ']' || letter == '>') && open > 0 { open -= 1 }
+            if open == 1 && letter == ',' { start = true }
+            at += 1
+            while at < line.len() && !line.is_char_boundary(at) { at += 1 }
+        }
+        if open == 1 { start = true }
+    }
+    names
+}
+
+/// The fields that the compiler refused to show: `chance: `Chance` has no `Show` impl ...`, and in a later line the type with the `@derive`.
+fn refused_in(said: str) -> Vec<Hidden> {
+    let found: Vec<Hidden> = []
+    let waiting: Option<(str, str)> = .None
+    for line in said.lines() {
+        if line.contains("has no `Show` impl") {
+            let at = line.find("derive_attr: ") ?? continue
+            waiting = .Some((word_at(line, at + 13), between(line, ": `", "`") ?? "its type"))
+        }
+        if waiting is .Some(one) && between(line, "from `@derive` on `", "`") is .Some(owner) { found.push(Hidden { owner, field: one.0.clone(), kind: one.1.clone() }); waiting = .None }
+    }
+    found
+}
+
+/// The line that shows a struct with hidden fields, in place of `@derive(std.Show)`.
+fn shows(name: str, fields: [str], hidden: [Hidden], owner: str) -> str {
+    let parts: Vec<str> = []
+    for field in fields {
+        let kind = ""
+        for one in hidden { if one.owner == owner && one.field == field { kind = one.kind.clone() } }
+        parts.push(if kind == "" { "$field: $${me.$field}" } else { "$field: hidden: $kind has no std.Show" })
+    }
+    "impl std.Show for $name { fn show(me: $name, mut out: str) { out.push(\"$name { ${std.text.join(parts, ", ")} }\") } }"
+}
+
+/// Code of `with_words` where the structs with hidden fields show themselves. The lines keep their numbers.
+fn without_hidden(text: str, hidden: [Hidden]) -> str {
+    let lines = text.split("\n")
+    for one in parts_of("", text) {
+        let concerned = false
+        for field in hidden { concerned = concerned || field.owner == one.name }
+        if !concerned { continue }
+        let whole = std.text.join(lines[one.line - 1..one.end].to_vec(), "\n")
+        for i in one.above - 1..one.line { lines[i] = lines[i].replace("@derive(std.Show) ", "").replace(", std.Show)", ")") }
+        if one.kind == "struct" && !one.first.contains("${one.last_name()}<") { lines[one.end - 1] = "${lines[one.end - 1]} ${shows(one.last_name(), field_names(whole), hidden, one.name)}" }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The hidden fields as the file `hidden` keeps them for the next build. The first line says for which code they count.
+fn hidden_text(code: str, hidden: [Hidden]) -> str {
+    let lines: Vec<str> = [code.clone()]
+    for one in hidden { lines.push("${one.owner} ${one.field} ${one.kind}") }
+    std.text.join(lines, "\n")
+}
+
+fn hidden_of(text: str, code: str) -> Vec<Hidden> {
+    let found: Vec<Hidden> = []
+    let lines = text.lines()
+    if lines.len() == 0 || lines[0] != code { return found }
+    for i in 1..lines.len() {
+        let words = lines[i].split(" ")
+        if words.len() == 3 { found.push(Hidden { owner: words[0].clone(), field: words[1].clone(), kind: words[2].clone() }) }
+    }
+    found
+}

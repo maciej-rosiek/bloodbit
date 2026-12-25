@@ -9,6 +9,7 @@ hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cub
 
 **Labels.** The last value of most calls is a struct, and you name only the fields that you change: `app.scene.sphere(0.5, at: .{ y: 1.0 }, colour: 0xe8590c)`.
 All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.vec3(1.0, 2.0, 0.0)`, a colour is a number like `0xe8590c`.
+Only the fields of such a last struct have labels. A plain value has none, also when it has a first value: `mesh.facet(a, b, c, green)`, not `colour: green`.
 
 ## app
 
@@ -30,7 +31,8 @@ All fields have a first value. A place is `.{ x: 1.0, y: 2.0 }` or `bloodbit.vec
 - `vec2`, `vec3`, `ZERO`, `ONE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `AHEAD` (-z). Vectors have `add`, `sub`, `scale`, `dot`, `cross`, `length`, `normalized`, `lerp`.
 - Colours are numbers: `0xff8800`, `rgb(1.0, 0.5, 0.0)`, `hsv(hue, 0.8, 1.0)`, `blend(a, b, 0.5)`, `WHITE`, `BLACK`.
 - Turns are angles in radians round x, y and z: `turn: .{ y: 1.5 }`. For a turn as a quaternion: `euler(x, y, z)`, `turned(axis, angle)`. `around(angle, radius, y)` is a place on a circle. Numbers: `PI`, `TAU`, `sin`, `cos`, `mix`, `clamp`, `radians`, `degrees`.
-- Triangles of a shape, for `scene.geometry`, `scene.add` and `scene.stamp`: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `quad`, and `mesh()` for triangles of your own.
+- Triangles of a shape, for `scene.geometry`, `scene.add` and `scene.stamp`: `box`, `sphere`, `cylinder`, `cone`, `torus`, `capsule`, `plane`, `quad`, and `mesh()` for triangles of your own:
+  `mesh.facet(a, b, c, geo.hex(0x4f8fc0))` is a flat triangle, `mesh.quad` a flat face, and `mesh.corner(stage.Corner { place, normal, colour, uv })` with `mesh.triangle` gives smooth ones. `tools/bit api Mesh` has all.
 
 ## app.scene
 

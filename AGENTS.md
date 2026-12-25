@@ -186,7 +186,7 @@ library, the input so far (`tape`), the last pictures and the `log`.
 ## Traps
 
 - Depth is reversed: near is 1 and far is 0. `gl_Position.y` turns round at the end of the vertex shader.
-- Colours in `stage.Lamp` and `Standard` are those of the screen. The colours of mesh corners go to the shader as they are.
+- All colours are those of the screen, also in `stage.Lamp`, `Standard` and `stage.Corner`. Only `Mesh.numbers` and the shaders have them as light.
 - `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
 - Only a trait function or a plain function can run on other threads: no closure from a parameter and no stored function. Pass columns to systems, not the part: Clang makes vector code only then.
 - Trait functions cannot have `needs`. What a game wants from the machine goes into a list in `App`, and the loop does it.

@@ -40,6 +40,15 @@ space.forget(table_shape)                                                       
 let before = space.clone()                                                                  // the whole state; the same steps give the same result
 ```
 
+A walker that pushes a crate and can stand on it: the crate is in the layers of the walker, and `shove` comes before `walk`.
+
+```blood
+let crate = me.space.add(bump.Shape.Box { size }, at, heavy: 60.0)
+me.walker.shove(mut me.space, wish, app.seconds)                                            // a fifth value is the force in newtons, else 400
+me.walker.walk(me.space, wish, app.seconds)
+me.space.step(app.seconds)
+```
+
 `examples/tower` uses weight, joints and a motor.
 
 First person in one line: `me.walk.step(mut app, me.space, mut me.walker)` moves a walker with the keys and puts the camera in its eyes.
@@ -87,4 +96,4 @@ are none, and no loop over a list of three tuples in the innermost function.
 - A body of triangles has no weight. Use a group of boxes for a rough thing that falls.
 - A step runs on one thread.
 - Two bodies on one joint do not press on each other.
-- A walker does not push. Give it a body and `carry` that along, as `examples/court` does.
+- A walker pushes only with `shove`. For things that come to it, such as balls that bounce off, give it a body and `carry` that along, as `examples/court` does.
