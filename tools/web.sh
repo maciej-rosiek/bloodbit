@@ -44,7 +44,7 @@ compiled=".cache/web-shaders"
 BLOODBIT_SHADERS="$compiled/$name" "dist/$name"
 mkdir -p "$to/shaders"
 for shader in "$compiled/$name"/*.spv; do
-    "$naga" "$shader" "$to/shaders/$(basename "$shader" .spv).wgsl" >/dev/null
+    "$naga" --keep-coordinate-space "$shader" "$to/shaders/$(basename "$shader" .spv).wgsl" >/dev/null
 done
 sh "$bloodbit/tools/data.sh" "$name" "$to"
 cp "$bloodbit"/packages/web/page/* "$to/"

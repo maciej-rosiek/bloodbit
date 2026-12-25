@@ -65,8 +65,9 @@ async function play() {
     await new Promise((end, stop) => {
         const turn = () => {
             try {
-                if (exports.step(game)) requestAnimationFrame(turn);
-                else end();
+                if (exports.step(game)) return requestAnimationFrame(turn);
+                globalThis.lastPicture = canvas.toDataURL();
+                end();
             } catch (error) {
                 stop(told(error, memory));
             }

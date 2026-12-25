@@ -17,7 +17,7 @@ const PATIENCE_MS = 120_000;
 
 const { values: wish, positionals: [folder] } = parseArgs({
     allowPositionals: true,
-    options: { picture: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
+    options: { picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
 });
 
 const server = createServer(async (request, answer) => {
@@ -121,7 +121,11 @@ async function look() {
         await until("ended", "failed");
         console.log(`${await state()} after ${Math.round(performance.now() - from)} ms`);
         if ((await state()) === "failed") errors.push("the game failed");
-        if (wish.picture) await writeFile(wish.picture, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
+        if (wish.picture && (await state()) === "ended") {
+            const { result } = await send("Runtime.evaluate", { expression: "lastPicture" });
+            await writeFile(wish.picture, Buffer.from(result.value.split(",")[1], "base64"));
+        }
+        if (wish.screen) await writeFile(wish.screen, Buffer.from((await send("Page.captureScreenshot", { format: "png" })).data, "base64"));
     } finally {
         browser.removeAllListeners("exit");
         browser.kill();
