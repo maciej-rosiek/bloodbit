@@ -46,6 +46,8 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
+| One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
+| The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
 ## In the lower packages, not yet in `bloodbit`
 
@@ -57,19 +59,14 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 | Softer edges (SMAA), upscaling (FSR 1) | `app.menu.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
 | Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
-| New code in a running game | `host/renewal.blood`, `hot` | `bloodbit.play_on` and a script |
 
 ## Made for agents
 
-1. **One command for all**: build, run, look and test, with short answers as text. It keeps one hidden game open, takes changed code
-   into it, plays steps (camera, keys, mouse, time) and answers with text and pictures.
-2. **The scene as text**: what is on the screen, with name, place, size in pixels and what hides it. And an answer to "why do I not see
-   this node": outside the view, a size of zero, no light, behind something, clear.
-3. **Pictures that cost few tokens**: a part of the picture, several views or moments in one sheet, and a comparison with an earlier
-   picture as numbers and the changed area.
-4. **Time under control**: stop, step, jump, a fixed seed, save and restore the whole state, play input again. The same input gives the
-   same picture.
-5. **Several values at once**: one scene with N values of a parameter gives one sheet.
+1. **One command for all**: done, `tools/bit`. Left: a try on Windows, where the game starts again instead of taking the new code.
+2. **The scene as text**: done, the steps `see`, `why`, `value`, `follow`, `until`, `expect`. Left: entities of a crowd.
+3. **Pictures that cost few tokens**: done, `look`, `views`, `moments`, `diff`.
+4. **Time under control**: done, `at`, `save`, `load`, `same`, `load crash`. A state is the input that leads to it, so a jump back plays from the start.
+5. **Several values at once**: done, `values PATH 0 0.5 1`. Left: values of a constant in the code.
 6. **Tests of the rules of a game** without a graphics card, faster than real time.
 7. **Errors that help**: the file, the line, the wrong value and the likely repair. Checks for NaN, missing files and wrong sizes at the
    border of the API. A game that nobody watches never hangs: it ends with an error.

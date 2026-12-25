@@ -7,6 +7,11 @@ pub struct Tape {
     pub length: u64 = 0
     /// Up to where in the steps the values were given.
     given: u64 = 0
+    pub seed: u64 = 1
+    /// How long each turn was, when a player played it. Later turns take 1/60 s.
+    paces: Vec<f64> = []
+    /// The state at the end, see `Run.mark`; 0 when nobody wrote it down.
+    pub mark: u64 = 0
 }
 
 pub fn Tape.read(text: str) -> Tape {
@@ -15,16 +20,49 @@ pub fn Tape.read(text: str) -> Tape {
         let words = words_of(line)
         if words.len() < 2 { continue }
         let at = std.num.parse_u64(words[0]) ?? continue
-        if words[1] == "end" { tape.length = at } else { tape.hand.steps.push((at, move words)) }
+        match words[1] {
+            "end" => { tape.length = at; if words.len() > 2 { tape.mark = std.num.parse_u64(words[2]) ?? 0 } }
+            "seed" => if words.len() > 2 { tape.seed = std.num.parse_u64(words[2]) ?? 1 },
+            "took" => if words.len() > 2 { while tape.paces.len() < at { tape.paces.push(SECONDS) }; tape.paces.push(number_in(words[2]) ?? SECONDS); tape.length = std.num.max(tape.length, at + 1) },
+            _ => tape.hand.steps.push((at, move words)),
+        }
     }
     tape
 }
 
 pub fn Tape.text(me: Tape) -> str {
-    let lines: Vec<str> = []
+    let lines: Vec<str> = ["0 seed ${me.seed}"]
+    for i in 0..me.paces.len() { lines.push("$i took ${me.paces[i]}") }
     for one in me.hand.steps { lines.push("${one.0} ${std.text.join(one.1[1..one.1.len()].to_vec(), " ")}") }
-    lines.push("${me.length} end")
+    lines.push(if me.mark == 0 { "${me.length} end" } else { "${me.length} end ${me.mark}" })
     std.text.join(lines, "\n")
+}
+
+/// The same tape with another end.
+fn Tape.up_to(me: Tape, turn: u64) -> str {
+    let whole = me.text().split("\n")
+    whole.truncate(whole.len() - 1)
+    whole.push("$turn end")
+    std.text.join(whole, "\n")
+}
+
+/// How long a turn is.
+fn Tape.pace(me: Tape, turn: u64) -> f64 { if turn < me.paces.len() { me.paces[turn] } else { SECONDS } }
+
+/// The seconds from the start to a turn, and the turn after so many seconds.
+fn Tape.seconds(me: Tape, turn: u64) -> f64 {
+    let sum = 0.0
+    for i in 0..std.num.min(turn, me.paces.len()) { sum += me.paces[i] }
+    sum + (turn - std.num.min(turn, me.paces.len())).to_f64() * SECONDS
+}
+
+fn Tape.turn_at(me: Tape, seconds: f64) -> u64 {
+    let sum = 0.0
+    for i in 0..me.paces.len() {
+        if sum + me.paces[i] / 2.0 > seconds { return i }
+        sum += me.paces[i]
+    }
+    me.paces.len() + turns_of(seconds - sum)
 }
 
 pub fn Tape.rewind(mut me: Tape) { me.hand.next = 0; me.given = 0 }
@@ -34,6 +72,8 @@ pub fn Tape.cut(mut me: Tape, turn: u64) {
     me.hand.steps.retain({ (one: (u64, Vec<str>)) -> bool => one.0 < turn })
     me.hand.next = std.num.min(me.hand.next, me.hand.steps.len())
     me.given = std.num.min(me.given, me.hand.steps.len())
+    me.paces.truncate(std.num.min(turn, me.paces.len()))
+    me.mark = 0
     me.length = turn
 }
 

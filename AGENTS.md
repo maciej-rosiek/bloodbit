@@ -10,9 +10,13 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - **`tools/bit GAME [STEP...]`** is the one to use while you work, for an example (`tools/bit coins look`) and for your own game
   (`bloodbit/tools/bit game look`). It builds what changed, takes the new code into a hidden game that stays open, plays the same input up to the
   same turn, does the steps and answers with short text and small pictures: `tools/bit coins hold Right 1 look ball see`. A changed line is a
-  picture after about 3 seconds. `tools/bit` alone lists the steps: time, keys and mouse, pictures (parts, sides, moments, several values on
+  picture after about 3 seconds, and a step without new code takes 0.1 to 0.3 s. The first call in a checkout compiles the engine (10 to 25 s), the first
+  call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys and mouse, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
 - A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`.
+- The same input gives the same state, because `tools/bit` plays with even turns of 1/60 s and a fixed seed. So the whole state is a tape of the input:
+  `save NAME` and `load NAME`. `same` checks the rule for your game. After a crash, `load crash` plays into it again. A run with
+  `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, and pushes when all is good. A red CI sends an e-mail to the owner.
@@ -90,6 +94,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
 | `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
+| `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |

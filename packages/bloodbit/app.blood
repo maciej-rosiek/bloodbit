@@ -59,7 +59,13 @@ fn App.feel(mut app: App, event: window.Event, used: bool) {
 }
 
 /// One running game.
-pub struct Play<G> { app: App, machine: host.Host, game: G }
+pub struct Play<G> {
+    app: App
+    machine: host.Host
+    game: G
+    /// The file where a normal run writes down what the player does.
+    tape: str = ""
+}
 
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os, std.sys.Env } {
     App { place: place.clone(), menu: Menu { ui: engine.Engine.new(std.os.args(), std.sys.Env.vars(), wish.title, place.home, place.root, place.parts) } }
@@ -71,21 +77,33 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
     let app = new_app(wish, place)
     machine.meet(mut app.menu.ui)?
-    app.chance = geo.Chance.new(machine.seed())
+    let seed = machine.seed()
+    app.chance = geo.Chance.new(seed)
+    let tape = std.sys.Env.var("BLOODBIT_TAPE") ?? ""
+    if tape != "" { std.sys.Fs.write_atomic(tape, std.bytes.of_str("0 seed $seed\n")) ?? { std.sys.Stdio.eprintln("no tape in $tape") } }
     let game = begin_game<G>(mut app, wish)
     machine.start_clock()
-    Play { app: move app, machine: move machine, game: move game }
+    Play { app: move app, machine: move machine, game: move game, tape }
 }
 
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui)
     let events = play.machine.events([], play.app.menu.ui)
+    if play.tape != "" { play.write_down(events, time.seconds) }
     play.turn_with(events, time.seconds, lines, turn)?
     if !play.paint(time.seconds)? { return play.app.menu.ui.closing is .None }
     for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
     play.machine.tidy(mut play.app.menu.ui)
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
+}
+
+/// The turn comes to the file before it happens, so that a crash has it.
+fn Play.write_down<G>(play: Play<G>, events: [window.Event], seconds: f64) needs { std.sys.Fs } {
+    let turn = play.app.menu.ui.screen.frames
+    let lines = "$turn took $seconds\n"
+    for event in events { lines.push("$turn ${host.written(event)}\n") }
+    host.put_down(play.tape, lines)
 }
 
 /// What happens in one turn, without its picture.

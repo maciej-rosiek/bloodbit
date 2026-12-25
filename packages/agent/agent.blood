@@ -7,7 +7,6 @@ pub struct Trouble { pub message: str }
 pub const FOLDER: str = "BLOODBIT_LIVE"
 
 const SECONDS: f64 = 1.0 / 60.0
-const SEED: u64 = 1
 /// A game that nobody asked for so long closes itself, because it holds memory of the graphics card.
 const IDLE: u64 = 900000000000
 /// A turn or a picture that takes longer is a mistake.
@@ -74,7 +73,7 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
     }
     let tape = Tape.read(std.sys.Fs.read_text("$folder/tape") ?? "")
     let goal = tape.length
-    let run = Run { play: ground.play<G>(SEED)?, tape: move tape, folder: folder.clone(), tell }
+    let run = Run { play: ground.play<G>(tape.seed)?, tape: move tape, folder: folder.clone(), tell }
     run.take_notes()
     run.turns(goal, lines, watch)?
     let asked = std.sys.Clock.now()
@@ -83,7 +82,7 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
         let text = std.sys.Fs.read_text("$folder/ask") ?? ""
         if text == "" {
             let waited = std.sys.Clock.now() - asked
-            if waited > IDLE { break }
+            if waited > IDLE || !(std.sys.Fs.exists(folder) ?? false) { break }
             std.sys.Clock.sleep(std.time.millis(if waited < 3000000000 { 2 } else { 25 }))
             continue
         }
@@ -125,26 +124,41 @@ fn Run.give_values<G: bloodbit.Game>(mut me: Run<G>) {
 
 fn Run.turn<G>(me: Run<G>) -> u64 { me.play.app.menu.ui.screen.frames }
 
-/// Plays so many turns, without pictures.
+/// Plays so many turns, without pictures. The file `playing` has the input first, and `beat` gets a point for each turn, so a crash can be played again.
 fn Run.turns<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
-    me.play.machine.finished = .None
+    if count == 0 { return }
+    let start = me.turn()
+    std.sys.Fs.write_atomic("${me.folder}/playing", std.bytes.of_str(me.tape.up_to(start + count))) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/beat", std.bytes.of_str("$start\n")) ?? {}
+    let beat = std.sys.Fs.open("${me.folder}/beat", .Append) ?? fail gpu.Error { message: "no place in ${me.folder}" }
+    let trouble: Option<gpu.Error> = .None
     for _ in 0..count {
-        watch.turn.store(me.turn(), .Relaxed)
-        watch.until.store(std.sys.Clock.now() + HANGS, .Relaxed)
-        me.give_values()
-        let events = me.tape.play(me.turn())
-        me.play.turn(events, SECONDS, lines)?
-        me.play.machine.tidy(mut me.play.app.menu.ui)
-        me.stale = true
-        if me.play.app.menu.ui.closing is .Some(_) { return }
+        try { me.one_turn(lines, watch)? } catch { gpu.Error { message } => { trouble = .Some(gpu.Error { message }); break } }
+        std.sys.Fs.write_all(beat, [46u8]) ?? {}
+        if me.play.app.menu.ui.closing is .Some(_) { break }
     }
+    std.sys.Fs.close(move beat) ?? {}
+    if trouble is .Some(gpu.Error { message }) { fail gpu.Error { message: message.clone() } }
+}
+
+fn Run.one_turn<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    me.play.machine.finished = .None
+    watch.turn.store(me.turn(), .Relaxed)
+    watch.until.store(std.sys.Clock.now() + HANGS, .Relaxed)
+    me.give_values()
+    let seconds = me.tape.pace(me.turn())
+    let events = me.tape.play(me.turn())
+    me.play.turn(events, seconds, lines)?
+    me.play.machine.tidy(mut me.play.app.menu.ui)
+    me.stale = true
 }
 
 /// Starts the game again and plays the tape up to a turn.
 fn Run.go_to<G: bloodbit.Game>(mut me: Run<G>, turn: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
     if turn < me.turn() {
-        me.play.again(SEED, lines)?
+        me.play.again(me.tape.seed, lines)?
         me.tape.rewind()
+        me.stale = true
     }
     me.turns(turn - me.turn(), lines, watch)?
 }

@@ -1,0 +1,46 @@
+/// What a player did, as lines that `Hand` plays again without a loss.
+namespace host
+
+pub fn written(event: window.Event) -> str {
+    match event {
+        .Quit => "quit",
+        .Key { key, pressed, echo, held } => "did-key $key ${digit(pressed)} ${digit(echo)} ${held_text(held)}",
+        .Button { button, pressed, twice, x, y, held } => "did-button $button ${digit(pressed)} ${digit(twice)} $x $y ${held_text(held)}",
+        .Motion { x, y, across, down, held } => "did-motion $x $y $across $down ${held_text(held)}",
+        .Text(words) => {
+            let line = "did-text"
+            for one in std.bytes.of_str(words) { line.push(" $one") }
+            line
+        }
+        .Size => "did-size",
+        .Away => "did-leave",
+    }
+}
+
+fn digit(yes: bool) -> str { if yes { "1" } else { "0" } }
+fn held_text(held: window.Held) -> str { "${held.buttons} ${digit(held.ctrl)} ${digit(held.shift)}" }
+fn held_at(words: [str], at: u64) -> window.Held { window.Held { buttons: number(words, at).to_u32(), ctrl: number(words, at + 1) != 0.0, shift: number(words, at + 2) != 0.0 } }
+
+/// The event of a line that `written` made.
+fn read_event(words: [str]) -> Option<window.Event> {
+    match words[1] {
+        "did-key" => .Some(.Key { key: number(words, 2).to_i64(), pressed: number(words, 3) != 0.0, echo: number(words, 4) != 0.0, held: held_at(words, 5) }),
+        "did-button" => .Some(.Button { button: number(words, 2).to_u32(), pressed: number(words, 3) != 0.0, twice: number(words, 4) != 0.0, x: number(words, 5), y: number(words, 6), held: held_at(words, 7) }),
+        "did-motion" => .Some(.Motion { x: number(words, 2), y: number(words, 3), across: number(words, 4), down: number(words, 5), held: held_at(words, 6) }),
+        "did-text" => {
+            let bytes: Vec<u8> = []
+            for i in 2..words.len() { bytes.push(number(words, i).to_u8()) }
+            .Some(.Text(bytes.into_str() ?? ""))
+        }
+        "did-size" => .Some(.Size),
+        "did-leave" => .Some(.Away),
+        _ => .None,
+    }
+}
+
+/// Puts a line at the end of a file, so that it stays there when the game crashes in the next moment.
+pub fn put_down(path: str, text: str) needs { std.sys.Fs } {
+    let file = std.sys.Fs.open(path, .Append) ?? return
+    std.sys.Fs.write_all(file, std.bytes.of_str(text)) ?? {}
+    std.sys.Fs.close(move file) ?? {}
+}

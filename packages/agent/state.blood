@@ -1,0 +1,94 @@
+/// The state of a game: a number for it, words for it, and tapes that lead to it.
+namespace agent
+
+/// The folder of the game's sources, for the paths that a step names.
+const ROOT: str = "BLOODBIT_ROOT"
+
+/// Bits of FNV-1a.
+@overflow(wrap)
+fn mixed(mark: u64, bits: u64) -> u64 { (mark ^ bits) * 1099511628211 }
+
+fn mixed_place(mark: u64, at: geo.Vec3) -> u64 { mixed(mixed(mixed(mark, at.x.to_bits().to_u64()), at.y.to_bits().to_u64()), at.z.to_bits().to_u64()) }
+
+/// The same number for the same state of the scene and of the fields of the game, and almost surely another one for another state.
+fn Run.mark<G: bloodbit.Game>(me: Run<G>) -> u64 {
+    let mark: u64 = 14695981039346656037
+    let tell = me.tell
+    for letter in std.bytes.of_str(tell(me.play.game)) { mark = mixed(mark, letter.to_u64()) }
+    for one in me.play.app.scene.entries {
+        if !one.alive { continue }
+        mark = mixed_place(mixed_place(mark, one.at), one.stretch)
+        mark = mixed(mixed_place(mark, geo.vec3(one.turn.x, one.turn.y, one.turn.z)), one.turn.w.to_bits().to_u64())
+        mark = mixed(mixed_place(mark, geo.vec3(one.tint.r, one.tint.g, one.tint.b)), if one.shown { 1 } else { 0 })
+        if one.what is .Light(light) { mark = mixed(mark, light.energy.to_bits().to_u64()) }
+    }
+    mark
+}
+
+/// All fields and all nodes, a line each.
+fn Run.state_lines<G: bloodbit.Game>(me: Run<G>) -> Vec<str> {
+    let facts = me.facts()
+    let names = Names.of(me.play.app.scene, facts)
+    let lines: Vec<str> = []
+    for one in facts.all { lines.push("${one.path} ${one.value}") }
+    for i in 0..me.play.app.scene.entries.len() {
+        let one = me.play.app.scene.entries[i]
+        if one.alive { lines.push("${names.name(i.to_u32())} at ${one.at.x} ${one.at.y} ${one.at.z}, turn ${one.turn.x} ${one.turn.y} ${one.turn.z} ${one.turn.w}, size ${one.stretch.x} ${one.stretch.y} ${one.stretch.z}, shown ${one.shown}") }
+    }
+    lines
+}
+
+/// The game in its first turn. The tape stays.
+fn Run.start<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines) needs { Machine } fails { gpu.Error } {
+    me.play.again(me.tape.seed, lines)?
+    me.tape.rewind()
+    me.stale = true
+}
+
+fn Run.file<G>(me: Run<G>, name: str) -> str needs { std.sys.Env } { if name.contains("/") { "${std.sys.Env.var(ROOT) ?? "."}/$name" } else { "${me.folder}/$name.tape" } }
+
+/// `save NAME`: the input up to this turn, and the number of its state.
+fn Run.save<G: bloodbit.Game>(mut me: Run<G>, name: str) needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+    let path = me.file(name)
+    let kept = Tape.read(me.tape.up_to(me.turn()))
+    kept.hand.steps.retain({ (one: (u64, Vec<str>)) -> bool => one.0 <= me.turn() })
+    kept.mark = me.mark()
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("${kept.text()}\n")) ?? fail Trouble { message: "cannot write $path" }
+    me.say("saved ${me.when()}, turn ${me.turn()}, in $path")
+}
+
+/// `load NAME`: plays a tape from the start to its end, and says whether the state is the one that `save` saw.
+fn Run.load<G: bloodbit.Game>(mut me: Run<G>, name: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let path = me.file(name)
+    me.tape = Tape.read(std.sys.Fs.read_text(path) ?? fail Trouble { message: "no tape $path" })
+    let goal = me.tape.length
+    me.start(lines)?
+    me.turns(goal, lines, watch)?
+    let there = "${me.when()}, turn ${me.turn()} of $name"
+    if me.tape.mark == 0 { me.say(there); return }
+    if me.tape.mark != me.mark() { fail Trouble { message: "$there: the same input gives another state than when it was saved" } }
+    me.say("$there: the same state as when it was saved")
+}
+
+/// `same`: plays the input twice and looks for the first turn in which the state differs.
+fn Run.same<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let goal = me.turn()
+    let marks: Vec<u64> = []
+    me.start(lines)?
+    for _ in 0..goal { me.one_turn(lines, watch)?; marks.push(me.mark()) }
+    me.start(lines)?
+    for i in 0..goal {
+        me.one_turn(lines, watch)?
+        if me.mark() == marks[i] { continue }
+        let one = me.state_lines()
+        me.start(lines)?
+        for _ in 0..=i { me.one_turn(lines, watch)? }
+        let other = me.state_lines()
+        let found: Vec<str> = []
+        for k in 0..std.num.min(one.len(), other.len()) { if one[k] != other[k] && found.len() < 6 { found.push("${one[k]}\nbut then ${other[k]}") } }
+        let when = "in turn ${i + 1} (${rounded(me.tape.seconds(i + 1), 3)} s) the same input gives another state"
+        me.turns(goal - me.turn(), lines, watch)?
+        fail Trouble { message: "$when:\n${std.text.join(found, "\n")}" }
+    }
+    me.say("the same input gives the same state in each of $goal turns")
+}

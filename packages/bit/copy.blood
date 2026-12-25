@@ -1,17 +1,10 @@
 /// The game runs from its own copy of the sources, so that half-done edits, builds and tests do not disturb it.
 namespace bit
 
-/// What changed since the last copy.
-@derive(Copy, Eq) pub struct Changes {
-    /// Blood code; the parts that stay when new code comes (the window and the card); other files.
-    pub code: bool = false
-    pub base: bool = false
-    pub files: bool = false
-}
+/// How often each part of the sources changed since the copy is there. `stamp` is the same for the same base, also in the copy of another game.
+pub struct Versions { games: Vec<str>, counts: Vec<(str, u64)> = [], stamp: u64 = 14695981039346656037 }
 
-pub fn Changes.any(me: Changes) -> bool { me.code || me.base || me.files }
-
-/// These packages and the shaders are read when the game opens, so a change needs a new start.
+/// These packages and the shaders are read when a game opens, so a change needs a new start.
 fn of_base(path: str) -> bool {
     for part in ["packages/gpu/", "packages/window/", "packages/host/", "packages/hot/", "packages/render/shaders/"] { if path.contains(part) { return true } }
     false
@@ -19,12 +12,61 @@ fn of_base(path: str) -> bool {
 
 fn left_out(name: str) -> bool { name.starts_with(".") || name == "dist" || name == "docs" || name == "node_modules" }
 
-fn Changes.note(mut me: Changes, path: str) {
-    if of_base(path) { me.base = true } else if path.ends_with(".blood") { me.code = true } else { me.files = true }
+pub fn Versions.read(text: str, games: [str]) -> Versions {
+    let me = Versions { games: games.to_vec() }
+    for line in text.lines() {
+        let space = line.find(" ") ?? continue
+        me.counts.push((line[space + 1..line.len()].clone(), std.num.parse_u64(line[0..space]) ?? 0))
+    }
+    me
+}
+
+pub fn Versions.text(me: Versions) -> str {
+    let lines: Vec<str> = []
+    for one in me.counts { lines.push("${one.1} ${one.0}") }
+    std.text.join(lines, "\n")
+}
+
+pub fn Versions.count(me: Versions, part: str) -> u64 { for one in me.counts { if one.0 == part { return one.1 } }; 0 }
+
+@overflow(wrap)
+fn Versions.see_base(mut me: Versions, path: str, stat: std.sys.Stat) {
+    if !of_base(path) { return }
+    for bits in [stat.modified.ns.to_u64(), stat.len, path.len()] { me.stamp = (me.stamp ^ bits) * 1099511628211 }
+}
+
+/// The part of the sources that a file belongs to: a game, the parts that stay when new code comes (`base`), other code, or files.
+fn Versions.part(me: Versions, path: str) -> str {
+    for game in me.games { if path.starts_with("$game/") { return if path.ends_with(".blood") { game.clone() } else { "$game files" } } }
+    if of_base(path) { "base" } else if path.ends_with(".blood") { "code" } else { "files" }
+}
+
+fn Versions.note(mut me: Versions, path: str) {
+    let part = me.part(path)
+    for i in 0..me.counts.len() { if me.counts[i].0 == part { me.counts[i].1 += 1; return } }
+    me.counts.push((part, 1))
+}
+
+/// The numbers of one game.
+pub fn Versions.of(me: Versions, folder: str) -> str {
+    let parts: Vec<str> = []
+    for part in ["base", "code", folder.clone(), "files", "$folder files"] { parts.push("${me.count(part)}") }
+    std.text.join(parts, " ")
+}
+
+test "a change of one game leaves the others built" {
+    let me = Versions.read("3 base\n1 examples/cube", ["examples/cube", "examples/coins"])
+    let before = me.of("examples/cube")
+    me.note("examples/coins/coins.blood")
+    assert me.of("examples/cube") == before && me.of("examples/coins") == "3 0 1 0 0"
+    me.note("packages/gpu/nri.blood")
+    me.note("examples/cube/a.png")
+    assert me.of("examples/cube") == "4 0 1 0 1"
+    assert Versions.read(me.text(), ["examples/cube", "examples/coins"]).text() == me.text()
 }
 
 /// Makes the copy equal to the sources.
-fn copy_folder(from_: str, to: str, path: str, tell: bool, mut changes: Changes) needs { std.sys.Fs } fails { std.sys.IoError } {
+fn copy_folder(from_: str, to: str, path: str, tell: bool, mut versions: Versions) needs { std.sys.Fs } fails { std.sys.IoError } {
     std.sys.Fs.make_dir_all("$to/$path")?
     let wanted: Vec<str> = []
     let entries = std.sys.Fs.list("$from_/$path")?
@@ -32,11 +74,12 @@ fn copy_folder(from_: str, to: str, path: str, tell: bool, mut changes: Changes)
         if left_out(one.name) { continue }
         wanted.push(one.name.clone())
         let inner = if path == "" { one.name.clone() } else { "$path/${one.name}" }
-        if one.kind == .Dir { copy_folder(from_, to, inner, tell, mut changes)?; continue }
+        if one.kind == .Dir { copy_folder(from_, to, inner, tell, mut versions)?; continue }
         if one.kind != .File || inner == "workspace.blood" { continue }
         let now = std.sys.Fs.stat("$from_/$inner")?
+        versions.see_base(inner, now)
         if std.sys.Fs.exists("$to/$inner")? && std.sys.Fs.stat("$to/$inner")?.modified.ns >= now.modified.ns { continue }
-        changes.note(inner)
+        versions.note(inner)
         if inner.ends_with(".blood") {
             let text = std.sys.Fs.read_text("$from_/$inner") ?? ""
             std.sys.Fs.write("$to/$inner", std.bytes.of_str(if tell && !of_engine(inner) { with_words(text) } else { text }))?
@@ -45,7 +88,7 @@ fn copy_folder(from_: str, to: str, path: str, tell: bool, mut changes: Changes)
     let old = std.sys.Fs.list("$to/$path")?
     for one in old {
         if one.name.starts_with(".") || wanted.contains(one.name) || path == "" && (one.name == "live" || one.name == "workspace.blood") { continue }
-        changes.note(if path == "" { one.name.clone() } else { "$path/${one.name}" })
+        versions.note(if path == "" { one.name.clone() } else { "$path/${one.name}" })
         std.sys.Fs.remove_tree("$to/$path/${one.name}")?
     }
 }
