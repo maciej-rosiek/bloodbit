@@ -6,7 +6,7 @@ The conditions for version 1.0 are in [release.md](release.md).
 windows. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
 players of a game stay possible, but they are not a focus.
 
-The order of the work: all platforms (done); the short API (done); the rest of "Made for agents"; glTF together with
+The order of the work: "Made for agents"; glTF together with
 "Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
@@ -55,6 +55,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
+| Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
@@ -87,24 +88,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 10. **Limits in the CI**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 11. **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
 12. **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
-
-### The short API comes first
-
-Blood needs more code than C# or JavaScript for the same thing, and more code costs an agent more tokens. The API must make up for it.
-
-- Good defaults everywhere: a game names only what differs. No setup code that is the same in each game.
-- Each example also exists in three.js, in its shortest normal form. The target: the bloodbit example has not more characters. The CI
-  prints the table, and fails when an example grows by more than 10 % and the commit gives no reason.
-- Code that repeats in the examples and the template (loops over nodes, input, timers, conversions, errors) moves into the engine.
-- Short is not cryptic: full words, one way to do each thing, and errors at compile time where Blood can find them.
-- Where the length comes from the language, it goes into the list below with a small example, for the makers of Blood.
-
-**State:** done. 15 examples have 26,267 characters, their twins in three.js 47,420, see [sizes.md](sizes.md). `tools/check.sh` holds the limit.
-
-**Length that comes from the language**, in these 15 examples:
-
-- `bloodbit.` before each type and function: 5 % of all characters. Blood has no way to use the names of another package without it.
-- The function `main`, about 115 characters in each game: only `main` may allow the use of C libraries, so the engine cannot do it.
 
 ### What is slow, and what went wrong, as text
 
