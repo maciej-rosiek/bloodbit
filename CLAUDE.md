@@ -2,6 +2,9 @@
 
 A small 3D game engine in Blood. Read `README.md` first, then `docs/roadmap.md` for what comes next.
 
+**The rule of the design: agents make games with this engine, and agents work on it. No editor, no tool windows. An agent must see the
+result of a change fast, as text and as a picture.** Menus for the players of a game stay possible, but they are not a focus.
+
 ## Commands
 
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
