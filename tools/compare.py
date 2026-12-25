@@ -1,6 +1,7 @@
 """Compares pictures with those of docs/pictures: `python tools/compare.py dist/pictures`. Fails when one is missing or differs by more than cards differ.
 `python tools/compare.py --screen dist/pictures/window.png cube` looks for the two main colours of an example in a picture of a whole screen."""
 import collections
+import itertools
 import pathlib
 import struct
 import sys
@@ -53,7 +54,7 @@ def rows(path):
 
 def compare(ours, theirs):
     total = far = seen = 0
-    for a, b in zip(rows(ours), rows(theirs), strict=True):
+    for a, b in itertools.zip_longest(rows(ours), rows(theirs), fillvalue=b""):
         assert len(a) == len(b), f"{theirs} has another size"
         seen += len(a)
         if a != b:

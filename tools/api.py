@@ -58,7 +58,8 @@ def show(words):
                 print(f"{file}: {' '.join(dict.fromkeys(names))}")
         return 0
     wanted = [word.lower() for word in words]
-    hits = [thing for package in PACKAGES for thing in things(package) if all(word in f"{thing['file']} {thing['name']} {' '.join(thing['words'])} {' '.join(re.findall(r'pub (\w+):', ' '.join(thing['text'])))}".lower() for word in wanted)]
+    about = lambda thing: " ".join([thing["file"], thing["name"], *thing["words"], *re.findall(r"pub (\w+):", " ".join(thing["text"]))]).lower()
+    hits = [thing for package in PACKAGES for thing in things(package) if all(word in about(thing) for word in wanted)]
     last = ""
     for thing in hits:
         if thing["file"] != last:

@@ -20,7 +20,7 @@ turns the camera with the mouse, starts the sound with a click, and keeps the si
 | --- | --- | --- |
 | Linux | lavapipe | NVIDIA RTX 3070 |
 | Windows | lavapipe, the MinGW build of Mesa | nobody tried |
-| macOS | the virtual Metal card of the runner | nobody tried |
+| macOS | the virtual Metal card of the runner | Apple M4 Pro, macOS 27.2: all 24 examples give the pictures of `docs/pictures` |
 | Web | SwiftShader in Chrome | NVIDIA RTX 3070, Chrome on Linux: the same pixels as the native program |
 
 ## What each system needs
@@ -32,7 +32,8 @@ support [experimental](https://github.com/anomalyco/blood/blob/v0.0.23/docs/targ
 A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds of lavapipe (25.3.6 to 26.3.3) crash in their own
 compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
 
-**macOS.** macOS 15 on Apple silicon. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
+**macOS.** macOS 15 on Apple silicon. First `xcode-select --install` and `brew install cmake ninja`, then `sh tools/setup.sh`. `tools/env.sh` takes the
+SDK of the chosen Xcode; for another one set `SDKROOT`. The Python of Apple (3.9) is enough. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
 with MoltenVK inside. It is not signed, so macOS asks the player before the first start. Khronos
 [does not develop MoltenVK any more](https://github.com/KhronosGroup/MoltenVK) and recommends KosmicKrisp for Apple silicon. It is a
 Vulkan driver too, so a change later touches only the setup.

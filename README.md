@@ -15,6 +15,15 @@ sh tools/setup.sh      # once
 sh tools/run.sh cube   # builds an example and opens it
 ```
 
+**On a Mac** you need macOS 15 or newer on Apple silicon, and [Homebrew](https://brew.sh). Do this first, then the three lines above:
+
+```sh
+xcode-select --install     # the C++ compiler, git and Python of Apple
+brew install cmake ninja   # for web pages also: brew install lld rust node
+```
+
+The setup gets the rest: Blood, the shader compiler, and MoltenVK, which gives a Mac Vulkan. More in [docs/platforms.md](docs/platforms.md).
+
 Your own game, with bloodbit as a Git submodule:
 
 ```sh
@@ -26,7 +35,8 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | --- | --- |
 | Linux (Wayland, X11) | works, checked by the CI |
 | Web (WebGPU) | works, checked by the CI: [all examples](https://bloodbit.maciej-rosiek.workers.dev) |
-| Windows, macOS | works, checked by the CI, but not yet tried [on a real graphics card](docs/platforms.md) |
+| macOS | works, checked by the CI, and [on an Apple M4 Pro](docs/platforms.md) |
+| Windows | works, checked by the CI, but not yet tried [on a real graphics card](docs/platforms.md) |
 
 ## Examples
 
