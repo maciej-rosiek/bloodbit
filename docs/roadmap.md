@@ -23,6 +23,7 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Own shaders | `ShaderMaterial` | `Scene.shader` |
 | Directional, point, spot and ambient light, sky light | `DirectionalLight` ... `HemisphereLight` | `Light`, `Sky` |
 | Shadows for directional, point and spot lights | `castShadow` | `Light.shadow` |
+| Shadows of the sun in up to four steps, sharp near and far at once | `CSM` | by itself, `Light.steps`, `Light.reach` |
 | Memory that comes back, shapes that change | `dispose`, `BufferAttribute.needsUpdate` | `Scene.free_geometry`, `free_material`, `free_texture`, `reshape` |
 | Scene tree | `Object3D`, `Group` | `Scene` |
 | Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
@@ -138,7 +139,6 @@ formats in [`docs/assets.md`](assets.md); addresses, ids and the search come nex
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a scene as data, and files from the turn of a game (`app.read`, `app.write`).
-14. **Shadows of the sun in steps** (cascades), sharp near and far at once.
 16. **Pictures of the surroundings** (environment maps) for metal and glass. Today they see only the sky colours.
 17. **Terrain**, and **ways to walk** (pathfinding).
 18. **Lines, text in 3D, decals**, debug drawing.

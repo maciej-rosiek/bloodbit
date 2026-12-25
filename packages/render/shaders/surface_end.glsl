@@ -107,21 +107,45 @@ float engine_shadow_at(vec2 at, float depth) {
     return textureLod(sampler2DShadow(engine_shadow_map, engine_shadow_compare), vec3(at, depth), 0.0);
 }
 
+float engine_sun_step(int step, vec2 at, float depth) {
+    if (depth >= 1.0 || depth <= 0.0) return 1.0;
+    vec2 low = vec2(0.0);
+    vec2 high = vec2(1.0);
+    if (engine_sun_colour.w > 1.5) {
+        low = vec2(step % 2, step / 2) * 0.5;
+        high = low + 0.5;
+        at = low + at * 0.5;
+        low += engine_shadow_pixel * 0.5;
+        high -= engine_shadow_pixel * 0.5;
+    }
+    if (!engine_soft_shadow) return engine_shadow_at(clamp(at, low, high), depth);
+    float reach = engine_shadow_pixel * 0.8;
+    float light = engine_shadow_at(clamp(at, low, high), depth) * 2.0;
+    light += engine_shadow_at(clamp(at + vec2(reach, 0.3 * reach), low, high), depth);
+    light += engine_shadow_at(clamp(at + vec2(-0.3 * reach, reach), low, high), depth);
+    light += engine_shadow_at(clamp(at + vec2(-reach, -0.3 * reach), low, high), depth);
+    light += engine_shadow_at(clamp(at + vec2(0.3 * reach, -reach), low, high), depth);
+    return light / 6.0;
+}
+
 // 1 in the sun, 0 where something stands before it.
 float engine_sunlight(vec3 place, vec3 normal) {
     if (engine_sun_way.w < 0.5) return 1.0;
-    vec4 world = INV_VIEW_MATRIX * vec4(place + normal * max(engine_sun_colour.w * 1.5, 0.03), 1.0);
-    vec4 clip = engine_sun_matrix * world;
-    vec2 at = vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5);
-    if (any(lessThan(at, vec2(0.0))) || any(greaterThan(at, vec2(1.0))) || clip.z >= 1.0 || clip.z <= 0.0) return 1.0;
-    if (!engine_soft_shadow) return engine_shadow_at(at, clip.z);
-    float reach = engine_shadow_pixel * 0.8;
-    float light = engine_shadow_at(at, clip.z) * 2.0;
-    light += engine_shadow_at(at + vec2(reach, 0.3 * reach), clip.z);
-    light += engine_shadow_at(at + vec2(-0.3 * reach, reach), clip.z);
-    light += engine_shadow_at(at + vec2(-reach, -0.3 * reach), clip.z);
-    light += engine_shadow_at(at + vec2(0.3 * reach, -reach), clip.z);
-    return light / 6.0;
+    int steps = int(engine_sun_colour.w);
+    float light = 1.0;
+    float missing = 1.0;
+    for (int step = 0; step < steps; step++) {
+        vec4 world = INV_VIEW_MATRIX * vec4(place + normal * max(engine_sun_pixels[step] * 1.5, steps > 1 ? 0.01 : 0.03), 1.0);
+        vec3 clip = (engine_sun_views[step] * world).xyz;
+        float rim = max(abs(clip.x), abs(clip.y));
+        if (rim >= 1.0) continue;
+        // The rim of a step goes over into the next one, so that no line is seen.
+        float share = steps > 1 ? clamp((1.0 - rim) * 10.0, 0.0, 1.0) * missing : 1.0;
+        light += share * (engine_sun_step(step, vec2(clip.x * 0.5 + 0.5, 0.5 - clip.y * 0.5), clip.z) - 1.0);
+        missing -= share;
+        if (missing < 0.01) break;
+    }
+    return light;
 }
 
 vec3 engine_tinted(vec3 colour, vec3 place) {

@@ -1,0 +1,72 @@
+/// The shadows of the sun, in steps: each step is one picture for a part of what the camera sees.
+namespace render
+
+/// How the sun sees one step, and the metres of one pixel of its picture.
+@derive(Copy) struct SunStep { view: geo.Matrix, projection: geo.Matrix, metres: f32 }
+
+/// Where step `i` of `count` ends, between `near` and `far`: each is several times as long as the one before.
+fn step_end(i: u32, count: u32, near: f32, far: f32) -> f32 {
+    if i == count { return far }
+    let part = i.to_f32() / count.to_f32()
+    let start = std.f32.max(near, far * 0.004)
+    let grown = start * std.f32.pow(far / start, part)
+    let even = near + (far - near) * part
+    grown * 0.95 + even * 0.05
+}
+
+fn sun_steps(scene: stage.Stage, aspect: f32, pixels: u32) -> Vec<SunStep> {
+    let count = if scene.camera.perspective { std.num.min(std.num.max(scene.sun.steps, 1), 4) } else { 1u32 }
+    let far = std.f32.min(scene.camera.far, scene.sun.reach)
+    if count == 1 { return [sun_step(scene, aspect, pixels.to_f32(), 0.0, far, false)] }
+    let steps: Vec<SunStep> = []
+    for i in 0..count { steps.push(sun_step(scene, aspect, (pixels / 2).to_f32(), if i == 0 { 0.0 } else { step_end(i, count, scene.camera.near, far) }, step_end(i + 1, count, scene.camera.near, far), true)) }
+    steps
+}
+
+/// How the sun sees what the camera sees from `near` to `far` and between the lowest and the highest place.
+fn sun_step(scene: stage.Stage, aspect: f32, pixels: f32, near: f32, far: f32, round: bool) -> SunStep {
+    let z = scene.sun.way.normalized()
+    let x = (if std.f32.abs(z.y) > 0.9999 { geo.Vec3.BACK } else { geo.Vec3.UP }).cross(z).normalized()
+    let y = z.cross(x)
+    let turn = geo.Basis { x, y, z }.transposed()
+    let low = geo.Vec3.INF
+    let high = geo.Vec3.INF.neg()
+    let ahead = scene.camera.place.basis.z.neg().normalized()
+    let corners: Vec<geo.Vec3> = []
+    for corner in [geo.vec2(0.0, 0.0), geo.vec2(1.0, 0.0), geo.vec2(0.0, 1.0), geo.vec2(1.0, 1.0)] {
+        let (from_, way) = scene.camera.ray(corner, aspect)
+        let longer = if round { 1.0 / std.f32.max(way.dot(ahead), 0.01) } else { 1.0 }
+        corners.push(from_.add(way.scale(near * longer)))
+        corners.push(from_.add(way.scale(far * longer)))
+        for height in [scene.lowest, scene.highest] {
+            let distance = if way.y < -0.0001 { geo.clamp((height - from_.y) / way.y, near * longer, far * longer) } else { far * longer }
+            let seen = turn.apply(from_.add(way.scale(distance)))
+            low = low.min(seen)
+            high = high.max(seen)
+            if round && way.y >= -0.0001 { let start = turn.apply(from_.add(way.scale(near * longer))); low = low.min(start); high = high.max(start) }
+        }
+    }
+    // The width goes in steps, so that shadows do not crawl when the camera turns.
+    let width = std.f32.pow(2.0, std.f32.ceil(std.f32.log2(std.f32.max(high.x - low.x, high.y - low.y)) * 8.0) / 8.0)
+    let middle = low.add(high).scale(0.5)
+    if round {
+        // A ball around the step has the same width for each turn of the camera.
+        let centre = geo.Vec3.ZERO
+        for corner in corners { centre = centre.add(corner.scale(0.125)) }
+        let reach: f32 = 0.0
+        for corner in corners { reach = std.f32.max(reach, corner.distance_to(centre)) }
+        reach = std.f32.ceil(reach * 64.0) / 64.0 * 1.02
+        if width > reach * 1.2 {
+            width = reach * 2.0
+            middle = turn.apply(centre)
+            low.z = std.f32.min(low.z, middle.z - reach)
+        }
+    }
+    let step = width / pixels
+    // The middle moves in whole pixels of the shadow map, so that shadows do not crawl when the camera moves.
+    let middle_x = std.f32.floor(middle.x / step) * step
+    let middle_y = std.f32.floor(middle.y / step) * step
+    let start = high.z + 400.0
+    let view = geo.transform(turn, geo.vec3(-middle_x, -middle_y, -start)).matrix()
+    SunStep { view, projection: geo.Matrix.parallel(width, width, 0.0, start - low.z + 50.0), metres: step }
+}

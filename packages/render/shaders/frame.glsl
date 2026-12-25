@@ -40,10 +40,12 @@ layout(std140, set = 0, binding = 0) uniform Frame {
     mat4 INV_VIEW_MATRIX;
     mat4 PROJECTION_MATRIX;
     mat4 INV_PROJECTION_MATRIX;
-    mat4 engine_sun_matrix;
+    // One for each step of the shadows, and the metres of one pixel in it.
+    mat4 engine_sun_views[4];
+    vec4 engine_sun_pixels;
     // Towards the sun, as the camera sees it; w: 1 when the sun casts shadows.
     vec4 engine_sun_way;
-    // w: the metres of one pixel of the shadow map.
+    // w: how many steps the shadows have.
     vec4 engine_sun_colour;
     vec4 engine_ambient_light;
     vec2 VIEWPORT_SIZE;

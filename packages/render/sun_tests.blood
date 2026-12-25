@@ -1,0 +1,39 @@
+namespace render
+
+fn looking(turn: f32) -> stage.Stage {
+    let scene = stage.Stage { lowest: 0.0, highest: 10.0 }
+    scene.sun = stage.Sun { way: geo.vec3(0.4, 0.8, 0.3), reach: 200.0, steps: 4 }
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(3.0, 2.0, 5.0), geo.Quat.turned(geo.Vec3.UP, turn), geo.Vec3.ONE), perspective: true, size: 60.0, near: 0.1, far: 500.0 }
+    scene
+}
+
+test "each step of the sun sees its part of the way, and the near ones are finer" {
+    let scene = looking(0.3)
+    let steps = sun_steps(scene, 1.6, 4096)
+    assert steps.len() == 4
+    for i in 1..4u64 { assert steps[i].metres > steps[i - 1].metres * 1.5 }
+    let ahead = scene.camera.place.basis.z.neg()
+    let start: f32 = 0.5
+    for i in 0..4u32 {
+        let end = step_end(i + 1, 4, 0.1, 200.0)
+        for far in [start, (start + end) / 2.0, end] {
+            let place = scene.camera.place.origin.add(ahead.scale(far * 0.99))
+            let step = steps[i.to_u64()]
+            let seen = step.projection.mul(step.view).apply(geo.vec4(place.x, place.y, place.z, 1.0))
+            assert std.f32.abs(seen.x) < 1.0 && std.f32.abs(seen.y) < 1.0 && seen.z > 0.0 && seen.z < 1.0
+        }
+        start = end
+    }
+}
+
+test "the shadow pictures keep their size when the camera turns" {
+    let one = sun_steps(looking(0.0), 1.6, 4096)
+    let other = sun_steps(looking(1.1), 1.6, 4096)
+    for i in 0..4u64 { assert std.f32.abs(one[i].metres / other[i].metres - 1.0) < 0.01 }
+}
+
+test "a flat camera needs only one step" {
+    let scene = looking(0.0)
+    scene.camera.perspective = false
+    assert sun_steps(scene, 1.6, 4096).len() == 1
+}

@@ -1,0 +1,80 @@
+/// Streets under a low sun. The key 1 changes between one shadow picture for everything and four in steps.
+namespace city
+
+pub struct City { sun: bloodbit.Node, steps: u32, orbit: bloodbit.Orbit }
+
+const BLOCKS: i32 = 12
+
+fn sunlight(steps: u32) -> bloodbit.Light { bloodbit.Light { kind: .Directional, colour: bloodbit.hex(0xffe2b8), energy: 2.2, shadow: true, reach: 400.0, steps } }
+
+/// A number between 0 and 1 for each place, always the same.
+fn chance(x: i32, z: i32, which: i32) -> f32 {
+    let value = std.f32.sin((x * 127 + z * 311 + which * 74).to_f32()) * 4375.85
+    value - std.f32.floor(value)
+}
+
+impl bloodbit.Game for City {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "City" } }
+
+    fn start(mut app: bloodbit.App) -> City {
+        let walls: Vec<bloodbit.Material> = []
+        for colour in [0xd9c7a8u32, 0xb9785a, 0x9aa3a8, 0xe6ddcc, 0x7d8a78] { walls.push(app.scene.material(bloodbit.Standard { colour: bloodbit.hex(colour), roughness: 0.9 })) }
+        let paving = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0xa7a29a), roughness: 0.95 })
+        let bark = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0x5c4636), roughness: 0.95 })
+        let leaves = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0x5f8a3c), roughness: 0.95 })
+        let iron = app.scene.material(bloodbit.Standard { colour: bloodbit.hex(0x3a3f42), roughness: 0.5, metalness: 0.8 })
+        let cube = app.scene.geometry(bloodbit.box(1.0, 1.0, 1.0))
+        let ball = app.scene.geometry(bloodbit.sphere(1.0))
+        let pole = app.scene.geometry(bloodbit.cylinder(0.05, 1.0))
+        for x in -BLOCKS..BLOCKS {
+            for z in -BLOCKS..BLOCKS {
+                let middle = bloodbit.vec3(x.to_f32() * 34.0 + 17.0, 0.0, z.to_f32() * 34.0 + 17.0)
+                let kerb = app.scene.mesh(cube, paving)
+                app.scene.move_to(kerb, middle.add(bloodbit.vec3(0.0, 0.08, 0.0)))
+                app.scene.size_to(kerb, bloodbit.vec3(26.0, 0.16, 26.0))
+                for part in 0i32..4 {
+                    let high = 6.0 + chance(x, z, part) * (if (x * 5 + z * 3) % 7 == 0 { 34.0 } else { 12.0 })
+                    let wide = 8.0 + chance(x, z, part + 9) * 2.0
+                    let house = app.scene.mesh(cube, walls[(chance(x, z, part + 5) * 4.99).to_u64()])
+                    app.scene.move_to(house, middle.add(bloodbit.vec3(if part % 2 == 0 { -5.4 } else { 5.4 }, high / 2.0, if part < 2 { -5.4 } else { 5.4 })))
+                    app.scene.size_to(house, bloodbit.vec3(wide, high, wide))
+                }
+                for side in [-1.0f32, 1.0] {
+                    for step in 0..3 {
+                        let at = middle.add(bloodbit.vec3(side * 12.0, 0.0, step.to_f32() * 10.0 - 10.0))
+                        if step == 1 {
+                            let lamp = app.scene.mesh(pole, iron)
+                            app.scene.move_to(lamp, at.add(bloodbit.vec3(0.0, 2.2, 0.0)))
+                            app.scene.size_to(lamp, bloodbit.vec3(1.0, 4.4, 1.0))
+                            continue
+                        }
+                        let trunk = app.scene.mesh(pole, bark)
+                        app.scene.move_to(trunk, at.add(bloodbit.vec3(0.0, 1.2, 0.0)))
+                        app.scene.size_to(trunk, bloodbit.vec3(3.0, 2.4, 3.0))
+                        let crown = app.scene.mesh(ball, leaves)
+                        app.scene.move_to(crown, at.add(bloodbit.vec3(0.0, 3.4, 0.0)))
+                        app.scene.size_to(crown, bloodbit.vec3(1.4, 1.7, 1.4))
+                    }
+                }
+            }
+        }
+        let _ = app.scene.add(bloodbit.plane(1200.0, 1200.0), bloodbit.Standard { colour: bloodbit.hex(0x6d6f70), roughness: 0.95 })
+        let sun = app.scene.light(sunlight(4))
+        app.scene.move_to(sun, bloodbit.vec3(8.0, 9.0, 5.0))
+        app.scene.look_at(sun, bloodbit.ZERO)
+        let _ = app.scene.camera(bloodbit.Lens { angle: 55.0, far: 900.0 })
+        app.scene.sky = .Some(bloodbit.Sky { top: bloodbit.hex(0x4a7fc4), horizon: bloodbit.hex(0xdfe3e0) })
+        app.scene.fog = .Some(bloodbit.Fog { colour: bloodbit.hex(0xcfd8de), density: 0.0022, glow: 0.2 })
+        app.scene.occlusion = .Some(bloodbit.Occlusion { radius: 1.5 })
+        City { sun, steps: 4, orbit: bloodbit.Orbit { target: bloodbit.vec3(1.0, 1.8, 0.0), distance: 9.0, turn: 0.12, lift: 0.08 } }
+    }
+
+    fn turn(mut me: City, mut app: bloodbit.App) {
+        if app.input.pressed(.One) { me.steps = if me.steps == 1 { 4 } else { 1 }; app.scene.set_light(me.sun, sunlight(me.steps)) }
+        me.orbit.update(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<City>() }
+}

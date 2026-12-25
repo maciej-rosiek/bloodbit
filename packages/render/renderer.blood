@@ -2,9 +2,9 @@
 /// then the light as the colours of a screen.
 namespace render
 
-const FRAME: u64 = 1560
+const FRAME: u64 = 1612
 /// So many of them come before those about the lamps.
-const FRAME_START: u64 = 108
+const FRAME_START: u64 = 160
 /// The numbers of `screen.glsl`.
 const SCREEN: u64 = 80
 /// The bytes for the numbers that every look can read.
@@ -60,7 +60,8 @@ pub struct Renderer {
     frame_layout: gpu.GroupLayout
     globals: gpu.Buffer
     camera: Eye
-    sun: Eye
+    suns: Vec<Eye>
+    sun_steps: Vec<SunStep> = []
     compare: gpu.Sampler
     tint: Option<u32> = Option.None
     no_shadow: gpu.Picture
@@ -127,7 +128,7 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality
     device.fill(blank_array, 0, 0, [0u8, 0, 0, 0])
     let smooth = device.sampler(gpu.SamplerShape {})?
     let eyes: Vec<Eye> = []
-    for map in [shadow, no_shadow] {
+    for map in [shadow, no_shadow, no_shadow, no_shadow, no_shadow] {
         let numbers = device.buffer(gpu.UNIFORM, FRAME * 4)?
         eyes.push(Eye { numbers, group: device.group(frame_layout, seen_by(numbers, map, compare, globals, blank, smooth, no_shadow))? })
     }
@@ -137,7 +138,7 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, quality: Quality
     device.fill(area, 0, 0, texts.smaa_area)
     device.fill(search, 0, 0, texts.smaa_search)
     let screen = device.buffer(gpu.UNIFORM, SCREEN * 4)?
-    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], sun: eyes[1], compare, shadow, no_shadow, screen, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, blank, blank_array, quality }
+    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, camera: eyes[0], suns: eyes[1..5].to_vec(), compare, shadow, no_shadow, screen, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, grades, smooth, blank, blank_array, quality }
 }
 
 /// Draws from now on with another quality.
@@ -440,35 +441,6 @@ fn push_matrix(mut to: Vec<f32>, m: geo.Matrix) {
     for column in [m.x, m.y, m.z, m.w] { for number in [column.x, column.y, column.z, column.w] { to.push(number) } }
 }
 
-/// How the sun sees what the camera sees between the lowest and the highest place, and the metres it sees across.
-priv fn sun_view(scene: stage.Stage, aspect: f32, pixels: f32) -> (geo.Matrix, geo.Matrix, f32) {
-    let z = scene.sun.way.normalized()
-    let x = (if std.f32.abs(z.y) > 0.9999 { geo.Vec3.BACK } else { geo.Vec3.UP }).cross(z).normalized()
-    let y = z.cross(x)
-    let turn = geo.Basis { x, y, z }.transposed()
-    let low = geo.Vec3.INF
-    let high = geo.Vec3.INF.neg()
-    for corner in [geo.vec2(0.0, 0.0), geo.vec2(1.0, 0.0), geo.vec2(0.0, 1.0), geo.vec2(1.0, 1.0)] {
-        let (from_, way) = scene.camera.ray(corner, aspect)
-        for height in [scene.lowest, scene.highest] {
-            let far = std.f32.min(scene.camera.far, scene.sun.reach)
-            let distance = if way.y < -0.0001 { geo.clamp((height - from_.y) / way.y, 0.0, far) } else { far }
-            let seen = turn.apply(from_.add(way.scale(distance)))
-            low = low.min(seen)
-            high = high.max(seen)
-        }
-    }
-    // The width goes in steps, so that shadows do not crawl when the camera turns.
-    let width = std.f32.pow(2.0, std.f32.ceil(std.f32.log2(std.f32.max(high.x - low.x, high.y - low.y)) * 8.0) / 8.0)
-    let step = width / pixels
-    // The middle moves in whole pixels of the shadow map, so that shadows do not crawl when the camera moves.
-    let middle_x = std.f32.floor((low.x + high.x) / 2.0 / step) * step
-    let middle_y = std.f32.floor((low.y + high.y) / 2.0 / step) * step
-    let near = high.z + 400.0
-    let view = geo.transform(turn, geo.vec3(-middle_x, -middle_y, -near)).matrix()
-    (geo.Matrix.parallel(width, width, 0.0, near - low.z + 50.0), view, width)
-}
-
 /// Gives the looks the picture of the tint, when it is another one.
 fn Renderer.sync_tint(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let now: Option<u32> = if scene.tint is .Some(tint) { .Some(tint.picture) } else { .None }
@@ -482,16 +454,18 @@ fn Renderer.sync_tint(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, 
 }
 
 /// Writes what a frame tells every look, as the camera or as the sun sees it.
-fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.Matrix, back: geo.Matrix, projection: geo.Matrix, sun: geo.Matrix, across: f32, width: u32, height: u32, for_shadow: bool) needs { gpu.Native, std.Unsafe } {
+fn Renderer.write_eye(mut me: Renderer, scene: stage.Stage, eye: Eye, view: geo.Matrix, back: geo.Matrix, projection: geo.Matrix, suns: [SunStep], width: u32, height: u32, for_shadow: bool) needs { gpu.Native, std.Unsafe } {
     let numbers: Vec<f32> = []
     let down = geo.Matrix { y: geo.Vec4 { y: -1.0 } }.mul(projection)
-    for matrix in [view, back, down, down.unproject(), sun] { push_matrix(mut numbers, matrix) }
+    for matrix in [view, back, down, down.unproject()] { push_matrix(mut numbers, matrix) }
+    for i in 0..4 { push_matrix(mut numbers, if i < suns.len() { suns[i].projection.mul(suns[i].view) } else { geo.Matrix {} }) }
+    for i in 0..4 { numbers.push(if i < suns.len() { suns[i].metres } else { 1.0 }) }
     let towards = scene.sun.way.normalized()
     let way = view.apply(geo.vec4(towards.x, towards.y, towards.z, 0.0))
     let colour = scene.sun.colour.to_linear().scale(scene.sun.energy)
     let ambient = scene.ambient.to_linear().scale(scene.ambient_energy)
     let pixel = 1.0 / me.quality.shadow_size.to_f32()
-    for number in [way.x, way.y, way.z, if scene.sun.shadow { 1.0 } else { 0.0 }, colour.r, colour.g, colour.b, across * pixel, ambient.r, ambient.g, ambient.b, 1.0, width.to_f32(), height.to_f32(), scene.time, pixel, yes(for_shadow), yes(!scene.camera.perspective || for_shadow), yes(me.quality.soft_shadow), 0.0] { numbers.push(number) }
+    for number in [way.x, way.y, way.z, if scene.sun.shadow { 1.0 } else { 0.0 }, colour.r, colour.g, colour.b, suns.len().to_f32(), ambient.r, ambient.g, ambient.b, 1.0, width.to_f32(), height.to_f32(), scene.time, pixel, yes(for_shadow), yes(!scene.camera.perspective || for_shadow), yes(me.quality.soft_shadow), 0.0] { numbers.push(number) }
     let tint = scene.tint ?? stage.Tint { picture: 0, middle: geo.Vec3.ZERO, extent: geo.Vec3.ONE }
     for number in [tint.middle.x, tint.middle.y, tint.middle.z, if scene.tint is .Some(_) { 1.0 } else { 0.0 }, tint.extent.x, tint.extent.y, tint.extent.z, 0.0] { numbers.push(number) }
     if !for_shadow {
@@ -514,10 +488,11 @@ fn yes(value: bool) -> f32 { std.f32.from_bits(if value { 1 } else { 0 }) }
 fn Renderer.write_frame(mut me: Renderer, scene: stage.Stage, width: u32, height: u32) -> geo.Matrix needs { gpu.Native, std.Unsafe } {
     let aspect = width.to_f32() / height.to_f32()
     let place = scene.camera.place
-    let (sun_projection, sun_view, across) = sun_view(scene, aspect, me.quality.shadow_size.to_f32())
-    let sun = sun_projection.mul(sun_view)
-    me.write_eye(scene, me.camera, place.inverse().matrix(), place.matrix(), scene.camera.projection(aspect), sun, across, width, height, false)
-    me.write_eye(scene, me.sun, sun_view, sun_view.unproject(), sun_projection, sun, across, me.quality.shadow_size, me.quality.shadow_size, true)
+    me.sun_steps = if scene.sun.shadow { sun_steps(scene, aspect, me.quality.shadow_size) } else { [] }
+    let suns = me.sun_steps.clone()
+    me.write_eye(scene, me.camera, place.inverse().matrix(), place.matrix(), scene.camera.projection(aspect), suns, width, height, false)
+    let side = me.quality.shadow_size / (if suns.len() > 1 { 2 } else { 1 })
+    for i in 0..suns.len() { me.write_eye(scene, me.suns[i], suns[i].view, suns[i].view.unproject(), suns[i].projection, [], side, side, true) }
     me.device.write_floats(me.globals, 0, scene.globals.numbers)
     let seen = scene.camera.projection(aspect).mul(place.inverse().matrix())
     if me.view is .Some(view) { me.write_screen(scene, aspect, seen, [view.width.to_f32(), view.height.to_f32(), view.asked.0.to_f32(), view.asked.1.to_f32()]) }
@@ -638,8 +613,14 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
 
 fn Renderer.draw_sun_shadow(mut me: Renderer, scene: stage.Stage, seen: Sight, detail: Detail) needs { gpu.Native, std.Unsafe } {
     let pass = me.device.pass([], .Some(gpu.DepthPaint { view: me.shadow.view, clear: true }))
-    pass.group(0, me.sun.group)
-    me.draw(mut pass, scene, me.casters(scene, seen), detail, false, true)
+    let casters = me.casters(scene, seen)
+    let steps = me.sun_steps.len()
+    let side = me.quality.shadow_size / 2
+    for i in 0..steps {
+        if steps > 1 { pass.part(i.to_u32() % 2 * side, i.to_u32() / 2 * side, side, side) }
+        pass.group(0, me.suns[i].group)
+        me.draw(mut pass, scene, Sight { step: if steps > 1 { .Some(sides_of(me.sun_steps[i].projection.mul(me.sun_steps[i].view))) } else { .None }, ..casters }, detail, false, true)
+    }
     pass.end()
 }
 
