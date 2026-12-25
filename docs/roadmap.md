@@ -1,5 +1,7 @@
 # Roadmap
 
+The conditions for version 1.0 are in [release.md](release.md).
+
 **The rule of the design: agents make games with this engine, and agents work on the engine. It has no editor and no tool
 windows. What counts is how fast an agent sees the result of a change, as text and as a picture.** Labels, buttons and menus for the
 players of a game stay possible, but they are not a focus.

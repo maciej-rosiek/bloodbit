@@ -1,0 +1,68 @@
+# bloodbit, for agents
+
+A small 3D game engine in Blood. `README.md` shows a whole program, `docs/roadmap.md` says what comes next.
+
+**The rule of the design: agents make games with this engine, and agents work on it. No editor, no tool windows. An agent must see the
+result of a change fast, as text and as a picture.** Menus for the players of a game stay possible, but they are not a focus.
+
+## Commands
+
+- `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
+- `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
+- `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
+- `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
+- `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
+- `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.
+
+## Make a game
+
+- `sh tools/new.sh ../my-game` copies `template` and adds bloodbit as a Git submodule. The game needs the package `bloodbit` in its
+  `package.blood`, and `geo` and `stage` when its own functions name a `geo.Vec3` or a `stage.Mesh`.
+- `sh tools/pack.sh NAME` makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
+- `BLOODBIT_HOME` names the folder of bloodbit when a game does not find it.
+- One unit is one metre, `y` is up, and a camera or a light looks along its own `-z`. Angles are in radians, but the angle of
+  a `Lens` is in degrees.
+- Triangles go clockwise when you look at their front.
+- Nodes with the same geometry and the same material are drawn together. Make one geometry and one material, then many nodes.
+- One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
+  sun has its own. A light that comes too late has no shadow.
+- `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
+  picture before the next frame. Paths count from the folder where the game starts.
+
+## Run without a window
+
+Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
+
+| Variable | What it does |
+| --- | --- |
+| `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
+| `BLOODBIT_FRAMES=100` | stops after so many frames |
+| `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
+| `BLOODBIT_WINDOW=1` | opens a window all the same |
+| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles |
+| `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
+
+## Packages
+
+`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `stage` (what is drawn, as plain data;
+meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer and Ogg Vorbis),
+`engine` (menus, text, pictures, 3D things and sound in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+
+## Rules
+
+- A feature is done when it has an example, a test and a picture that somebody looked at. Then its row in `docs/roadmap.md` changes, and `README.md` gets its picture when a new example shows it.
+- `README.md` stays short: pictures and examples for people. Instructions go into this file.
+- Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
+- `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
+- The renderer knows only `stage`. It never sees `bloodbit` or `engine`.
+- Almost no comments; `///` says what a thing is for. Short words. "Colour", not "color".
+- bloodbit is under the MIT licence. Versions are exact. New work of others goes into `THIRD_PARTY.md` with its licence before it goes into the code.
+- The numbers of the uniform block `Frame` are in two places: `packages/render/shaders/frame.glsl` and `Renderer.write_eye` with `push_lights`. Change both.
+
+## Traps
+
+- Depth is reversed: near is 1 and far is 0. `gl_Position.y` turns round at the end of the vertex shader.
+- Colours in `stage.Lamp` and `Standard` are those of the screen. The colours of mesh corners go to the shader as they are.
+- `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
+- Trait functions cannot have `needs`. What a game wants from the machine goes into a list in `App`, and the loop does it.

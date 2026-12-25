@@ -1,31 +1,35 @@
 # bloodbit
 
-A small 3D game engine in [Blood](https://blood-lang.org). A game is one struct with two functions: `start` builds the
-scene, and `turn` comes before each frame. The engine draws with Vulkan. It has no editor and no big runtime.
+A small 3D game engine in [Blood](https://blood-lang.org), made for agents: no editor, only code, text and pictures.
+A game is one struct with two functions. `start` builds the scene, and `turn` comes before each frame.
 
-It is young. It runs on Linux with Wayland; X11 needs one setting (see below). Other systems were not tried.
+![Spheres, bricks and glass](docs/pictures/materials.png)
 
-![Materials](docs/pictures/materials.png)
+## Start
 
-## Install
-
-1. Install [Blood](https://blood-lang.org) 0.0.23, `clang` and `glslang` (it compiles the shaders when the game starts).
-2. For the two C libraries: `git`, `cmake`, `ninja`, a C++ compiler, `pkg-config` and the headers of Wayland, ALSA,
-   PulseAudio and PipeWire. On Arch: `pacman -S clang glslang cmake ninja wayland wayland-protocols libxkbcommon alsa-lib libpulse pipewire`.
-3. Run:
+You need `git`, `cmake`, `ninja`, a C++ compiler and `curl`; [`tools/setup.sh`](tools/setup.sh) names the packages of your system. It gets Blood itself.
 
 ```sh
 git clone https://github.com/maciej-rosiek/bloodbit.git && cd bloodbit
-sh tools/setup.sh      # once: builds NRI (graphics) and SDL (window, input, sound)
+sh tools/setup.sh      # once
 sh tools/run.sh cube   # builds an example and opens it
 ```
 
-For windows on X11, run `X11=ON sh tools/sdl.sh` first. Nobody tried that yet.
+Your own game, with bloodbit as a Git submodule:
 
-## The first program
+```sh
+sh tools/new.sh ../my-game
+cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
+```
 
-This is all of [`examples/cube/cube.blood`](examples/cube/cube.blood): a cube that turns, a sun with shadows, and a camera
-that the mouse moves.
+| System | State |
+| --- | --- |
+| Linux (Wayland, X11) | works, checked by the CI |
+| Windows, macOS, web | [in progress](https://github.com/maciej-rosiek/bloodbit/issues/1) |
+
+## A whole program
+
+A cube turns, a sun throws shadows, and the mouse moves the camera: [`examples/cube`](examples/cube/cube.blood).
 
 ```blood
 /// A cube turns over a floor. The mouse moves the camera.
@@ -61,74 +65,26 @@ pub fn main() -> u8 needs { std.sys.Host } {
 
 ![The cube](docs/pictures/cube.png)
 
-## A new game
+## Examples
 
-```sh
-sh tools/new.sh ../my-game
-cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
+| | | |
+| --- | --- | --- |
+| [![Shapes](docs/pictures/shapes.png)](examples/shapes/shapes.blood)<br>**[shapes](examples/shapes/shapes.blood)**: ready shapes and your own meshes | [![Materials](docs/pictures/materials.png)](examples/materials/materials.blood)<br>**[materials](examples/materials/materials.blood)**: roughness, metal, textures, glass | [![Lights](docs/pictures/lights.png)](examples/lights/lights.blood)<br>**[lights](examples/lights/lights.blood)**: sun, point and spot lights with shadows |
+| [![Tree](docs/pictures/tree.png)](examples/tree/tree.blood)<br>**[tree](examples/tree/tree.blood)**: nodes that carry nodes | [![Tweens](docs/pictures/tweens.png)](examples/tweens/tweens.blood)<br>**[tweens](examples/tweens/tweens.blood)**: smooth changes of place, turn, size and colour | [![Pick](docs/pictures/pick.png)](examples/pick/pick.blood)<br>**[pick](examples/pick/pick.blood)**: what is below the mouse |
+| [![Walk](docs/pictures/walk.png)](examples/walk/walk.blood)<br>**[walk](examples/walk/walk.blood)**: first person | [![Coins](docs/pictures/coins.png)](examples/coins/coins.blood)<br>**[coins](examples/coins/coins.blood)**: a small game with keys, labels and an own shader | |
+
+Move a thing, in one line:
+
+```blood
+app.scene.tween(ball, .Move(bloodbit.vec3(3.0, 0.3, 0.0)), bloodbit.Motion { seconds: 2.0, ease: .Bounce, repeat: .BackAndForth })
 ```
 
-This copies [`template`](template) and puts bloodbit into the folder `bloodbit` as a Git submodule. A game needs
-the package `bloodbit` in its `package.blood`, and `geo` and `stage` when its own functions name a `geo.Vec3` or a
-`stage.Mesh`. A finished game needs its program and
-the folder `bloodbit/packages` (shaders and font). It also needs `glslang` on the PATH, or the folder `.cache/bloodbit` with the shaders that an
-earlier run of the same version compiled. `BLOODBIT_HOME` names the folder of bloodbit when it is somewhere else.
+## More
 
-## What it has
-
-| Part | What it does | Example |
-| --- | --- | --- |
-| Shapes | `box`, `sphere`, `plane`, `quad`, `cylinder`, `cone`, `torus`, `capsule`, or your own corners and triangles | [shapes](examples/shapes/shapes.blood) |
-| Materials | `Standard`: colour, roughness, metal, emission, clear, cut out, unlit; pictures for colour, normals, occlusion, roughness, metal and glow | [materials](examples/materials/materials.blood) |
-| Your own shaders | `scene.shader(text)` in the shading language of Godot: `vertex`, `fragment`, `light` | [coins](examples/coins/coins.blood) |
-| Lights | directional, point and spot lights with soft shadows, a sky, light from everywhere | [lights](examples/lights/lights.blood) |
-| Scene tree | nodes carry nodes: place, turn (quaternion), size, show, remove | [tree](examples/tree/tree.blood) |
-| Cameras | `Orbit` round a place, `Walk` in first person, or your own | [walk](examples/walk/walk.blood) |
-| Picking | `app.pick()`, `scene.cast(ray)`: node, place, normal, distance | [pick](examples/pick/pick.blood) |
-| Tweens | place, turn, size and colour, with seven kinds of ease | [tweens](examples/tweens/tweens.blood) |
-| Input | keys and mouse: held, pressed, released, moved, wheel | [coins](examples/coins/coins.blood) |
-| Labels and buttons | `app.label`, `app.button`, `app.clicked`; much more in `app.ui` | [coins](examples/coins/coins.blood) |
-| Picture | 4 samples for each pixel, tone mapping (neutral, filmic), exposure | all |
-
-![Lights](docs/pictures/lights.png)
-![Walk](docs/pictures/walk.png)
-![Coins](docs/pictures/coins.png)
-
-What is missing, and what comes next: [docs/roadmap.md](docs/roadmap.md).
-
-## Good to know
-
-- One unit is one metre, `y` is up, and a camera or a light looks along its own `-z`. Angles are in radians, but the angle of
-  a `Lens` is in degrees.
-- Triangles go clockwise when you look at their front.
-- Nodes with the same geometry and the same material are drawn together. Make one geometry and one material, then many nodes.
-- One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The
-  sun has its own. A light that comes too late has no shadow.
-- `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
-  picture before the next frame. Paths count from the folder where the game starts.
-
-## Pictures without a window
-
-Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` first: it puts `glslang` on the PATH.
-
-| Variable | What it does |
-| --- | --- |
-| `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
-| `BLOODBIT_FRAMES=100` | stops after so many frames |
-| `BLOODBIT_HANDS=file` | plays the mouse and the keys of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
-| `BLOODBIT_WINDOW=1` | opens a window all the same |
-| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles |
-| `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
-
-## The packages
-
-`bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `stage` (what is drawn, as plain data;
-meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer and Ogg Vorbis),
-`engine` (menus, text, pictures, 3D things and sound in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+- [AGENTS.md](AGENTS.md): commands, facts and rules for agents and other contributors.
+- [docs/roadmap.md](docs/roadmap.md): what exists and what comes next. [docs/release.md](docs/release.md): what version 1.0 needs.
 
 ## Licence
 
-bloodbit is under the MIT licence, see [LICENSE](LICENSE). Parts of the engine are ports of Godot, meshoptimizer and others,
-and the fonts are the work of others too. These parts keep their own licences: [THIRD_PARTY.md](THIRD_PARTY.md) names them all.
-
-Give `LICENSE` and `THIRD_PARTY.md` to the players with each game. Your own game can have any licence.
+MIT, see [LICENSE](LICENSE). Some parts are the work of others and keep their licences: [THIRD_PARTY.md](THIRD_PARTY.md).
+Give both files to the players with your game. Your game can have any licence.
