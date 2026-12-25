@@ -60,6 +60,7 @@ pub struct Space {
     held: Vec<Held> = []
     free: Vec<u32> = []
     solids: Vec<Solid> = []
+    free_solids: Vec<u32> = []
     tree: Tree = Tree {}
     pub gravity: geo.Vec3 = geo.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
     /// The hits of the last step that were faster than half a metre a second.
@@ -85,8 +86,20 @@ pub fn Space.solid(mut space: Space, move points: Vec<geo.Vec3>, move corners: V
         let c = points[corners[i * 3 + 2].to_u64()]
         boxes.push((a.min(b).min(c), a.max(b).max(c)))
     }
-    space.solids.push(Solid { points, corners, tree: Tree.of(boxes) })
-    Shape.Solid { index: (space.solids.len() - 1).to_u32() }
+    Shape.Solid { index: space.keep(Solid { points, corners, tree: Tree.of(boxes) }) }
+}
+
+fn Space.keep(mut space: Space, move solid: Solid) -> u32 {
+    let index = space.free_solids.pop() ?? { space.solids.push(move solid); return (space.solids.len() - 1).to_u32() }
+    space.solids[index.to_u64()] = move solid
+    index
+}
+
+/// Gives the memory of a solid or a group back, for worlds that make new ones all the time. Remove its bodies first.
+pub fn Space.forget(mut space: Space, shape: Shape) {
+    let index = shape.many() ?? return
+    space.solids[index] = Solid { tree: Tree {} }
+    space.free_solids.push(index.to_u32())
 }
 
 pub fn Space.add(mut space: Space, shape: Shape, at: geo.Vec3, with_: Kept = Kept {}) -> Body {
@@ -110,8 +123,7 @@ pub fn Space.group(mut space: Space, pieces: [Piece]) -> Shape {
         cores.push(core)
         boxes.push((middle.sub(half), middle.add(half)))
     }
-    space.solids.push(Solid { cores, tree: Tree.of(boxes) })
-    Shape.Group { index: (space.solids.len() - 1).to_u32() }
+    Shape.Group { index: space.keep(Solid { cores, tree: Tree.of(boxes) }) }
 }
 
 pub fn Space.alive(space: Space, body: Body) -> bool {

@@ -1,17 +1,22 @@
 /// A world that breaks: a large grid that stands still, and the loose parts that came off it.
 namespace voxel
 
-/// Something that came off. Its node is the corner of its grid.
-pub struct Part { pub model: Model, pub motion: Motion, body: Body, calm: f32 = 0.0 }
+/// Something that came off. Its node and its body in `World.space` have their place at the corner of its grid.
+pub struct Part { pub model: Model, pub body: bump.Body, shape: bump.Shape, name: u64, middle: geo.Vec3, room: f32, calm: f32 = 0.0 }
 
 @derive(Copy) struct Job { part: u32, chunk: u32 }
-const GROUND: u32 = 4294967295
+const NO_PART: u32 = 4294967295
+/// The tag of the bodies of the ground. Loose parts have the ones after it.
+const GROUND: u64 = 1099511627776
 
 pub struct World {
     pub ground: Model
     pub parts: Vec<Part> = []
-    pub gravity: f32 = 9.81
-    /// How fast a part must hit the ground to break there, in metres a second.
+    /// The bodies of the ground and of the parts. Put your own into it (a player, a crate), and `fall` moves them too.
+    pub space: bump.Space = bump.Space {}
+    /// The kilograms of a cubic metre of voxels.
+    pub heavy: f32 = 700.0
+    /// How fast a part must hit something to break there, in metres a second.
     pub brittle: f32 = 7.0
     /// Parts of fewer voxels than this are dust and go at once.
     pub dust: u64 = 4
@@ -20,6 +25,8 @@ pub struct World {
     /// How many meshes are made in one turn; those near the eye first.
     pub most_meshes: u64
     left: f32 = 0.0
+    named: u64 = GROUND
+    footings: Footings = Footings {}
     jobs: Vec<Job> = []
 }
 
@@ -54,7 +61,7 @@ pub fn World.hit(mut me: World, mut scene: bloodbit.Scene, at: geo.Vec3, radius:
     let hurt = Hurt {}
     let old = me.parts.len()
     for i in 0..old {
-        if me.parts[i].motion.at.sub(at).length() > me.parts[i].body.reach + radius * 3.0 { continue }
+        if me.middle(i).sub(at).length() > me.parts[i].room + radius * 3.0 { continue }
         let more = me.hit_part(mut scene, i, at, radius)
         hurt.removed += more.removed
         hurt.broken += more.broken
@@ -67,27 +74,27 @@ pub fn World.hit(mut me: World, mut scene: bloodbit.Scene, at: geo.Vec3, radius:
         let reach = geo.vec3(radius, radius, radius).over(metres)
         for fragment in move me.ground.grid.break_off(spot_at(middle.sub(reach)), spot_at(middle.add(reach))) {
             hurt.broken += 1
-            let place = scene.world(me.ground.node)
-            me.add_part(mut scene, move fragment, place, .None)
+            me.add_part(mut scene, move fragment, scene.world(me.ground.node), bump.Body.NONE)
         }
     }
-    for i in 0..me.parts.len() {
-        me.parts[i].feel(at, radius, push)
-    }
+    for i in 0..me.parts.len() { me.feel(i, at, radius, push) }
     me.sweep(mut scene)
     hurt
 }
 
+fn World.middle(me: World, part: u64) -> geo.Vec3 { me.space.at(me.parts[part].body).add(me.space.turn(me.parts[part].body).apply(me.parts[part].middle)) }
+
 /// The hit wakes a part near it and pushes it away.
-fn Part.feel(mut me: Part, at: geo.Vec3, radius: f32, push: f32) {
-    let away = me.motion.at.sub(at)
-    let far = std.f32.max(away.length() - me.body.reach, 0.0)
+fn World.feel(mut me: World, part: u64, at: geo.Vec3, radius: f32, push: f32) {
+    let middle = me.middle(part)
+    let away = middle.sub(at)
+    let far = std.f32.max(away.length() - me.parts[part].room, 0.0)
     if far > radius * 3.0 { return }
-    me.motion.wake()
-    if push == 0.0 { return }
-    let strength = push * (1.0 - far / (radius * 3.0)) * std.f32.min(radius * radius * radius * 8.0 / me.body.mass, 1.0)
-    let arm = away.normalized().scale(-0.5 * std.f32.min(away.length(), me.body.reach))
-    me.motion.push(me.body, arm, away.normalized().add(geo.vec3(0.0, 0.3, 0.0)).scale(strength * me.body.mass))
+    let metres = me.ground.metres
+    let volume = me.parts[part].model.grid.solid().to_f32() * metres * metres * metres
+    let speed = push * (1.0 - far / (radius * 3.0)) * std.f32.min(radius * radius * radius * 8.0 / volume, 1.0)
+    let to = middle.sub(away.normalized().scale(0.5 * std.f32.min(away.length(), me.parts[part].room)))
+    me.space.push(me.parts[part].body, away.normalized().add(geo.vec3(0.0, 0.3, 0.0)).scale(speed * volume * me.heavy), to)
 }
 
 /// Takes a ball out of one part only.
@@ -97,59 +104,71 @@ pub fn World.hit_part(mut me: World, mut scene: bloodbit.Scene, part: u64, at: g
     let removed = me.parts[part].model.grid.cut_ball(middle, radius / metres)
     if removed == 0 { return Hurt {} }
     let reach = geo.vec3(radius, radius, radius).over(metres)
-    let place = scene.world(me.parts[part].model.node)
-    let motion = me.parts[part].motion
     let broken: u32 = 0
     for fragment in move me.parts[part].model.grid.split(spot_at(middle.sub(reach)), spot_at(middle.add(reach))) {
         broken += 1
-        me.add_part(mut scene, move fragment, place, .Some(motion))
+        me.come_off(mut scene, move fragment, part)
     }
-    me.parts[part].weigh(place)
+    me.weigh(part)
     Hurt { removed, broken }
 }
 
-/// The voxels changed, so the middle and the weight do. The corner stays where it is.
-fn Part.weigh(mut me: Part, place: geo.Transform) {
-    let old = me.motion.at
-    me.body = me.model.grid.body(me.model.metres)
-    me.motion.at = place.apply(me.body.middle)
-    me.motion.way = me.motion.way.add(me.motion.spin.cross(me.motion.at.sub(old)))
-    me.motion.wake()
+/// The voxels of a part changed, so its body does. The corner stays where it is.
+fn World.weigh(mut me: World, part: u64) {
+    let old = me.parts[part].body
+    if me.parts[part].model.grid.solid() == 0 { return }
+    let at = me.space.at(old)
+    let new = me.embody(me.parts[part].model.grid, at, me.space.turn(old), old, me.parts[part].name)
+    me.space.remove(old)
+    me.space.forget(me.parts[part].shape)
+    me.parts[part].body = new.body
+    me.parts[part].shape = new.shape
+    me.parts[part].middle = new.middle
+    me.parts[part].room = new.room
 }
 
-/// A new part from what came off a grid that has this place. It goes on as the part did that it was in.
-fn World.add_part(mut me: World, mut scene: bloodbit.Scene, move fragment: Fragment, place: geo.Transform, from_: Option<Motion>) {
+@derive(Copy) struct Frame { body: bump.Body, shape: bump.Shape, middle: geo.Vec3, room: f32 }
+
+/// A body for a grid with its corner at a place. It moves as the one did that it was in.
+fn World.embody(mut me: World, grid: Grid, at: geo.Vec3, turn: geo.Quat, from_: bump.Body, name: u64) -> Frame {
+    let metres = me.ground.metres
+    let blocks = grid.rough_blocks()
+    let middle = middle_of(blocks).scale(metres)
+    let shape = me.space.group(pieces(blocks, spot(0, 0, 0), metres))
+    let heavy = grid.solid().to_f32() * metres * metres * metres * me.heavy
+    let body = me.space.add(shape, at, turn: turn, tag: name, heavy: heavy, bounce: 0.1, speed: me.space.speed_at(from_, at.add(turn.apply(middle))), spin: me.space.spin(from_))
+    Frame { body, shape, middle, room: grid.size.vec3().length() * 0.5 * metres }
+}
+
+fn World.come_off(mut me: World, mut scene: bloodbit.Scene, move fragment: Fragment, part: u64) {
+    let body = me.parts[part].body
+    me.add_part(mut scene, move fragment, geo.placed(me.space.at(body), me.space.turn(body), geo.Vec3.ONE), body)
+}
+
+/// A new part from what came off a grid that has this place.
+fn World.add_part(mut me: World, mut scene: bloodbit.Scene, move fragment: Fragment, place: geo.Transform, from_: bump.Body) {
     let Fragment { grid, corner } = move fragment
     if grid.solid() < me.dust { return }
-    let metres = me.ground.metres
-    let model = Model.new(mut scene, move grid, metres, me.ground.material)
-    let body = model.grid.body(metres)
-    let at = place.apply(corner.vec3().scale(metres).add(body.middle))
-    let motion = Motion { at, turn: geo.Quat.of_basis(place.basis) }
-    if from_ is .Some(old) {
-        motion.turn = old.turn
-        motion.spin = old.spin
-        motion.way = old.way.add(old.spin.cross(at.sub(old.at)))
-    }
-    let part = Part { model: move model, motion, body: move body }
-    part.put(mut scene)
-    me.parts.push(move part)
+    me.named += 1
+    let frame = me.embody(grid, place.apply(corner.vec3().scale(me.ground.metres)), geo.Quat.of_basis(place.basis), from_, me.named)
+    me.parts.push(Part { model: Model.new(mut scene, move grid, me.ground.metres, me.ground.material), body: frame.body, shape: frame.shape, name: me.named, middle: frame.middle, room: frame.room })
+    me.put(mut scene, me.parts.len() - 1)
 }
 
 /// Lets a grid of your own fall into the world, with its corner at a place.
 pub fn World.drop(mut me: World, mut scene: bloodbit.Scene, move grid: Grid, at: geo.Vec3, turn: geo.Quat) {
-    me.add_part(mut scene, Fragment { grid: move grid, corner: spot(0, 0, 0) }, geo.placed(at, turn, geo.Vec3.ONE), .None)
+    me.add_part(mut scene, Fragment { grid: move grid, corner: spot(0, 0, 0) }, geo.placed(at, turn, geo.Vec3.ONE), bump.Body.NONE)
 }
 
-fn Part.put(me: Part, mut scene: bloodbit.Scene) {
-    scene.turn_to(me.model.node, me.motion.turn)
-    scene.move_to(me.model.node, me.motion.at.sub(me.motion.turn.apply(me.body.middle)))
+fn World.put(me: World, mut scene: bloodbit.Scene, part: u64) {
+    scene.turn_to(me.parts[part].model.node, me.space.turn(me.parts[part].body))
+    scene.move_to(me.parts[part].model.node, me.space.at(me.parts[part].body))
 }
 
 /// Takes away parts without voxels, those that fell out of the world, and the calmest when there are too many.
 fn World.sweep(mut me: World, mut scene: bloodbit.Scene) {
     let i: u64 = 0
-    while i < me.parts.len() { if me.parts[i].model.grid.solid() < me.dust || me.parts[i].motion.at.y < me.lowest(scene) { me.remove(mut scene, i) } else { i += 1 } }
+    while i < me.parts.len() { if me.parts[i].model.grid.solid() < me.dust || me.space.at(me.parts[i].body).y < me.lowest(scene) { me.remove(mut scene, i) } else { i += 1 } }
     while me.parts.len() > me.most_parts {
         let calmest: u64 = 0
         for i in 1..me.parts.len() { if me.parts[i].calm > me.parts[calmest].calm { calmest = i } }
@@ -162,13 +181,13 @@ fn World.lowest(me: World, scene: bloodbit.Scene) -> f32 { scene.world_position(
 /// Takes a part out of the world.
 pub fn World.remove(mut me: World, mut scene: bloodbit.Scene, part: u64) {
     me.parts.swap(part, me.parts.len() - 1)
-    let Part { model, .. } = me.parts.pop() ?? return
+    let Part { model, body, shape, .. } = me.parts.pop() ?? return
+    me.space.remove(body)
+    me.space.forget(shape)
     let _ = Model.leave(move model, mut scene)
 }
 
 const STEP: f32 = 0.016666668
-/// Each step has so many small ones, so that nothing falls through a thin floor.
-const SMALL: u64 = 4
 
 /// Lets all parts fall for so long. The steps are always of the same length, so the same hits give the same world.
 pub fn World.fall(mut me: World, mut scene: bloodbit.Scene, seconds: f32) {
@@ -179,40 +198,35 @@ pub fn World.fall(mut me: World, mut scene: bloodbit.Scene, seconds: f32) {
     }
 }
 
+/// Gives the ground near a point its bodies, so that yours meet it: call it for a player before each move. Near loose parts it happens by itself.
+pub fn World.tread(mut me: World, scene: bloodbit.Scene, at: geo.Vec3, radius: f32) {
+    if me.footings.all.is_empty() { me.footings.place = scene.world(me.ground.node) }
+    me.footings.reach(me.ground.grid, me.ground.metres, at, radius, mut me.space)
+}
+
 fn World.step(mut me: World, mut scene: bloodbit.Scene) {
-    let place = scene.world(me.ground.node)
-    let blows: Vec<(u64, Blow)> = []
-    let gravity = me.gravity
-    let ground = Ground { grid: me.ground.grid, back: place.inverse(), basis: place.basis, metres: me.ground.metres }
+    me.footings.refresh(me.ground.grid, me.ground.metres, scene.world(me.ground.node), mut me.space)
+    for i in 0..me.parts.len() { me.tread(scene, me.middle(i), me.parts[i].room + 0.2 + me.space.speed(me.parts[i].body).length() * STEP) }
+    me.space.step(STEP)
+    let blows: Vec<(u64, geo.Vec3)> = []
+    for knock in me.space.knocks { if knock.speed > me.brittle { for tag in [me.space.tag(knock.one), me.space.tag(knock.other)] { if tag > GROUND { blows.push((tag, knock.at)) } } } }
     for i in 0..me.parts.len() {
-        let hardest = me.parts[i].step(ground, gravity)
-        if me.parts[i].calm > 0.0 { continue }
-        me.parts[i].put(mut scene)
-        if hardest.speed > me.brittle && me.parts[i].model.grid.solid() > CRACKS { blows.push((i, hardest)) }
+        if me.space.asleep(me.parts[i].body) { me.parts[i].calm += STEP; continue }
+        me.parts[i].calm = 0.0
+        me.put(mut scene, i)
     }
-    for (part, blow) in blows { me.crack(mut scene, part, blow) }
+    for (name, at) in blows { for i in 0..me.parts.len() { if me.parts[i].name == name { if me.parts[i].model.grid.solid() > CRACKS { me.crack(mut scene, i, at) }; break } } }
     me.sweep(mut scene)
 }
 
 /// Fewer voxels than this do not break when they fall.
 const CRACKS: u64 = 150
 
-fn Part.step(mut me: Part, ground: Ground, gravity: f32) -> Blow {
-    let hardest = Blow { at: me.motion.at, speed: 0.0 }
-    if me.motion.rests() { me.calm += STEP; return hardest }
-    me.calm = 0.0
-    for _ in 0..SMALL { if me.motion.step(me.body, ground, gravity, STEP / SMALL.to_f32()) is .Some(blow) { if blow.speed > hardest.speed { hardest = blow } } }
-    hardest
-}
-
-/// Breaks a part in two near the place where it hit the ground, across its longest side.
-fn World.crack(mut me: World, mut scene: bloodbit.Scene, part: u64, blow: Blow) {
-    let at = me.parts[part].model.inside(scene, blow.at)
-    let place = scene.world(me.parts[part].model.node)
-    let motion = me.parts[part].motion
-    let fragments = me.parts[part].model.grid.crack(at)
-    for fragment in move fragments { me.add_part(mut scene, move fragment, place, .Some(motion)) }
-    me.parts[part].weigh(place)
+/// Breaks a part in two near the place where something hit it, across its longest side.
+fn World.crack(mut me: World, mut scene: bloodbit.Scene, part: u64, at: geo.Vec3) {
+    let near = me.parts[part].model.inside(scene, at)
+    for fragment in move me.parts[part].model.grid.crack(near) { me.come_off(mut scene, move fragment, part) }
+    me.weigh(part)
 }
 
 /// Takes a thin uneven slice out across the longest side, near a point, and gives what comes off.
@@ -240,21 +254,21 @@ pub fn World.plan(mut me: World, scene: bloodbit.Scene, eye: geo.Vec3) {
     me.jobs.clear()
     for i in 0..me.parts.len() { for chunk in me.parts[i].model.next(scene, eye, me.most_meshes) { me.jobs.push(Job { part: i.to_u32(), chunk }) } }
     let left = std.num.max(me.most_meshes, me.jobs.len() + me.most_meshes / 4) - me.jobs.len()
-    for chunk in me.ground.next(scene, eye, left) { me.jobs.push(Job { part: GROUND, chunk }) }
+    for chunk in me.ground.next(scene, eye, left) { me.jobs.push(Job { part: NO_PART, chunk }) }
 }
 
 pub fn World.shapes(me: World) -> u64 { me.jobs.len() }
 
 pub fn World.shape(me: World, number: u64) -> stage.Mesh {
     let job = me.jobs[number]
-    if job.part == GROUND { me.ground.grid.mesh(job.chunk.to_u64(), me.ground.metres) } else { me.parts[job.part.to_u64()].model.grid.mesh(job.chunk.to_u64(), me.ground.metres) }
+    if job.part == NO_PART { me.ground.grid.mesh(job.chunk.to_u64(), me.ground.metres) } else { me.parts[job.part.to_u64()].model.grid.mesh(job.chunk.to_u64(), me.ground.metres) }
 }
 
 pub fn World.shaped(mut me: World, mut scene: bloodbit.Scene, move meshes: Vec<stage.Mesh>) {
     let i: u64 = 0
     for mesh in move meshes {
         let job = me.jobs[i]
-        if job.part == GROUND { me.ground.take(mut scene, job.chunk, move mesh) } else { me.parts[job.part.to_u64()].model.take(mut scene, job.chunk, move mesh) }
+        if job.part == NO_PART { me.ground.take(mut scene, job.chunk, move mesh) } else { me.parts[job.part.to_u64()].model.take(mut scene, job.chunk, move mesh) }
         i += 1
     }
     me.jobs.clear()
