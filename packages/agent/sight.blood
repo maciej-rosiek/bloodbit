@@ -62,8 +62,10 @@ pub fn Sight.with(scene: bloodbit.Scene, aspect: f32, there: stage.Stage, known:
             let shape = Shape { node: i.to_u32(), triangles: [], turned: [], clear: text.contains("ALPHA"), both: text.contains("cull_disabled") }
             let (local, all, mirrored) = (view.mul(place), whole.mul(place.matrix()), place.basis.determinant() < 0.0)
             let mesh = if geometry.index.to_u64() < known.len() { known[geometry.index.to_u64()].0.to_u64() } else { there.meshes.len() }
-            if mesh < there.meshes.len() && there.meshes[mesh].levels.len() > 0 { sight.project(there.meshes[mesh], local, all, mirrored, mut shape, mut seen) }
-            else { sight.project(scene.geometries[geometry.index.to_u64()], local, all, mirrored, mut shape, mut seen) }
+            let own = scene.geometries[geometry.index.to_u64()]
+            let fresh = geometry.index.to_u64() < known.len() && known[geometry.index.to_u64()].1 == geometry.age && !scene.reshaped.contains(geometry.index)
+            if fresh && mesh < there.meshes.len() && there.meshes[mesh].levels.len() > 0 { sight.project(there.meshes[mesh], own, local, all, mirrored, mut shape, mut seen) }
+            else { sight.project(own, own, local, all, mirrored, mut shape, mut seen) }
             shapes.push(move shape)
             sight.all.push(move seen)
             sight.places[i] = sight.all.len().to_u32()
@@ -109,20 +111,20 @@ fn Sight.project_box(me: Sight, mesh: stage.Mesh, local: geo.Transform, whole: g
     .None
 }
 
-/// The corners of the mesh in the small picture. What is behind the near side of the view is cut away.
-fn Sight.project(me: Sight, mesh: stage.Mesh, local: geo.Transform, whole: geo.Matrix, mirrored: bool, mut shape: Shape, mut seen: Seen) {
+/// The corners of the mesh in the small picture; `corners_of` is the same shape with all its corners. What is behind the near side of the view is cut away.
+fn Sight.project(me: Sight, mesh: stage.Mesh, corners_of: stage.Mesh, local: geo.Transform, whole: geo.Matrix, mirrored: bool, mut shape: Shape, mut seen: Seen) {
     let (first, count) = (0u64, mesh.full().to_u64())
     if mesh.indices.len() > FEW * 3 {
         let mistake = me.project_box(mesh, local, whole, mut shape, mut seen) ?? return
         for level in mesh.levels { if level.0 <= mistake { first = level.1.to_u64(); count = level.2.to_u64() } }
     }
-    let corners: Vec<geo.Vec4> = Vec.filled(mesh.corners().to_u64(), geo.vec4(0.0, 0.0, 0.0, 0.0))
-    let ready: Vec<bool> = Vec.filled(mesh.corners().to_u64(), false)
+    let corners: Vec<geo.Vec4> = Vec.filled(corners_of.corners().to_u64(), geo.vec4(0.0, 0.0, 0.0, 0.0))
+    let ready: Vec<bool> = Vec.filled(corners_of.corners().to_u64(), false)
     for index in mesh.indices[first..first + count] {
         let i = index.to_u64()
         if ready[i] { continue }
         ready[i] = true
-        let place = mesh.place(index)
+        let place = corners_of.place(index)
         let far = -local.apply(place).z
         seen.near = std.f32.min(seen.near, far)
         seen.far = std.f32.max(seen.far, far)

@@ -35,6 +35,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Shadows for directional, point and spot lights | `castShadow` | `Light.shadow` |
 | Shadows of the sun in up to four steps, sharp near and far at once | `CSM` | by itself, `Light.steps`, `Light.reach` |
 | Memory that comes back, shapes that change | `dispose`, `BufferAttribute.needsUpdate` | `Scene.free_geometry`, `free_material`, `free_texture`, `reshape` |
+| Corners of a mesh once in main memory, not twice, and free memory goes back to the system after many meshes | (none) | `Stage.unload`, by itself |
 | Scene tree | `Object3D`, `Group` | `Scene` |
 | Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
 | Entities in tight arrays, with rules on all threads | (none) | `ecs`, `bloodbit.Crowd`, [docs/ecs.md](ecs.md) |
@@ -216,7 +217,8 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 Known problems of `tarn`:
 
-- **Memory**: it uses about 950 MB on Linux, and nobody knows yet what takes it. The first step is a number for the grid, the meshes, the bodies and the pictures.
+- **Memory**: about 430 MB at the start and 480 MB after a long way on Linux (it was 510 and 840 MB). The driver of the card has about 200 MB of it, the grid 10 MB. A corner of a block has 60 bytes
+  and needs far fewer, in main memory and on the card. `tools/bit` needs some hundred MB more for the same game, not examined yet.
 - **Light and water**: lamps shine through rock, and water stands still. Both wait for the points above.
 - **Not tried yet**: a computer with Windows or macOS, a true phone, and the sounds and the tune by a person who listens.
 

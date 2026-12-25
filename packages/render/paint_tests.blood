@@ -21,7 +21,8 @@ fn Renderer.look_at_two(mut me: Renderer, mut scene: stage.Stage, side: u32 = 64
     me.device.start()?
     let picture = me.render(scene, side, side)?
     me.device.send()?
-    scene.unload()
+    let loaded = std.mem.take(mut me.loaded)
+    let _ = scene.unload(loaded)
     let pixels = me.device.read_back(picture)?
     let middle = ((side / 2 * side + side / 2) * 4).to_u64()
     ([pixels[middle], pixels[middle + 1], pixels[middle + 2]], [pixels[0], pixels[1], pixels[2]])
@@ -39,6 +40,25 @@ fn shows_and_forgets(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu
     assert renderer.look_at_two(mut scene, 33)?.0 == [0u8, 255, 0]
     scene.remove(box)
     assert renderer.look_at_two(mut scene)?.0 == [0u8, 0, 255]
+}
+
+/// The corners are only on the card after the first picture. Fewer triangles for far away come later, and another shape brings its own corners.
+fn keeps_corners_on_the_card(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look(PLAIN)
+    let material = scene.material(look)
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    let mesh = scene.things[box.to_u64()].mesh
+    assert !scene.meshes[mesh.to_u64()].unloaded()
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0]
+    assert scene.meshes[mesh.to_u64()].unloaded() && scene.meshes[mesh.to_u64()].high.y == 0.5
+    scene.take_levels(stage.LevelsDone { mesh, version: scene.meshes[mesh.to_u64()].version, levels: [(1000.0, [0, 1, 2])] })
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0]
+    assert scene.meshes[mesh.to_u64()].full() == 36
+    scene.change_mesh(mesh, stage.box(geo.vec3(0.1, 0.1, 0.1)))
+    assert !scene.meshes[mesh.to_u64()].unloaded()
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0]
+    scene.change_mesh(mesh, stage.box(geo.vec3(20.0, 20.0, 0.1)))
+    assert renderer.look_at_two(mut scene)?.1 == [0u8, 255, 0]
 }
 
 fn tells_of_a_wrong_shader(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
@@ -74,6 +94,9 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         shows_and_forgets(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        keeps_corners_on_the_card(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)
         tells_of_a_wrong_shader(mut renderer, mut scene)?

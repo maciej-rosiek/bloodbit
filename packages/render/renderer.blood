@@ -61,6 +61,8 @@ struct Program {
 
 pub struct Renderer {
     pub device: gpu.Device
+    /// The meshes whose corners went to the card since somebody took this list, for `Stage.unload`.
+    pub loaded: Vec<u32> = []
     texts: Texts
     frame_layout: gpu.GroupLayout
     globals: gpu.Buffer
@@ -389,16 +391,17 @@ fn Renderer.drop_skin(mut me: Renderer, at: u64) {
 fn Renderer.sync_shape(mut me: Renderer, scene: stage.Stage, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     while me.shapes.len() < scene.meshes.len() { me.shapes.push(.None) }
     let mesh = scene.meshes[at]
+    let kept: Option<gpu.Buffer> = .None
     if me.shapes[at] is .Some(old) {
         if old.version == mesh.version { return }
-        me.device.free_buffer(old.corners)
+        if mesh.unloaded() { kept = .Some(old.corners) } else { me.device.free_buffer(old.corners) }
         me.device.free_buffer(old.indices)
         me.shapes[at] = .None
     }
     if mesh.empty() { return }
-    let corners = me.device.buffer(gpu.VERTICES, mesh.numbers.len() * 4)?
+    let corners = kept ?? me.device.buffer(gpu.VERTICES, mesh.numbers.len() * 4)?
     let indices = me.device.buffer(gpu.INDICES, mesh.indices.len() * 4)?
-    me.device.write_floats(corners, 0, mesh.numbers)
+    if kept is .None { me.device.write_floats(corners, 0, mesh.numbers); me.loaded.push(at.to_u32()) }
     me.device.write_numbers(indices, 0, mesh.indices)
     me.device.unload()?
     me.shapes[at] = .Some(Shape { corners, indices, version: mesh.version })
