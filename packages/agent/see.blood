@@ -39,7 +39,7 @@ fn box_of(seen: Seen, size: geo.Vec2) -> Area {
 
 fn hiders(seen: Seen, names: Names) -> str {
     let parts: Vec<str> = []
-    for one in seen.hidden_by { if parts.len() < 3 { parts.push("${names.name(one.0)} (${percent(one.1, seen.covered)})") } }
+    for one in seen.hidden_by { if parts.len() < 3 && (one.1 * 50 >= seen.covered || parts.len() == 0) { parts.push("${names.name(one.0)} (${percent(one.1, seen.covered)})") } }
     std.text.join(parts, ", ")
 }
 
@@ -49,7 +49,7 @@ fn reason(scene: bloodbit.Scene, sight: Sight, names: Names, node: bloodbit.Node
     let one = scene.entries[index]
     let at = node
     while scene.alive(at) {
-        if !scene.entries[at.index.to_u64()].shown { return if at == node { "`show` hides it" } else { "`show` hides ${names.name(at.index)}, which carries it" } }
+        if !scene.entries[at.index.to_u64()].shown { return if at == node || without_numbers(names.name(at.index)) == without_numbers(names.name(node.index)) { "`show` hides it" } else { "`show` hides ${names.name(at.index)}, which carries it" } }
         at = scene.parent(at)
     }
     match one.what {
@@ -91,19 +91,65 @@ fn kind_text(scene: bloodbit.Scene, index: u64) -> str {
     }
 }
 
-/// All nodes with a shape in the picture, the largest first, and the others with the reason. `wanted` keeps only some names.
+/// `coins[3]` becomes `coins`, so that equal reasons stand in one line.
+fn without_numbers(text: str) -> str {
+    let kept = ""
+    let rest = text.clone()
+    while rest.contains("[") {
+        let open = rest.find("[") ?? break
+        let close = rest.find_from("]", open) ?? break
+        kept.push(rest[0..open])
+        rest = rest[close + 1..rest.len()].clone()
+    }
+    "$kept$rest"
+}
+
+/// A node that carries many seen parts, such as a figure: it gets one line.
+@derive(Copy) struct Team { parts: u32 = 0, low: geo.Vec2 = geo.Vec2 { x: 1e9, y: 1e9 }, high: geo.Vec2 = geo.Vec2 { x: -1e9, y: -1e9 }, told: bool = false }
+
+fn top_of(scene: bloodbit.Scene, node: bloodbit.Node) -> bloodbit.Node {
+    let at = node
+    while scene.alive(scene.parent(at)) { at = scene.parent(at) }
+    at
+}
+
+fn teams_of(scene: bloodbit.Scene, sight: Sight) -> std.Map<u32, Team> {
+    let all: std.Map<u32, Team> = std.Map.new()
+    for seen in sight.all {
+        if seen.seen == 0 { continue }
+        let top = top_of(scene, bloodbit.Node { index: seen.node, age: scene.entries[seen.node.to_u64()].age }).index
+        let team = all.lookup(top) ?? Team {}
+        all.insert(top, Team { parts: team.parts + 1, low: team.low.min(seen.low), high: team.high.max(seen.high) })
+    }
+    let small: Vec<u32> = []
+    for top in all.keys_view() { if (all.lookup(top) ?? Team {}).parts < 4 { small.push(top) } }
+    for top in small { let _ = all.remove(top) }
+    all
+}
+
+/// All nodes with a shape in the picture, the largest first, and the others with the reason. `wanted` keeps only some names and what these nodes carry.
 pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec2, wanted: str) -> str {
+    let above = names.node(scene, wanted) ?? bloodbit.Node.NONE
     let lines: Vec<str> = []
     let order: Vec<u64> = []
-    for i in 0..sight.all.len() { if sight.all[i].seen > 0 && (wanted == "" || belongs(names.name(sight.all[i].node), wanted)) && reason(scene, sight, names, bloodbit.Node { index: sight.all[i].node, age: scene.entries[sight.all[i].node.to_u64()].age }) == "" { order.push(i) } }
+    for i in 0..sight.all.len() { if sight.all[i].seen > 0 && (wanted == "" || belongs(names.name(sight.all[i].node), wanted) || scene.holds(above, bloodbit.Node { index: sight.all[i].node, age: scene.entries[sight.all[i].node.to_u64()].age })) && reason(scene, sight, names, bloodbit.Node { index: sight.all[i].node, age: scene.entries[sight.all[i].node.to_u64()].age }) == "" { order.push(i) } }
     order.sort_by_key { i => (std.u64.MAX - sight.all[i].seen, i) }
     let rows: Vec<Vec<str>> = []
+    let teams = if wanted == "" { teams_of(scene, sight) } else { std.Map.new<u32, Team>() }
     if order.len() > 0 { rows.push(["name", "place", "x,y in the picture", "seen"]) }
     for i in order {
         if rows.len() > ROWS { break }
         let seen = sight.all[i]
         let area = box_of(seen, size)
         let node = bloodbit.Node { index: seen.node, age: scene.entries[seen.node.to_u64()].age }
+        let top = top_of(scene, node)
+        if teams.lookup(top.index) is .Some(team) {
+            if team.told { continue }
+            teams.insert(top.index, Team { told: true, ..team })
+            let area = box_of(Seen { node: top.index, low: team.low, high: team.high }, size)
+            rows.push([names.name(top.index), row_text(scene.world_position(top), 2), "${area.x},${area.y} ${area.width}x${area.height}", "${team.parts} parts, `see ${names.name(top.index)}` shows them"])
+            continue
+        }
         let before = if seen.hidden_by.len() > 0 && seen.seen * 100 < seen.covered * 98 { ", behind ${hiders(seen, names)}" } else { "" }
         rows.push([names.name(seen.node), row_text(scene.world_position(node), 2), "${area.x},${area.y} ${area.width}x${area.height}", "${percent(seen.seen, seen.covered)}$before"])
     }
@@ -113,18 +159,20 @@ pub fn describe(scene: bloodbit.Scene, sight: Sight, names: Names, size: geo.Vec
     for i in 0..scene.entries.len() {
         if !scene.entries[i].alive || !(scene.entries[i].what is .Mesh { .. }) { continue }
         let name = names.name(i.to_u32())
-        if wanted != "" && !belongs(name, wanted) { continue }
+        if wanted != "" && !belongs(name, wanted) && !scene.holds(above, bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age }) { continue }
         let why = reason(scene, sight, names, bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age })
         if why == "" { continue }
+        why = without_numbers(why)
         let known = false
         for k in 0..reasons.len() { if reasons[k].0 == why { reasons[k].1.push(name.clone()); known = true } }
         if !known { reasons.push((why, [name])) }
     }
     for k in 0..reasons.len() {
         if k == ROWS / 2 { lines.push("and ${reasons.len() - k} more reasons"); break }
-        let some = std.num.min(reasons[k].1.len(), 8)
-        let more = if some < reasons[k].1.len() { " and ${reasons[k].1.len() - some} more" } else { "" }
-        lines.push("not seen: ${std.text.join(reasons[k].1[0..some].to_vec(), " ")}$more: ${reasons[k].0}")
+        let hidden = grouped(reasons[k].1)
+        let some = std.num.min(hidden.len(), 8)
+        let more = if some < hidden.len() { " and ${hidden.len() - some} more" } else { "" }
+        lines.push("not seen: ${std.text.join(hidden[0..some].to_vec(), " ")}$more: ${reasons[k].0}")
     }
     std.text.join(lines, "\n")
 }
