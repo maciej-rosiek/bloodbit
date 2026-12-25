@@ -2,7 +2,7 @@
 namespace bloodbit
 
 /// What the loop still has to read, and the models that it read.
-struct Files { pictures: Vec<(Texture, str)> = [], models: Vec<(Node, str)> = [], materials: Vec<(Material, str, f32)> = [], known: std.Map<str, Model> = std.Map.new() }
+struct Files { pictures: Vec<(Texture, str)> = [], models: Vec<(Node, str)> = [], materials: Vec<(Material, str, f32)> = [], known: std.Map<str, Model> = std.Map.new(), asked: Vec<str> = [], bytes: std.Map<str, Vec<u8>> = std.Map.new() }
 
 /// A node with the model of a file: `app.model("fox")` shows `assets/fox.model`. The place and the turn of the node are yours.
 /// In `start` the model is whole. In `turn` it is there from the next frame on, and clips can be asked for at once.
@@ -28,6 +28,20 @@ pub fn App.texture(mut app: App, path: str) -> Texture {
     let texture = app.scene.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 255] })
     app.files.pictures.push((texture, asset(path, "picture")))
     texture
+}
+
+/// The bytes of a file of your own: a map, a table, a saved game. `.None` until the engine has read it, so ask again.
+/// `start` runs once more with the bytes, and there they are at once. In `turn` they come with the next frame. A file that is not there is empty.
+pub fn App.bytes(mut app: App, path: str) -> Option<Vec<u8>> { app.files.give(path) }
+
+fn Files.give(mut files: Files, path: str) -> Option<Vec<u8>> {
+    if files.bytes.remove(path) is .Some(bytes) { return .Some(bytes) }
+    if !files.asked.contains(path) { files.asked.push(path.clone()) }
+    .None
+}
+
+fn App.read_bytes(app: App, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no file $path"); [] }
 }
 
 /// A name without an ending is a file in the folder `assets`.
@@ -74,6 +88,7 @@ fn App.read_files(mut app: App) needs { engine.Os } {
         app.scene.change(material, standard)
     }
     for (texture, path) in std.mem.take(mut app.files.pictures) { if path.ends_with(".picture") { app.read_picture(texture, path) } else if path.ends_with(".hdr") { app.load_light(texture, path) } else { app.load_picture(texture, path) } }
+    for path in std.mem.take(mut app.files.asked) { let bytes = app.read_bytes(path); app.files.bytes.insert(path.clone(), move bytes) }
     for words in std.mem.take(mut app.scene.troubles) { std.sys.Stdio.eprintln(words) }
 }
 
@@ -97,21 +112,24 @@ fn App.load_picture(mut app: App, texture: Texture, path: str) needs { engine.Os
     app.menu.ui.godot_object_dispose(image)
 }
 
-/// Runs `start`. It cannot read files, so when it asks for models it runs once more with them, on a new and empty game.
+/// Runs `start`. It cannot read files, so when it asks for models or bytes it runs once more with them, on a new and empty game.
 fn begin_game<G: Game>(mut app: App, wish: Window) -> G needs { engine.Os, std.sys.Env } {
     let paths: Vec<str> = []
+    let bytes: std.Map<str, Vec<u8>> = std.Map.new()
     let chance = app.chance.clone()
     let game = G.start(mut app)
     while true {
-        let count = paths.len()
+        let count = paths.len() + bytes.len()
+        for path in std.mem.take(mut app.files.asked) { if !bytes.contains(path) { bytes.insert(path.clone(), app.read_bytes(path)) } }
         for (_, path) in app.files.models { if !paths.contains(path) { paths.push(path.clone()) } }
-        if paths.len() == count || count > 1000 { return game }
+        if paths.len() + bytes.len() == count || count > 1000 { app.files.bytes = std.Map.new(); return game }
         let fresh = new_app(wish, app.place)
         fresh.menu.ui.screen = app.menu.ui.screen.clone()
         fresh.menu.ui.stage = app.menu.ui.stage.renewed()
         fresh.menu.ui.resized()
         fresh.chance = chance.clone()
         for path in paths { let _ = fresh.know_model(path) }
+        fresh.files.bytes = bytes.clone()
         app = move fresh
         game = G.start(mut app)
     }
