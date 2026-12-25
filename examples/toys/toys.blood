@@ -1,0 +1,171 @@
+/// A box of flat toys: a pile, a bridge, a swing, a mill, a belt and a car. The mouse takes hold of anything, the right button blows it up. A and D drive, Space drops a toy, R begins again.
+namespace toys
+
+const WOOD: [u32; 4] = [5, 6, 4, 3]
+
+/// A body and its colour.
+@derive(Copy) struct Toy { body: flat.Body, ink: u32 }
+
+struct Toys {
+    space: flat.Space = flat.Space {}
+    screen: pixel.Screen
+    dust: pixel.Dust = pixel.Dust {}
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    toys: Vec<Toy> = []
+    walls: Vec<flat.Body> = []
+    ropes: Vec<flat.Link> = []
+    wheels: Vec<flat.Link> = []
+    car: flat.Body = flat.Body.NONE
+    hand: flat.Link = flat.Link.NONE
+    rings: Vec<(geo.Vec2, f32)> = []
+    thud: bloodbit.Sound
+    boom: bloodbit.Sound
+}
+
+fn at(x: f32, y: f32) -> geo.Vec2 { geo.vec2(x, y) }
+fn plank(width: f32, height: f32) -> flat.Shape { flat.Shape.Box { size: at(width, height) } }
+
+fn Toys.add(mut me: Toys, shape: flat.Shape, place: geo.Vec2, ink: u32, kept: flat.Kept) -> flat.Body {
+    let body = me.space.add(shape, place, kept)
+    me.toys.push(Toy { body, ink })
+    body
+}
+
+fn Toys.wall(mut me: Toys, x: f32, y: f32, width: f32, height: f32, kept: flat.Kept = flat.Kept {}) { me.walls.push(me.space.add(plank(width, height), at(x + width * 0.5, y + height * 0.5), kept)) }
+
+fn Toys.pile(mut me: Toys, x: f32, floor: f32, wide: i32) {
+    for row in 0..wide { for i in 0..wide - row {
+        me.add(plank(10.0, 10.0), at(x + (i.to_f32() - (wide - row - 1).to_f32() * 0.5) * 10.5, floor - 5.0 - row.to_f32() * 10.0), WOOD[((row + i) % 4).to_u64()], heavy: 1.0)
+    } }
+}
+
+/// Planks on hinges between two posts.
+fn Toys.bridge(mut me: Toys, x: f32, y: f32, count: i32) {
+    let before = flat.Body.NONE
+    for i in 0..count {
+        let place = at(x + i.to_f32() * 9.0 + 4.5, y)
+        let one = me.add(plank(8.0, 3.0), place, 5, heavy: 0.8, grip: 0.8)
+        me.space.hinge(one, before, place.sub(at(4.5, 0.0)))
+        before = one
+    }
+    let _ = me.space.hinge(before, flat.Body.NONE, at(x + count.to_f32() * 9.0, y))
+}
+
+fn Toys.drive(mut me: Toys, x: f32, y: f32) {
+    me.car = me.add(flat.poly([at(-15.0, 4.0), at(15.0, 4.0), at(15.0, -1.0), at(6.0, -7.0), at(-7.0, -7.0), at(-15.0, -2.0)]), at(x, y), 11, heavy: 4.0)
+    for side in [-10.0f32, 10.0] {
+        let wheel = me.add(flat.Shape.Ball { radius: 5.0 }, at(x + side, y + 6.0), 14, heavy: 0.8, grip: 1.6)
+        me.wheels.push(me.space.wheel(wheel, me.car, at(x + side, y + 6.0), at(0.0, 1.0), low: -4.0, high: 4.0, often: 5.0))
+    }
+}
+
+fn Toys.fresh(mut me: Toys) {
+    me.space = flat.Space {}
+    me.toys.clear()
+    me.walls.clear()
+    me.ropes.clear()
+    me.wheels.clear()
+    me.wall(-20.0, 164.0, 200.0, 40.0)
+    me.wall(260.0, 164.0, 80.0, 40.0)
+    me.wall(180.0, 176.0, 80.0, 28.0)
+    me.wall(-20.0, -200.0, 20.0, 400.0)
+    me.wall(320.0, -200.0, 20.0, 400.0)
+    me.wall(232.0, 84.0, 88.0, 6.0, belt: -22.0, grip: 1.2)
+    me.bridge(180.0, 164.5, 9)
+    me.pile(128.0, 164.0, 8)
+    me.drive(34.0, 152.0)
+    let mill = me.space.add(plank(44.0, 4.0), at(206.0, 122.0), heavy: 5.0)
+    let other = me.space.add(plank(4.0, 44.0), at(206.0, 122.0), heavy: 5.0)
+    me.toys.push(Toy { body: mill, ink: 9 })
+    me.toys.push(Toy { body: other, ink: 9 })
+    me.space.weld(other, mill, at(206.0, 122.0))
+    me.space.hinge(mill, flat.Body.NONE, at(206.0, 122.0), speed: 1.6, force: 1e6)
+    // A swing on two ropes, and a ball on a spring.
+    let seat = me.add(plank(34.0, 4.0), at(60.0, 70.0), 6, heavy: 2.0)
+    me.ropes.push(me.space.rope(seat, flat.Body.NONE, at(45.0, 69.0), at(38.0, 14.0)))
+    me.ropes.push(me.space.rope(seat, flat.Body.NONE, at(75.0, 69.0), at(82.0, 14.0)))
+    for i in 0..3 { me.add(flat.Shape.Ball { radius: 5.0 }, at(50.0 + i.to_f32() * 10.0, 62.0), 15, heavy: 0.6) }
+    let bob = me.add(flat.Shape.Ball { radius: 8.0 }, at(150.0, 48.0), 4, heavy: 2.0)
+    me.ropes.push(me.space.spring(bob, flat.Body.NONE, at(150.0, 40.0), at(150.0, 14.0), often: 1.2, damping: 0.05))
+    for i in 0i32..5 { me.drop(at(300.0 - i.to_f32() * 12.0, 72.0 - (i % 2).to_f32() * 12.0), i) }
+}
+
+fn Toys.drop(mut me: Toys, place: geo.Vec2, kind: i32) {
+    let shape: flat.Shape = match kind % 4 {
+        0 => .Ball { radius: 5.5 }
+        1 => flat.poly([at(-6.0, 5.0), at(6.0, 5.0), at(0.0, -7.0)])
+        2 => .Capsule { radius: 3.5, height: 16.0 }
+        _ => flat.poly([at(-4.0, -6.0), at(4.0, -6.0), at(7.0, 0.0), at(4.0, 6.0), at(-4.0, 6.0), at(-7.0, 0.0)])
+    }
+    let _ = me.add(shape, place, [12u32, 8, 15, 6][(kind % 4).to_u64()], heavy: 0.8, bounce: if kind % 4 == 0 { 0.6 } else { 0.0 })
+}
+
+fn Toys.play(mut me: Toys, mut app: bloodbit.App) {
+    let mouse = me.screen.mouse(app)
+    if app.input.clicked(.Left) { let body = me.space.under(mouse, spare: 2.0); me.hand = me.space.grab(body, mouse) }
+    if app.input.button(.Left) { me.space.drag(me.hand, mouse) } else { me.space.cut(me.hand) }
+    if app.input.clicked(.Right) {
+        me.space.blast(mouse, 60.0, 260.0)
+        me.rings.push((mouse, 0.0))
+        me.dust.burst(mut app.chance, mouse, count: 40, speed: 160.0, colour: pixel.INK[6], size: 2.0)
+        me.screen.shake(4.0)
+        app.play(me.boom)
+    }
+    if app.input.did("drop") { me.drop(at(100.0 + app.chance.single() * 180.0, -10.0), app.chance.below(4)) }
+    if app.input.did("again") { me.fresh() }
+    let gas = app.input.way().x
+    for wheel in me.wheels { me.space.hold(wheel, low: -4.0, high: 4.0, often: 5.0, speed: gas * 26.0, force: if gas == 0.0 { 200.0 } else { 3000.0 }) }
+}
+
+fn Toys.paint(mut me: Toys) {
+    me.screen.clear(pixel.INK[1])
+    me.screen.fade(pixel.INK[1], pixel.INK[2])
+    for i in 0..9 { me.screen.disc(at(i.to_f32() * 44.0 - 10.0, 178.0), 30.0 + (i * 7 % 5).to_f32() * 6.0, pixel.INK[1]) }
+    for link in me.ropes { let (one, other) = me.space.ends(link); me.screen.line(one, other, pixel.INK[13]); me.screen.disc(other, 2.0, pixel.INK[13]) }
+    for i in 0..me.walls.len() {
+        let corners = me.space.outline(me.walls[i])
+        me.screen.shape(corners, pixel.INK[10])
+        if i != 5 { me.screen.line(corners[0], corners[1], pixel.INK[8]); continue }
+        for k in 0..12 { me.screen.dot(at(319.0 - geo.wrap(k.to_f32() * 8.0 + me.screen.time * 22.0, 88.0), 84.0), pixel.INK[7]) }
+    }
+    for toy in me.toys {
+        let corners = me.space.outline(toy.body)
+        me.screen.shape(corners, pixel.INK[toy.ink.to_u64()])
+        me.screen.rim(corners, pixel.INK[0])
+        me.screen.line(me.space.at(toy.body), me.space.place(toy.body, at(3.0, 0.0)), pixel.INK[7])
+    }
+    let (one, other) = me.space.ends(me.hand)
+    if me.space.holds(me.hand) { me.screen.line(one, other, pixel.INK[7]); me.screen.ring(other, 3.0, pixel.INK[7]) }
+    for (place, size) in me.rings { me.screen.ring(place, size, pixel.INK[7]) }
+    me.dust.paint(mut me.screen)
+    me.screen.over()
+    me.screen.say("drag  right: blast  a d: drive  space: drop  r: again", at(6.0, 170.0), shade: .Some(pixel.INK[0]))
+}
+
+impl bloodbit.Game for Toys {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Toys" } }
+
+    fn start(mut app: bloodbit.App) -> Toys {
+        app.input.bind("drop", keys: [.Space], pad: [.South])
+        app.input.bind("again", keys: [.R], pad: [.Start])
+        app.touch([(.South, "Drop")])
+        let me = Toys { screen: pixel.screen(mut app, 320, 180), thud: app.sounds.make(pixel.blip(150.0, 60.0, 0.08, .Triangle)), boom: app.sounds.make(pixel.blip(9000.0, 900.0, 0.5, .Noise, 0.5)) }
+        me.fresh()
+        me
+    }
+
+    fn turn(mut me: Toys, mut app: bloodbit.App) {
+        me.play(mut app)
+        for _ in 0..me.beat.steps(app.seconds) {
+            me.space.step(me.beat.each)
+            for knock in me.space.knocks { if knock.speed > 60.0 { app.play(me.thud, volume: geo.clamp(knock.speed / 500.0, 0.05, 0.6), pitch: 0.8 + app.chance.single() * 0.5); me.dust.burst(mut app.chance, knock.at, count: 3, speed: 30.0, colour: pixel.INK[13], seconds: 0.3) } }
+        }
+        me.dust.turn(app.seconds)
+        for i in 0..me.rings.len() { me.rings[i].1 += app.seconds * 220.0 }
+        me.rings.retain { ring => ring.1 < 60.0 }
+        me.paint()
+        me.screen.show(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Toys>() } }

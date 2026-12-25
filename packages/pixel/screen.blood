@@ -1,0 +1,260 @@
+/// The picture: a game paints it new in each turn, and `show` puts it on the window. Places are in pixels, and y goes down.
+namespace pixel
+
+/// Sixteen colours that fit together. In a text they are the letters 0 to 9 and a to f.
+pub const INK: [u32; 16] = [0x14121f, 0x2b2a4c, 0x4f3b6b, 0x8d4a5f, 0xc8553d, 0xf08a4b, 0xf7c65b, 0xfff3cf, 0x9fd06c, 0x4b9b5f, 0x2a6068, 0x3a86c8, 0x7fd1e8, 0xaab3c5, 0x67708c, 0xe56b8f]
+
+pub struct Screen {
+    pub width: i32
+    pub height: i32
+    /// The place of the world that is in the left upper corner.
+    pub look: geo.Vec2 = geo.Vec2.ZERO
+    /// How long it is shown already, in seconds, for things that move by themselves.
+    pub time: f32 = 0.0
+    bytes: Vec<u8> = []
+    light: Vec<f32> = []
+    /// The corner in whole pixels, with the shaking.
+    corner: geo.Vec2i = geo.Vec2i.ZERO
+    shaking: f32 = 0.0
+    beat: u32 = 0
+    texture: bloodbit.Texture = bloodbit.Texture.NONE
+    material: bloodbit.Material = bloodbit.Material.NONE
+    /// The size of the texture.
+    shown: geo.Vec2i = geo.Vec2i.ZERO
+}
+
+/// The picture on the window. Make it in `start`, so that a finished game has its shader.
+pub fn screen(mut app: bloodbit.App, width: u32, height: u32) -> Screen {
+    let made = sheet(width, height)
+    made.show(mut app)
+    made
+}
+
+/// A picture that no window shows until `show`, for tests and for pictures that another one takes.
+pub fn sheet(width: u32, height: u32) -> Screen {
+    let made = Screen { width: width.to_i32(), height: height.to_i32() }
+    made.bytes = Vec.zeroed_u8(width.to_u64() * height.to_u64() * 4)
+    made.clear(0)
+    made
+}
+
+/// Gives the picture another size, for a game that fills the window. True when it changed; then it is empty.
+pub fn Screen.resize(mut me: Screen, width: u32, height: u32) -> bool {
+    if width.to_i32() == me.width && height.to_i32() == me.height { return false }
+    me.width = width.to_i32()
+    me.height = height.to_i32()
+    me.bytes = Vec.zeroed_u8(width.to_u64() * height.to_u64() * 4)
+    me.light.clear()
+    me.clear(0)
+    true
+}
+
+fn floor(value: f32) -> i32 { std.f32.floor(value).to_i32() }
+fn round(value: f32) -> i32 { std.f32.floor(value + 0.5).to_i32() }
+@inline(always) fn least(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+@inline(always) fn most(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+
+/// Begins a new picture in one colour. After it all places are those of the world, seen from `look`.
+pub fn Screen.clear(mut me: Screen, colour: u32) {
+    let (r, g, b) = ((colour >> 16 & 255).to_u8(), (colour >> 8 & 255).to_u8(), (colour & 255).to_u8())
+    let i: u64 = 0
+    while i < me.bytes.len() { me.bytes[i] = r; me.bytes[i + 1] = g; me.bytes[i + 2] = b; me.bytes[i + 3] = 255; i += 4 }
+    let way = way_of_shake(me.beat, me.shaking)
+    me.corner = geo.vec2i(round(me.look.x) + way.x, round(me.look.y) + way.y)
+}
+
+/// Takes a picture that something else painted, for a game with a renderer of its own: red, green, blue and alpha of each pixel, from the left upper corner. False when the size is another.
+pub fn Screen.take(mut me: Screen, picture: [u8]) -> bool {
+    if picture.len() != me.bytes.len() { return false }
+    me.bytes = picture.to_vec()
+    true
+}
+
+fn way_of_shake(beat: u32, hard: f32) -> geo.Vec2i { geo.vec2i(round(geo.sin(beat.to_f32() * 2.3) * hard), round(geo.cos(beat.to_f32() * 3.1) * hard)) }
+
+/// From here on places count from the corner of the picture, for points and words that stay where they are. `clear` ends it.
+pub fn Screen.over(mut me: Screen) { me.corner = geo.Vec2i.ZERO }
+
+@inline(always) fn Screen.mix_at(mut me: Screen, x: i32, y: i32, colour: u32, alpha: f32) {
+    let at = (y * me.width + x).to_u64() * 4
+    let (r, g, b) = ((colour >> 16 & 255).to_u8(), (colour >> 8 & 255).to_u8(), (colour & 255).to_u8())
+    if alpha >= 1.0 { me.bytes[at] = r; me.bytes[at + 1] = g; me.bytes[at + 2] = b; return }
+    me.bytes[at] = blended(me.bytes[at], r, alpha)
+    me.bytes[at + 1] = blended(me.bytes[at + 1], g, alpha)
+    me.bytes[at + 2] = blended(me.bytes[at + 2], b, alpha)
+}
+@inline(always) fn blended(under: u8, over: u8, alpha: f32) -> u8 { (under.to_f32() + (over.to_f32() - under.to_f32()) * alpha + 0.5).to_u8() }
+
+/// Paints a row from `from_` to before `to`, in pixels of the picture.
+fn Screen.row(mut me: Screen, from_: i32, to: i32, y: i32, colour: u32, alpha: f32) {
+    if y < 0 || y >= me.height { return }
+    for x in most(from_, 0)..least(to, me.width) { me.mix_at(x, y, colour, alpha) }
+}
+
+fn Screen.spot(mut me: Screen, x: i32, y: i32, colour: u32, alpha: f32) { if x >= 0 && y >= 0 && x < me.width && y < me.height { me.mix_at(x, y, colour, alpha) } }
+
+/// One pixel.
+pub fn Screen.dot(mut me: Screen, at: geo.Vec2, colour: u32, alpha: f32 = 1.0) { me.spot(floor(at.x) - me.corner.x, floor(at.y) - me.corner.y, colour, alpha) }
+
+/// The colour of a place, as 0xrrggbb. Outside of the picture it is black.
+pub fn Screen.seen(me: Screen, at: geo.Vec2) -> u32 {
+    let (x, y) = (floor(at.x) - me.corner.x, floor(at.y) - me.corner.y)
+    if x < 0 || y < 0 || x >= me.width || y >= me.height { return 0 }
+    let i = (y * me.width + x).to_u64() * 4
+    me.bytes[i].to_u32() << 16 | me.bytes[i + 1].to_u32() << 8 | me.bytes[i + 2].to_u32()
+}
+
+/// A full box, from its left upper corner.
+pub fn Screen.rect(mut me: Screen, at: geo.Vec2, size: geo.Vec2, colour: u32, alpha: f32 = 1.0) {
+    let (x, y) = (floor(at.x) - me.corner.x, floor(at.y) - me.corner.y)
+    for row in most(y, 0)..least(y + round(size.y), me.height) { me.row(x, x + round(size.x), row, colour, alpha) }
+}
+
+/// From one place to another, one pixel wide.
+pub fn Screen.line(mut me: Screen, from_: geo.Vec2, to: geo.Vec2, colour: u32, alpha: f32 = 1.0) {
+    let (x, y) = (floor(from_.x) - me.corner.x, floor(from_.y) - me.corner.y)
+    let (end_x, end_y) = (floor(to.x) - me.corner.x, floor(to.y) - me.corner.y)
+    let count = most((end_x - x).abs(), (end_y - y).abs())
+    if count > 8192 { return }
+    for i in 0..count + 1 {
+        let part = if count == 0 { 0.0 } else { i.to_f32() / count.to_f32() }
+        me.spot(x + round((end_x - x).to_f32() * part), y + round((end_y - y).to_f32() * part), colour, alpha)
+    }
+}
+
+/// A full circle: all pixels whose middle is in it, and at least one.
+pub fn Screen.disc(mut me: Screen, at: geo.Vec2, radius: f32, colour: u32, alpha: f32 = 1.0) {
+    if radius < 0.71 { return me.dot(at, colour, alpha) }
+    let middle = at.sub(me.corner.real())
+    for y in most(geo.floor_whole(middle.y - radius), 0)..least(geo.ceil_whole(middle.y + radius), me.height) {
+        let off = y.to_f32() + 0.5 - middle.y
+        let half = radius * radius - off * off
+        if half > 0.0 { let half = std.f32.sqrt(half); me.row(edge_of(middle.x - half), edge_of(middle.x + half), y, colour, alpha) }
+    }
+}
+
+/// The rim of a circle, inside of its radius.
+pub fn Screen.ring(mut me: Screen, at: geo.Vec2, radius: f32, colour: u32, alpha: f32 = 1.0) {
+    let middle = at.sub(me.corner.real())
+    for y in most(geo.floor_whole(middle.y - radius), 0)..least(geo.ceil_whole(middle.y + radius), me.height) {
+        for x in most(geo.floor_whole(middle.x - radius), 0)..least(geo.ceil_whole(middle.x + radius), me.width) {
+            let far = geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).sub(middle).length()
+            if far <= radius && far > radius - 1.0 { me.mix_at(x, y, colour, alpha) }
+        }
+    }
+}
+
+/// A full shape between these corners, that is, all pixels whose middle is in it, for example `space.outline(body)`.
+pub fn Screen.shape(mut me: Screen, corners: [geo.Vec2], colour: u32, alpha: f32 = 1.0) {
+    if corners.len() < 3 { return }
+    let off = me.corner.real()
+    let low = std.f32.INFINITY
+    let high = std.f32.NEG_INFINITY
+    for p in corners { low = std.f32.min(low, p.y - off.y); high = std.f32.max(high, p.y - off.y) }
+    if high < 0.0 || low > me.height.to_f32() { return }
+    for y in most(geo.floor_whole(low), 0)..least(geo.ceil_whole(high), me.height) {
+        let line = y.to_f32() + 0.5
+        let cuts: Vec<f32> = []
+        for i in 0..corners.len() {
+            let a = corners[i].sub(off)
+            let b = corners[if i + 1 == corners.len() { 0 } else { i + 1 }].sub(off)
+            if (a.y <= line) != (b.y <= line) { cuts.push(a.x + (b.x - a.x) * (line - a.y) / (b.y - a.y)) }
+        }
+        cuts.sort_by { a, b => if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+        for i in 0..cuts.len() / 2 { me.row(edge_of(cuts[i * 2]), edge_of(cuts[i * 2 + 1]), y, colour, alpha) }
+    }
+}
+
+/// The first pixel whose middle is behind this place.
+fn edge_of(x: f32) -> i32 { geo.ceil_whole(geo.clamp(x, -9999.0, 9999.0) - 0.5) }
+
+/// The rim of a shape.
+pub fn Screen.rim(mut me: Screen, corners: [geo.Vec2], colour: u32, alpha: f32 = 1.0) {
+    for i in 0..corners.len() { me.line(corners[i], corners[if i + 1 == corners.len() { 0 } else { i + 1 }], colour, alpha) }
+}
+
+/// From one colour above to another below, mixed as a pattern of dots.
+pub fn Screen.fade(mut me: Screen, top: u32, bottom: u32, from_: i32 = 0, to: i32 = 100000) {
+    let end = least(to, me.height)
+    for y in most(from_, 0)..end {
+        let part = (y - from_).to_f32() / most(end - from_, 1).to_f32() * 6.0
+        for x in 0..me.width {
+            let step = std.f32.floor(part + grain(x, y)) / 6.0
+            me.mix_at(x, y, geo.hex(top).lerp(geo.hex(bottom), geo.clamp(step, 0.0, 1.0)).number(), 1.0)
+        }
+    }
+}
+
+const GRAIN: [f32; 16] = [0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41, 0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34]
+fn grain(x: i32, y: i32) -> f32 { GRAIN[((y & 3) * 4 + (x & 3)).to_u64()] }
+
+/// Moves `look` so that this place comes to the middle, softly, and never out of the world from `low` to `high`.
+pub fn Screen.follow(mut me: Screen, to: geo.Vec2, seconds: f32, low: geo.Vec2 = geo.Vec2 { x: -1e6, y: -1e6 }, high: geo.Vec2 = geo.Vec2 { x: 1e6, y: 1e6 }) {
+    let size = geo.vec2(me.width.to_f32(), me.height.to_f32())
+    let wish = to.sub(size.scale(0.5))
+    let part = if seconds <= 0.0 { 1.0 } else { 1.0 - std.f32.exp(-seconds * 8.0) }
+    let end = high.sub(size)
+    let next = me.look.lerp(wish, part)
+    me.look = geo.vec2(std.f32.max(std.f32.min(next.x, end.x), low.x), std.f32.max(std.f32.min(next.y, end.y), low.y))
+}
+
+/// Shakes the picture by so many pixels. It ends by itself.
+pub fn Screen.shake(mut me: Screen, hard: f32) { me.shaking = std.f32.max(me.shaking, hard) }
+
+/// The place of the world below the mouse.
+pub fn Screen.mouse(me: Screen, app: bloodbit.App) -> geo.Vec2 {
+    let points = app.size()
+    let whole = app.menu.ui.screen.size
+    let (by, corner) = me.fitted(whole)
+    let at = geo.vec2(app.input.mouse.x * whole.x / points.x, app.input.mouse.y * whole.y / points.y).sub(corner).over(by)
+    at.floor().add(me.look.round())
+}
+
+/// How large a pixel is on the window, and where the picture begins there. The shader has the same arithmetic.
+fn Screen.fitted(me: Screen, whole: geo.Vec2) -> (f32, geo.Vec2) {
+    let size = geo.vec2(me.width.to_f32(), me.height.to_f32())
+    let by = std.f32.min(whole.x / size.x, whole.y / size.y)
+    if by >= 1.0 { by = std.f32.floor(by) }
+    (by, whole.sub(size.scale(by)).scale(0.5).floor())
+}
+
+const LOOK: str = "shader_type spatial;
+render_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, depth_test_disabled, cull_disabled;
+uniform sampler2D picture : source_color, filter_nearest, repeat_disable;
+uniform vec2 size;
+void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.5, 1.0); }
+void fragment() {
+    float by = min(VIEWPORT_SIZE.x / size.x, VIEWPORT_SIZE.y / size.y);
+    if (by >= 1.0) by = floor(by);
+    vec2 at = (SCREEN_UV * VIEWPORT_SIZE - floor((VIEWPORT_SIZE - size * by) * 0.5)) / by / size;
+    float inside = step(0.0, at.x) * step(0.0, at.y) * step(at.x, 1.0) * step(at.y, 1.0);
+    ALBEDO = texture(picture, at).rgb * inside;
+}
+"
+
+/// Puts the picture on the window, as large as whole pixels fit. The last call of a turn.
+pub fn Screen.show(mut me: Screen, mut app: bloodbit.App) {
+    me.beat += 1
+    me.time += app.seconds
+    me.shaking = if me.shaking < 0.3 { 0.0 } else { me.shaking * std.f32.exp(-app.seconds * 9.0) }
+    let size = geo.vec2i(me.width, me.height)
+    if me.shown == size { app.scene.repaint(me.texture, me.bytes.clone()); return }
+    let first = me.shown == geo.Vec2i.ZERO
+    let old = me.texture
+    me.shown = size
+    me.texture = app.scene.texture(bloodbit.Pixels { width: me.width.to_u32(), height: me.height.to_u32(), bytes: me.bytes.clone(), single: true })
+    if first { me.material = app.scene.shader(LOOK) }
+    let look = me.material
+    app.scene.give_texture(look, "picture", me.texture)
+    app.scene.give(look, "size", [me.width.to_f32(), me.height.to_f32()])
+    if !first { app.scene.free_texture(old); return }
+    let mesh = bloodbit.quad(1.0, 1.0)
+    mesh.low = geo.vec3(-1e6, -1e6, -1e6)
+    mesh.high = geo.vec3(1e6, 1e6, 1e6)
+    let geometry = app.scene.geometry(move mesh)
+    let node = app.scene.mesh(geometry, material: look, shadow: false)
+    app.scene.name(node, "picture")
+    app.scene.sky = .None
+    app.scene.background = 0
+    app.scene.tone = .Clip
+}

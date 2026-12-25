@@ -104,6 +104,12 @@ Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and 
 is on the way, and `bump.Walker` is a character that climbs steps and slides along walls (`Walk.step` for first person).
 For paths and crowds that find their way use `ways`: `docs/ways.md`.
 With `heavy: 20.0` a body falls, rests and pushes: call `space.step(app.seconds)` in each turn. `examples/tower` has joints and a motor.
+In two dimensions the same is a `flat.Space`, see below.
+
+## Games of pixels, in two dimensions
+
+[`docs/pixel.md`](docs/pixel.md) has all on one page: `pixel` paints a small picture with sprites, maps, words and light, `flat` is the physics and a character
+that runs and jumps. `examples/cave` is a platform game, `examples/pinball` and `examples/toys` show the physics. A sprite is text in the code, so there are no files.
 
 ## Run without a window
 
@@ -127,6 +133,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](docs/voxel.md).
+`pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](docs/pixel.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
 

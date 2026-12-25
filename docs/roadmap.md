@@ -52,6 +52,9 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
+| Games of pixels: sprites and maps from text, words, light, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
+| Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
+| Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |

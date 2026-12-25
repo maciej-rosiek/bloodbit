@@ -1,0 +1,197 @@
+/// A pinball table. Hold Space and let go to shoot the ball, A and D or the arrows move the flippers. Light all three lanes on top for more points.
+namespace pinball
+
+const LEFT: f32 = 84.0
+const RIGHT: f32 = 222.0
+const LANE: f32 = 236.0
+const FOOT: f32 = 300.0
+const BALL: f32 = 4.0
+
+struct Bumper { body: flat.Body, ink: u64, points: u32, glow: f32 = 0.0 }
+
+struct Pinball {
+    screen: pixel.Screen
+    space: flat.Space = flat.Space { gravity: geo.Vec2 { x: 0.0, y: 210.0 } }
+    beat: bloodbit.Steady = bloodbit.Steady { each: 0.0083333, most: 10 }
+    rails: Vec<flat.Body> = []
+    bumpers: Vec<Bumper> = []
+    lanes: Vec<(flat.Body, bool)> = []
+    flippers: Vec<(flat.Body, flat.Link)> = []
+    mill: flat.Body = flat.Body.NONE
+    ball: flat.Body = flat.Body.NONE
+    trail: Vec<geo.Vec2> = []
+    balls: u32 = 3
+    power: f32 = 0.0
+    score: u32 = 0
+    best: u32 = 0
+    times: u32 = 1
+    note: str = ""
+    noted: f32 = 0.0
+    dust: pixel.Dust = pixel.Dust {}
+    ding: bloodbit.Sound
+    tock: bloodbit.Sound
+    out: bloodbit.Sound
+}
+
+fn at(x: f32, y: f32) -> geo.Vec2 { geo.vec2(x, y) }
+
+/// Pipes from place to place.
+fn Pinball.rail(mut me: Pinball, places: [geo.Vec2]) {
+    for i in 1..places.len() {
+        let way = places[i].sub(places[i - 1])
+        me.rails.push(me.space.add(flat.Shape.Capsule { radius: 2.0, height: way.length() + 4.0 }, places[i - 1].lerp(places[i], 0.5), turn: way.angle() - geo.PI * 0.5, grip: 0.2, bounce: 0.3))
+    }
+}
+
+/// `side` is 1 for the left one, which points to the right, and -1 for the other.
+fn Pinball.flipper(mut me: Pinball, place: geo.Vec2, side: f32) {
+    let shape = flat.poly([at(-4.0 * side, -3.0), at(-4.0 * side, 3.0), at(0.0, -4.0), at(0.0, 4.0), at(24.0 * side, -1.8), at(24.0 * side, 1.8)])
+    let body = me.space.add(shape, place, turn: 0.45 * side, heavy: 6.0, falls: 0.0, grip: 0.8, bounce: 0.1)
+    let link = me.space.hinge(body, flat.Body.NONE, place, low: if side > 0.0 { -0.95 } else { 0.0 }, high: if side > 0.0 { 0.0 } else { 0.95 })
+    me.flippers.push((body, link))
+}
+
+fn Pinball.build(mut me: Pinball) {
+    let arch: Vec<geo.Vec2> = [at(LANE, FOOT + 8.0)]
+    for i in 0..13 { arch.push(at(160.0, 80.0).add(geo.Vec2.from_angle(-geo.PI * i.to_f32() / 12.0).scale(76.0))) }
+    arch.push(at(LEFT, 232.0))
+    arch.push(at(122.0, 257.0))
+    me.rail(arch)
+    me.rail([at(RIGHT, FOOT + 8.0), at(RIGHT, 78.0)])
+    me.rail([at(RIGHT, 232.0), at(184.0, 257.0)])
+    me.rail([at(RIGHT, FOOT - 6.0), at(LANE, FOOT - 6.0)])
+    for x in [128.0f32, 146.0, 164.0, 182.0] { me.rail([at(x, 34.0), at(x, 44.0)]) }
+    for i in 0..3 { me.lanes.push((me.space.add(flat.Shape.Box { size: at(10.0, 4.0) }, at(137.0 + i.to_f32() * 18.0, 40.0), ghost: true), false)) }
+    for (place, radius, ink) in [(at(128.0, 88.0), 10.0f32, 15u64), (at(178.0, 84.0), 10.0, 6), (at(153.0, 116.0), 12.0, 12)] {
+        me.bumpers.push(Bumper { body: me.space.add(flat.Shape.Ball { radius }, place), ink, points: 100 })
+    }
+    for (one, ink) in [(flat.poly([at(100.0, 196.0), at(102.0, 218.0), at(118.0, 229.0)]), 8u64), (flat.poly([at(206.0, 196.0), at(204.0, 218.0), at(188.0, 229.0)]), 8)] {
+        me.bumpers.push(Bumper { body: me.space.add(one, geo.Vec2.ZERO), ink, points: 20 })
+    }
+    me.mill = me.space.add(flat.Shape.Box { size: at(30.0, 3.0) }, at(153.0, 168.0), heavy: 8.0, bounce: 0.3)
+    me.space.hinge(me.mill, flat.Body.NONE, at(153.0, 168.0), speed: 2.2, force: 60000.0)
+    me.flipper(at(126.0, 262.0), 1.0)
+    me.flipper(at(180.0, 262.0), -1.0)
+    me.ball = me.space.add(flat.Shape.Ball { radius: BALL }, at(LANE - 7.0, FOOT - 13.0), heavy: 1.0, grip: 0.3, bounce: 0.35, fast: true)
+}
+
+fn Pinball.say(mut me: Pinball, words: str) { me.note = words.clone(); me.noted = 1.6 }
+
+fn Pinball.waits(me: Pinball) -> bool { let place = me.space.at(me.ball); place.x > RIGHT && place.y > FOOT - 20.0 && me.space.speed(me.ball).length() < 12.0 }
+
+fn Pinball.play(mut me: Pinball, mut app: bloodbit.App) {
+    if me.balls == 0 {
+        if app.input.did("shoot") { me.balls = 3; me.score = 0; me.times = 1 }
+        return
+    }
+    if me.waits() {
+        if app.input.does("shoot") { me.power = geo.clamp(me.power + app.seconds * 1.1, 0.0, 1.0) } else if me.power > 0.0 {
+            me.space.set_speed(me.ball, at(0.0, -370.0 - 130.0 * me.power), 0.0)
+            me.dust.burst(mut app.chance, me.space.at(me.ball), way: at(0.0, 60.0), count: 12)
+            app.play(me.tock)
+            me.power = 0.0
+        }
+    }
+    for (i, name, way) in [(0u64, "left", -1.0f32), (1, "right", 1.0)] {
+        let up = app.input.does(name)
+        if app.input.did(name) { app.play(me.tock, pitch: 1.6, volume: 0.5) }
+        me.space.hold(me.flippers[i].1, low: if i == 0 { -0.95 } else { 0.0 }, high: if i == 0 { 0.0 } else { 0.95 }, speed: if up { way * 22.0 } else { way * -9.0 }, force: 3000000.0)
+    }
+}
+
+/// What the ball hit throws it back and gives points.
+fn Pinball.hits(mut me: Pinball, mut app: bloodbit.App) {
+    for knock in me.space.knocks.clone() {
+        let hit = if knock.one == me.ball { knock.other } else { knock.one }
+        let away = if knock.one == me.ball { knock.normal } else { knock.normal.neg() }
+        for i in 0..me.bumpers.len() {
+            if me.bumpers[i].body != hit { continue }
+            let speed = me.space.speed(me.ball)
+            me.space.set_speed(me.ball, speed.add(away.scale(std.f32.max(230.0 - speed.dot(away), 0.0))), me.space.spin(me.ball))
+            me.bumpers[i].glow = 1.0
+            me.score += me.bumpers[i].points * me.times
+            me.screen.shake(2.0)
+            me.dust.burst(mut app.chance, knock.at, colour: pixel.INK[me.bumpers[i].ink], count: 10, speed: 90.0)
+            app.play(me.ding, pitch: 0.8 + i.to_f32() * 0.25)
+        }
+    }
+    for (ghost, _) in me.space.entered.clone() {
+        let lit: u32 = 0
+        for i in 0..me.lanes.len() { if me.lanes[i].0 == ghost && !me.lanes[i].1 { me.lanes[i].1 = true; me.score += 50 * me.times; app.play(me.ding, pitch: 2.0) }; if me.lanes[i].1 { lit += 1 } }
+        if lit == 3 { for i in 0..3u64 { me.lanes[i].1 = false }; me.times += 1; me.score += 500; me.say("all points x${me.times}") }
+    }
+}
+
+fn Pinball.paint(mut me: Pinball, seconds: f32) {
+    let ball = me.space.at(me.ball)
+    me.screen.follow(at(160.0, ball.y), seconds, at(0.0, 0.0), at(320.0, FOOT + 10.0))
+    me.screen.clear(pixel.INK[0])
+    me.screen.rect(at(LEFT, 0.0), at(LANE - LEFT, FOOT + 10.0), pixel.INK[1])
+    for i in 0..14 { me.screen.ring(at(153.0, 116.0), i.to_f32() * 14.0 + 20.0, pixel.INK[2], 0.5) }
+    for x in [0.0f32, LANE] { me.screen.rect(at(x, 0.0), at(LEFT, FOOT + 10.0), pixel.INK[0]) }
+    // Outside of the arch there is no table.
+    for y in 0..80 { let off = 80.0 - y.to_f32(); let half = std.f32.sqrt(std.f32.max(76.0 * 76.0 - off * off, 0.0)); me.screen.rect(at(80.0, y.to_f32()), at(80.0 - half, 1.0), pixel.INK[0]); me.screen.rect(at(160.0 + half, y.to_f32()), at(80.0 - half, 1.0), pixel.INK[0]) }
+    for (body, lit) in me.lanes { me.screen.disc(me.space.at(body), 3.0, pixel.INK[if lit { 6u64 } else { 2 }]) }
+    for one in me.rails { me.screen.shape(me.space.outline(one, 8), pixel.INK[13]) }
+    for one in me.bumpers {
+        let corners = me.space.outline(one.body, 24)
+        me.screen.shape(corners, bloodbit.blend(pixel.INK[one.ink], pixel.INK[7], one.glow))
+        me.screen.rim(corners, pixel.INK[7])
+        if one.points > 50 { me.screen.disc(me.space.at(one.body), 5.0, pixel.INK[0], 0.5) }
+    }
+    me.screen.shape(me.space.outline(me.mill), pixel.INK[9])
+    me.screen.disc(me.space.at(me.mill), 2.0, pixel.INK[7])
+    for (body, _) in me.flippers { me.screen.shape(me.space.outline(body), pixel.INK[5]); me.screen.disc(me.space.at(body), 2.0, pixel.INK[7]) }
+    for i in 0..me.trail.len() { me.screen.disc(me.trail[i], BALL * i.to_f32() / 12.0, pixel.INK[11], 0.4) }
+    if me.balls > 0 { me.screen.disc(ball, BALL, pixel.INK[13]); me.screen.dot(ball.sub(at(1.0, 1.0)), pixel.INK[7]); me.screen.dot(ball.sub(at(2.0, 1.0)), pixel.INK[7]) }
+    me.screen.rect(at(RIGHT + 2.0, FOOT + 10.0 - me.power * 14.0), at(10.0, me.power * 14.0), pixel.INK[4])
+    me.dust.paint(mut me.screen)
+    me.screen.over()
+    me.screen.say("score", at(40.0, 20.0), middle: true, colour: pixel.INK[13])
+    me.screen.say("${me.score}", at(40.0, 32.0), size: 2, middle: true, colour: pixel.INK[6])
+    me.screen.say("best\n${me.best}", at(40.0, 54.0), middle: true, colour: pixel.INK[13])
+    me.screen.say("points x${me.times}", at(40.0, 78.0), middle: true, colour: pixel.INK[8])
+    me.screen.say("balls", at(280.0, 20.0), middle: true, colour: pixel.INK[13])
+    for i in 0..me.balls { me.screen.disc(at(268.0 + i.to_f32() * 12.0, 32.0), BALL, pixel.INK[13]) }
+    me.screen.say("hold space\nand let go\n\na and d\nflippers", at(280.0, 140.0), middle: true, colour: pixel.INK[14])
+    if me.balls == 0 { me.screen.say("game over", at(160.0, 80.0), size: 3, middle: true, colour: pixel.INK[6], shade: .Some(pixel.INK[0])); me.screen.say("space: again", at(160.0, 98.0), middle: true, shade: .Some(pixel.INK[0])) }
+    if me.noted > 0.0 { me.screen.say(me.note, at(160.0, 60.0), size: 2, middle: true, colour: pixel.INK[8], shade: .Some(pixel.INK[0])) }
+}
+
+impl bloodbit.Game for Pinball {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Pinball" } }
+
+    fn start(mut app: bloodbit.App) -> Pinball {
+        app.input.bind("shoot", keys: [.Space, .Down], pad: [.South])
+        app.input.bind("left", keys: [.A, .Left], pad: [.LeftShoulder, .Left])
+        app.input.bind("right", keys: [.D, .Right], pad: [.RightShoulder, .Right])
+        app.touch([(.South, "Shoot"), (.LeftShoulder, "Left"), (.RightShoulder, "Right")], false)
+        let me = Pinball { screen: pixel.screen(mut app, 320, 180), best: app.saved<u32>("best") ?? 0, ding: app.sounds.make(pixel.blip(660.0, 990.0, 0.18, .Triangle, 0.5)), tock: app.sounds.make(pixel.blip(180.0, 70.0, 0.07)), out: app.sounds.make(pixel.blip(300.0, 40.0, 0.7)) }
+        me.build()
+        me.screen.look = at(0.0, 130.0)
+        me
+    }
+
+    fn turn(mut me: Pinball, mut app: bloodbit.App) {
+        me.play(mut app)
+        for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each); me.hits(mut app) }
+        let ball = me.space.at(me.ball)
+        me.trail.push(ball)
+        if me.trail.len() > 12 { let _ = me.trail.remove(0) ?? geo.Vec2.ZERO }
+        if ball.y > FOOT + 20.0 && me.balls > 0 {
+            me.balls -= 1
+            app.play(me.out)
+            me.trail.clear()
+            me.space.put(me.ball, at(LANE - 7.0, FOOT - 13.0), 0.0)
+            me.space.set_speed(me.ball, geo.Vec2.ZERO, 0.0)
+            if me.score > me.best { me.best = me.score; app.save("best", me.best) }
+        }
+        for i in 0..me.bumpers.len() { me.bumpers[i].glow = std.f32.max(me.bumpers[i].glow - app.seconds * 4.0, 0.0) }
+        me.noted -= app.seconds
+        me.dust.turn(app.seconds)
+        me.paint(app.seconds)
+        me.screen.show(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Pinball>() } }

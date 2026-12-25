@@ -1,0 +1,106 @@
+namespace flat
+
+fn floor() -> Space { let space = Space {}; space.add(.Box { size: v(400.0, 20.0) }, v(0.0, 10.0)); space }
+
+fn go_on(mut me: Runner, space: Space, wish: f32, seconds: f32) { for _ in 0..(seconds * 60.0 + 0.5).to_i32() { me.run(space, wish, TICK) } }
+
+test "a runner lands, runs, and a wall stops it" {
+    let space = floor()
+    space.add(.Box { size: v(20.0, 60.0) }, v(100.0, -30.0))
+    let me = Runner { at: v(0.0, -30.0) }
+    go_on(mut me, space, 0.0, 0.5)
+    assert me.stands() && near_by(me.at.y, 0.0, 0.1)
+    go_on(mut me, space, 90.0, 0.5)
+    assert near_by(me.at.x, 42.0, 4.0) && near_by(me.speed.x, 90.0, 0.1)
+    go_on(mut me, space, 90.0, 2.0)
+    assert near_by(me.at.x, 85.0, 0.2) && me.wall == 1.0 && me.stands()
+}
+
+test "a jump is as high as it says, and lower when the button is let go" {
+    let space = floor()
+    let me = Runner { at: v(0.0, 0.0) }
+    go_on(mut me, space, 0.0, 0.1)
+    let low = me
+    me.jump(40.0)
+    low.jump(40.0)
+    let highest: f32 = 0.0
+    let lower_one: f32 = 0.0
+    for i in 0..60 {
+        me.run(space, 0.0, TICK)
+        low.run(space, 0.0, TICK)
+        if i == 0 { assert me.jumped }
+        if i == 4 { low.let_go() }
+        highest = less(highest, me.at.y)
+        lower_one = less(lower_one, low.at.y)
+    }
+    assert near_by(highest, -40.0, 3.5) && lower_one > -30.0 && me.stands()
+}
+
+test "a jump counts a moment after the edge, and a moment before the ground" {
+    let space = floor()
+    let me = Runner { at: v(199.0, 0.0) }
+    go_on(mut me, space, 0.0, 0.1)
+    while me.stands() { me.run(space, 90.0, TICK) }
+    me.run(space, 90.0, TICK)
+    me.jump(30.0)
+    me.run(space, 90.0, TICK)
+    assert me.jumped
+    let other = Runner { at: v(0.0, -6.0), speed: v(0.0, 100.0) }
+    other.jump(30.0)
+    let jumps: i32 = 0
+    for _ in 0..20 { other.run(space, 0.0, TICK); if other.jumped { jumps += 1 } }
+    assert jumps == 1
+}
+
+test "a runner climbs slopes and small steps, and stays on the ground on its way down" {
+    let space = floor()
+    space.add(poly([v(-40.0, 0.0), v(40.0, 0.0), v(0.0, -20.0)]), v(80.0, 0.0))
+    space.add(.Box { size: v(60.0, 5.0) }, v(-80.0, 0.0))
+    let me = Runner { at: v(0.0, 0.0) }
+    go_on(mut me, space, 0.0, 0.1)
+    let top: f32 = 0.0
+    for _ in 0..100 { me.run(space, 80.0, TICK); assert me.stands(); top = less(top, me.at.y) }
+    assert near_by(top, -20.0, 1.0) && me.at.x > 125.0
+    me = Runner { at: v(-30.0, 0.0) }
+    go_on(mut me, space, -60.0, 1.0)
+    assert me.stands() && near_by(me.at.y, -2.5, 0.2) && me.at.x < -70.0
+}
+
+test "a runner jumps through a platform, stands on it, and drops" {
+    let space = floor()
+    space.add(.Box { size: v(60.0, 4.0) }, v(0.0, -30.0), one_way: true)
+    let me = Runner { at: v(0.0, 0.0) }
+    go_on(mut me, space, 0.0, 0.1)
+    me.jump(44.0)
+    go_on(mut me, space, 0.0, 1.0)
+    assert me.stands() && near_by(me.at.y, -32.0, 0.2)
+    me.drop()
+    go_on(mut me, space, 0.0, 1.0)
+    assert near_by(me.at.y, 0.0, 0.2)
+}
+
+test "a runner rides on a lift" {
+    let space = Space {}
+    let lift = space.add(.Box { size: v(60.0, 6.0) }, v(0.0, 3.0))
+    let me = Runner { at: v(0.0, 0.0) }
+    go_on(mut me, space, 0.0, 0.1)
+    for i in 0..120 { space.carry(lift, v(i.to_f32() * 0.5, 3.0 - i.to_f32() * 0.4), 0.0, TICK); me.run(space, 0.0, TICK); space.step(TICK) }
+    assert me.stands() && near_by(me.at.x, 59.5, 1.0) && near_by(me.at.y, -47.6, 1.0)
+}
+
+test "a runner that leans pushes a crate, and weighs on a plank" {
+    let space = floor()
+    let crate = space.add(.Box { size: v(12.0, 12.0) }, v(30.0, -6.0), heavy: 20.0, grip: 0.3)
+    let me = Runner { at: v(0.0, 0.0) }
+    for _ in 0..120 { me.run(space, 60.0, TICK); me.lean(mut space, 40.0, TICK); space.step(TICK) }
+    assert space.at(crate).x > 40.0 && me.at.x < space.at(crate).x
+    let other = Space {}
+    let plank = other.add(.Box { size: v(60.0, 4.0) }, v(0.0, 2.0), heavy: 5.0)
+    other.spring(plank, Body.NONE, v(-25.0, 0.0), v(-25.0, -60.0), often: 3.0)
+    other.spring(plank, Body.NONE, v(25.0, 0.0), v(25.0, -60.0), often: 3.0)
+    for _ in 0..200 { other.step(TICK) }
+    let before = other.at(plank).y
+    let one = Runner { at: v(0.0, before - 2.5) }
+    for _ in 0..30 { one.run(other, 0.0, TICK); one.lean(mut other, 40.0, TICK); other.step(TICK) }
+    assert other.at(plank).y > before + 2.0
+}

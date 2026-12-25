@@ -1,0 +1,94 @@
+/// Sprites and maps that a game writes down as text, so that nobody needs a tool to paint them.
+namespace pixel
+
+/// One or more frames of the same size.
+pub struct Art { pub width: i32 = 0, pub height: i32 = 0, pub frames: u32 = 0, pixels: Vec<u32> = [] }
+
+const CLEAR: u32 = 0xFFFF_FFFF
+
+/// How a sprite is painted.
+@derive(Copy, std.Show) pub struct Stamp {
+    pub frame: u32 = 0
+    /// It looks to the other side.
+    pub flip: bool = false
+    /// Round its middle, in radians, with the clock.
+    pub turn: f32 = 0.0
+    pub size: f32 = 1.0
+    pub alpha: f32 = 1.0
+    /// All of it in one colour, for a flash or a shadow.
+    pub paint: Option<u32> = Option.None
+}
+
+/// A sprite from lines of letters: 0 to 9 and a to f are the colours of `ink`, all else is clear. Frames stand side by side with `|` between them.
+pub fn art(text: str, ink: [u32] = INK) -> Art {
+    let made = Art {}
+    let rows: Vec<Vec<Vec<u32>>> = []
+    for line in text.split("\n") {
+        if line.trim() == "" { continue }
+        let row: Vec<Vec<u32>> = []
+        for part in line.split("|") { let dots: Vec<u32> = []; for letter in std.bytes.of_str(part) { dots.push(colour_of(letter, ink)) }; row.push(move dots) }
+        rows.push(move row)
+    }
+    for row in rows { made.frames = std.num.max(made.frames, row.len().to_u32()); for part in row { made.width = most(made.width, part.len().to_i32()) } }
+    made.height = rows.len().to_i32()
+    for frame in 0..made.frames.to_u64() { for row in rows { for x in 0..made.width.to_u64() { made.pixels.push(if frame < row.len() && x < row[frame].len() { row[frame][x] } else { CLEAR }) } } }
+    made
+}
+
+fn colour_of(letter: u8, ink: [u32]) -> u32 {
+    let number: u64 = if letter >= 48 && letter <= 57 { letter.to_u64() - 48 } else if letter >= 97 && letter <= 102 { letter.to_u64() - 87 } else { 99 }
+    if number < ink.len() { ink[number] } else { CLEAR }
+}
+
+@inline(always) fn Art.at(art: Art, frame: u32, x: i32, y: i32) -> u32 { art.pixels[((frame.to_i32() * art.height + y) * art.width + x).to_u64()] }
+
+/// Paints a sprite with its middle at this place.
+pub fn Screen.art(mut me: Screen, art: Art, at: geo.Vec2, stamp: Stamp = Stamp {}) {
+    if art.frames == 0 || stamp.size <= 0.0 { return }
+    let frame = stamp.frame % art.frames
+    let half = geo.vec2(art.width.to_f32(), art.height.to_f32()).scale(0.5)
+    if stamp.turn == 0.0 && stamp.size == 1.0 { return me.stamp(art, frame, round(at.x - half.x) - me.corner.x, round(at.y - half.y) - me.corner.y, stamp) }
+    let middle = at.sub(me.corner.real())
+    let (cosine, sine) = (geo.cos(stamp.turn) / stamp.size, geo.sin(stamp.turn) / stamp.size)
+    let reach = half.length() * stamp.size + 1.0
+    for y in most(round(middle.y - reach), 0)..least(round(middle.y + reach) + 1, me.height) {
+        for x in most(round(middle.x - reach), 0)..least(round(middle.x + reach) + 1, me.width) {
+            let (across, down) = (x.to_f32() + 0.5 - middle.x, y.to_f32() + 0.5 - middle.y)
+            let u = std.f32.floor(across * cosine + down * sine + half.x).to_i32()
+            let v = std.f32.floor(down * cosine - across * sine + half.y).to_i32()
+            if u < 0 || v < 0 || u >= art.width || v >= art.height { continue }
+            let colour = art.at(frame, if stamp.flip { art.width - 1 - u } else { u }, v)
+            if colour != CLEAR { me.mix_at(x, y, stamp.paint ?? colour, stamp.alpha) }
+        }
+    }
+}
+
+fn Screen.stamp(mut me: Screen, art: Art, frame: u32, left: i32, top: i32, stamp: Stamp) {
+    for y in most(-top, 0)..least(art.height, me.height - top) {
+        for x in most(-left, 0)..least(art.width, me.width - left) {
+            let colour = art.at(frame, if stamp.flip { art.width - 1 - x } else { x }, y)
+            if colour != CLEAR { me.mix_at(left + x, top + y, stamp.paint ?? colour, stamp.alpha) }
+        }
+    }
+}
+
+/// Paints a map of letters: the first letter of `letters` is the first frame of the art, and so on. Other letters stay empty. Only what is in the picture costs time.
+pub fn Screen.tiles(mut me: Screen, map: [str], art: Art, letters: str, at: geo.Vec2 = geo.Vec2.ZERO) {
+    if art.frames == 0 { return }
+    let names = std.bytes.of_str(letters)
+    let (left, top) = (round(at.x) - me.corner.x, round(at.y) - me.corner.y)
+    for y in most(geo.floor_whole(-top.to_f32() / art.height.to_f32()), 0)..least(geo.ceil_whole((me.height - top).to_f32() / art.height.to_f32()), map.len().to_i32()) {
+        let row = std.bytes.of_str(map[y.to_u64()])
+        for x in most(geo.floor_whole(-left.to_f32() / art.width.to_f32()), 0)..least(geo.ceil_whole((me.width - left).to_f32() / art.width.to_f32()), row.len().to_i32()) {
+            for i in 0..names.len() { if names[i] == row[x.to_u64()] { me.stamp(art, i.to_u32() % art.frames, left + x * art.width, top + y * art.height, Stamp {}); break } }
+        }
+    }
+}
+
+/// The middles of all squares of a map that have this letter: where the coins lie, where the player starts.
+pub fn places(map: [str], letter: str, size: f32) -> Vec<geo.Vec2> {
+    let found: Vec<geo.Vec2> = []
+    let wanted = std.bytes.of_str(letter)
+    for y in 0..map.len() { let row = std.bytes.of_str(map[y]); for x in 0..row.len() { if wanted.contains(row[x]) { found.push(geo.vec2((x.to_f32() + 0.5) * size, (y.to_f32() + 0.5) * size)) } } }
+    found
+}

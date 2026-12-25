@@ -1,0 +1,210 @@
+namespace flat
+
+const TICK: f32 = 0.0166667
+
+fn grounded() -> Space {
+    let space = Space {}
+    let _ = space.add(.Box { size: v(2000.0, 40.0) }, v(0.0, 20.0))
+    space
+}
+
+fn run(mut space: Space, seconds: f32) { for _ in 0..(seconds * 60.0 + 0.5).to_i32() { space.step(TICK) } }
+
+test "the mass of shapes is that of the books" {
+    let (area, middle, ease) = Shape.Box { size: v(6.0, 4.0) }.core().mass()
+    assert near_by(area, 24.0, 0.001) && middle.nearly(geo.Vec2.ZERO) && near_by(ease, (36.0 + 16.0) / 12.0, 0.001)
+    let (disc, _, round) = Shape.Ball { radius: 2.0 }.core().mass()
+    assert near_by(disc, 12.566, 0.001) && near_by(round, 2.0, 0.001)
+    let (_, wedge, _) = poly([v(0.0, 0.0), v(6.0, 0.0), v(0.0, 3.0)]).core().mass()
+    assert near_by(wedge.x, 2.0, 0.001) && near_by(wedge.y, 1.0, 0.001)
+    let (_, _, long) = Shape.Capsule { radius: 2.0, height: 4.001 }.core().mass()
+    assert near_by(long, 2.0, 0.01)
+}
+
+test "a body falls as fast as in the books and rests on the ground" {
+    let space = grounded()
+    let ball = space.add(.Ball { radius: 8.0 }, v(-50.0, -160.0), heavy: 3.0)
+    let crate = space.add(CRATE, v(50.0, -160.0), heavy: 30.0)
+    run(mut space, 1.0)
+    assert near_by(space.at(ball).y, -160.0 + 78.5, 1.0) && near_by(space.at(crate).y, space.at(ball).y, 0.01)
+    run(mut space, 2.0)
+    assert near_by(space.at(ball).y, -8.0, 0.2) && near_by(space.at(crate).y, -8.0, 0.2)
+    assert space.asleep(ball) && space.asleep(crate)
+}
+
+test "a tower of twenty boxes stands, sleeps, and falls when it is hit" {
+    let space = grounded()
+    let boxes: Vec<Body> = []
+    for i in 0..20 { boxes.push(space.add(CRATE, v(0.0, -8.0 - i.to_f32() * 16.1), heavy: 1.0)) }
+    run(mut space, 6.0)
+    for i in 0..20u64 { assert near_by(space.at(boxes[i]).y, -8.0 - i.to_f32() * 16.0, 2.5) && near_by(space.at(boxes[i]).x, 0.0, 1.0) && near_by(space.turn(boxes[i]), 0.0, 0.02) }
+    assert space.asleep(boxes[19])
+    space.add(.Ball { radius: 10.0 }, v(-200.0, -100.0), heavy: 20.0, speed: v(600.0, 0.0))
+    run(mut space, 3.0)
+    assert space.at(boxes[19]).y > -200.0
+}
+
+test "a pyramid with a base of twelve keeps its shape" {
+    let space = grounded()
+    let boxes: Vec<(Body, geo.Vec2)> = []
+    for row in 0..12 { for i in 0..12 - row { let at = v((i.to_f32() - (11 - row).to_f32() * 0.5) * 17.0, -8.0 - row.to_f32() * 16.0); boxes.push((space.add(CRATE, at, heavy: 1.0), at)) } }
+    run(mut space, 5.0)
+    for (body, at) in boxes { assert space.at(body).distance_to(at) < 2.0 }
+}
+
+test "a box slides down a steep slope and stays on a flat one" {
+    for (grip, moves) in [(0.3f32, true), (0.8, false)] {
+        let space = Space {}
+        let lean: f32 = 0.5
+        space.add(.Box { size: v(800.0, 20.0) }, v(0.0, 0.0), turn: lean, grip: grip)
+        let crate = space.add(CRATE, way_of(lean - geo.PI * 0.5).scale(18.0), turn: lean, heavy: 5.0, grip: grip)
+        run(mut space, 1.0)
+        let way = space.at(crate).sub(way_of(lean - geo.PI * 0.5).scale(18.0)).length()
+        let books = 0.5 * 157.0 * (geo.sin(lean) - grip * geo.cos(lean))
+        assert if moves { near_by(way, books, books * 0.06) } else { way < 0.5 }
+    }
+}
+
+test "a ball jumps back as high as its bounce says" {
+    let space = grounded()
+    let ball = space.add(.Ball { radius: 5.0 }, v(0.0, -105.0), heavy: 1.0, bounce: 0.8)
+    let highest: f32 = 0.0
+    for i in 0..180 { space.step(TICK); if i > 70 { highest = less(highest, space.at(ball).y) } }
+    assert near_by(highest, -5.0 - 64.0, 5.0)
+}
+
+test "a fast bullet does not jump over a thin wall, nor over a crate" {
+    let space = Space { gravity: geo.Vec2.ZERO }
+    space.add(.Box { size: v(2.0, 200.0) }, v(100.0, 0.0))
+    let bullet = space.add(.Ball { radius: 1.0 }, v(0.0, 0.0), heavy: 0.1, speed: v(9000.0, 0.0))
+    run(mut space, 0.5)
+    assert space.at(bullet).x < 100.0
+    let crate = space.add(.Box { size: v(3.0, 30.0) }, v(0.0, 400.0), heavy: 1.0)
+    space.add(.Ball { radius: 1.0 }, v(-200.0, 400.0), heavy: 0.1, speed: v(9000.0, 0.0), fast: true)
+    run(mut space, 0.2)
+    assert space.at(crate).x > 5.0
+}
+
+test "a platform lets a body through from below and holds it from above" {
+    let space = grounded()
+    let shelf = space.add(.Box { size: v(80.0, 4.0) }, v(0.0, -60.0), one_way: true)
+    let ball = space.add(.Ball { radius: 6.0 }, v(0.0, -10.0), heavy: 1.0, speed: v(0.0, -190.0))
+    let highest: f32 = 0.0
+    for _ in 0..240 { space.step(TICK); highest = less(highest, space.at(ball).y) }
+    assert highest < -80.0 && near_by(space.at(ball).y, -68.0, 0.5) && space.inside(shelf).contains(ball)
+}
+
+test "a ghost stops nothing and tells once who came in" {
+    let space = grounded()
+    let ghost = space.add(CRATE, v(0.0, -60.0), ghost: true)
+    let ball = space.add(.Ball { radius: 5.0 }, v(0.0, -120.0), heavy: 1.0)
+    let times: i32 = 0
+    for _ in 0..180 { space.step(TICK); for (one, other) in space.entered { assert one == ghost && other == ball; times += 1 } }
+    assert times == 1 && near_by(space.at(ball).y, -5.0, 0.3) && space.inside(ghost).len() == 0
+}
+
+test "a belt takes a crate along, and a lift takes one up" {
+    let space = Space {}
+    space.add(.Box { size: v(1000.0, 10.0) }, v(0.0, 5.0), belt: 40.0, grip: 1.0)
+    let crate = space.add(CRATE, v(0.0, -8.0), heavy: 1.0, grip: 1.0)
+    run(mut space, 2.0)
+    assert near_by(space.speed(crate).x, 40.0, 1.0) && space.at(crate).x > 60.0
+    let lift = space.add(.Box { size: v(60.0, 6.0) }, v(0.0, -103.0))
+    let rider = space.add(CRATE, v(0.0, -114.0), heavy: 1.0)
+    for i in 0..120 { space.carry(lift, v(i.to_f32() * 0.5, -103.0 - i.to_f32() * 0.5), 0.0, TICK); space.step(TICK) }
+    assert near_by(space.at(rider).x, 59.5, 3.0) && near_by(space.at(rider).y, -173.5, 1.0)
+}
+
+test "a chain holds a heavy ball, and a weak link breaks" {
+    for weak in [false, true] {
+        let space = Space {}
+        let before = Body.NONE
+        let last = Link.NONE
+        for i in 0..10 {
+            let link = space.add(.Capsule { radius: 1.5, height: 11.0 }, v(5.0 + i.to_f32() * 8.0, 0.0), turn: geo.PI * 0.5, heavy: 1.0)
+            last = space.hinge(link, before, v(1.0 + i.to_f32() * 8.0, 0.0), strong: if weak { 3000.0 } else { std.f32.INFINITY })
+            before = link
+        }
+        let ball = space.add(.Ball { radius: 8.0 }, v(90.0, 0.0), heavy: 20.0)
+        let hook = space.hinge(ball, before, v(81.0, 0.0), strong: if weak { 3000.0 } else { std.f32.INFINITY })
+        run(mut space, 5.0)
+        if !weak { assert space.holds(hook) && near_by(space.at(ball).length(), 90.0, 4.0) && space.holds(last) } else { assert space.at(ball).y > 200.0 }
+    }
+}
+
+test "a motor turns a wheel as fast as it says, and the ends of a hinge hold" {
+    let space = Space {}
+    let wheel = space.add(.Ball { radius: 10.0 }, v(0.0, 0.0), heavy: 2.0)
+    space.hinge(wheel, Body.NONE, v(0.0, 0.0), speed: 6.0, force: 1e6)
+    let arm = space.add(.Box { size: v(40.0, 4.0) }, v(120.0, 0.0), heavy: 1.0)
+    let door = space.hinge(arm, Body.NONE, v(100.0, 0.0), low: -0.4, high: 0.4)
+    run(mut space, 2.0)
+    assert near_by(space.spin(wheel), 6.0, 0.05) && near_by(space.turn(arm), 0.4, 0.02) && near_by(space.reach(door), 0.4, 0.02)
+    assert near_by(space.at(arm).distance_to(v(100.0, 0.0)), 20.0, 0.1)
+}
+
+test "a weld stays stiff, a rope keeps its length, a spring comes back" {
+    let space = Space {}
+    let beam = space.add(.Box { size: v(40.0, 6.0) }, v(20.0, 0.0), heavy: 1.0)
+    space.weld(beam, Body.NONE, v(0.0, 0.0))
+    let ball = space.add(.Ball { radius: 4.0 }, v(100.0, 0.0), heavy: 1.0)
+    let rope = space.rope(ball, Body.NONE, v(100.0, 0.0), v(100.0, -30.0))
+    let weight = space.add(.Ball { radius: 4.0 }, v(200.0, 0.0), heavy: 1.0)
+    space.spring(weight, Body.NONE, v(200.0, 0.0), v(200.0, -40.0), often: 2.0, damping: 0.3)
+    run(mut space, 6.0)
+    assert near_by(space.turn(beam), 0.0, 0.03) && near_by(space.at(beam).x, 20.0, 0.2)
+    assert near_by(space.at(ball).y, 0.0, 0.2)
+    let (_, top) = space.ends(rope)
+    assert top == v(100.0, -30.0)
+    let books = 157.0 / (geo.TAU * 2.0 * geo.TAU * 2.0)
+    assert near_by(space.at(weight).y, books, 0.2)
+}
+
+test "a piston stops at its ends and does not turn" {
+    let space = Space {}
+    let piston = space.add(CRATE, v(0.0, 0.0), heavy: 2.0)
+    let slide = space.slide(piston, Body.NONE, v(0.0, 0.0), v(1.0, 0.0), low: 0.0, high: 50.0, speed: 60.0, force: 1e5)
+    run(mut space, 2.0)
+    assert near_by(space.at(piston).x, 50.0, 0.5) && near_by(space.at(piston).y, 0.0, 0.2) && near_by(space.turn(piston), 0.0, 0.01) && near_by(space.reach(slide), 50.0, 0.5)
+}
+
+test "a car drives over a bump on its springs" {
+    let space = grounded()
+    space.add(.Ball { radius: 40.0 }, v(150.0, 34.0))
+    let car = space.add(.Box { size: v(44.0, 10.0) }, v(0.0, -18.0), heavy: 6.0)
+    for x in [-15.0f32, 15.0] {
+        let wheel = space.add(.Ball { radius: 7.0 }, v(x, -8.0), heavy: 1.0, grip: 1.5)
+        space.wheel(wheel, car, v(x, -8.0), v(0.0, 1.0), low: -6.0, high: 6.0, speed: 20.0, force: 4000.0)
+    }
+    run(mut space, 5.0)
+    assert space.at(car).x > 250.0 && std.f32.abs(space.turn(car)) < 0.3
+}
+
+test "a hand pulls a crate, and a blast throws it" {
+    let space = grounded()
+    let crate = space.add(CRATE, v(0.0, -8.0), heavy: 5.0)
+    let hand = space.grab(crate, v(0.0, -8.0))
+    space.drag(hand, v(60.0, -80.0))
+    run(mut space, 2.0)
+    assert space.at(crate).distance_to(v(60.0, -80.0)) < 6.0
+    space.cut(hand)
+    run(mut space, 2.0)
+    assert near_by(space.at(crate).y, -8.0, 0.3)
+    space.blast(v(40.0, -2.0), 80.0, 300.0)
+    assert space.speed(crate).x > 50.0 && space.speed(crate).y < 0.0
+}
+
+test "two runs and a copy give the same numbers" {
+    let made: Vec<Space> = []
+    for _ in 0..2 {
+        let space = grounded()
+        for i in 0..60 { space.add(if i % 2 == 0 { CRATE } else { Shape.Ball { radius: 7.0 } }, v((i * 37 % 100).to_f32(), -20.0 - i.to_f32() * 12.0), heavy: 1.0, turn: i.to_f32()) }
+        run(mut space, 1.0)
+        made.push(move space)
+    }
+    let copy = made[0].clone()
+    run(mut made[0], 2.0)
+    run(mut made[1], 2.0)
+    run(mut copy, 2.0)
+    for i in 1..61u32 { let body = Body { index: i }; assert made[0].at(body) == made[1].at(body) && made[0].at(body) == copy.at(body) && made[0].turn(body) == copy.turn(body) }
+}

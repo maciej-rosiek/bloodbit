@@ -1,0 +1,136 @@
+namespace pixel
+
+fn v(x: f32, y: f32) -> geo.Vec2 { geo.vec2(x, y) }
+fn painted(me: Screen, colour: u32) -> i32 { let count: i32 = 0; for y in 0..me.height { for x in 0..me.width { if me.seen(v(x.to_f32(), y.to_f32()).add(me.corner.real())) == colour { count += 1 } } }; count }
+
+test "boxes, lines and shapes have the pixels that they should" {
+    let me = sheet(40, 30)
+    me.clear(0x102030)
+    assert painted(me, 0x102030) == 1200
+    me.rect(v(5.0, 5.0), v(10.0, 4.0), 0xff0000)
+    assert painted(me, 0xff0000) == 40 && me.seen(v(5.0, 5.0)) == 0xff0000 && me.seen(v(15.0, 5.0)) == 0x102030
+    me.shape([v(20.0, 10.0), v(30.0, 10.0), v(30.0, 18.0), v(20.0, 18.0)], 0x00ff00)
+    assert painted(me, 0x00ff00) == 80 && me.seen(v(29.0, 17.0)) == 0x00ff00 && me.seen(v(30.0, 17.0)) == 0x102030
+    me.line(v(0.0, 29.0), v(39.0, 29.0), 0x0000ff)
+    assert painted(me, 0x0000ff) == 40
+    me.disc(v(10.0, 20.0), 3.0, 0xffffff)
+    assert me.seen(v(12.0, 20.0)) == 0xffffff && me.seen(v(13.0, 20.0)) == 0x102030 && me.seen(v(7.0, 19.0)) == 0xffffff && me.seen(v(6.0, 19.0)) == 0x102030 && painted(me, 0xffffff) == 32
+}
+
+test "what is outside of the picture does no harm" {
+    let me = sheet(16, 16)
+    let art = art("77\n77")
+    for place in [v(-50.0, -50.0), v(-1.0, 8.0), v(15.0, 15.0), v(90.0, 3.0), v(1e7, -1e7)] {
+        me.rect(place, v(4.0, 4.0), 0xffffff)
+        me.disc(place, 5.0, 0xffffff)
+        me.ring(place, 5.0, 0xffffff)
+        me.line(place, v(8.0, 8.0), 0xffffff)
+        me.shape([place, place.add(v(9.0, 0.0)), place.add(v(0.0, 9.0))], 0xffffff)
+        me.art(art, place)
+        me.art(art, place, turn: 1.0, size: 3.0)
+        me.say("hello", place)
+        me.light(place, 20.0)
+    }
+    me.dark(0x808080)
+    assert me.seen(v(-1.0, 0.0)) == 0 && me.seen(v(0.0, 16.0)) == 0
+}
+
+test "the picture moves with its look, and words over it do not" {
+    let me = sheet(32, 18)
+    me.look = v(100.4, 50.0)
+    me.clear(0)
+    me.dot(v(103.0, 52.0), 0xffffff)
+    assert me.seen(v(103.0, 52.0)) == 0xffffff
+    me.over()
+    assert me.seen(v(3.0, 2.0)) == 0xffffff
+    me.follow(v(10.0, 10.0), 0.0, geo.Vec2.ZERO, v(200.0, 100.0))
+    assert me.look == v(0.0, 1.0)
+    me.follow(v(120.0, 90.0), 0.0, geo.Vec2.ZERO, v(200.0, 100.0))
+    assert me.look == v(104.0, 81.0) || me.look == v(104.0, 82.0)
+}
+
+test "a sprite from text has frames, clear places and another side" {
+    let one = art("
+7..|.8.
+70.|888")
+    assert one.frames == 2 && one.width == 3 && one.height == 2
+    let me = sheet(8, 8)
+    me.clear(0x010203)
+    me.art(one, v(4.5, 4.0))
+    assert me.seen(v(3.0, 3.0)) == INK[7] && me.seen(v(4.0, 3.0)) == 0x010203 && me.seen(v(4.0, 4.0)) == INK[0]
+    me.clear(0x010203)
+    me.art(one, v(4.5, 4.0), flip: true)
+    assert me.seen(v(5.0, 3.0)) == INK[7] && me.seen(v(3.0, 3.0)) == 0x010203
+    me.clear(0x010203)
+    me.art(one, v(4.5, 4.0), frame: 1, paint: .Some(0xffffff), turn: geo.PI)
+    assert painted(me, 0xffffff) == 4
+}
+
+test "a map shows its letters where the squares are" {
+    let me = sheet(8, 8)
+    me.clear(0)
+    let tiles = art("77|88\n77|88")
+    me.tiles(["#.%", ".#"], tiles, "#%")
+    assert painted(me, INK[7]) == 8 && painted(me, INK[8]) == 4 && me.seen(v(4.0, 0.0)) == INK[8] && me.seen(v(2.0, 2.0)) == INK[7]
+    assert places(["..o", "o"], "o", 16.0) == [v(40.0, 8.0), v(8.0, 24.0)]
+}
+
+test "words are as wide as they say" {
+    let me = sheet(64, 16)
+    me.clear(0)
+    me.say("HI", v(2.0, 2.0), colour: 0xffffff)
+    assert wide("HI") == 7 && wide("HI\nYOU", 2) == 22 && painted(me, 0xffffff) == 20 && me.seen(v(8.0, 2.0)) == 0xffffff && me.seen(v(9.0, 2.0)) == 0
+}
+
+test "light keeps what is near and the dark takes the rest" {
+    let me = sheet(64, 64)
+    me.clear(0xffffff)
+    me.light(v(32.0, 32.0), 20.0, 0xffffff)
+    me.dark(0x202020)
+    assert me.seen(v(32.0, 32.0)) == 0xffffff && me.seen(v(2.0, 2.0)) == 0x202020
+}
+
+test "dust flies and is gone" {
+    let dust = Dust {}
+    let chance = geo.Chance.new(1)
+    dust.burst(mut chance, v(0.0, 0.0), count: 20, seconds: 0.5)
+    assert dust.count() == 20
+    for _ in 0..31 { dust.turn(0.0166667) }
+    assert dust.count() == 0
+}
+
+test "a sound is as long as it says and not too loud" {
+    for wave in [Wave.Square, Wave.Triangle, Wave.Noise] {
+        let made = blip(400.0, 100.0, 0.1, wave, 0.5)
+        assert made.len() == 4410
+        for value in made { assert std.f32.abs(value) <= 0.5 }
+    }
+}
+
+test "a picture of another renderer goes in as it is" {
+    let me = sheet(2, 1)
+    assert me.take([1u8, 2, 3, 255, 4, 5, 6, 255]) && !me.take([1u8, 2])
+    assert me.seen(v(1.0, 0.0)) == 0x040506
+}
+
+struct Wide { screen: Screen }
+
+impl bloodbit.Game for Wide {
+    fn start(mut app: bloodbit.App) -> Wide { Wide { screen: screen(mut app, 20, 10) } }
+    fn turn(mut me: Wide, mut app: bloodbit.App) {
+        me.screen.clear(0)
+        me.screen.disc(v(me.screen.width.to_f32() - 1.0, 9.0), 3.0, 0xffffff)
+        me.screen.show(mut app)
+    }
+}
+
+test "a picture that changes its size stays one thing" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Wide>()
+        trial.wait(0.1)
+        let things = trial.app.scene.children(bloodbit.Node.NONE).len()
+        assert trial.game.screen.resize(30, 10) && !trial.game.screen.resize(30, 10)
+        trial.wait(0.1)
+        assert trial.app.scene.children(bloodbit.Node.NONE).len() == things && trial.game.screen.seen(v(29.0, 9.0)) == 0xffffff
+    }
+}

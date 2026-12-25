@@ -1,0 +1,106 @@
+/// The rules of the cave without a window and a graphics card.
+namespace cave
+
+test "the hero runs over a gem, jumps on the rock and pushes the crates" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cave>()
+        let all = trial.game.gems.len()
+        trial.hold(.D, 1.1)
+        assert trial.game.gems.len() == all - 1 && trial.game.hero.wall == 0.0 && trial.game.hero.stands()
+        let stopped = trial.game.hero.at.x
+        assert stopped < 144.0
+        trial.app.input.drop_all()
+        trial.game.hero.at.y = 159.0
+        trial.game.hero.at.x = 170.0
+        let before = trial.game.space.at(trial.game.crates[0]).x
+        for body in trial.game.crates { before = std.f32.min(before, trial.game.space.at(body).x) }
+        trial.hold(.D, 2.5)
+        let after = std.f32.INFINITY
+        for body in trial.game.crates { after = std.f32.min(after, trial.game.space.at(body).x) }
+        assert after > before + 3.0
+    }
+}
+
+test "the bridge holds the hero and bends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cave>()
+        trial.game.hero.at = geo.vec2(360.0, 176.0)
+        trial.hold(.D, 0.9)
+        assert trial.game.planks.contains(trial.game.hero.ground)
+        trial.wait(1.0)
+        assert trial.game.hero.at.y > 180.0 && trial.game.hero.at.y < 205.0
+        trial.hold(.D, 1.2)
+        assert trial.game.hero.at.x > 512.0 && trial.game.hero.at.y < 177.0
+    }
+}
+
+test "spikes bring the hero back, and a slime does when it is not jumped on" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cave>()
+        trial.wait(0.3)
+        trial.game.hero.at = geo.vec2(440.0, 200.0)
+        trial.wait(0.5)
+        assert trial.game.hurt > 0.0 && trial.game.hero.at.x < 60.0
+        trial.wait(1.2)
+        let slime = trial.game.slimes[0].me.at
+        trial.game.hero.at = slime.sub(geo.vec2(0.0, 40.0))
+        trial.wait(0.5)
+        assert trial.game.slimes[0].flat > 0.0 && trial.game.hurt <= 0.0
+    }
+}
+
+test "the door ends the game only with all gems" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cave>()
+        trial.game.hero.at = trial.game.door.add(geo.vec2(0.0, 8.0))
+        trial.wait(0.2)
+        assert !trial.game.won
+        for gem in trial.game.gems.clone() { trial.game.hero.at = gem.add(geo.vec2(0.0, 4.0)); trial.wait(0.05) }
+        trial.game.hero.at = trial.game.door.add(geo.vec2(0.0, 8.0))
+        trial.wait(0.2)
+        assert trial.game.won
+        trial.press(.R)
+        assert !trial.game.won && trial.game.gems.len() == trial.game.all
+    }
+}
+
+/// All squares of four pixels where the hero can come by running and jumping, while nothing moves. `rides` begins on the lift, and is true when the hero came to it.
+fn reached(game: Cave, mut rides: bool) -> Set<(i32, i32)> {
+    let seen: Set<(i32, i32, i32, bool)> = Set.new()
+    let squares: Set<(i32, i32)> = Set.new()
+    let open: Vec<flat.Runner> = [game.hero]
+    if rides { let on = game.hero; on.at = game.space.at(game.lift).sub(geo.vec2(0.0, 3.0)); on.speed = geo.Vec2.ZERO; open.push(on) }
+    while open.len() > 0 {
+        let from_ = open.pop() ?? game.hero
+        for wish in [0.0f32, -RUN, RUN] { for jumps in [false, true] {
+            if jumps && !from_.stands() { continue }
+            let me = from_
+            if jumps { me.jump(HIGH) }
+            for _ in 0..6 { me.run(game.space, wish, 0.0166667); squares.insert((geo.floor_whole(me.at.x / 4.0), geo.floor_whole(me.at.y / 4.0))) }
+            if me.ground == game.lift { rides = true }
+            if me.at.y > 400.0 { continue }
+            let key = (geo.floor_whole(me.at.x / 4.0), geo.floor_whole(me.at.y / 4.0), geo.floor_whole(me.speed.y / 40.0), me.stands())
+            if !seen.contains(key) { seen.insert(key); open.push(me) }
+        } }
+    }
+    squares
+}
+
+test "every gem and the door can be reached" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Cave>()
+        let squares: Vec<(i32, i32)> = []
+        let rides = false
+        // The lift is somewhere else each time.
+        for _ in 0..3 { trial.wait(1.75); for square in reached(trial.game, mut rides).items_view() { squares.push(square) } }
+        let goals = trial.game.gems.clone()
+        goals.push(trial.game.door)
+        let missed: Vec<geo.Vec2> = []
+        for goal in goals {
+            let near = false
+            for (x, y) in squares { if geo.vec2(x.to_f32() * 4.0 + 2.0, y.to_f32() * 4.0 - 5.0).sub(goal).length() < 9.0 { near = true } }
+            if !near { missed.push(goal) }
+        }
+        assert missed == []
+    }
+}

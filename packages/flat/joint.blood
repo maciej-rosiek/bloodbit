@@ -1,0 +1,274 @@
+/// What holds two bodies together.
+namespace flat
+
+/// The name of a joint. The name of a broken joint does nothing.
+@derive(Copy, Eq, Hash, std.Show) pub struct Link { index: u32 = NOTHING, age: u32 = 0 }
+/// What a joint gives when both bodies cannot move.
+pub const Link.NONE: Link = Link { index: NOTHING, age: 0 }
+
+@derive(Copy, Eq) enum Tie { Pin, Hinge, Weld, Rope, Spring, Slide, Wheel, Drag }
+
+/// How a joint holds. Angles are in radians, ways in units, both from how the bodies stand when it is made.
+@derive(Copy, std.Show) pub struct Hold {
+    /// Breaks when it must hold more than this. A body at rest needs its weight times `gravity`.
+    pub strong: f32 = std.f32.INFINITY
+    pub low: f32 = std.f32.NEG_INFINITY
+    pub high: f32 = std.f32.INFINITY
+    /// The motor: how fast it wants to turn or slide, and its greatest force. Without a force there is no motor.
+    pub speed: f32 = 0.0
+    pub force: f32 = 0.0
+    /// A spring back to the start: how often it swings in a second, and how soon it rests (1 does not swing over). 0 is no spring; `spring` and `wheel` take 4 then.
+    pub often: f32 = 0.0
+    pub damping: f32 = 0.5
+}
+
+/// The inner places count from the middles of the bodies and turn with them.
+@derive(Copy) struct Joint {
+    tie: Tie
+    alive: bool = true
+    age: u32 = 0
+    body_one: Body
+    body_other: Body
+    one: u32 = 0
+    other: u32 = 0
+    inner_one: geo.Vec2
+    inner_other: geo.Vec2
+    axis: geo.Vec2 = geo.Vec2.RIGHT
+    /// How the first body was turned against the second, and how far it is from that when a step begins.
+    seen: f32 = 0.0
+    begin: f32 = 0.0
+    long: f32 = 0.0
+    hold: Hold = Hold {}
+    pull: geo.Vec2 = geo.Vec2.ZERO
+    side: f32 = 0.0
+    twist: f32 = 0.0
+    spring: f32 = 0.0
+    motor: f32 = 0.0
+    low: f32 = 0.0
+    high: f32 = 0.0
+    load: f32 = 0.0
+}
+
+fn Space.angle_of(space: Space, body: Body) -> f32 { if body == Body.NONE { 0.0 } else { space.turn(body) } }
+
+fn Space.tie(mut space: Space, tie: Tie, one: Body, other: Body, at_one: geo.Vec2, at_other: geo.Vec2, axis: geo.Vec2, hold: Hold) -> Link {
+    for body in [one, other] { if space.alive(body) && space.mover(body) == 0 { space.new_mover(body.index.to_u64(), Mover { carried: true }) } }
+    let a = space.mover(one)
+    let b = space.mover(other)
+    if space.movers.is_empty() || space.movers[a].light + space.movers[b].light == 0.0 { return Link.NONE }
+    let turn_a = space.movers[a].motion.turn
+    let turn_b = space.movers[b].motion.turn
+    let joint = Joint {
+        tie, body_one: one, body_other: other, one: a.to_u32(), other: b.to_u32()
+        inner_one: unturned(at_one.sub(space.movers[a].middle), turn_a), inner_other: unturned(at_other.sub(space.movers[b].middle), turn_b)
+        axis: unturned(axis.normalized(), turn_b), seen: space.angle_of(one) - space.angle_of(other), long: at_one.distance_to(at_other), hold
+    }
+    if hold.often == 0.0 && (tie == .Spring || tie == .Wheel) { joint.hold.often = 4.0 }
+    space.wake(a)
+    space.wake(b)
+    let index = space.free_joints.pop() ?? { space.joints.push(joint); (space.joints.len() - 1).to_u32() }
+    joint.age = space.joints[index.to_u64()].age
+    space.joints[index.to_u64()] = joint
+    Link { index, age: joint.age }
+}
+
+/// Holds both at one place, where they turn freely: a door, a chain, a wheel with a motor. `other` can be `Body.NONE` for the world. With `often` a spring turns it back.
+pub fn Space.hinge(mut space: Space, one: Body, other: Body, at: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(if hold.often > 0.0 || hold.force > 0.0 || hold.low > std.f32.NEG_INFINITY || hold.high < std.f32.INFINITY { .Hinge } else { .Pin }, one, other, at, at, geo.Vec2.RIGHT, hold) }
+/// Makes one piece of two bodies.
+pub fn Space.weld(mut space: Space, one: Body, other: Body, at: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(.Weld, one, other, at, at, geo.Vec2.RIGHT, hold) }
+/// Keeps two places not farther from each other than they are now.
+pub fn Space.rope(mut space: Space, one: Body, other: Body, at_one: geo.Vec2, at_other: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(.Rope, one, other, at_one, at_other, geo.Vec2.RIGHT, Hold { high: 0.0, ..hold }) }
+/// Pulls and pushes two places back to the distance that they have now.
+pub fn Space.spring(mut space: Space, one: Body, other: Body, at_one: geo.Vec2, at_other: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(.Spring, one, other, at_one, at_other, geo.Vec2.RIGHT, hold) }
+/// The first body slides along an axis of the other and does not turn against it: a lift, a piston, a plunger.
+pub fn Space.slide(mut space: Space, one: Body, other: Body, at: geo.Vec2, axis: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(.Slide, one, other, at, at, axis, hold) }
+/// The wheel of a car: it turns, springs along `axis` between `low` and `high`, and the motor turns it.
+pub fn Space.wheel(mut space: Space, wheel: Body, car: Body, at: geo.Vec2, axis: geo.Vec2, hold: Hold = Hold {}) -> Link { space.tie(.Wheel, wheel, car, at, at, axis, hold) }
+/// Takes hold of a body at a place, as a hand does; `Space.drag` moves the hand.
+pub fn Space.grab(mut space: Space, body: Body, at: geo.Vec2) -> Link {
+    let mover = space.mover(body)
+    let heavy = if mover == 0 || space.movers[mover].light == 0.0 { 0.0 } else { 1.0 / space.movers[mover].light }
+    space.tie(.Drag, body, Body.NONE, at, at, geo.Vec2.RIGHT, Hold { often: 5.0, damping: 1.0, force: heavy * 60.0 * 9.81 * space.metre })
+}
+pub fn Space.drag(mut space: Space, link: Link, to: geo.Vec2) { if space.holds(link) { space.joints[link.index.to_u64()].inner_other = to; space.wake(space.joints[link.index.to_u64()].one.to_u64()) } }
+
+/// False when it broke, was cut, or lost a body.
+pub fn Space.holds(space: Space, link: Link) -> bool { link.index.to_u64() < space.joints.len() && space.joints[link.index.to_u64()].alive && space.joints[link.index.to_u64()].age == link.age }
+pub fn Space.cut(mut space: Space, link: Link) { if space.holds(link) { space.end_joint(link.index.to_u64()) } }
+
+/// How far a joint is from its start: radians for a hinge or a weld, units for the others.
+pub fn Space.reach(space: Space, link: Link) -> f32 {
+    if !space.holds(link) { return 0.0 }
+    let joint = space.joints[link.index.to_u64()]
+    match joint.tie {
+        .Pin | .Hinge | .Weld => space.angle_of(joint.body_one) - space.angle_of(joint.body_other) - joint.seen,
+        _ => { let away = space.away(joint); if joint.tie == .Slide || joint.tie == .Wheel { away.dot(turned(joint.axis, space.movers[joint.other.to_u64()].motion.turn)) } else { away.length() - joint.long } },
+    }
+}
+
+/// Both ends of a joint in the world, to draw a rope or a spring.
+pub fn Space.ends(space: Space, link: Link) -> (geo.Vec2, geo.Vec2) {
+    if !space.holds(link) { return (geo.Vec2.ZERO, geo.Vec2.ZERO) }
+    let joint = space.joints[link.index.to_u64()]
+    let other = space.movers[joint.other.to_u64()].middle.add(turned(joint.inner_other, space.movers[joint.other.to_u64()].motion.turn))
+    (other.add(space.away(joint)), other)
+}
+
+fn Space.away(space: Space, joint: Joint) -> geo.Vec2 {
+    let one = space.movers[joint.one.to_u64()]
+    let other = space.movers[joint.other.to_u64()]
+    one.middle.add(turned(joint.inner_one, one.motion.turn)).sub(other.middle.add(turned(joint.inner_other, other.motion.turn)))
+}
+
+/// Another motor, spring or other ends for a joint.
+pub fn Space.hold(mut space: Space, link: Link, hold: Hold) {
+    if !space.holds(link) { return }
+    let joint = space.joints[link.index.to_u64()]
+    if joint.tie == .Pin { space.joints[link.index.to_u64()].tie = .Hinge }
+    space.joints[link.index.to_u64()].hold = hold
+    if hold.often == 0.0 && (joint.tie == .Spring || joint.tie == .Wheel) { space.joints[link.index.to_u64()].hold.often = 4.0 }
+    if hold.speed != joint.hold.speed || hold.force != joint.hold.force || hold.low != joint.hold.low || hold.high != joint.hold.high { space.wake(joint.one.to_u64()); space.wake(joint.other.to_u64()) }
+}
+
+fn Space.end_joint(mut space: Space, index: u64) {
+    let joint = space.joints[index]
+    space.joints[index].alive = false
+    space.joints[index].age = joint.age.wrapping_add(1)
+    space.free_joints.push(index.to_u32())
+    if space.alive(joint.body_one) { space.wake(joint.one.to_u64()) }
+    if space.alive(joint.body_other) { space.wake(joint.other.to_u64()) }
+}
+
+fn Space.drop_joints(mut space: Space) {
+    for i in 0..space.joints.len() {
+        let joint = space.joints[i]
+        if !joint.alive { continue }
+        let lost = !space.alive(joint.body_one) || joint.body_other != Body.NONE && !space.alive(joint.body_other)
+        if lost || joint.hold.strong < joint.load { space.end_joint(i); continue }
+        space.joints[i].load = 0.0
+        space.joints[i].begin = space.angle_of(joint.body_one) - space.angle_of(joint.body_other) - joint.seen
+    }
+}
+
+/// Two bodies on one joint do not press on each other, but for a rope, a spring and a hand.
+fn Space.joined(space: Space, one: u32, other: u32) -> bool {
+    if one == 0 || other == 0 { return false }
+    for joint in space.joints { if joint.alive && joint.tie != .Rope && joint.tie != .Spring && joint.tie != .Drag && (joint.one == one && joint.other == other || joint.one == other && joint.other == one) { return true } }
+    false
+}
+
+/// One way in which a joint holds: along `way`, with these arms. A turn has no way, and arms of 1.
+@derive(Copy) struct Row { way: geo.Vec2 = geo.Vec2.ZERO, one: f32 = 1.0, other: f32 = 1.0 }
+
+fn Row.along(way: geo.Vec2, at_one: geo.Vec2, at_other: geo.Vec2) -> Row { Row { way, one: at_one.cross(way), other: at_other.cross(way) } }
+fn Row.speed(row: Row, pair: Pair) -> f32 { pair.one.speed.sub(pair.other.speed).dot(row.way) + row.one * pair.one.spin - row.other * pair.other.spin }
+fn Row.weight(row: Row, pair: Pair) -> f32 {
+    let ease = (if row.way == geo.Vec2.ZERO { 0.0 } else { pair.light_one + pair.light_other }) + row.one * row.one * pair.ease_one + row.other * row.other * pair.ease_other
+    if ease > 0.0 { 1.0 / ease } else { 0.0 }
+}
+fn Row.push(row: Row, mut pair: Pair, hard: f32) {
+    pair.one.speed = pair.one.speed.add(row.way.scale(hard * pair.light_one))
+    pair.one.spin += pair.ease_one * row.one * hard
+    pair.other.speed = pair.other.speed.sub(row.way.scale(hard * pair.light_other))
+    pair.other.spin -= pair.ease_other * row.other * hard
+}
+/// Brings the row back to 0 when it is `off`, and gives the whole push so far.
+fn Row.solve(row: Row, mut pair: Pair, now: f32, off: f32, soft: Soft) -> f32 {
+    let next = now - row.weight(pair) * soft.share * (row.speed(pair) + soft.rate * off) - soft.yields * now
+    row.push(mut pair, next - now)
+    next
+}
+/// The same for an end that only pushes back. `side` is 1 for the low end and -1 for the high one.
+fn Row.stop(row: Row, mut pair: Pair, now: f32, gap: f32, soft: Soft, h: f32, side: f32) -> f32 {
+    let speed = row.speed(pair) * side
+    let weight = row.weight(pair)
+    let next = more(if gap > 0.0 { now - weight * (speed + gap / h) } else { now - weight * soft.share * (speed + soft.rate * gap) - soft.yields * now }, 0.0)
+    row.push(mut pair, (next - now) * side)
+    next
+}
+
+fn Joint.idle(joint: Joint, movers: Vec<Mover>) -> bool {
+    let one = movers[joint.one.to_u64()]
+    let other = movers[joint.other.to_u64()]
+    !joint.alive || (one.asleep || one.light == 0.0) && (other.asleep || other.light == 0.0)
+}
+
+/// The row with the spring, the motor and the ends, and how far it is from the start; then the row across a slide.
+fn Joint.rows(joint: Joint, movers: Vec<Mover>, pair: Pair) -> (Row, f32, Row) {
+    if joint.tie == .Hinge || joint.tie == .Weld { return (Row {}, joint.begin + pair.one.veer - pair.other.veer, Row {}) }
+    let at_one = turned(joint.inner_one, pair.one.turn)
+    let at_other = turned(joint.inner_other, pair.other.turn)
+    let away = joint.away(movers, pair, at_one, at_other)
+    if joint.tie == .Slide || joint.tie == .Wheel {
+        let axis = turned(joint.axis, pair.other.turn)
+        let far = at_other.add(away)
+        return (Row.along(axis, at_one, far), away.dot(axis), Row.along(sideways(axis), at_one, far))
+    }
+    let long = away.length()
+    (Row.along(if long > 0.0 { away.over(long) } else { geo.Vec2.UP }, at_one, at_other), long - joint.long, Row {})
+}
+
+fn Joint.away(joint: Joint, movers: Vec<Mover>, pair: Pair, at_one: geo.Vec2, at_other: geo.Vec2) -> geo.Vec2 {
+    movers[joint.one.to_u64()].middle.add(pair.one.way).add(at_one).sub(movers[joint.other.to_u64()].middle.add(pair.other.way).add(at_other))
+}
+
+fn Joint.start(joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>) {
+    if joint.idle(movers) { return }
+    let pair = Pair.of(movers, motions, joint.one, joint.other)
+    let (main, _, across) = joint.rows(movers, pair)
+    let along = joint.spring + joint.low - joint.high
+    if joint.tie == .Wheel { pair.twist(joint.motor) } else { along += joint.motor }
+    if joint.tie != .Pin && joint.tie != .Drag { main.push(mut pair, along) }
+    if joint.tie == .Slide || joint.tie == .Wheel { across.push(mut pair, joint.side) }
+    pair.twist(joint.twist)
+    pair.push(joint.pull, turned(joint.inner_one, pair.one.turn), turned(joint.inner_other, pair.other.turn))
+    pair.back(mut motions, joint.one, joint.other)
+}
+
+fn Joint.solve(mut joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>, firm: Soft, h: f32, pushes: bool) {
+    if joint.idle(movers) { return }
+    let pair = Pair.of(movers, motions, joint.one, joint.other)
+    let soft = if pushes { firm } else { Soft { rate: 0.0, share: 1.0, yields: 0.0 } }
+    let hold = joint.hold
+    if joint.tie != .Pin && joint.tie != .Drag {
+        let (main, off, across) = joint.rows(movers, pair)
+        if joint.tie == .Weld { joint.twist = Row {}.solve(mut pair, joint.twist, off, soft) } else {
+            if hold.often > 0.0 { joint.spring = main.solve(mut pair, joint.spring, off, Soft.of(hold.often, hold.damping, h)) } else { joint.spring = 0.0 }
+            if hold.force > 0.0 {
+                let turns = if joint.tie == .Wheel { Row {} } else { main }
+                let motor = geo.clamp(joint.motor - turns.weight(pair) * (turns.speed(pair) - hold.speed), -hold.force * h, hold.force * h)
+                turns.push(mut pair, motor - joint.motor)
+                joint.motor = motor
+            } else { joint.motor = 0.0 }
+            if hold.low > std.f32.NEG_INFINITY { joint.low = main.stop(mut pair, joint.low, off - hold.low, soft, h, 1.0) } else { joint.low = 0.0 }
+            if hold.high < std.f32.INFINITY { joint.high = main.stop(mut pair, joint.high, hold.high - off, soft, h, -1.0) } else { joint.high = 0.0 }
+        }
+        if joint.tie == .Slide { joint.twist = Row {}.solve(mut pair, joint.twist, joint.begin + pair.one.veer - pair.other.veer, soft) }
+        if joint.tie == .Slide || joint.tie == .Wheel {
+            let at_other = turned(joint.inner_other, pair.other.turn)
+            let sideward = joint.away(movers, pair, turned(joint.inner_one, pair.one.turn), at_other).dot(across.way)
+            joint.side = across.solve(mut pair, joint.side, sideward, soft)
+        }
+    }
+    if joint.tie == .Pin || joint.tie == .Hinge || joint.tie == .Weld || joint.tie == .Drag { joint.hold_place(mut pair, movers, if joint.tie == .Drag { Soft.of(hold.often, hold.damping, h) } else { soft }, h) }
+    joint.load = more(joint.load, geo.vec2(joint.pull.length(), 0.0).add(geo.vec2(joint.spring + joint.low - joint.high, joint.side).scale(if joint.tie == .Hinge { 0.0 } else { 1.0 })).length() / h)
+    pair.back(mut motions, joint.one, joint.other)
+}
+
+fn Joint.hold_place(mut joint: Joint, mut pair: Pair, movers: Vec<Mover>, soft: Soft, h: f32) {
+    let r = turned(joint.inner_one, pair.one.turn)
+    let s = turned(joint.inner_other, pair.other.turn)
+    let away = joint.away(movers, pair, r, s)
+    let light = pair.light_one + pair.light_other
+    let xx = light + r.y * r.y * pair.ease_one + s.y * s.y * pair.ease_other
+    let yy = light + r.x * r.x * pair.ease_one + s.x * s.x * pair.ease_other
+    let xy = -r.x * r.y * pair.ease_one - s.x * s.y * pair.ease_other
+    let whole = xx * yy - xy * xy
+    if whole <= 0.0 { return }
+    let wrong = pair.speed(r, s).add(away.scale(soft.rate))
+    let stop = geo.vec2((yy * wrong.x - xy * wrong.y) / whole, (xx * wrong.y - xy * wrong.x) / whole)
+    let pull = joint.pull.sub(stop.scale(soft.share)).sub(joint.pull.scale(soft.yields))
+    if joint.tie == .Drag { pull = pull.limit_length(joint.hold.force * h) }
+    pair.push(pull.sub(joint.pull), r, s)
+    joint.pull = pull
+}

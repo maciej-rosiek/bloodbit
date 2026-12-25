@@ -57,7 +57,7 @@ async function findBrowser() {
 }
 
 async function openBrowser(home) {
-    const card = wish.software ? ["--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : ["--enable-features=Vulkan", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"];
+    const card = wish.software ? ["--enable-features=Vulkan", "--use-vulkan=swiftshader", "--use-webgpu-adapter=swiftshader", "--disable-vulkan-surface", "--use-angle=swiftshader", "--enable-unsafe-swiftshader"] : process.platform === "darwin" ? ["--ignore-gpu-blocklist"] : ["--enable-features=Vulkan", "--use-angle=vulkan", "--disable-vulkan-surface", "--ignore-gpu-blocklist"];
     const browser = spawn(await findBrowser(), [
         "--headless=new", "--remote-debugging-port=0", `--user-data-dir=${home}`, "--no-first-run", "--no-sandbox", "--enable-unsafe-webgpu", "--force-device-scale-factor=1",
         "--autoplay-policy=user-gesture-required", "--mute-audio", ...card, "about:blank",

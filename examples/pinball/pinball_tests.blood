@@ -1,0 +1,47 @@
+/// The rules of the table without a window and a graphics card.
+namespace pinball
+
+test "a shot goes over the arch onto the table and gives points" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let points: u32 = 0
+        for seconds in [0.1f64, 0.4, 0.7, 1.0] {
+            let trial = bloodbit.trial<Pinball>()
+            trial.wait(0.5)
+            assert trial.game.waits()
+            trial.hold(.Space, seconds)
+            let onto = false
+            for _ in 0..240 { trial.wait(0.0166667); if trial.game.space.at(trial.game.ball).x < RIGHT - 4.0 { onto = true } }
+            assert onto
+            points += trial.game.score
+        }
+        assert points > 0
+    }
+}
+
+test "a flipper throws the ball up, and goes back to its place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        for (key, x) in [(bloodbit.Key.A, 141.0f32), (bloodbit.Key.D, 165.0)] {
+            let trial = bloodbit.trial<Pinball>()
+            trial.wait(0.2)
+            trial.game.space.put(trial.game.ball, at(x, 255.0), 0.0)
+            trial.hold(key, 0.3)
+            assert trial.game.space.at(trial.game.ball).y < 215.0
+            trial.wait(0.5)
+            for (body, _) in trial.game.flippers { assert std.f32.abs(std.f32.abs(trial.game.space.turn(body)) - 0.45) < 0.1 }
+        }
+    }
+}
+
+test "the ball never leaves the table, and three lost balls end the game" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Pinball>()
+        for turn in 0..60 {
+            if trial.game.balls == 0 { break }
+            trial.hold(.Space, 0.3 + (turn % 5).to_f64() * 0.17)
+            for _ in 0..120 { trial.wait(0.0166667); let place = trial.game.space.at(trial.game.ball); assert place.x > LEFT - 2.0 && place.x < LANE + 2.0 && place.y > 0.0 }
+        }
+        assert trial.game.balls == 0 && trial.game.best == trial.game.score
+        trial.press(.Space)
+        assert trial.game.balls == 3 && trial.game.score == 0
+    }
+}

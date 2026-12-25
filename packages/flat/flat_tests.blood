@@ -1,0 +1,97 @@
+namespace flat
+
+const CRATE: Shape = Shape.Box { size: geo.Vec2 { x: 16.0, y: 16.0 } }
+
+fn v(x: f32, y: f32) -> geo.Vec2 { geo.vec2(x, y) }
+fn must(hit: Option<Hit>) -> Hit { hit ?? Hit { body: Body.NONE, at: geo.Vec2.ZERO, normal: geo.Vec2.ZERO, distance: -1.0 } }
+fn near_by(a: f32, b: f32, room: f32) -> bool { std.f32.abs(a - b) < room }
+
+test "a line meets each shape where the books say" {
+    let space = Space {}
+    let ball = space.add(.Ball { radius: 10.0 }, v(100.0, 0.0))
+    let crate = space.add(CRATE, v(200.0, 0.0))
+    let pill = space.add(.Capsule { radius: 5.0, height: 30.0 }, v(300.0, 0.0))
+    let roof = space.add(poly([v(-20.0, 10.0), v(20.0, 10.0), v(0.0, -10.0), v(0.0, 5.0)]), v(400.0, 0.0))
+    let hit = must(space.ray(v(0.0, 0.0), v(500.0, 0.0)))
+    assert hit.body == ball && near_by(hit.distance, 90.0, 0.01) && hit.normal.nearly(geo.Vec2.LEFT)
+    let second = must(space.ray(v(0.0, 0.0), v(500.0, 0.0), but: ball))
+    assert second.body == crate && near_by(second.distance, 192.0, 0.01) && second.normal.nearly(geo.Vec2.LEFT)
+    let third = must(space.ray(v(300.0, -100.0), v(0.0, 200.0)))
+    assert third.body == pill && near_by(third.at.y, -15.0, 0.01) && third.normal.nearly(geo.Vec2.UP)
+    let fourth = must(space.ray(v(410.0, -100.0), v(0.0, 200.0)))
+    assert fourth.body == roof && near_by(fourth.at.y, 0.0, 0.01) && fourth.normal.x > 0.7
+    assert space.ray(v(0.0, 50.0), v(500.0, 0.0)) is .None
+    assert space.under(v(203.0, 3.0)) == crate && space.under(v(250.0, 0.0)) == Body.NONE
+}
+
+test "a shape goes as far as many small steps find" {
+    let chance = geo.Chance.new(7)
+    for _ in 0..400 {
+        let shapes: [Shape; 4] = [.Ball { radius: 4.0 + chance.single() * 10.0 }, .Box { size: v(5.0 + chance.single() * 20.0, 5.0 + chance.single() * 20.0) }, .Capsule { radius: 3.0, height: 8.0 + chance.single() * 20.0 }, poly([v(-9.0, 7.0), v(11.0, 6.0), v(3.0, -12.0), v(-6.0, -5.0)])]
+        let a = shapes[chance.below(4).to_u64()]
+        let b = shapes[chance.below(4).to_u64()]
+        let space = Space {}
+        space.add(b, v(60.0, 0.0), turn: chance.single() * 6.0)
+        let from_ = v(0.0, chance.single() * 80.0 - 40.0)
+        let way = v(120.0, chance.single() * 60.0 - 30.0)
+        let turn = chance.single() * 6.0
+        let found = space.sweep(a, from_, way, turn: turn)
+        let slow: f32 = 2.0
+        for i in 0..1201 {
+            let touching = false
+            space.touches(a, from_.add(way.scale(i.to_f32() / 1200.0)), { _ => touching = true }, turn: turn)
+            if touching { slow = i.to_f32() / 1200.0; break }
+        }
+        let share = if found is .Some(hit) { hit.distance / way.length() } else { 2.0f32 }
+        assert near_by(share, slow, 0.002) || slow == 2.0 && share > 0.9 || share == 2.0 && slow < 2.0 && slow > 0.0
+    }
+}
+
+test "distances are the same from both sides, and the way out ends the touch" {
+    let chance = geo.Chance.new(3)
+    for _ in 0..2000 {
+        let a = Shape.Box { size: v(10.0 + chance.single() * 20.0, 10.0) }.core().placed(geo.Vec2.ZERO, way_of(chance.single() * 6.0))
+        let other: Shape = if chance.single() < 0.5 { .Capsule { radius: 4.0, height: 20.0 } } else { .Box { size: v(12.0, 7.0) } }
+        let b = other.core().placed(v(chance.single() * 40.0 - 20.0, chance.single() * 40.0 - 20.0), way_of(chance.single() * 6.0))
+        let one = sum_of(a, b).near()
+        assert near_by(one.gap, sum_of(b, a).near().gap, 0.001)
+        let after = sum_of(a.moved(one.normal.scale(-one.gap)), b).near()
+        assert near_by(after.gap, 0.0, 0.01)
+        let pressed = press(a, b, 0.3)
+        assert (pressed is .Some(_)) == (one.gap <= 0.3) || near_by(one.gap, 0.3, 0.02)
+        if pressed is .Some(press) {
+            let least = std.f32.INFINITY
+            for i in 0..press.count { least = less(least, press.spots[i].gap) }
+            assert near_by(least, one.gap, 0.35)
+        }
+    }
+}
+
+test "a removed body is gone, and its old name does nothing" {
+    let space = Space {}
+    let one = space.add(CRATE, v(0.0, 0.0), heavy: 1.0)
+    space.remove(one)
+    let two = space.add(CRATE, v(50.0, 0.0), tag: 9)
+    assert !space.alive(one) && space.count() == 1 && space.tag(two) == 9
+    space.put(one, v(9.0, 9.0), 1.0)
+    space.set_speed(one, v(9.0, 9.0), 0.0)
+    space.step(TICK)
+    assert space.at(two) == v(50.0, 0.0)
+}
+
+test "tiles beside each other become large boxes" {
+    let space = Space {}
+    let made = space.tiles(["##..", "##.#", "####"], 16.0, "#")
+    assert made.len() == 3
+    assert space.under(v(8.0, 8.0)) != Body.NONE && space.under(v(40.0, 8.0)) == Body.NONE && space.under(v(40.0, 40.0)) != Body.NONE && space.under(v(56.0, 24.0)) != Body.NONE
+}
+
+test "the outline of a shape has its corners" {
+    let space = Space {}
+    assert space.outline(space.add(CRATE, v(0.0, 0.0))).len() == 4
+    for p in space.outline(space.add(.Ball { radius: 5.0 }, v(9.0, 9.0))) { assert near_by(p.distance_to(v(9.0, 9.0)), 5.0, 0.001) }
+    let low = std.f32.INFINITY
+    let high = std.f32.NEG_INFINITY
+    for p in space.outline(space.add(.Capsule { radius: 5.0, height: 30.0 }, v(0.0, 0.0))) { low = less(low, p.y); high = more(high, p.y); assert std.f32.abs(p.x) < 5.001 }
+    assert near_by(low, -15.0, 0.01) && near_by(high, 15.0, 0.01)
+}

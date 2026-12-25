@@ -1,0 +1,189 @@
+/// A character that runs and jumps in a flat space, with the small kindnesses that make a jump feel right.
+namespace flat
+
+/// Runs on floors and slopes, stops at walls, rides on what moves, and jumps up through platforms with one way.
+@derive(Copy, std.Show) pub struct Runner {
+    /// Where the feet are.
+    pub at: geo.Vec2 = geo.Vec2.ZERO
+    pub size: geo.Vec2 = geo.Vec2 { x: 10.0, y: 14.0 }
+    /// Units a second, also up and down.
+    pub speed: geo.Vec2 = geo.Vec2.ZERO
+    pub gravity: f32 = 900.0
+    /// The fastest fall.
+    pub fall: f32 = 320.0
+    /// How fast it reaches the speed that the player wants, on the ground and in the air, in units a second each second.
+    pub hurry: f32 = 1200.0
+    pub drift: f32 = 700.0
+    /// The highest step that it climbs without a jump, and the steepest slope in radians.
+    pub step: f32 = 3.0
+    pub steepest: f32 = 0.9
+    /// A jump counts this long after the edge, and this long before the feet are down.
+    pub late: f32 = 0.09
+    pub early: f32 = 0.1
+    pub layers: u32 = ALL
+    /// Its own body in the space, which does not stop it.
+    pub but: Body = Body.NONE
+    /// The body below the feet; none in the air.
+    pub ground: Body = Body.NONE
+    pub slope: geo.Vec2 = geo.Vec2.UP
+    /// -1 or 1 while a wall is beside it.
+    pub wall: f32 = 0.0
+    /// True in the turn in which it begins to jump, and in which it lands.
+    pub jumped: bool = false
+    pub landed: bool = false
+    /// It jumps, and nobody let the button go yet.
+    rises: bool = false
+    wished: f32 = 1e9
+    away: f32 = 1e9
+    high: f32 = 0.0
+    dropping: f32 = 0.0
+}
+
+const SKIN: f32 = 0.05
+
+pub fn Runner.stands(me: Runner) -> bool { me.ground != Body.NONE }
+pub fn Runner.shape(me: Runner) -> Shape { Shape.Box { size: me.size } }
+pub fn Runner.middle(me: Runner) -> geo.Vec2 { geo.vec2(me.at.x, me.at.y - me.size.y * 0.5) }
+
+/// The player wants to jump so many units high. It happens at once, or as soon as the feet are down.
+pub fn Runner.jump(mut me: Runner, high: f32) { me.wished = 0.0; me.high = high }
+/// The player does not hold the button: the jump ends lower. It counts once for each jump, so call it in every turn without the button.
+pub fn Runner.let_go(mut me: Runner) { if me.rises && me.speed.y < 0.0 { me.speed.y *= 0.45; me.rises = false } }
+/// Falls through the platform with one way that it stands on.
+pub fn Runner.drop(mut me: Runner) { me.dropping = 0.15 }
+
+/// Throws the runner, for example from a spring or a hit.
+pub fn Runner.throw(mut me: Runner, speed: geo.Vec2) { me.speed = speed; me.rises = false; me.ground = Body.NONE; me.away = 1e9 }
+
+/// One time step. `wish` is the speed that the player wants, less than 0 to the left. Call `Space.carry` for moving floors before it and `Space.step` after it.
+pub fn Runner.run(mut me: Runner, space: Space, wish: f32, seconds: f32) {
+    if seconds <= 0.0 { return }
+    me.jumped = false
+    me.landed = false
+    me.wished += seconds
+    me.away = if me.stands() { 0.0 } else { me.away + seconds }
+    me.dropping = more(me.dropping - seconds, 0.0)
+    let place = me.middle()
+    if me.stands() { place = me.go(space, place, space.speed_at(me.ground, me.at).scale(seconds)).0 }
+    place = me.pushed_out(space, place)
+    me.speed.x = geo.move_toward(me.speed.x, wish, (if me.stands() { me.hurry } else { me.drift }) * seconds)
+    if me.wished <= me.early && me.away <= me.late {
+        me.speed.y = -std.f32.sqrt(2.0 * me.gravity * me.high)
+        me.wished = 1e9
+        me.away = 1e9
+        me.ground = Body.NONE
+        me.jumped = true
+        me.rises = true
+    }
+    let stood = me.stands()
+    let way = me.speed.x * seconds
+    let start = place
+    me.wall = 0.0
+    if stood {
+        me.speed.y = 0.0
+        place = me.along(space, place, way)
+        let missing = std.f32.abs(way) - std.f32.abs(place.x - start.x)
+        if missing > std.f32.abs(way) * 0.3 {
+            let raised = me.go(space, place, geo.vec2(0.0, -me.step - SKIN * 2.0)).0
+            let over = me.along(space, raised, geo.sign(way) * more(missing, SKIN * 2.0))
+            let (down, met) = me.go(space, over, geo.vec2(0.0, place.y - raised.y + SKIN))
+            if std.f32.abs(over.x - raised.x) > SKIN && met is .Some(_) { place = down } else { me.wall = geo.sign(way); me.speed.x = 0.0 }
+        }
+    } else {
+        me.speed.y = less(me.speed.y + me.gravity * seconds, me.fall)
+        let (there, met) = me.go(space, place, geo.vec2(way, 0.0))
+        place = there
+        if met is .Some(hit) && !me.easy(hit.normal) { me.wall = geo.sign(way); me.speed.x = 0.0 }
+    }
+    me.settle(space, mut place, stood, seconds)
+    me.at = geo.vec2(place.x, place.y + me.size.y * 0.5)
+}
+
+/// Lets its weight count: it presses on what it stands on, and pushes what stands in its way. Between `run` and `Space.step`.
+pub fn Runner.lean(me: Runner, mut space: Space, heavy: f32, seconds: f32) {
+    if me.stands() { space.push(me.ground, space.gravity.scale(heavy * seconds), me.at) }
+    if me.wall == 0.0 { return }
+    let beside: Vec<Body> = []
+    space.touches(me.shape(), me.middle().add(geo.vec2(me.wall * SKIN * 4.0, 0.0)), { touch => beside.push(touch.body) }, me.asked())
+    for body in beside { if body != me.ground && std.f32.abs(space.speed(body).x) < 40.0 { space.push(body, geo.vec2(me.wall * heavy * space.gravity.length() * 2.0 * seconds, 0.0), space.at(body)) } }
+}
+
+fn Runner.easy(me: Runner, normal: geo.Vec2) -> bool { -normal.y >= geo.cos(me.steepest) }
+fn Runner.asked(me: Runner) -> Asked { Asked { layers: me.layers, but: me.but } }
+
+fn Runner.go(me: Runner, space: Space, from_: geo.Vec2, way: geo.Vec2) -> (geo.Vec2, Option<Hit>) {
+    let long = way.length()
+    if long < 1e-5 { return (from_, .None) }
+    let line = way.over(long)
+    let core = me.shape().core().placed(from_, geo.Vec2.RIGHT)
+    let met = space.first_met(core, line.scale(long + SKIN), { index, held => held.asked(index, me.asked()) && !(held.kept.one_way && me.dropping > 0.0) }) ?? return (from_.add(way), .None)
+    let (index, share, normal) = met
+    let far = share * (long + SKIN)
+    let free = more(far - SKIN / more(-line.dot(normal), 0.1), 0.0)
+    if free >= long { return (from_.add(way), .None) }
+    (from_.add(line.scale(free)), .Some(Hit { body: space.body(index), at: from_.add(line.scale(far)), normal, distance: far }))
+}
+
+/// Goes sideways and follows the slope below the feet, and then the one that it meets.
+fn Runner.along(me: Runner, space: Space, from_: geo.Vec2, way: f32) -> geo.Vec2 {
+    let place = from_
+    let left = way
+    let slope = me.slope
+    for _ in 0..3 {
+        let line = geo.vec2(left, if me.easy(slope) { -left * slope.x / slope.y } else { 0.0 })
+        let (there, met) = me.go(space, place, line)
+        left -= there.x - place.x
+        place = there
+        let hit = met ?? break
+        if !me.easy(hit.normal) || std.f32.abs(left) < 1e-4 { break }
+        slope = hit.normal
+    }
+    place
+}
+
+/// Something came into the runner: the shortest way out of it.
+fn Runner.pushed_out(me: Runner, space: Space, from_: geo.Vec2) -> geo.Vec2 {
+    let place = from_
+    for _ in 0..3 {
+        let deepest: f32 = 0.0
+        let way = geo.Vec2.ZERO
+        space.touches(me.shape(), place, { touch => if touch.deep > deepest && !space.held[touch.body.index.to_u64()].kept.one_way { deepest = touch.deep; way = touch.normal } }, me.asked())
+        if deepest <= 0.0 { break }
+        place = place.add(way.scale(deepest + SKIN))
+    }
+    place
+}
+
+/// Keeps the feet on the ground, or falls.
+fn Runner.settle(mut me: Runner, space: Space, mut place: geo.Vec2, stood: bool, seconds: f32) {
+    let was = me.ground
+    me.ground = Body.NONE
+    me.slope = geo.Vec2.UP
+    let way = if stood { me.step + SKIN * 2.0 } else { me.speed.y * seconds }
+    let (down, met) = me.go(space, place, geo.vec2(0.0, way))
+    let hit = if met is .Some(hit) { hit } else {
+        if !stood { place = down } else { me.speed.y = space.speed_at(was, me.at).y; me.away = 0.0 }
+        return
+    }
+    if way < 0.0 {
+        // Beside a corner over its head it slips past.
+        for side in [2.0f32, -2.0, 4.0, -4.0] {
+            let (aside, wall) = me.go(space, place, geo.vec2(side, 0.0))
+            if wall is .None { let (higher, roof) = me.go(space, aside, geo.vec2(0.0, way)); if roof is .None { place = higher; return } }
+        }
+        place = down
+        me.speed.y = 0.0
+        return
+    }
+    place = down
+    if me.easy(hit.normal) {
+        me.landed = !stood
+        me.speed.y = 0.0
+        me.ground = hit.body
+        me.slope = hit.normal
+        return
+    }
+    let along = sideways(hit.normal)
+    let slid = along.scale(along.y * me.gravity * seconds * seconds + (if stood { 0.0 } else { (way - down.y + place.y) * along.y }))
+    place = me.go(space, place, slid).0
+}

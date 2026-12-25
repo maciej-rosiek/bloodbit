@@ -1,0 +1,185 @@
+/// Every shape is a few corners with a round skin, so one kind of arithmetic measures them all.
+namespace flat
+
+const CORNERS: u64 = 8
+
+/// One corner is a ball, two are a capsule, more are a convex shape. The corners go from x to y round the middle.
+@derive(Copy) struct Core { points: [geo.Vec2; 8] = [geo.Vec2.ZERO; 8], count: u64 = 1, round: f32 = 0.0 }
+
+/// All places that one shape has as another sees them: a point in it means that the two overlap.
+@derive(Copy) struct Sum { points: [geo.Vec2; 16] = [geo.Vec2.ZERO; 16], count: u64 = 0, round: f32 = 0.0 }
+
+/// `normal` shows from the second shape to the first. A gap below 0 is how deep they are in each other.
+@derive(Copy) struct Near { gap: f32, normal: geo.Vec2 }
+
+@inline(always) fn less(a: f32, b: f32) -> f32 { if a < b { a } else { b } }
+@inline(always) fn more(a: f32, b: f32) -> f32 { if a > b { a } else { b } }
+@inline(always) fn turned(v: geo.Vec2, turn: geo.Vec2) -> geo.Vec2 { geo.Vec2 { x: v.x * turn.x - v.y * turn.y, y: v.x * turn.y + v.y * turn.x } }
+@inline(always) fn unturned(v: geo.Vec2, turn: geo.Vec2) -> geo.Vec2 { geo.Vec2 { x: v.x * turn.x + v.y * turn.y, y: v.y * turn.x - v.x * turn.y } }
+/// How fast the end of an arm goes when it spins.
+@inline(always) fn spun(spin: f32, arm: geo.Vec2) -> geo.Vec2 { geo.Vec2 { x: -spin * arm.y, y: spin * arm.x } }
+/// Away from an edge of a shape, one long.
+@inline(always) fn outside(edge: geo.Vec2) -> geo.Vec2 { geo.vec2(edge.y, -edge.x).normalized() }
+fn way_of(angle: f32) -> geo.Vec2 { geo.vec2(geo.cos(angle), geo.sin(angle)) }
+
+fn Core.placed(core: Core, at: geo.Vec2, turn: geo.Vec2) -> Core {
+    let new = core
+    for i in 0..core.count { new.points[i] = turned(core.points[i], turn).add(at) }
+    new
+}
+
+fn Core.moved(core: Core, by: geo.Vec2) -> Core {
+    let new = core
+    for i in 0..core.count { new.points[i] = core.points[i].add(by) }
+    new
+}
+
+fn Core.room(core: Core) -> (geo.Vec2, geo.Vec2) {
+    let low = core.points[0]
+    let high = low
+    for i in 1..core.count {
+        let p = core.points[i]
+        low = geo.vec2(less(low.x, p.x), less(low.y, p.y))
+        high = geo.vec2(more(high.x, p.x), more(high.y, p.y))
+    }
+    (geo.vec2(low.x - core.round, low.y - core.round), geo.vec2(high.x + core.round, high.y + core.round))
+}
+
+fn Core.after(core: Core, i: u64) -> u64 { if i + 1 == core.count { 0 } else { i + 1 } }
+fn Core.edge(core: Core, i: u64) -> geo.Vec2 { core.points[core.after(i)].sub(core.points[i]) }
+
+fn Core.lowest(core: Core) -> u64 {
+    let best: u64 = 0
+    for i in 1..core.count { if core.points[i].y < core.points[best].y || core.points[i].y == core.points[best].y && core.points[i].x < core.points[best].x { best = i } }
+    best
+}
+
+fn second_half(way: geo.Vec2) -> bool { way.y < 0.0 || way.y == 0.0 && way.x < 0.0 }
+/// More than 0 when `one` comes first on a turn that starts at x.
+fn earlier(one: geo.Vec2, other: geo.Vec2) -> f32 {
+    let a = second_half(one)
+    if a != second_half(other) { return if a { -1.0 } else { 1.0 } }
+    one.cross(other)
+}
+
+/// The edges of both shapes in the order of their directions (the sum of Minkowski).
+fn sum_of(a: Core, b: Core) -> Sum {
+    let back = b
+    for i in 0..b.count { back.points[i] = b.points[i].neg() }
+    let i = a.lowest()
+    let k = back.lowest()
+    let at = a.points[i].add(back.points[k])
+    let sum = Sum { count: 1, round: a.round + b.round }
+    sum.points[0] = at
+    let ones: u64 = if a.count == 1 { 0 } else { a.count }
+    let others: u64 = if b.count == 1 { 0 } else { b.count }
+    while ones + others > 1 {
+        let order: f32 = if others == 0 { 1.0 } else if ones == 0 { -1.0 } else { earlier(a.edge(i), back.edge(k)) }
+        if order >= 0.0 && ones > 0 { at = at.add(a.edge(i)); i = a.after(i); ones -= 1 }
+        if order <= 0.0 && others > 0 { at = at.add(back.edge(k)); k = back.after(k); others -= 1 }
+        if ones + others == 0 { break }
+        sum.points[sum.count] = at
+        sum.count += 1
+    }
+    sum
+}
+
+fn Sum.after(sum: Sum, i: u64) -> u64 { if i + 1 == sum.count { 0 } else { i + 1 } }
+
+/// How far the two shapes are from each other.
+fn Sum.near(sum: Sum) -> Near {
+    if sum.count == 1 { let long = sum.points[0].length(); return Near { gap: long - sum.round, normal: if long > 0.0 { sum.points[0].over(long) } else { geo.Vec2.UP } } }
+    if sum.count > 2 {
+        let deepest: f32 = std.f32.NEG_INFINITY
+        let way = geo.Vec2.UP
+        for i in 0..sum.count {
+            let out = outside(sum.points[sum.after(i)].sub(sum.points[i]))
+            let deep = -out.dot(sum.points[i])
+            if out != geo.Vec2.ZERO && deep > deepest { deepest = deep; way = out }
+        }
+        if deepest <= 0.0 { return Near { gap: deepest - sum.round, normal: way.neg() } }
+    }
+    let best = sum.points[0]
+    let least = std.f32.INFINITY
+    for i in 0..sum.count {
+        let place = geo.closest_on_segment(geo.Vec2.ZERO, sum.points[i], sum.points[sum.after(i)])
+        let long = place.length_squared()
+        if long < least { least = long; best = place }
+    }
+    let long = std.f32.sqrt(least)
+    let normal = if long > 0.0 { best.over(long) } else { outside(sum.points[1].sub(sum.points[0])) }
+    Near { gap: long - sum.round, normal }
+}
+
+/// The share of `way` that the first shape can go, and the normal there. Shapes that touch already stop only a way into each other.
+fn Sum.meets(sum: Sum, way: geo.Vec2) -> Option<(f32, geo.Vec2)> {
+    let now = sum.near()
+    if now.gap <= 0.0 { return if now.normal.dot(way) < 0.0 { .Some((0.0, now.normal)) } else { .None } }
+    let line = way.neg()
+    let first: f32 = 2.0
+    let normal = geo.Vec2.UP
+    if sum.count > 1 {
+        for i in 0..sum.count {
+            let edge = sum.points[sum.after(i)].sub(sum.points[i])
+            let out = outside(edge)
+            let toward = line.dot(out)
+            if toward >= 0.0 { continue }
+            let share = (out.dot(sum.points[i]) + sum.round) / toward
+            if share < 0.0 || share >= first { continue }
+            let along = line.scale(share).sub(sum.points[i]).dot(edge)
+            if along < 0.0 || along > edge.length_squared() { continue }
+            first = share
+            normal = out.neg()
+        }
+    }
+    if sum.round > 0.0 {
+        let a = line.length_squared()
+        for i in 0..sum.count {
+            let b = line.dot(sum.points[i])
+            let c = sum.points[i].length_squared() - sum.round * sum.round
+            let under = b * b - a * c
+            if b <= 0.0 || under < 0.0 { continue }
+            let share = (b - std.f32.sqrt(under)) / a
+            if share >= 0.0 && share < first { first = share; normal = sum.points[i].sub(line.scale(share)).normalized() }
+        }
+    }
+    if first <= 1.0 { .Some((first, normal)) } else { .None }
+}
+
+/// Room, middle, and inertia for one kilogram round that middle.
+fn Core.mass(core: Core) -> (f32, geo.Vec2, f32) {
+    let r = core.round
+    let disc = geo.PI * r * r
+    if core.count == 1 { return (disc, core.points[0], 0.5 * r * r) }
+    if core.count == 2 {
+        let long = core.edge(0).length()
+        let slab = 2.0 * r * long
+        let half = long * 0.5
+        let all = slab + disc
+        let ease = slab * (long * long + 4.0 * r * r) / 12.0 + disc * (0.5 * r * r + half * half + half * r * 8.0 / (3.0 * geo.PI))
+        return (all, core.points[0].lerp(core.points[1], 0.5), ease / all)
+    }
+    let first = core.points[0]
+    let all: f32 = 0.0
+    let middle = geo.Vec2.ZERO
+    let ease: f32 = 0.0
+    for i in 1..core.count - 1 {
+        let a = core.points[i].sub(first)
+        let b = core.points[i + 1].sub(first)
+        let area = a.cross(b) * 0.5
+        all += area
+        middle = middle.add(a.add(b).scale(area / 3.0))
+        ease += area * (a.dot(a) + a.dot(b) + b.dot(b)) / 6.0
+    }
+    if !(all > 0.0) { return (0.0, first, 0.0) }
+    middle = middle.over(all)
+    (all, first.add(middle), ease / all - middle.length_squared() + 0.5 * r * r)
+}
+
+/// The least distance from this place to the skin.
+fn Core.thin(core: Core, middle: geo.Vec2) -> f32 {
+    if core.count < 3 { return core.round }
+    let least = std.f32.INFINITY
+    for i in 0..core.count { least = less(least, outside(core.edge(i)).dot(core.points[i].sub(middle))) }
+    least + core.round
+}

@@ -1,0 +1,316 @@
+/// Bodies in a flat space, and what a line, a shape or a move meets there. Places are in pixels or any other unit; y goes down, as in a picture.
+namespace flat
+
+/// All layers.
+pub const ALL: u32 = 0xFFFF_FFFF
+const NOTHING: u32 = 0xFFFF_FFFF
+
+/// The name of one body of a `Space`. The name of a removed body does nothing.
+@derive(Copy, Eq, Hash, std.Show, bind.Pack) pub struct Body { index: u32 = NOTHING, age: u32 = 0 }
+/// No body: the world itself for a joint.
+pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
+
+/// With the middle at the place of the body. The height of a capsule is its whole height.
+@derive(Copy, std.Show) pub enum Shape {
+    Ball { radius: f32 },
+    Box { size: geo.Vec2 },
+    Capsule { radius: f32, height: f32 },
+    /// A convex shape, from `flat.poly`.
+    Poly { corners: Corners },
+}
+
+/// Up to eight corners, in order.
+@derive(Copy, std.Show) pub struct Corners { points: [geo.Vec2; 8] = [geo.Vec2.ZERO; 8], count: u64 = 0 }
+
+/// `normal` shows away from the body that was met. `distance` is along the way.
+@derive(Copy, std.Show) pub struct Hit { pub body: Body, pub at: geo.Vec2, pub normal: geo.Vec2, pub distance: f32 }
+
+/// `normal` shows away from the other body; a move of `deep` along it ends the touch.
+@derive(Copy, std.Show) pub struct Touch { pub body: Body, pub normal: geo.Vec2, pub deep: f32 }
+
+/// The layers are bits: a question names those that it wants. `tag` is a number of the game.
+@derive(Copy, std.Show) pub struct Kept {
+    /// In radians, with the clock.
+    pub turn: f32 = 0.0
+    pub layer: u32 = 1
+    /// The layers that stop it when it has weight.
+    pub meets: u32 = ALL
+    pub tag: u64 = 0
+    /// Its weight in kilograms. With 0 it stays where the game puts it, else `Space.step` moves it.
+    pub heavy: f32 = 0.0
+    /// 0 slides like ice, 1 holds like rubber.
+    pub grip: f32 = 0.6
+    /// The part of the speed that comes back from a hit.
+    pub bounce: f32 = 0.0
+    pub speed: geo.Vec2 = geo.Vec2.ZERO
+    pub spin: f32 = 0.0
+    /// How much of its speed it loses in a second, as in water.
+    pub drag: f32 = 0.0
+    /// How strongly gravity pulls it: 0 floats, -1 rises.
+    pub falls: f32 = 1.0
+    /// It never turns.
+    pub upright: bool = false
+    /// Stops nothing, but `Space.inside` and `Space.entered` tell what is in it.
+    pub ghost: bool = false
+    /// A platform: others stop on its upper side only, and come through from below.
+    pub one_way: bool = false
+    /// The skin moves so fast along the side, like a belt.
+    pub belt: f32 = 0.0
+    /// Does not jump over other bodies with weight either, however fast it is. Those without weight always stop it.
+    pub fast: bool = false
+}
+
+/// The turn of the shape that asks, the layers that it can meet, one body that it does not meet, and whether it sees ghosts.
+@derive(Copy, std.Show) pub struct Asked { pub turn: f32 = 0.0, pub layers: u32 = ALL, pub but: Body = Body.NONE, pub ghosts: bool = false, pub spare: f32 = 0.0 }
+
+@derive(Copy) struct Held {
+    shape: Shape
+    own: Core
+    core: Core
+    at: geo.Vec2
+    angle: f32
+    turn: geo.Vec2
+    kept: Kept
+    leaf: u32 = NOTHING
+    mover: u32 = 0
+    age: u32 = 0
+    alive: bool = true
+}
+
+pub struct Space {
+    held: Vec<Held> = []
+    free: Vec<u32> = []
+    tree: bump.Tree = bump.Tree {}
+    /// How many units one metre has. Small bodies of 8 to 32 pixels behave well with 16.
+    pub metre: f32 = 16.0
+    /// In units a second, each second. `y` goes down.
+    pub gravity: geo.Vec2 = geo.Vec2 { x: 0.0, y: 157.0 }
+    /// The hits of the last step that were faster than half a metre a second.
+    pub knocks: Vec<Knock> = []
+    /// What came into a ghost in the last step: the ghost first.
+    pub entered: Vec<(Body, Body)> = []
+    movers: Vec<Mover> = []
+    free_movers: Vec<u32> = []
+    contacts: Vec<Contact> = []
+    joints: Vec<Joint> = []
+    free_joints: Vec<u32> = []
+}
+
+impl std.Show for Space { fn show(space: Space, mut s: str) { let count = space.count(); s.push("$count bodies") } }
+
+/// A convex shape round these corners, at most eight of them; what lies inside is left out. The place of the body is where the corners count from.
+pub fn poly(points: [geo.Vec2]) -> Shape {
+    let sorted = points.to_vec()
+    sorted.sort_by { a, b => if a.x < b.x || a.x == b.x && a.y < b.y { .Less } else if a == b { .Equal } else { .Greater } }
+    let hull: Vec<geo.Vec2> = []
+    for back in [false, true] {
+        let first = hull.len()
+        for i in 0..sorted.len() {
+            let p = sorted[if back { sorted.len() - 1 - i } else { i }]
+            while hull.len() >= first + 2 && hull[hull.len() - 1].sub(hull[hull.len() - 2]).cross(p.sub(hull[hull.len() - 2])) <= 1e-6 { let _ = hull.pop() ?? geo.Vec2.ZERO }
+            hull.push(p)
+        }
+        let _ = hull.pop() ?? geo.Vec2.ZERO
+    }
+    let corners = Corners {}
+    for p in hull { if corners.count < CORNERS { corners.points[corners.count] = p; corners.count += 1 } }
+    .Poly { corners }
+}
+
+fn Shape.core(shape: Shape) -> Core {
+    let core = Core {}
+    match shape {
+        .Ball { radius } => { core.round = radius }
+        .Box { size } => {
+            let half = size.scale(0.5)
+            core.count = 4
+            core.points[0] = half.neg()
+            core.points[1] = geo.vec2(half.x, -half.y)
+            core.points[2] = half
+            core.points[3] = geo.vec2(-half.x, half.y)
+        }
+        .Capsule { radius, height } => {
+            let reach = height * 0.5 - radius
+            core.round = radius
+            if reach > radius * 0.001 { core.count = 2; core.points[0] = geo.vec2(0.0, -reach); core.points[1] = geo.vec2(0.0, reach) }
+        }
+        .Poly { corners } => { core.points = corners.points; core.count = std.num.max(corners.count, 1) }
+    }
+    core
+}
+
+pub fn Space.count(space: Space) -> u64 { space.held.len() - space.free.len() }
+
+pub fn Space.add(mut space: Space, shape: Shape, at: geo.Vec2, with_: Kept = Kept {}) -> Body {
+    let own = shape.core()
+    let turn = way_of(with_.turn)
+    let held = Held { shape, own, core: own.placed(at, turn), at, angle: with_.turn, turn, kept: with_ }
+    let index = space.free.pop() ?? space.held.len().to_u32()
+    if index.to_u64() == space.held.len() { space.held.push(held) } else { held.age = space.held[index.to_u64()].age; space.held[index.to_u64()] = held }
+    let (low, high) = held.core.room()
+    space.held[index.to_u64()].leaf = space.tree.add(thick(low, 0.0), thick(high, space.metre), index)
+    let body = Body { index, age: held.age }
+    if with_.heavy > 0.0 { space.load(index.to_u64()) }
+    body
+}
+
+fn thick(at: geo.Vec2, z: f32) -> geo.Vec3 { geo.Vec3 { x: at.x, y: at.y, z } }
+fn thin(at: geo.Vec3) -> geo.Vec2 { geo.Vec2 { x: at.x, y: at.y } }
+
+pub fn Space.alive(space: Space, body: Body) -> bool { body.index.to_u64() < space.held.len() && space.held[body.index.to_u64()].alive && space.held[body.index.to_u64()].age == body.age }
+
+pub fn Space.remove(mut space: Space, body: Body) {
+    if !space.alive(body) { return }
+    let index = body.index.to_u64()
+    space.wake_around(index)
+    space.unload(index)
+    space.tree.remove(space.held[index].leaf)
+    space.held[index].alive = false
+    space.held[index].age = body.age.wrapping_add(1)
+    space.free.push(body.index)
+}
+
+pub fn Space.at(space: Space, body: Body) -> geo.Vec2 { if space.alive(body) { space.held[body.index.to_u64()].at } else { geo.Vec2.ZERO } }
+/// In radians, with the clock. It goes on counting after a whole turn.
+pub fn Space.turn(space: Space, body: Body) -> f32 { if space.alive(body) { space.held[body.index.to_u64()].angle } else { 0.0 } }
+pub fn Space.tag(space: Space, body: Body) -> u64 { if space.alive(body) { space.held[body.index.to_u64()].kept.tag } else { 0 } }
+/// Where a place of the body is in the world.
+pub fn Space.place(space: Space, body: Body, inner: geo.Vec2) -> geo.Vec2 { if !space.alive(body) { return inner }; let held = space.held[body.index.to_u64()]; held.at.add(turned(inner, held.turn)) }
+
+/// The corners of the body in the world, for a picture. A round one gets `parts` corners for a whole turn.
+pub fn Space.outline(space: Space, body: Body, parts: u32 = 16) -> Vec<geo.Vec2> {
+    let made: Vec<geo.Vec2> = []
+    if !space.alive(body) { return made }
+    let core = space.held[body.index.to_u64()].core
+    if core.round == 0.0 { for i in 0..core.count { made.push(core.points[i]) }; return made }
+    let start = if core.count == 1 { 0.0 } else { outside(core.edge(core.count - 1)).angle() }
+    for i in 0..core.count {
+        let end = if core.count == 1 { geo.TAU } else { outside(core.edge(i)).angle() }
+        let bend = if core.count == 1 { geo.TAU } else { geo.wrap(end - start, geo.TAU) }
+        let steps = std.num.max((bend / geo.TAU * parts.to_f32() + 0.5).to_u32(), 1)
+        for k in 0..steps + (if core.count == 1 { 0 } else { 1 }) { made.push(core.points[i].add(way_of(start + bend * k.to_f32() / steps.to_f32()).scale(core.round))) }
+        start = end
+    }
+    made
+}
+
+/// Puts a body somewhere at once. It pushes nothing on its way; for that there is `carry`.
+pub fn Space.put(mut space: Space, body: Body, at: geo.Vec2, turn: f32) {
+    if !space.alive(body) { return }
+    let index = body.index.to_u64()
+    space.wake_around(index)
+    space.held[index].at = at
+    space.held[index].angle = turn
+    space.held[index].turn = way_of(turn)
+    let mover = space.held[index].mover.to_u64()
+    if mover != 0 {
+        space.movers[mover].middle = at.add(turned(space.movers[mover].inner, space.held[index].turn))
+        space.movers[mover].motion.turn = space.held[index].turn
+        space.wake(mover)
+    }
+    space.lay(index)
+    space.wake_around(index)
+}
+pub fn Space.move_to(mut space: Space, body: Body, at: geo.Vec2) { space.put(body, at, space.turn(body)) }
+
+fn Space.lay(mut space: Space, index: u64) {
+    let held = space.held[index]
+    let core = held.own.placed(held.at, held.turn)
+    space.held[index].core = core
+    let (low, high) = core.room()
+    space.tree.move_(held.leaf, thick(low, 0.0), thick(high, space.metre), space.metre * 0.1)
+}
+
+fn Space.near(space: Space, low: geo.Vec2, high: geo.Vec2, see: |u32|) { space.tree.near(thick(low, 0.0), thick(high, 0.0), see) }
+
+fn Held.asked(held: Held, index: u32, asked: Asked) -> bool { (held.kept.layer & asked.layers) != 0 && index != asked.but.index && (asked.ghosts || !held.kept.ghost) }
+
+fn Space.body(space: Space, index: u32) -> Body { Body { index, age: space.held[index.to_u64()].age } }
+
+/// How far a shape can go. `way` is also the length. Of a platform with one way it meets only the upper side.
+pub fn Space.sweep(space: Space, shape: Shape, at: geo.Vec2, way: geo.Vec2, asked: Asked = Asked {}) -> Option<Hit> {
+    let core = shape.core().placed(at, way_of(asked.turn))
+    let met = space.first_met(core, way, { index, held => held.asked(index, asked) }) ?? return .None
+    let (index, share, normal) = met
+    let there = core.moved(way.scale(share))
+    let foot = there.points[0]
+    for i in 1..there.count { if there.points[i].dot(normal) < foot.dot(normal) - 1e-4 { foot = there.points[i] } }
+    .Some(Hit { body: space.body(index), at: foot.sub(normal.scale(core.round)), normal, distance: share * way.length() })
+}
+
+fn Space.first_met(space: Space, core: Core, way: geo.Vec2, wanted: |u32, Held| -> bool) -> Option<(u32, f32, geo.Vec2)> {
+    let (low, high) = core.room()
+    let best: Option<(u32, f32, geo.Vec2)> = Option.None
+    let up = space.up()
+    space.tree.along(thick(low.lerp(high, 0.5), 0.0), thick(way, 0.0), thick(high.sub(low).scale(0.5), 0.0), { item, longest =>
+        let held = space.held[item.to_u64()]
+        if !wanted(item, held) { return longest }
+        let sum = sum_of(core, held.core)
+        let (share, normal) = sum.meets(way) ?? return longest
+        if held.kept.one_way && (normal.dot(up) < 0.7 || sum.near().gap < space.metre * -0.02) { return longest }
+        if share < longest || best is .None { best = .Some((item, share, normal)); share } else { longest }
+    })
+    best
+}
+
+/// The first body on a line. `way` is also the length.
+pub fn Space.ray(space: Space, from_: geo.Vec2, way: geo.Vec2, asked: Asked = Asked {}) -> Option<Hit> { space.sweep(.Ball { radius: 0.0 }, from_, way, asked) }
+
+/// Calls `see` with all that this shape touches.
+pub fn Space.touches(space: Space, shape: Shape, at: geo.Vec2, see: |Touch|, asked: Asked = Asked {}) {
+    let core = shape.core().placed(at, way_of(asked.turn))
+    let (low, high) = core.room()
+    let spare = geo.vec2(asked.spare, asked.spare)
+    space.near(low.sub(spare), high.add(spare), { item =>
+        let held = space.held[item.to_u64()]
+        if held.asked(item, asked) {
+            let near = sum_of(core, held.core).near()
+            if near.gap < asked.spare { see(Touch { body: space.body(item), normal: near.normal, deep: -near.gap }) }
+        }
+    })
+}
+
+/// The body at a place, the one with weight first.
+pub fn Space.under(space: Space, at: geo.Vec2, asked: Asked = Asked {}) -> Body {
+    let found = Body.NONE
+    space.touches(.Ball { radius: 0.0 }, at, { touch => if found == Body.NONE || space.mover(touch.body) != 0 { found = touch.body } }, asked)
+    found
+}
+
+/// All that is in a ghost now, or that presses on another body.
+pub fn Space.inside(space: Space, body: Body) -> Vec<Body> {
+    let found: Vec<Body> = []
+    for contact in space.contacts {
+        if !contact.touching { continue }
+        if contact.a == body.index { found.push(space.body(contact.b)) } else if contact.b == body.index { found.push(space.body(contact.a)) }
+    }
+    found
+}
+
+/// Bodies for a map in lines of text, with squares of this size: `solid` has the letters that stop others. Neighbours become one large box, so nothing catches between two squares.
+pub fn Space.tiles(mut space: Space, lines: [str], size: f32, solid: str, with_: Kept = Kept {}) -> Vec<Body> {
+    let letters = std.bytes.of_str(solid)
+    let rows: Vec<Vec<bool>> = []
+    for line in lines { let row: Vec<bool> = []; for letter in std.bytes.of_str(line) { row.push(letters.contains(letter)) }; rows.push(move row) }
+    let made: Vec<Body> = []
+    for y in 0..rows.len() {
+        let x: u64 = 0
+        while x < rows[y].len() {
+            if !rows[y][x] { x += 1; continue }
+            let end = x
+            while end < rows[y].len() && rows[y][end] { end += 1 }
+            let foot = y + 1
+            while foot < rows.len() && all_solid(rows[foot], x, end) { for i in x..end { rows[foot][i] = false }; foot += 1 }
+            let whole = geo.vec2((end - x).to_f32() * size, (foot - y).to_f32() * size)
+            made.push(space.add(.Box { size: whole }, geo.vec2(x.to_f32() * size, y.to_f32() * size).add(whole.scale(0.5)), with_))
+            x = end
+        }
+    }
+    made
+}
+
+fn all_solid(row: [bool], from_: u64, to: u64) -> bool {
+    if row.len() < to { return false }
+    for i in from_..to { if !row[i] { return false } }
+    (from_ == 0 || !row[from_ - 1]) && (to == row.len() || !row[to])
+}

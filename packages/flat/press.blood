@@ -1,0 +1,117 @@
+/// Where two shapes press on each other: at one point, or at the two ends of what they share of a side.
+namespace flat
+
+/// `at` is in the middle between the two skins. `key` names the two corners, so that the next step finds the same point again.
+@derive(Copy) struct Spot { at: geo.Vec2 = geo.Vec2.ZERO, gap: f32 = 0.0, key: u32 = 0 }
+
+/// `normal` shows from the second shape to the first.
+@derive(Copy) struct Press { normal: geo.Vec2 = geo.Vec2.UP, spots: [Spot; 2] = [Spot {}; 2], count: u64 = 0, round: f32 = 0.0 }
+
+fn alone(normal: geo.Vec2, at_one: geo.Vec2, at_other: geo.Vec2, gap: f32, key: u32) -> Press {
+    let press = Press { normal, count: 1 }
+    press.spots[0] = Spot { at: at_one.lerp(at_other, 0.5), gap, key }
+    press
+}
+
+/// A ball on any other shape.
+fn press_ball(ball: Core, other: Core, soon: f32) -> Option<Press> {
+    let p = ball.points[0]
+    let near = sum_of(ball, other).near()
+    if near.gap > soon { return .None }
+    .Some(alone(near.normal, p.sub(near.normal.scale(ball.round)), p.sub(near.normal.scale(ball.round + near.gap)), near.gap, 0))
+}
+
+/// The side of `a` that is farthest from `b`, and how far.
+fn farthest(a: Core, b: Core) -> (u64, f32) {
+    let best: u64 = 0
+    let most = std.f32.NEG_INFINITY
+    for i in 0..a.count {
+        let out = outside(a.edge(i))
+        let least = std.f32.INFINITY
+        for k in 0..b.count { least = less(least, out.dot(b.points[k].sub(a.points[i]))) }
+        if least > most { most = least; best = i }
+    }
+    (best, most)
+}
+
+fn facing(core: Core, normal: geo.Vec2) -> u64 {
+    let best: u64 = 0
+    let least = std.f32.INFINITY
+    for i in 0..core.count { let looks = outside(core.edge(i)).dot(normal); if looks < least { least = looks; best = i } }
+    best
+}
+
+fn key_of(one: u64, other: u64) -> u32 { (one * 16 + other + 1).to_u32() }
+
+fn press(a: Core, b: Core, soon: f32) -> Option<Press> {
+    let round = if a.round > 0.0 && b.round > 0.0 { less(a.round, b.round) } else { a.round + b.round }
+    if a.count == 1 {
+        let press = press_ball(a, b, soon) ?? return .None
+        press.round = round
+        return .Some(press)
+    }
+    if b.count == 1 {
+        let press = press_ball(b, a, soon) ?? return .None
+        press.round = round
+        press.normal = press.normal.neg()
+        return .Some(press)
+    }
+    let (side_a, gap_a) = farthest(a, b)
+    let (side_b, gap_b) = farthest(b, a)
+    let rounds = a.round + b.round
+    let gap = more(gap_a, gap_b)
+    if gap - rounds > soon { return .None }
+    let turned_over = gap_b > gap_a + soon * 0.05
+    if gap > soon * 0.05 {
+        if corners(a, b, soon) is .Some(press) { return if press.count == 0 { .None } else { .Some(Press { round, ..press }) } }
+    }
+    let press = if turned_over { sides(b, side_b, a, soon, true) } else { sides(a, side_a, b, soon, false) }
+    if press.count == 0 { return .None }
+    press.round = round
+    .Some(press)
+}
+
+/// The answer when a corner is nearest to a corner. No points in it means that they are too far away.
+fn corners(a: Core, b: Core, soon: f32) -> Option<Press> {
+    let least = std.f32.INFINITY
+    let (one, other) = (0u64, 0u64)
+    for i in 0..a.count { for k in 0..b.count { let far = a.points[i].distance_squared_to(b.points[k]); if far < least { least = far; one = i; other = k } } }
+    let p = a.points[one]
+    let q = b.points[other]
+    let near = sum_of(Core { round: 0.0, ..a }, Core { round: 0.0, ..b }).near()
+    if near.gap * near.gap < least * 0.9998 { return .None }
+    let long = std.f32.sqrt(least)
+    let gap = long - a.round - b.round
+    if long < 1e-6 { return .None }
+    if gap > soon { return .Some(Press {}) }
+    let normal = p.sub(q).over(long)
+    .Some(alone(normal, p.sub(normal.scale(a.round)), q.add(normal.scale(b.round)), gap, key_of(one, other)))
+}
+
+/// Cuts a side of `other` to the part that is over this side of `flat`.
+fn sides(flat: Core, side: u64, other: Core, soon: f32, back: bool) -> Press {
+    let p = flat.points[side]
+    let edge = flat.edge(side)
+    let long = edge.length()
+    let along = edge.over(long)
+    let out = geo.vec2(along.y, -along.x)
+    let first = facing(other, out)
+    let c = other.points[first]
+    let d = other.points[other.after(first)]
+    let from_ = c.sub(p).dot(along)
+    let to = d.sub(p).dot(along)
+    let press = Press { normal: if back { out } else { out.neg() } }
+    if from_ - to < 1e-6 { return press }
+    let ends = [geo.clamp((from_ - long) / (from_ - to), 0.0, 1.0), geo.clamp(from_ / (from_ - to), 0.0, 1.0)]
+    let theirs = [first, other.after(first)]
+    let ours = [flat.after(side), side]
+    for i in 0u64..2 {
+        let place = c.lerp(d, ends[i])
+        let away = place.sub(p).dot(out)
+        let gap = away - flat.round - other.round
+        if gap > soon { continue }
+        press.spots[press.count] = Spot { at: place.add(out.scale((flat.round - other.round - away) * 0.5)), gap, key: if back { key_of(theirs[i], ours[i]) } else { key_of(ours[i], theirs[i]) } }
+        press.count += 1
+    }
+    press
+}

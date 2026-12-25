@@ -10,6 +10,8 @@ pub struct Bus { pub send: u64 = 0, pub volume: f32 = 1.0, pub effects: Vec<Sett
 pub enum Order {
     Load { clip: u64, bytes: Vec<u8>, loops: bool }
     Buses(Vec<Bus>)
+    /// The next numbers of a sound that the game makes while it plays, one for both loudspeakers.
+    Live(Vec<f32>)
     Start { voice: u64, clip: u64, seconds: f64, level: Level }
     Level { voice: u64, level: Level }
     Pause { voice: u64, paused: bool }
@@ -30,12 +32,18 @@ pub struct Mixer {
     /// What is mixed but not taken yet begins here.
     left: u64 = STEP
     steps: u64 = 0
+    live: Vec<f32> = []
+    live_at: u64 = 0
+    flows: bool = false
 }
 
 /// Decoded numbers that may wait to be heard again.
 const MOST_KEPT_NUMBERS: u64 = 16000000
 const SILENT_DECIBELS: f32 = -60.0
 const SILENT_SECONDS: u64 = 2
+/// A live sound begins when so many numbers wait, so that a late frame makes no gap, and lets go of old ones when there are too many.
+const LIVE_BEGINS: u64 = 2560
+const LIVE_MOST: u64 = 8192
 /// How quickly a voice fades out that ends inside a step.
 const FADE_OUT: f32 = 0.94
 
@@ -52,6 +60,7 @@ pub fn Mixer.obey(mut mixer: Mixer, move order: Order) {
             mixer.clips[clip] = Clip.new(move bytes, loops)
         }
         .Buses(buses) => { mixer.set_buses(move buses) }
+        .Live(numbers) => { mixer.live.append_copy(numbers) }
         .Start { voice, clip, seconds, level } => { mixer.start(voice, clip, seconds, level) }
         .Level { voice, level } => { if mixer.find(voice) is .Some(at) { mixer.voices[at].level = level } }
         .Pause { voice, paused } => {
@@ -111,6 +120,7 @@ fn Mixer.step(mut mixer: Mixer) {
     let work = std.mem.take(mut mixer.work)
     for i in 0..mixer.voices.len() { if mixer.voices[i].state != .Paused { mixer.hear(i, mut work) } }
     mixer.work = move work
+    mixer.pour_live()
     for voice in mixer.voices { if voice.state == .Ended { mixer.ended.push(voice.number) } }
     mixer.voices.retain { voice => voice.state != .Ended }
     let count = mixer.lines.len()
@@ -147,6 +157,23 @@ fn Mixer.hear(mut mixer: Mixer, at: u64, mut work: [f32]) {
     }
     mixer.voices[at].before = new
     if good < STEP || state == .Stopping { mixer.voices[at].state = .Ended } else if state == .Pausing { mixer.voices[at].state = .Paused }
+}
+
+fn Mixer.pour_live(mut mixer: Mixer) {
+    let waits = mixer.live.len() - mixer.live_at
+    if waits >= LIVE_BEGINS { mixer.flows = true }
+    if !mixer.flows { return }
+    if waits > LIVE_MOST { mixer.live_at += waits - LIVE_BEGINS; waits = LIVE_BEGINS }
+    let to = mixer.line_for(0)
+    let many = std.num.min(waits, STEP)
+    for i in 0..many {
+        let number = mixer.live[mixer.live_at + i]
+        mixer.lines[to].sound[i * 2] += number
+        mixer.lines[to].sound[i * 2 + 1] += number
+    }
+    mixer.live_at += many
+    if many < STEP { mixer.flows = false }
+    if mixer.live_at >= LIVE_MOST || !mixer.flows { mixer.live = mixer.live[mixer.live_at..].to_vec(); mixer.live_at = 0 }
 }
 
 /// The bus that a voice wants, made ready to take its sound.
