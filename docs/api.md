@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [models and files](assets.md), [content files](content.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [models and files](assets.md), [content files](content.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -28,6 +28,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - What stays for the next start: `app.save("best", 12)`, and `app.saved<i64>("best")` also in `start` (`.None` at first). A struct needs `@derive(bind.Pack)`, which is part
   of Blood. `app.unsave("best")` throws it away. It lies in one file of the system, in a browser in the storage of the page.
   A run without a window saves nothing, unless `BLOODBIT_SAVES=file` names a file.
+- The whole game as a text file, with scene, camera and bodies: `app.save_game("quick", me)` and `app.load_game("quick", mut me)`, with `@derive(papers.Kept)` on the struct of the game: [saving](saving.md).
 
 ## Values
 

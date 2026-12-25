@@ -14,6 +14,7 @@ const NO_BASIS: geo.Basis = geo.Basis { x: geo.Vec3.ZERO, y: geo.Vec3.ZERO, z: g
 /// A body with weight, or one that the game carries. `light` and `ease` are one divided by the weight and by the inertia; 0 for a carried one.
 @derive(Copy) struct Mover {
     held: u32 = NOTHING
+    heavy: f32 = 0.0
     light: f32 = 0.0
     ease: geo.Basis = NO_BASIS
     /// `ease` as the body is turned at the start of the step.
@@ -117,7 +118,9 @@ fn Core.thin(core: Core) -> f32 {
 }
 
 /// Gives a body its weight.
-fn Space.load(mut space: Space, body: Body, kept: Kept) {
+fn Space.load(mut space: Space, body: Body, kept: Kept) { if space.weigh(body, kept) is .Some(mover) { space.new_mover(body, mover) } }
+
+fn Space.weigh(space: Space, body: Body, kept: Kept) -> Option<Mover> {
     let index = body.index.to_u64()
     let shape = space.held[index].shape
     let cores: Vec<Core> = if shape.core(geo.Vec3.ZERO, geo.Quat.IDENTITY) is .Some(core) { [core] } else { space.cores(shape, geo.Vec3.ZERO, geo.Quat.IDENTITY) }
@@ -125,17 +128,17 @@ fn Space.load(mut space: Space, body: Body, kept: Kept) {
     let inner = geo.Vec3.ZERO
     let thin: f32 = std.f32.INFINITY
     for core in cores { let (room, _) = core.mass(); all += room; inner = inner.add(core.at.scale(room)); thin = std.f32.min(thin, core.thin()) }
-    if !(all > 0.0) { return }
+    if !(all > 0.0) { return .None }
     inner = inner.over(all)
     let sum = NO_BASIS
     for core in cores {
         let (room, own) = core.mass()
         sum = Basis_plus(sum, Basis_times(Basis_plus(own, arm(core.at.sub(inner))), room * kept.heavy / all))
     }
-    let mover = Mover { held: body.index, light: 1.0 / kept.heavy, ease: sum.inverse(), inner, thin, motion: Motion { speed: kept.speed, spin: kept.spin } }
+    let mover = Mover { held: body.index, heavy: kept.heavy, light: 1.0 / kept.heavy, ease: sum.inverse(), inner, thin, motion: Motion { speed: kept.speed, spin: kept.spin } }
     let (low, high) = space.room(space.held[index])
     mover.long = high.sub(low).length() * 0.5
-    space.new_mover(body, mover)
+    .Some(mover)
 }
 
 fn Space.new_mover(mut space: Space, body: Body, new: Mover) {
@@ -217,7 +220,13 @@ fn Space.wake_around(mut space: Space, body: Body) {
     let room = geo.vec3(SOON * 2.0, SOON * 2.0, SOON * 2.0)
     let found: Vec<u32> = []
     space.tree.near(low.sub(room), high.add(room), { item => found.push(item) })
-    for item in found { let mover = space.held[item.to_u64()].mover.to_u64(); if mover != 0 { space.wake(mover) } }
+    let box = Branch { low: low.sub(room), one: 0, high: high.add(room), other: 0 }
+    for item in found {
+        let mover = space.held[item.to_u64()].mover.to_u64()
+        if mover == 0 { continue }
+        let (other_low, other_high) = space.room(space.held[item.to_u64()])
+        if box.meets(other_low, other_high) { space.wake(mover) }
+    }
 }
 
 /// Moves all bodies with weight by this time.

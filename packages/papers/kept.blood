@@ -1,0 +1,324 @@
+/// Values that write themselves as text and come back from it: `@derive(papers.Kept)`.
+namespace papers
+
+/// What a file can keep: `@derive(papers.Kept)` on a struct or an enum. A field that has its first value is not written.
+/// `@papers.Kept(how: "colour")` before a number writes it as 0xrrggbb, and `@papers.Kept(how: "not")` leaves out a field, which needs a first value.
+@deriver(
+    papers.derive_kept,
+    attrs: papers.KeptHow,
+    uses: [papers.known_names, papers.choice, papers.begin, papers.put, papers.put_other, papers.put_colour, papers.blank, papers.wanted, papers.other, papers.word, papers.within, papers.one_name, papers.spot_of, papers.at_spot],
+)
+pub trait Kept {
+    /// Puts the value on the paper and gives its place.
+    fn write(me: Self, mut on: Paper) -> u32
+    /// The value at a place of the paper. It always gives one: a mistake goes to `on.faults`, and the value is 0 or empty.
+    fn read(mut on: Paper, at: u32) -> Self
+    /// A list of them. Long lists of numbers become one text that is packed.
+    fn write_all(all: Vec<Self>, mut on: Paper) -> u32 {
+        let places: Vec<u32> = []
+        for one in all { places.push(Kept.write<Self>(one, mut on)) }
+        on.add(0, .List(move places))
+    }
+    fn read_all(mut on: Paper, at: u32) -> Vec<Self> { read_each<Self>(mut on, at) }
+}
+
+/// What can stand in `@papers.Kept(...)` before a field.
+pub struct KeptHow { how: str = "" }
+
+fn read_each<T: Kept + ?Discard>(mut on: Paper, at: u32) -> Vec<T> {
+    let made: Vec<T> = []
+    if at == NOWHERE { return made }
+    let all = if on.value(at) is .List(all) { all.clone() } else { on.wrong(at, "a list such as [1, 2]"); return made }
+    for i in 0..all.len() {
+        on.names.push("$i")
+        made.push(Kept.read<T>(mut on, all[i]))
+        let _ = on.names.pop() ?? ""
+    }
+    made
+}
+
+/// The value as text, with the names of a table one below the other.
+pub fn text_of<T: Kept>(value: T) -> str {
+    let on = Paper {}
+    let at = Kept.write<T>(value, mut on)
+    on.print(at)
+}
+
+/// Lists with more numbers than this are packed.
+const FEW: u64 = 48
+const PACKED: str = "packed "
+
+fn pack_bytes(bytes: Vec<u8>) -> str { "$PACKED${sixty_four(std.compress.gzip.compress(bytes))}" }
+
+fn Paper.unpacked(mut me: Paper, at: u32) -> Option<Vec<u8>> {
+    let word = if me.value(at) is .Word(word) { word.clone() } else { return .None }
+    if !word.starts_with(PACKED) { return .None }
+    let bytes = from_sixty_four(word[PACKED.len()..word.len()]) ?? { me.wrong(at, "a list of numbers, or a packed one that nobody changed"); return .Some([]) }
+    .Some(std.compress.gzip.decompress(bytes, 1 << 30) catch { _ => { me.wrong(at, "a list of numbers, or a packed one that nobody changed"); [] } })
+}
+
+impl Kept for u8 {
+    fn write(me: u8, mut on: Paper) -> u32 { on.add(0, .Whole(me.to_i64())) }
+    fn read(mut on: Paper, at: u32) -> u8 { on.whole(at, 0, 255).to_u8() }
+    fn write_all(all: Vec<u8>, mut on: Paper) -> u32 {
+        if all.len() > FEW { return on.add(0, .Word(pack_bytes(all))) }
+        let places: Vec<u32> = []
+        for one in all { places.push(on.add(0, .Whole(one.to_i64()))) }
+        on.add(0, .List(move places))
+    }
+    fn read_all(mut on: Paper, at: u32) -> Vec<u8> { on.unpacked(at) ?? read_each<u8>(mut on, at) }
+}
+
+impl Kept for u32 {
+    fn write(me: u32, mut on: Paper) -> u32 { on.add(0, .Whole(me.to_i64())) }
+    fn read(mut on: Paper, at: u32) -> u32 { on.whole(at, 0, 4294967295).to_u32() }
+    fn write_all(all: Vec<u32>, mut on: Paper) -> u32 {
+        if all.len() > FEW { return on.add(0, .Word(pack_bytes(four_each(all)))) }
+        let places: Vec<u32> = []
+        for one in all { places.push(on.add(0, .Whole(one.to_i64()))) }
+        on.add(0, .List(move places))
+    }
+    fn read_all(mut on: Paper, at: u32) -> Vec<u32> { if on.unpacked(at) is .Some(bytes) { whole_fours(bytes) } else { read_each<u32>(mut on, at) } }
+}
+
+impl Kept for f32 {
+    fn write(me: f32, mut on: Paper) -> u32 { on.add(0, .Small(me)) }
+    fn read(mut on: Paper, at: u32) -> f32 {
+        if on.value(at) is .Word(word) {
+            if word == "inf" { return std.f32.INFINITY }
+            if word == "-inf" { return std.f32.NEG_INFINITY }
+            if word == "nan" { return std.f32.NAN }
+        }
+        on.number(at).to_f32()
+    }
+    fn write_all(all: Vec<f32>, mut on: Paper) -> u32 {
+        if all.len() > FEW {
+            let bits: Vec<u32> = Vec.with_capacity(all.len())
+            for one in all { bits.push(one.to_bits()) }
+            return on.add(0, .Word(pack_bytes(four_each(bits))))
+        }
+        let places: Vec<u32> = []
+        for one in all { places.push(on.add(0, .Small(one))) }
+        on.add(0, .List(move places))
+    }
+    fn read_all(mut on: Paper, at: u32) -> Vec<f32> {
+        let bytes = on.unpacked(at) ?? return read_each<f32>(mut on, at)
+        let made: Vec<f32> = Vec.with_capacity(bytes.len() / 4)
+        for one in whole_fours(bytes) { made.push(std.f32.from_bits(one)) }
+        made
+    }
+}
+
+fn four_each(all: Vec<u32>) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(all.len() * 4)
+    for one in all { bytes.push_u32_le(one) }
+    bytes
+}
+
+fn whole_fours(bytes: Vec<u8>) -> Vec<u32> {
+    let all: Vec<u32> = Vec.with_capacity(bytes.len() / 4)
+    for i in 0..bytes.len() / 4 { all.push(bytes[i * 4].to_u32() | bytes[i * 4 + 1].to_u32() << 8 | bytes[i * 4 + 2].to_u32() << 16 | bytes[i * 4 + 3].to_u32() << 24) }
+    all
+}
+
+impl Kept for u16 { fn write(me: u16, mut on: Paper) -> u32 { on.add(0, .Whole(me.to_i64())) } fn read(mut on: Paper, at: u32) -> u16 { on.whole(at, 0, 65535).to_u16() } }
+impl Kept for i32 { fn write(me: i32, mut on: Paper) -> u32 { on.add(0, .Whole(me.to_i64())) } fn read(mut on: Paper, at: u32) -> i32 { on.whole(at, -2147483648, 2147483647).to_i32() } }
+impl Kept for i64 { fn write(me: i64, mut on: Paper) -> u32 { on.add(0, .Whole(me)) } fn read(mut on: Paper, at: u32) -> i64 { on.whole(at, std.i64.MIN, std.i64.MAX) } }
+fn half_below(number: u64) -> i64 { if number <= std.i64.MAX.to_u64() { number.to_i64() } else { -1 - (std.u64.MAX - number).to_i64() } }
+fn half_above(number: i64) -> u64 { if number >= 0 { number.to_u64() } else { std.u64.MAX - (-1 - number).to_u64() } }
+/// The upper half of the numbers is written below 0.
+impl Kept for u64 { fn write(me: u64, mut on: Paper) -> u32 { on.add(0, .Whole(half_below(me))) } fn read(mut on: Paper, at: u32) -> u64 { half_above(on.whole(at, std.i64.MIN, std.i64.MAX)) } }
+impl Kept for f64 { fn write(me: f64, mut on: Paper) -> u32 { on.add(0, .Broken(me)) } fn read(mut on: Paper, at: u32) -> f64 { on.number(at) } }
+impl Kept for bool { fn write(me: bool, mut on: Paper) -> u32 { on.add(0, .Truth(me)) } fn read(mut on: Paper, at: u32) -> bool { if on.value(at) is .Truth(yes) { return yes }; on.wrong(at, "true or false"); false } }
+impl Kept for str { fn write(me: str, mut on: Paper) -> u32 { on.add(0, .Word(me.clone())) } fn read(mut on: Paper, at: u32) -> str { if on.value(at) is .Word(word) { return word.clone() }; on.wrong(at, "a text"); "" } }
+
+fn Paper.numbers(mut me: Paper, all: [f32]) -> u32 {
+    let places: Vec<u32> = []
+    for one in all { places.push(me.add(0, .Small(one))) }
+    me.add(0, .List(move places))
+}
+
+impl Kept for geo.Vec2 { fn write(me: geo.Vec2, mut on: Paper) -> u32 { on.numbers([me.x, me.y]) } fn read(mut on: Paper, at: u32) -> geo.Vec2 { let row = on.row(at, 2, "two numbers such as [1, 2.5]"); geo.vec2(row[0], row[1]) } }
+impl Kept for geo.Vec3 { fn write(me: geo.Vec3, mut on: Paper) -> u32 { on.numbers([me.x, me.y, me.z]) } fn read(mut on: Paper, at: u32) -> geo.Vec3 { let row = on.row(at, 3, "three numbers such as [1, 2.5, 0]"); geo.vec3(row[0], row[1], row[2]) } }
+impl Kept for geo.Quat { fn write(me: geo.Quat, mut on: Paper) -> u32 { on.numbers([me.x, me.y, me.z, me.w]) } fn read(mut on: Paper, at: u32) -> geo.Quat { let row = on.row(at, 4, "the four numbers of a turn such as [0, 0, 0, 1]"); geo.Quat { x: row[0], y: row[1], z: row[2], w: row[3] } } }
+impl Kept for geo.Colour { fn write(me: geo.Colour, mut on: Paper) -> u32 { on.numbers([me.r, me.g, me.b, me.a]) } fn read(mut on: Paper, at: u32) -> geo.Colour { let row = on.row(at, 4, "red, green, blue and alpha such as [1, 0.5, 0, 1]"); geo.Colour { r: row[0], g: row[1], b: row[2], a: row[3] } } }
+
+impl Kept for geo.Chance {
+    fn write(me: geo.Chance, mut on: Paper) -> u32 { Kept.write_all<u32>(me.numbers(), mut on) }
+    fn read(mut on: Paper, at: u32) -> geo.Chance {
+        if at == NOWHERE { return geo.Chance.new(1) }
+        geo.Chance.from_numbers(Kept.read_all<u32>(mut on, at)) ?? { on.wrong(at, "the packed numbers of a chance"); geo.Chance.new(1) }
+    }
+}
+
+impl<T: Kept> Kept for Vec<T> {
+    fn write(me: Vec<T>, mut on: Paper) -> u32 { Kept.write_all<T>(me, mut on) }
+    fn read(mut on: Paper, at: u32) -> Vec<T> { Kept.read_all<T>(mut on, at) }
+}
+
+/// `.None` is "none", which matters only where a field begins with a value.
+impl<T: Kept> Kept for Option<T> {
+    fn write(me: Option<T>, mut on: Paper) -> u32 { if me is .Some(value) { Kept.write<T>(value, mut on) } else { on.add(0, .Word("none")) } }
+    fn read(mut on: Paper, at: u32) -> Option<T> {
+        if at == NOWHERE { return .None }
+        if on.value(at) is .Word(word) { if word == "none" { return .None } }
+        .Some(Kept.read<T>(mut on, at))
+    }
+}
+
+impl<A: Kept, B: Kept> Kept for (A, B) {
+    fn write(me: (A, B), mut on: Paper) -> u32 { let places: Vec<u32> = [Kept.write<A>(me.0, mut on), Kept.write<B>(me.1, mut on)]; on.add(0, .List(places)) }
+    fn read(mut on: Paper, at: u32) -> (A, B) {
+        let all = if on.value(at) is .List(all) { all.clone() } else { [] }
+        if all.len() != 2 { on.wrong(at, "a list with two values") }
+        (Kept.read<A>(mut on, all.get(0) ?? NOWHERE), Kept.read<B>(mut on, all.get(1) ?? NOWHERE))
+    }
+}
+
+/// Values by their names.
+impl<T: Kept> Kept for std.Map<str, T> {
+    fn write(me: std.Map<str, T>, mut on: Paper) -> u32 {
+        let table = begin(mut on)
+        let names: Vec<str> = []
+        for name in me.keys() { names.push(name.clone()) }
+        names.sort()
+        for name in names { if me.get_view(name) is .Some(value) { put<T>(mut on, table, name, value) } }
+        table
+    }
+    fn read(mut on: Paper, at: u32) -> std.Map<str, T> {
+        let made: std.Map<str, T> = std.Map.new()
+        if at == NOWHERE { return made }
+        let entries = if on.value(at) is .Table(entries) { entries.clone() } else { on.wrong(at, "a table"); return made }
+        for entry in entries { on.names.push(entry.0.clone()); let _ = made.insert(entry.0.clone(), Kept.read<T>(mut on, entry.1)); let _ = on.names.pop() ?? "" }
+        made
+    }
+}
+
+/// A thing that is known by its place in a list and by its age: 12, or [12, 3] when others had the place before.
+pub fn Paper.write_place(mut me: Paper, index: u32, age: u32) -> u32 {
+    if index == NOWHERE { return me.add(0, .Word("none")) }
+    let first = me.add(0, .Whole(index.to_i64()))
+    if age == 0 { return first }
+    let second = me.add(0, .Whole(age.to_i64()))
+    me.add(0, .List([first, second]))
+}
+
+pub fn Paper.read_place(mut me: Paper, at: u32) -> (u32, u32) {
+    match me.value(at) {
+        .Whole(_) => return (me.whole(at, 0, 4294967294).to_u32(), 0),
+        .List(all) if all.len() == 2 => return (me.whole(all[0], 0, 4294967294).to_u32(), me.whole(all[1], 0, 4294967295).to_u32()),
+        .Word(word) if word == "none" => {},
+        _ => me.wrong(at, "a number such as 12, or [12, 3] with its age, or \"none\""),
+    }
+    (NOWHERE, 0)
+}
+
+/// For derived code: an empty table.
+pub fn begin(mut on: Paper) -> u32 { on.add(0, .Table([])) }
+
+/// For derived code: a field that is always written.
+pub fn put<T: Kept>(mut on: Paper, table: u32, name: str, value: T) { let spot = Kept.write<T>(value, mut on); let _ = on.give(table, name, spot, 0) }
+
+/// For derived code: a field that is written when it is not as at first.
+pub fn put_other<T: Kept>(mut on: Paper, table: u32, name: str, value: T, first: T) {
+    let count = on.spots.len()
+    let spot = Kept.write<T>(value, mut on)
+    let end = on.spots.len()
+    let old = Kept.write<T>(first, mut on)
+    if on.same(spot, old) { on.spots.truncate(count); return }
+    on.spots.truncate(end)
+    let _ = on.give(table, name, spot, 0)
+}
+
+/// For derived code: a colour that is written when it is not as at first.
+pub fn put_colour(mut on: Paper, table: u32, name: str, value: u32, first: u32) { if value != first { let spot = on.add(0, .Colour(value)); let _ = on.give(table, name, spot, 0) } }
+
+/// For derived code: a value of a kind when there is no text for it.
+pub fn blank<T: Kept>() -> T { let none = Paper {}; Kept.read<T>(mut none, NOWHERE) }
+
+/// For derived code: a field that the text must have.
+pub fn wanted<T: Kept>(mut on: Paper, at: u32, name: str) -> T {
+    let found = if at == NOWHERE { NOWHERE } else { on.under(at, name) ?? NOWHERE }
+    if at != NOWHERE && found == NOWHERE && on.value(at) is .Table(_) { on.fault(on.line(at), "`${on.name()}`: `$name` is missing") }
+    on.names.push(name.clone())
+    let value = Kept.read<T>(mut on, found)
+    let _ = on.names.pop() ?? ""
+    value
+}
+
+/// For derived code: a field that has a first value.
+pub fn other<T: Kept>(mut on: Paper, at: u32, name: str, mut to: T) {
+    if at == NOWHERE { return }
+    let found = on.under(at, name) ?? return
+    on.names.push(name.clone())
+    to = Kept.read<T>(mut on, found)
+    let _ = on.names.pop() ?? ""
+}
+
+/// For derived code: a kind without values.
+pub fn word(mut on: Paper, name: str) -> u32 { on.add(0, .Word(name.clone())) }
+
+/// For derived code: a kind with its values, as a table with one name.
+pub fn within(mut on: Paper, name: str, spot: u32) -> u32 { let table = begin(mut on); let _ = on.give(table, name, spot, 0); table }
+
+/// For derived code: the only value of a kind stands for all of them, as in `{ Capsule = 2 }`.
+pub fn spot_of<T: Kept>(mut on: Paper, value: T) -> u32 { Kept.write<T>(value, mut on) }
+pub fn at_spot<T: Kept>(mut on: Paper, at: u32) -> T { Kept.read<T>(mut on, at) }
+
+/// For derived code: the place of the values of a kind, which are under its name.
+pub fn one_name(on: Paper, at: u32) -> u32 { if on.value(at) is .Table(entries) { if entries.len() == 1 { return entries[0].1 } }; NOWHERE }
+
+/// Do two values say the same?
+fn Paper.same(me: Paper, a: u32, b: u32) -> bool {
+    let one = me.spots[a.to_u64()].what
+    let other = me.spots[b.to_u64()].what
+    match one {
+        .Nothing => other is .Nothing,
+        .Whole(x) => if other is .Whole(y) { x == y } else { false },
+        .Broken(x) => if other is .Broken(y) { x == y } else { false },
+        .Small(x) => if other is .Small(y) { x.to_bits() == y.to_bits() } else { false },
+        .Colour(x) => if other is .Colour(y) { x == y } else { false },
+        .Word(x) => if other is .Word(y) { x == y } else { false },
+        .Truth(x) => if other is .Truth(y) { x == y } else { false },
+        .List(x) => {
+            let y = if other is .List(y) { y.clone() } else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if !me.same(x[i], y[i]) { return false } }
+            true
+        }
+        .Table(x) => {
+            let y = if other is .Table(y) { y.clone() } else { return false }
+            if x.len() != y.len() { return false }
+            for i in 0..x.len() { if x[i].0 != y[i].0 || !me.same(x[i].1, y[i].1) { return false } }
+            true
+        }
+    }
+}
+
+/// Things by their numbers, for a list whose places come and go: `[body.12]`.
+@derive(std.Show) pub struct Rows<T> { pub all: Vec<(u32, T)> = [] }
+
+/// The highest number that a row can have.
+pub const MOST_ROWS: u32 = 1 << 24
+
+impl<T: Kept> Kept for Rows<T> {
+    fn write(me: Rows<T>, mut on: Paper) -> u32 {
+        let table = begin(mut on)
+        let entries: Vec<(str, u32)> = []
+        for one in me.all { let spot = Kept.write<T>(one.1, mut on); entries.push(("${one.0}", spot)) }
+        on.spots[table.to_u64()].what = .Table(move entries)
+        table
+    }
+    fn read(mut on: Paper, at: u32) -> Rows<T> {
+        let rows = Rows<T> {}
+        if at == NOWHERE { return rows }
+        let entries = if on.value(at) is .Table(entries) { entries.clone() } else { on.wrong(at, "a table whose names are numbers"); return rows }
+        for entry in entries {
+            on.names.push(entry.0.clone())
+            let index = std.num.parse_u64(entry.0) ?? std.u64.MAX
+            if index >= MOST_ROWS.to_u64() { on.fault(on.line(entry.1), "`${on.name()}`: the name must be a number below $MOST_ROWS") } else { rows.all.push((index.to_u32(), Kept.read<T>(mut on, entry.1))) }
+            let _ = on.names.pop() ?? ""
+        }
+        rows
+    }
+}

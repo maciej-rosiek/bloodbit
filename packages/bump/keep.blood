@@ -1,0 +1,253 @@
+/// A space as text, and back: the same bodies under the same names, and the same next steps.
+namespace bump
+
+impl papers.Kept for Body {
+    fn write(me: Body, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) }
+    fn read(mut on: papers.Paper, at: u32) -> Body { let (index, age) = on.read_place(at); Body { index, age } }
+}
+
+impl papers.Kept for Link {
+    fn write(me: Link, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) }
+    fn read(mut on: papers.Paper, at: u32) -> Link { let (index, age) = on.read_place(at); Link { index, age } }
+}
+
+@derive(papers.Kept) struct BodyText {
+    shape: Shape
+    at: geo.Vec3 = geo.Vec3.ZERO
+    turn: geo.Quat = geo.Quat.IDENTITY
+    heavy: f32 = 0.0
+    grip: f32 = 0.6
+    bounce: f32 = 0.0
+    layer: u32 = 1
+    meets: u32 = ALL
+    tag: u64 = 0
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    spin: geo.Vec3 = geo.Vec3.ZERO
+    asleep: bool = false
+    /// How long it is slow, in seconds.
+    calm: f32 = 0.0
+    carried: bool = false
+    /// The middle of its weight. The engine takes it from `at` when the two do not belong together.
+    middle: geo.Vec3 = geo.Vec3.ZERO
+    /// Its place among those that move.
+    order: u32 = 0
+    age: u32 = 0
+}
+
+@derive(papers.Kept) struct SolidText { points: Vec<f32> = [], corners: Vec<u32> = [], parts: Vec<Core> = [], heights: Vec<f32> = [], across: u32 = 0, cell: f32 = 0.0 }
+
+@derive(papers.Kept) struct SpaceText {
+    gravity: geo.Vec3 = geo.Vec3 { x: 0.0, y: -9.81, z: 0.0 }
+    solid: papers.Rows<SolidText> = papers.Rows<SolidText> {}
+    body: papers.Rows<BodyText> = papers.Rows<BodyText> {}
+    joint: papers.Rows<Joint> = papers.Rows<Joint> {}
+    /// What the bodies press on each other. Without it they fall a little differently.
+    pushes: Vec<u32> = []
+    /// Names that a new body, joint or shape gets, the last one first, each with its age.
+    free_bodies: Vec<(u32, u32)> = []
+    free_joints: Vec<(u32, u32)> = []
+    free_solids: Vec<u32> = []
+    free_orders: Vec<u32> = []
+}
+
+fn Space.told(space: Space) -> SpaceText {
+    let text = SpaceText { gravity: space.gravity, free_solids: space.free_solids.clone(), free_orders: space.free_movers.clone() }
+    for i in 0..space.solids.len() { if !space.free_solids.contains(i.to_u32()) { text.solid.all.push((i.to_u32(), space.solids[i].told())) } }
+    for i in 0..space.held.len() {
+        let one = space.held[i]
+        if !one.alive { continue }
+        let body = BodyText { shape: one.shape, at: one.at, turn: one.turn, grip: one.grip, bounce: one.bounce, layer: one.layer, meets: one.meets, tag: one.tag, order: one.mover, age: one.age }
+        if one.mover != 0 {
+            let mover = space.movers[one.mover.to_u64()]
+            body.heavy = mover.heavy
+            body.speed = mover.motion.speed
+            body.spin = mover.motion.spin
+            body.asleep = mover.asleep
+            body.calm = mover.calm
+            body.carried = mover.carried
+            body.middle = mover.middle
+        }
+        text.body.all.push((i.to_u32(), body))
+    }
+    for i in 0..space.joints.len() { if space.joints[i].alive { text.joint.all.push((i.to_u32(), space.joints[i])) } }
+    for index in space.free { text.free_bodies.push((index, space.held[index.to_u64()].age)) }
+    for index in space.free_joints { text.free_joints.push((index, space.joints[index.to_u64()].age)) }
+    for i in 0..space.contacts.len() { space.contacts[i].put_into(mut text.pushes) }
+    text
+}
+
+fn Solid.told(solid: Solid) -> SolidText {
+    let text = SolidText { corners: solid.corners.clone(), parts: solid.cores.clone() }
+    for point in solid.points { text.points.push(point.x); text.points.push(point.y); text.points.push(point.z) }
+    if solid.land is .Some(land) { text.heights = land.numbers.clone(); text.across = land.across.to_u32(); text.cell = land.cell }
+    text
+}
+
+/// Contacts as bare numbers: nobody changes them by hand.
+struct Numbers { all: Vec<u32>, at: u64 = 0 }
+
+fn Numbers.next(mut me: Numbers) -> u32 { me.at += 1; if me.at <= me.all.len() { me.all[me.at - 1] } else { 0 } }
+fn Numbers.number(mut me: Numbers) -> f32 { std.f32.from_bits(me.next()) }
+fn Numbers.way(mut me: Numbers) -> geo.Vec3 { let (x, y) = (me.number(), me.number()); geo.vec3(x, y, me.number()) }
+
+fn put_ways(mut to: Vec<u32>, ways: [geo.Vec3]) { for way in ways { to.push(way.x.to_bits()); to.push(way.y.to_bits()); to.push(way.z.to_bits()) } }
+
+fn Contact.put_into(contact: Contact, mut to: Vec<u32>) {
+    for one in [(contact.pair >> 32).to_u32(), (contact.pair & 0xFFFF_FFFF).to_u32(), (contact.piece >> 32).to_u32(), (contact.piece & 0xFFFF_FFFF).to_u32(), if contact.fresh { 1u32 } else { 0 }, contact.count.to_u32()] { to.push(one) }
+    for one in [contact.grip, contact.bounce, contact.roll] { to.push(one.to_bits()) }
+    put_ways(mut to, [contact.normal, contact.across, contact.along, contact.rolled])
+    for i in 0..contact.count {
+        let point = contact.points[i]
+        put_ways(mut to, [point.one, point.other, point.inner_one, point.inner_other])
+        for one in [point.gap, point.press.hard, point.across.hard, point.along.hard] { to.push(one.to_bits()) }
+    }
+}
+
+fn Numbers.contact(mut me: Numbers) -> Contact {
+    let (one, other) = (me.next().to_u64(), me.next().to_u64())
+    let (first, second) = (me.next().to_u64(), me.next().to_u64())
+    let contact = Contact { pair: one << 32 | other, piece: first << 32 | second, fresh: me.next() == 1, count: std.num.min(me.next().to_u64(), 4) }
+    contact.grip = me.number()
+    contact.bounce = me.number()
+    contact.roll = me.number()
+    contact.normal = me.way()
+    contact.across = me.way()
+    contact.along = me.way()
+    contact.rolled = me.way()
+    for i in 0..contact.count {
+        let point = Grip { one: me.way(), other: me.way(), inner_one: me.way(), inner_other: me.way(), gap: me.number() }
+        point.press.hard = me.number()
+        point.across.hard = me.number()
+        point.along.hard = me.number()
+        contact.points[i] = point
+    }
+    contact
+}
+
+/// What is wrong with a shape that a file gives.
+fn SolidText.wrong(text: SolidText) -> str {
+    if text.points.len() % 3 != 0 { return "`points` needs three numbers for each point" }
+    if text.corners.len() % 3 != 0 { return "`corners` needs three numbers for each triangle" }
+    for one in text.corners { if one.to_u64() * 3 >= text.points.len() { return "`corners` names the point $one, but there are ${text.points.len() / 3}" } }
+    let across = text.across.to_u64()
+    if !text.heights.is_empty() && (across < 2 || text.heights.len() < across * 2 || text.heights.len() % across != 0 || !(text.cell > 0.0)) { return "`heights` needs `cell`, and two rows or more with `across` numbers" }
+    ""
+}
+
+fn Space.shape_from(mut space: Space, text: SolidText) -> Shape {
+    let points: Vec<geo.Vec3> = Vec.with_capacity(text.points.len() / 3)
+    for i in 0..text.points.len() / 3 { points.push(geo.vec3(text.points[i * 3], text.points[i * 3 + 1], text.points[i * 3 + 2])) }
+    if !text.heights.is_empty() { return space.land(text.heights.clone(), text.across.to_u64(), text.cell) }
+    if text.parts.is_empty() { return space.solid(move points, text.corners.clone()) }
+    let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
+    for core in text.parts { let (middle, half) = core.room(); boxes.push((middle.sub(half), middle.add(half))) }
+    Shape.Group { index: space.keep(Solid { cores: text.parts.clone(), tree: Tree.of(boxes) }) }
+}
+
+/// Makes a list long enough, with places that nobody uses.
+fn place_for<T: std.Clone>(mut list: Vec<T>, index: u32, empty: T) { while list.len() <= index.to_u64() { list.push(empty.clone()) } }
+
+fn Space.from_text(text: SpaceText, mut faults: Vec<str>) -> Space {
+    let space = Space { gravity: text.gravity }
+    for one in text.solid.all {
+        let wrong = one.1.wrong()
+        if wrong != "" { faults.push("solid ${one.0}: $wrong"); continue }
+        place_for(mut space.solids, one.0, Solid { tree: Tree {} })
+        space.free_solids = [one.0]
+        let _ = space.shape_from(one.1)
+    }
+    space.free_solids = text.free_solids.clone()
+    let nobody = Held { shape: .Ball { radius: 0.0 }, at: geo.Vec3.ZERO, turn: geo.Quat.IDENTITY, layer: 0, meets: 0, tag: 0, grip: 0.0, bounce: 0.0, leaf: NOTHING, mover: 0, age: 0, alive: false }
+    for one in text.body.all {
+        let body = one.1
+        if body.shape.many() is .Some(index) { if index >= space.solids.len() { faults.push("body ${one.0}: there is no solid $index"); continue } }
+        place_for(mut space.held, one.0, nobody)
+        space.held[one.0.to_u64()] = Held { shape: body.shape, at: body.at, turn: body.turn, layer: body.layer, meets: body.meets, tag: body.tag, grip: body.grip, bounce: body.bounce, leaf: NOTHING, mover: 0, age: body.age, alive: true }
+        let (low, high) = space.room(space.held[one.0.to_u64()])
+        space.held[one.0.to_u64()].leaf = space.tree.add(low, high, one.0)
+    }
+    let moved: Vec<u32> = []
+    for one in text.body.all { if space.give_mover(one.0, one.1) { moved.push(one.0) } }
+    for i in 1..std.num.max(space.movers.len(), 1) { if space.movers[i].held == NOTHING { space.free_movers.push(i.to_u32()) } }
+    in_order(mut space.free_movers, text.free_orders)
+    for one in text.free_bodies { if one.0 < papers.MOST_ROWS { place_for(mut space.held, one.0, nobody); if !space.held[one.0.to_u64()].alive { space.held[one.0.to_u64()].age = one.1 } } }
+    for i in 0..space.held.len() { if !space.held[i].alive { space.free.push(i.to_u32()) } }
+    let order: Vec<u32> = []
+    for one in text.free_bodies { order.push(one.0) }
+    in_order(mut space.free, order)
+    space.take_joints(text, mut faults)
+    space.take_pushes(text.pushes, moved)
+    for one in moved { space.wake_around(Body { index: one, age: space.held[one.to_u64()].age }) }
+    space
+}
+
+/// Sorts the free places as they were; those that the file does not name come first, so they are taken last.
+fn in_order(mut places: Vec<u32>, order: Vec<u32>) {
+    let sorted: Vec<u32> = []
+    for one in places { if !order.contains(one) { sorted.push(one) } }
+    for one in order { if places.contains(one) && !sorted.contains(one) { sorted.push(one) } }
+    places = move sorted
+}
+
+/// True when somebody moved the body in the file.
+fn Space.give_mover(mut space: Space, index: u32, text: BodyText) -> bool {
+    if index.to_u64() >= space.held.len() || !space.held[index.to_u64()].alive || !(text.heavy > 0.0) && !text.carried { return false }
+    let body = Body { index, age: text.age }
+    let mover = if text.carried { Mover { held: index, carried: true, motion: Motion { speed: text.speed, spin: text.spin } } } else { space.weigh(body, Kept { heavy: text.heavy, speed: text.speed, spin: text.spin }) ?? return false }
+    mover.asleep = text.asleep
+    mover.calm = text.calm
+    if space.movers.is_empty() { space.movers.push(Mover {}) }
+    let at = text.order.to_u64()
+    if text.order == 0 || text.order >= papers.MOST_ROWS || at < space.movers.len() && space.movers[at].held != NOTHING { at = space.movers.len() }
+    place_for(mut space.movers, at.to_u32(), Mover {})
+    space.movers[at] = mover
+    space.held[index.to_u64()].mover = at.to_u32()
+    space.place_mover(space.held[index.to_u64()])
+    let same = space.movers[at].middle.distance_to(text.middle) < 0.001
+    if same { space.movers[at].middle = text.middle }
+    !same
+}
+
+fn Space.take_joints(mut space: Space, text: SpaceText, mut faults: Vec<str>) {
+    let gone = Joint { tie: .Pin, alive: false, body_one: Body.NONE, body_other: Body.NONE, inner_one: geo.Vec3.ZERO, inner_other: geo.Vec3.ZERO }
+    for one in text.joint.all {
+        let joint = one.1
+        if !space.alive(joint.body_one) || joint.body_other != Body.NONE && !space.alive(joint.body_other) { faults.push("joint ${one.0}: one of its bodies is not there"); continue }
+        joint.one = space.mover(joint.body_one).to_u32()
+        joint.other = space.mover(joint.body_other).to_u32()
+        if space.movers.is_empty() || space.movers[joint.one.to_u64()].light + space.movers[joint.other.to_u64()].light == 0.0 { faults.push("joint ${one.0}: none of its bodies has a weight"); continue }
+        place_for(mut space.joints, one.0, gone)
+        space.joints[one.0.to_u64()] = joint
+    }
+    for one in text.free_joints { if one.0 < papers.MOST_ROWS { place_for(mut space.joints, one.0, gone); if !space.joints[one.0.to_u64()].alive { space.joints[one.0.to_u64()].age = one.1 } } }
+    for i in 0..space.joints.len() { if !space.joints[i].alive { space.free_joints.push(i.to_u32()) } }
+    let order: Vec<u32> = []
+    for one in text.free_joints { order.push(one.0) }
+    in_order(mut space.free_joints, order)
+}
+
+/// Bodies that a person moved lose what pressed on them, and wake up.
+fn Space.take_pushes(mut space: Space, all: Vec<u32>, moved: Vec<u32>) {
+    let numbers = Numbers { all: all.clone() }
+    while numbers.at < numbers.all.len() {
+        let contact = numbers.contact()
+        let (first, second) = (contact.pair >> 32, contact.pair & 0xFFFF_FFFF)
+        if first >= space.held.len() || second >= space.held.len() || !space.held[first].alive || !space.held[second].alive || moved.contains(first.to_u32()) || moved.contains(second.to_u32()) { continue }
+        contact.one = space.held[first].mover
+        contact.other = space.held[second].mover
+        space.keys.push(Key { pair: contact.pair, piece: contact.piece, at: space.contacts.len().to_u32() })
+        space.contacts.push(contact)
+    }
+    std.slice.sort_unstable(mut space.keys)
+}
+
+impl papers.Kept for Space {
+    fn write(me: Space, mut on: papers.Paper) -> u32 { papers.Kept.write<SpaceText>(me.told(), mut on) }
+    fn read(mut on: papers.Paper, at: u32) -> Space {
+        let text = papers.Kept.read<SpaceText>(mut on, at)
+        let faults: Vec<str> = []
+        let space = Space.from_text(text, mut faults)
+        for one in faults { on.fault(on.line(at), "`${on.name()}`: $one") }
+        space
+    }
+}

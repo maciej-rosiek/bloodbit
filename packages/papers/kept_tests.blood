@@ -1,0 +1,73 @@
+namespace papers
+
+@derive(std.Show, Kept) enum Metal { Iron, Gold }
+@derive(std.Show, Kept) enum Form { Point, Ball { radius: f32 }, Row(u32, Metal), Only(Inner) }
+@derive(Copy, std.Show, Kept) struct Inner { deep: f32 = 1.0, many: u64 = 0 }
+
+@derive(std.Show, Kept) struct Coin {
+    name: str
+    metal: Metal = Metal.Iron
+    form: Form = Form.Point
+    at: geo.Vec3 = geo.Vec3.ZERO
+    @papers.Kept(how: "colour") colour: u32 = 0xffffff
+    inner: Inner = Inner {}
+    maybe: Option<f32> = Option.Some(2.0)
+    list: Vec<Inner> = []
+    numbers: Vec<f32> = []
+    bytes: Vec<u8> = []
+    @papers.Kept(how: "not") secret: u32 = 7
+}
+
+fn back(text: str) -> (Coin, Vec<str>) {
+    let paper = read_paper("coin", std.bytes.of_str(text))
+    let made = Kept.read<Coin>(mut paper, 0)
+    (move made, paper.faults.clone())
+}
+
+test "a value comes back from its text, and only what is not as at first is written" {
+    let coin = Coin { name: "a \"b\"\nc", metal: .Gold, form: .Row(3, .Gold), at: geo.vec3(0.1, -0.0, 1e30), colour: 0x00e859, inner: Inner { deep: std.f32.INFINITY, many: std.u64.MAX }, maybe: .None, list: [Inner { deep: 2.5 }, Inner {}], numbers: [0.0166667], bytes: [1, 255], secret: 9 }
+    let text = text_of(coin)
+    let (same, faults) = back(text)
+    assert faults == []
+    assert same.secret == 7
+    same.secret = 9
+    assert "$same\n$text" == "$coin\n$text"
+    assert text.contains("colour = 0x00e859\n") && text.contains("form = { Row = { 0 = 3, 1 = \"Gold\" } }") && !text.contains("secret")
+    assert text_of(Coin { name: "x" }) == "name = \"x\"\n"
+}
+
+test "the only value of a kind stands for all" {
+    let text = text_of(Coin { name: "x", form: .Only(Inner { deep: 2.0 }) })
+    assert text == "name = \"x\"\nform = { Only = { deep = 2 } }\n"
+    let (same, faults) = back(text)
+    assert faults == [] && text_of(same) == text
+}
+
+test "long lists are packed, and every bit of a number stays" {
+    let coin = Coin { name: "long" }
+    let bits: u64 = 1
+    for i in 0..300u32 { bits = bits * 5 % 2130706433; coin.numbers.push(std.f32.from_bits(bits.to_u32())); coin.bytes.push((i % 7).to_u8()) }
+    let text = text_of(coin)
+    assert text.len() < 2200
+    let (same, faults) = back(text)
+    assert faults == []
+    assert same.bytes == coin.bytes
+    for i in 0..300u64 { assert same.numbers[i].to_bits() == coin.numbers[i].to_bits() }
+    let (_, broken) = back("name = \"x\"\nbytes = \"packed !!\"")
+    assert broken == ["coin:2: `bytes` must be a list of numbers, or a packed one that nobody changed, not the text \"packed !!\""]
+}
+
+test "a mistake names its line" {
+    let (_, faults) = back("name = \"x\"\nform = { Bal = { radius = 1 } }\n\n[inner]\ndeep = \"no\"\nmanny = 1\n")
+    assert faults == ["coin:2: `form` cannot be \"Bal\": did you mean \"Ball\"? It can be: Point, Ball, Row, Only", "coin:6: there is no `manny`: did you mean `many`?", "coin:5: `inner.deep` must be a number, not the text \"no\""]
+}
+
+test "bytes as letters come back, and wrong letters are refused" {
+    for count in 0..70u64 {
+        let bytes: Vec<u8> = []
+        for i in 0..count { bytes.push((i * 37 % 256).to_u8()) }
+        assert (from_sixty_four(sixty_four(bytes)) ?? [9u8]) == bytes
+    }
+    assert sixty_four(std.bytes.of_str("Man is")) == "TWFuIGlz"
+    assert from_sixty_four("a b") is .None
+}

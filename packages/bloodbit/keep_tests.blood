@@ -1,0 +1,156 @@
+namespace bloodbit
+
+@derive(std.Show, papers.Kept) struct Camp { fire: Node = Node.NONE, stones: Vec<Node> = [], space: bump.Space = bump.Space {}, iron: Material = Material.NONE, stones_left: std.Map<str, u32> = std.Map.new(), hits: u64 = 0 }
+
+fn a_camp(mut app: App) -> Camp {
+    let scene = app.scene
+    let camp = Camp { hits: 3 }
+    let gone = scene.box(1.0, 1.0, 1.0, colour: 0xff0000)
+    camp.iron = scene.material(colour: 0x4a5560, metalness: 0.9)
+    scene.give(camp.iron, "roughness", [0.25])
+    camp.fire = scene.group(at: .{ x: 2.0 })
+    scene.lamp(parent: camp.fire, colour: 0xffa040, reach: 9.0, at: .{ y: 1.0 })
+    scene.sun(energy: 2.0)
+    for i in 0..4 { camp.stones.push(scene.sphere(0.5 + i.to_f32() * 0.1, at: around(i.to_f32(), 2.0), parent: camp.fire, material: camp.iron)) }
+    scene.remove(gone)
+    camp.stones.push(scene.box(1.0, 2.0, 1.0, colour: 0x20c060, roughness: 0.3))
+    let shape = mesh()
+    shape.facet(ZERO, RIGHT, UP, geo.hex(0x3060ff))
+    scene.add(move shape, at: .{ z: 3.0 })
+    let board = scene.texture(Pixels { width: 2, height: 2, bytes: [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 255] })
+    scene.quad(1.0, 1.0, picture: board, sharp: true)
+    let glow = scene.shader("shader_type spatial;\nuniform float heat;\nvoid fragment() {\n    ALBEDO = vec3(heat, 0.0, 0.0);\n}\n")
+    scene.give(glow, "heat", [0.7])
+    scene.box(1.0, 1.0, 1.0, at: .{ y: 5.0 }, material: glow)
+    scene.words("Camp \"North\"", at: .{ y: 3.0 })
+    scene.particles(rate: 20.0, at: .{ y: 0.2 }, colour: 0xff8020)
+    scene.tween(camp.fire, .Move(vec3(5.0, 0.0, 0.0)), seconds: 4.0, ease: .Back)
+    scene.camera(at: .{ y: 4.0, z: 9.0 })
+    scene.fog = .Some(.{ density: 0.03 })
+    scene.sky = .None
+    scene.exposure = 1.3
+    let ball = camp.space.add(.Ball { radius: 0.5 }, vec3(0.0, 4.0, 0.0), heavy: 2.0, tag: camp.stones[0].tag())
+    camp.space.set_speed(ball, vec3(1.0, 0.0, 0.0), ZERO)
+    camp.stones_left.insert("two words", 4)
+    app.scene = move scene
+    app.orbit(distance: 12.0)
+    camp
+}
+
+fn App.on_stage(mut app: App) { app.scene.set_stage(mut app.shown, mut app.menu.ui.stage) }
+
+/// What the stage draws: each thing with its material and the numbers of its copies, in an order that does not depend on names.
+fn App.drawn(app: App) -> Vec<str> {
+    let all: Vec<str> = []
+    let to = app.menu.ui.stage
+    for batch in app.shown.batches { if batch.alive && batch.numbers.len() > 0 { all.push("${batch.kin} ${to.materials[app.shown.materials[batch.kin.material.to_u64()].made.to_u64()].look.to_u64() < 9999} ${batch.numbers}") } }
+    all.sort()
+    all
+}
+
+test "a game that is written and read is the same, and goes on in the same way" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_app()
+        let camp = a_camp(mut app)
+        for _ in 0..20 { app.scene.advance(0.02); app.on_stage() }
+        let text = app.game_text(camp)
+        assert app.scene.troubles == []
+        assert text.contains("colour = 0x4a5560") && text.contains("measure = [1, 2, 1]") && text.contains("shader = '''\nshader_type spatial;")
+        let next = some_app()
+        let other = a_camp(mut next)
+        next.scene.box(1.0, 1.0, 1.0)
+        next.scene.remove(other.fire)
+        next.on_stage()
+        assert next.read_game(text, mut other)
+        next.on_stage()
+        assert next.faults == []
+        assert next.game_text(other) == text
+        assert next.drawn() == app.drawn() && app.drawn().len() > 5
+        for _ in 0..40 { app.scene.advance(0.02); next.scene.advance(0.02) }
+        app.on_stage()
+        next.on_stage()
+        assert next.drawn() == app.drawn()
+        assert app.scene.box(1.0, 1.0, 1.0) == next.scene.box(1.0, 1.0, 1.0)
+        app.scene.remove(camp.fire)
+        next.scene.remove(other.fire)
+        assert next.game_text(other) == app.game_text(camp)
+    }
+}
+
+test "a wrong file changes nothing and names its mistakes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_app()
+        let camp = a_camp(mut app)
+        app.on_stage()
+        let text = app.game_text(camp)
+        for (from_, to, told) in [("form = 1", "form = 9", "newer engine"), ("parent = 2", "parent = 99", "its parent is not there"), ("exposure = 1.3", "exposur = 1.3", "did you mean `exposure`"), ("width = 2", "width = 3", "need 24 bytes"), ("[app]", "[ap]", "[app] is missing")] {
+            assert text.contains(from_)
+            app.faults.clear()
+            assert !app.read_game(text.replace(from_, to), mut camp)
+            assert std.text.join(app.faults, "\n").contains(told)
+            app.faults.clear()
+            assert app.game_text(camp) == text
+        }
+    }
+}
+
+test "300 broken files of games end no game" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_app()
+        let camp = a_camp(mut app)
+        let whole = app.game_text(camp)
+        let text = std.bytes.of_str(whole)
+        let chance = geo.Chance.new(5)
+        for _ in 0..300 {
+            let _ = app.read_game(std.text.from_utf8_lossy(chance.broken(text)), mut camp)
+            app.scene.advance(0.02)
+            app.on_stage()
+            app.faults.clear()
+        }
+        assert app.read_game(whole, mut camp)
+    }
+}
+
+test "a saved game is a file beside the saves, and the next start has it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let path = ".cache/test/games/One.save"
+        let app = some_app()
+        let camp = a_camp(mut app)
+        app.saves = Saves { path: path.clone() }
+        app.save_game("night 1", camp)
+        app.saves.write()
+        assert there(".cache/test/games/One/night_1.scene")
+        let next = some_app()
+        next.saves = Saves.read(path)
+        let other = Camp {}
+        assert next.saved_games() == ["night 1"]
+        assert !next.load_game("day", mut other)
+        assert next.load_game("night 1", mut other)
+        assert next.game_text(other) == app.game_text(camp)
+    }
+}
+
+test "a figure goes on with its clip, and its model stays in its file" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_app()
+        let next = some_app()
+        let _ = next.scene.keep_model(a_puppet())
+        app.files.known.insert("assets/arm.model", app.scene.keep_model(an_arm()))
+        next.files.known.insert("assets/arm.model", next.scene.keep_model(an_arm()))
+        let camp = Camp { fire: app.model("arm") }
+        app.scene.play(camp.fire, app.scene.clips(camp.fire)[0].0, speed: 0.7)
+        for _ in 0..7 { app.scene.advance(0.05); app.on_stage() }
+        next.on_stage()
+        let text = app.game_text(camp)
+        let other = Camp {}
+        assert next.read_game(text, mut other)
+        assert next.game_text(other) == text
+        for _ in 0..9 { app.scene.advance(0.05); next.scene.advance(0.05) }
+        next.on_stage()
+        assert next.game_text(other) == app.game_text(camp)
+        assert next.scene.bone_numbers() == app.scene.bone_numbers() && app.scene.bone_numbers().len() > 0
+        let empty = some_app()
+        assert !empty.read_game(text, mut other)
+        assert empty.faults[0] == "game:1: scene.model.0: the game does not have `assets/arm.model`; ask for it in `start`"
+    }
+}

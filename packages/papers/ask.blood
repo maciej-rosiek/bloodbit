@@ -1,0 +1,98 @@
+/// Asks a paper for a value of a kind, and tells what is wrong with it.
+namespace papers
+
+/// The place of a value that is missing, or whose mistake is told already.
+pub const NOWHERE: u32 = 0xffffffff
+
+/// The value at a place; nothing at `NOWHERE`.
+pub fn Paper.value(me: Paper, at: u32) -> Value { if at == NOWHERE { .Nothing } else { me.spots[at.to_u64()].what.clone() } }
+/// The line of a place.
+pub fn Paper.line(me: Paper, at: u32) -> u32 { if at == NOWHERE { 1 } else { me.spots[at.to_u64()].line } }
+
+/// Tells what should be here in place of what is.
+pub fn Paper.wrong(mut me: Paper, at: u32, wanted: str) {
+    if at == NOWHERE { return }
+    me.fault(me.line(at), "`${me.name()}` must be $wanted, not ${me.value(at).word()}")
+}
+
+/// The names on the way here, as in `sword.reach`.
+pub fn Paper.name(me: Paper) -> str { std.text.join(me.names, ".") }
+
+/// A whole number between two limits.
+pub fn Paper.whole(mut me: Paper, at: u32, low: i64, high: i64) -> i64 {
+    match me.value(at) {
+        .Whole(number) => { if number >= low && number <= high { return number }; me.fault(me.line(at), "`${me.name()}` is $number, but it can only be from $low to $high") }
+        _ => me.wrong(at, "a whole number"),
+    }
+    0
+}
+
+/// A number of any kind.
+pub fn Paper.number(mut me: Paper, at: u32) -> f64 {
+    match me.value(at) { .Whole(number) => return number.to_f64(), .Broken(number) => return number, _ => me.wrong(at, "a number") }
+    0.0
+}
+
+/// The numbers of a list that must have so many.
+pub fn Paper.row(mut me: Paper, at: u32, count: u64, wanted: str) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    if me.value(at) is .List(all) {
+        if all.len() == count {
+            for one in all { match me.value(one) { .Whole(number) => numbers.push(number.to_f32()), .Broken(number) => numbers.push(number.to_f32()), _ => {} } }
+            if numbers.len() == count { return numbers }
+        }
+        me.fault(me.line(at), "`${me.name()}` must be $wanted")
+    } else { me.wrong(at, wanted) }
+    Vec.filled(count, 0.0f32)
+}
+
+/// Tells the names in a table that the struct does not have, and that the value must be a table at all.
+pub fn known_names(mut me: Paper, at: u32, names: str) {
+    if at == NOWHERE { return }
+    let own = names.split(" ")
+    let entries = if me.value(at) is .Table(entries) { entries.clone() } else { me.wrong(at, "a table with $names"); return }
+    for entry in entries {
+        if own.contains(entry.0) { continue }
+        let best = near_name(entry.0, own)
+        me.fault(me.line(entry.1), "there is no `${entry.0}`${if best == "" { ". There are: ${std.text.join(own, ", ")}" } else { ": did you mean `$best`?" }}")
+    }
+}
+
+/// The place of a word among the names of an enum. The word can also be the only name of a table, which holds the values of that kind.
+pub fn choice(mut me: Paper, at: u32, names: str) -> u64 {
+    let own = names.split(" ")
+    let one = if me.value(at) is .Word(word) { word.clone() } else if me.value(at) is .Table(entries) { if entries.len() == 1 { entries[0].0.clone() } else { "" } } else { "" }
+    if one == "" && !(me.value(at) is .Word(_)) { me.wrong(at, "one of the texts \"${std.text.join(own, "\", \"")}\""); return 0 }
+    let word = one
+    for i in 0..own.len() { if own[i] == word { return i } }
+    let best = near_name(word, own)
+    me.fault(me.line(at), "`${me.name()}` cannot be \"$word\"${if best == "" { "" } else { ": did you mean \"$best\"?" }} It can be: ${std.text.join(own, ", ")}")
+    0
+}
+
+/// The name that differs by at most a third of its letters.
+pub fn near_name(name: str, names: [str]) -> str {
+    let best = ""
+    let least = name.len() / 3 + 2
+    for one in names {
+        let apart = apart_words(name, one)
+        if apart < least { least = apart; best = one.clone() }
+    }
+    best
+}
+
+/// The steps from one word to another: letters that are new, gone or different.
+fn apart_words(a: str, b: str) -> u64 {
+    let row: Vec<u64> = []
+    for i in 0..b.len() + 1 { row.push(i) }
+    for i in 0..a.len() {
+        let corner = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let same = corner + (if a.byte(i) == b.byte(j) { 0u64 } else { 1 })
+            corner = row[j + 1]
+            row[j + 1] = std.num.min(same, std.num.min(corner, row[j]) + 1)
+        }
+    }
+    row[b.len()]
+}

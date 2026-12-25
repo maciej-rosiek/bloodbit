@@ -2,7 +2,7 @@
 namespace bloodbit
 
 /// All that the game saved lies in one file: these bytes, a sum of the rest, and the rest.
-struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false }
+struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [] }
 
 const SAVE_MARK: str = "bloodbit save 1\n"
 
@@ -16,7 +16,10 @@ pub fn App.save<T: bind.Pack>(mut app: App, name: str, value: T) {
 
 /// What `save` kept, also in `start`. `.None` when there is nothing, or when the struct has other fields now.
 pub fn App.saved<T: bind.Pack>(app: App, name: str) -> Option<T> {
-    let bytes = app.saves.kept.lookup_str(name) ?? return .None
+    value_of<T>(app.saves.kept.lookup_str(name) ?? return .None)
+}
+
+fn value_of<T: bind.Pack>(bytes: Vec<u8>) -> Option<T> {
     try {
         let cursor = bind.reader(bytes)?
         let value = bind.Pack.unpack<T>(bytes, mut cursor)?
@@ -27,6 +30,40 @@ pub fn App.saved<T: bind.Pack>(app: App, name: str) -> Option<T> {
 
 /// Throws away what `save` kept under this name.
 pub fn App.unsave(mut app: App, name: str) { if app.saves.kept.remove(name) is .Some(_) { app.saves.changed = true } }
+
+/// The names of the saved games, in the file with the other saves.
+const GAMES: str = "bloodbit.games"
+
+/// Saves the whole game under a name as a text file, which a person and an agent can read and change: `app.save_game("quick", me)`. The struct of the game needs `@derive(papers.Kept)`.
+/// It lies beside the other saves as `NAME.scene`. A run without a window keeps it only until its end.
+pub fn App.save_game<G: papers.Kept>(mut app: App, name: str, game: G) {
+    let text = app.game_text(game)
+    let _ = app.saves.games.insert(name.clone(), move text)
+    if !app.saves.fresh.contains(name) { app.saves.fresh.push(name.clone()) }
+    let names: Vec<str> = []
+    for one in app.saves.games.keys() { names.push(one.clone()) }
+    names.sort()
+    app.save(GAMES, names)
+}
+
+/// Goes back to a saved game: `if app.load_game("quick", mut me) { ... }`, in `turn` and not in `start`. Without one of this name it takes the file `assets/NAME.scene` of the game, which needs some frames: ask again.
+/// False when there is none, or when its text is wrong: then nothing changes, and `app.faults` says why.
+pub fn App.load_game<G: papers.Kept>(mut app: App, name: str, mut game: G) -> bool {
+    if app.saves.games.lookup_str(name) is .Some(kept) { let text = kept.clone(); return app.read_game(text, mut game, "$name.scene") }
+    let path = asset(name, "scene")
+    let bytes = app.bytes(path) ?? return false
+    if bytes.is_empty() { return false }
+    app.read_game(std.text.from_utf8(bytes) ?? "", mut game, path)
+}
+
+/// The names of the saved games, for a menu.
+pub fn App.saved_games(app: App) -> Vec<str> { let names: Vec<str> = []; for one in app.saves.games.keys() { names.push(one.clone()) }; names.sort(); names }
+
+/// The file of a saved game, in a folder with the name of the file of the other saves.
+fn Saves.game_file(saves: Saves, name: str) -> str {
+    let folder = if saves.path.ends_with(".save") { saves.path[0..saves.path.len() - 5].clone() } else { "${saves.path}.games" }
+    "$folder/${file_name(name)}.scene"
+}
 
 fn sum_of(bytes: [u8]) -> u64 {
     let sum = std.hash.Xxh64.new(0)
@@ -59,24 +96,36 @@ fn kept_in(bytes: [u8]) -> Option<std.Map<str, Vec<u8>>> {
     } catch { _ => .None }
 }
 
-/// The file with the saves of a game. Letters that a file cannot have become `_`.
-fn Place.saves(place: Place, title: str) -> str {
+/// Letters that a file cannot have become `_`.
+fn file_name(title: str) -> str {
     let name = ""
     for at in 0..title.len {
         let one = title.byte(at)
         if one >= 48 && one <= 57 || one >= 65 && one <= 90 || one >= 97 && one <= 122 || one == 45 { name.push(title[at..at + 1]) } else { name.push("_") }
     }
-    "${place.home}/$name.save"
+    name
 }
+
+/// The file with the saves of a game.
+fn Place.saves(place: Place, title: str) -> str { "${place.home}/${file_name(title)}.save" }
 
 /// Reads the saves before the game starts. A broken file stays beside the new one.
 fn Saves.read(path: str) -> Saves needs { std.sys.Fs, std.sys.Stdio } {
     if !there(path) { return Saves { path: path.clone() } }
     let bytes = std.sys.Fs.read(path) ?? []
-    if move kept_in(bytes) is .Some(kept) { return Saves { kept: move kept, path: path.clone() } }
+    if move kept_in(bytes) is .Some(kept) {
+        let saves = Saves { kept: move kept, path: path.clone() }
+        saves.read_games()
+        return saves
+    }
     std.sys.Stdio.eprintln("The saved file `$path` is broken, so the game starts without it. It is now `$path.broken`.")
     put_file("$path.broken", bytes)
     Saves { path: path.clone() }
+}
+
+fn Saves.read_games(mut saves: Saves) needs { std.sys.Fs } {
+    let names = value_of<Vec<str>>(saves.kept.lookup_str(GAMES) ?? return) ?? return
+    for name in names { let bytes = std.sys.Fs.read(saves.game_file(name)) ?? continue; let _ = saves.games.insert(name.clone(), std.text.from_utf8(bytes) ?? continue) }
 }
 
 fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
@@ -89,6 +138,8 @@ fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
 }
 
 fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
+    let fresh = std.mem.take(mut saves.fresh)
     if !std.mem.replace(mut saves.changed, false) || saves.path == "" { return }
+    for name in fresh { if saves.games.lookup_str(name) is .Some(text) { put_file(saves.game_file(name), std.bytes.of_str(text)) } }
     put_file(saves.path, saves.whole())
 }

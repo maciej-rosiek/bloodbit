@@ -1,21 +1,23 @@
 /// Reads a text file in the form of TOML, and remembers the line of each value. A line with a mistake is left out and told; the others count.
-namespace bloodbit
+namespace papers
 
-/// Value stands at one place of a file. Lists and tables name other places by their number.
-enum Value { Nothing, Whole(i64), Broken(f64), Word(str), Truth(bool), List(Vec<u32>), Table(Vec<(str, u32)>) }
+/// A value stands at one place of a file. `Small` and `Colour` are only written; a reader finds `Broken` or `Whole` in their place.
+/// Lists and tables name other places by their number.
+pub enum Value { Nothing, Whole(i64), Broken(f64), Word(str), Truth(bool), List(Vec<u32>), Table(Vec<(str, u32)>), Small(f32), Colour(u32) }
 
-struct Spot { line: u32, what: Value }
+/// A value with the line where it stands.
+pub struct Spot { pub line: u32, pub what: Value }
 
 /// A file of the game as its values, and what is wrong with it.
 pub struct Paper {
-    file: str
-    spots: Vec<Spot> = []
+    pub file: str = ""
+    pub spots: Vec<Spot> = []
     /// One text for each mistake, with the file and the line.
     pub faults: Vec<str> = []
     /// The names of entries in other files: their kind, the name and the line.
-    links: Vec<(str, str, u32)> = []
+    pub links: Vec<(str, str, u32)> = []
     /// The names on the way to the value that is read now.
-    names: Vec<str> = []
+    pub names: Vec<str> = []
 }
 
 struct Reader { text: Vec<u8>, at: u64 = 0, line: u32 = 1, paper: Paper
@@ -26,30 +28,32 @@ struct Reader { text: Vec<u8>, at: u64 = 0, line: u32 = 1, paper: Paper
 /// Lists in lists in lists: more than that nobody writes.
 const DEEPEST: u32 = 32
 
-fn Value.word(what: Value) -> str {
+/// What it is, for a mistake: "the number 3".
+pub fn Value.word(what: Value) -> str {
     match what {
         .Nothing => "nothing", .Whole(number) => "the number $number", .Broken(number) => "the number $number", .Word(word) => "the text \"$word\"", .Truth(yes) => "$yes",
-        .List(_) => "a list", .Table(_) => "a table",
+        .List(_) => "a list", .Table(_) => "a table", .Small(number) => "the number $number", .Colour(colour) => "the number $colour",
     }
 }
 
-fn Paper.fault(mut me: Paper, line: u32, words: str) { me.faults.push("${me.file}:$line: $words") }
+/// Tells a mistake in this line.
+pub fn Paper.fault(mut me: Paper, line: u32, words: str) { me.faults.push("${me.file}:$line: $words") }
 
-fn Paper.add(mut me: Paper, line: u32, move what: Value) -> u32 { me.spots.push(Spot { line, what }); me.spots.len().to_u32() - 1 }
+/// Puts a value on the paper and gives its place.
+pub fn Paper.add(mut me: Paper, line: u32, move what: Value) -> u32 { me.spots.push(Spot { line, what }); me.spots.len().to_u32() - 1 }
 
 /// The place with a name in a table.
-fn Paper.under(me: Paper, table: u32, name: str) -> Option<u32> {
+pub fn Paper.under(me: Paper, table: u32, name: str) -> Option<u32> {
     if me.spots[table.to_u64()].what is .Table(entries) { for one in entries { if one.0 == name { return .Some(one.1) } } }
     .None
 }
 
 /// Gives a table a new entry; false when the name is there already.
-fn Paper.give(mut me: Paper, table: u32, name: str, spot: u32, line: u32) -> bool {
+pub fn Paper.give(mut me: Paper, table: u32, name: str, spot: u32, line: u32) -> bool {
     if me.under(table, name) is .Some(old) { me.fault(line, "`$name` is there twice, the first time in line ${me.spots[old.to_u64()].line}"); return false }
-    if me.spots[table.to_u64()].what is .Table(entries) {
-        let more = entries.clone()
-        more.push((name.clone(), spot))
-        me.spots[table.to_u64()].what = .Table(move more)
+    if move std.mem.replace(mut me.spots[table.to_u64()].what, .Nothing) is .Table(entries) {
+        entries.push((name.clone(), spot))
+        me.spots[table.to_u64()].what = .Table(move entries)
     }
     true
 }

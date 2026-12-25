@@ -103,6 +103,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
+| A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
 | A character that stands, walks, runs, jumps and falls by its speed; feet on steps and slopes, a head that looks, a hand that reaches | `CCDIKSolver`, own code | `scene.stride`, `scene.plant`, `scene.gaze`, `scene.reach`, `examples/trek` |
 | Clips that move their figure over the ground, steps of the feet, moments of a clip with a name | (own code) | `scene.moved`, `scene.stepped`, `scene.mark`, `scene.marked`, `examples/trek` |
@@ -187,7 +188,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Save and load** ([#31](https://github.com/maciej-rosiek/bloodbit/issues/31)) of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:

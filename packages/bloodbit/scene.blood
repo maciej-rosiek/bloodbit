@@ -14,16 +14,16 @@ pub const Material.NONE: Material = Material { index: 0xFFFF_FFFF, age: 0 }
 pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
 
 /// The kind of a light: `sun`, `lamp` and `spot` set it.
-@derive(Copy, Eq, std.Show) pub enum Shine { Directional, Point, Spot }
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Shine { Directional, Point, Spot }
 
 /// A light of `Scene.sun`, `Scene.lamp` or `Scene.spot`. It shines along the way that its node looks; a lamp shines everywhere.
-@derive(Copy, std.Show) pub struct Light {
+@derive(Copy, std.Show, papers.Kept) pub struct Light {
     pub at: geo.Vec3 = geo.Vec3.ZERO
     /// Where a sun and a spot shine to, in the world.
     pub to: geo.Vec3 = geo.Vec3.ZERO
     pub parent: Node = Node.NONE
     kind: Shine = Shine.Point
-    pub colour: u32 = WHITE
+    @papers.Kept(how: "colour") pub colour: u32 = WHITE
     /// White paper is white in a sun of 1, and one metre from a lamp or a spot of 1.
     pub energy: f32 = 1.7
     pub shadow: bool = true
@@ -36,7 +36,7 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     pub soft: f32 = 0.3
 }
 
-@derive(Copy, std.Show) pub struct Lens {
+@derive(Copy, std.Show, papers.Kept) pub struct Lens {
     /// Where the camera stands and looks when it is made.
     pub at: geo.Vec3 = geo.Vec3.ZERO
     pub to: geo.Vec3 = geo.Vec3.FORWARD
@@ -48,17 +48,17 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     pub far: f32 = 500.0
 }
 
-@derive(Copy, std.Show) enum What { Group, Mesh { geometry: Geometry, material: Material }, Light(Light), Camera(Lens), Particles(u32) }
+@derive(Copy, std.Show, papers.Kept) enum What { Group, Mesh { geometry: Geometry, material: Material }, Light(Light), Camera(Lens), Particles(u32) }
 
-struct Entry {
+@derive(papers.Kept) struct Entry {
     age: u32 = 0
     /// For those who look for mistakes, and for the limbs of models.
     name: str = ""
     /// The variable that held it first, for tools only.
     variable: str = ""
-    alive: bool = false
+    @papers.Kept(how: "not") alive: bool = false
     parent: Node = Node {}
-    children: Vec<Node> = []
+    @papers.Kept(how: "not") children: Vec<Node> = []
     at: geo.Vec3 = geo.Vec3.ZERO
     turn: geo.Quat = geo.Quat {}
     stretch: geo.Vec3 = geo.Vec3.ONE
@@ -106,7 +106,7 @@ fn Places.leave(mut me: Places, index: u32, age: u32) -> bool {
 fn put_at<T>(mut list: Vec<T>, index: u32, move thing: T) { if index.to_u64() == list.len() { list.push(move thing) } else { list[index.to_u64()] = move thing } }
 
 /// A material before the renderer has it: the text of its look and what it is given.
-struct Skin { text: str, numbers: Vec<(str, Vec<f32>)> = [], pictures: Vec<(str, Texture)> = [], version: u32 = 1, bones: bool = false, order: i32 = 0 }
+struct Skin { standard: Option<Standard> = Option.None, text: str, numbers: Vec<(str, Vec<f32>)> = [], pictures: Vec<(str, Texture)> = [], version: u32 = 1, bones: bool = false, order: i32 = 0 }
 
 /// Red, green, blue and alpha of each pixel, a byte each, from the top left.
 pub struct Pixels {
@@ -120,13 +120,17 @@ pub struct Pixels {
     packed: bool = false
     /// Light of any strength: `bytes` holds four numbers of 16 bits for each pixel.
     wide: bool = false
+    /// The file that it came from, and which picture of it. Empty when the game made the pixels.
+    source: str = ""
+    /// The pixels that the game made, for a saved game. The others are only on the card.
+    own: Vec<u8> = []
 }
 
 /// The sky: seen behind everything, and its light on all things.
-@derive(Copy, std.Show) pub struct Sky {
-    pub top: u32 = 0x4078cc
-    pub horizon: u32 = 0xbfd9ed
-    pub ground: u32 = 0x5c544d
+@derive(Copy, std.Show, papers.Kept) pub struct Sky {
+    @papers.Kept(how: "colour") pub top: u32 = 0x4078cc
+    @papers.Kept(how: "colour") pub horizon: u32 = 0xbfd9ed
+    @papers.Kept(how: "colour") pub ground: u32 = 0x5c544d
     pub energy: f32 = 0.6
     /// A picture of all ways, twice as wide as high, instead of the colours. `App.texture` reads `.hdr` files with their true light.
     pub picture: Texture = Texture.NONE
@@ -134,7 +138,7 @@ pub struct Pixels {
     pub turn: f32 = 0.0
 }
 
-@derive(Copy, Eq, std.Show) pub enum Tone { Neutral, Filmic, Clip }
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Tone { Neutral, Filmic, Clip }
 
 pub struct Scene {
     /// The first place belongs to nobody. It takes what a game does to a node that is gone.
@@ -300,13 +304,13 @@ fn Scene.skin(mut me: Scene, move skin: Skin) -> Material {
 /// Gives the memory back. Nodes that still have the material are not seen any more.
 pub fn Scene.free_material(mut me: Scene, material: Material) { if me.skin_places.leave(material.index, material.age) { me.skins[material.index.to_u64()] = Skin { text: "" } } }
 
-fn Scene.skin_of(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(false), numbers: standard.numbers(), pictures: standard.pictures() }) }
+fn Scene.skin_of(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { standard: .Some(standard), text: standard.text(false), numbers: standard.numbers(), pictures: standard.pictures() }) }
 
 /// A material for many things that the game changes later with `Scene.change`: `app.scene.material(colour: 0xffc94d, metalness: 1.0)`.
 pub fn Scene.material(mut me: Scene, standard: Standard = Standard {}) -> Material { me.skin_of(standard) }
 
 /// The same for corners that bones move.
-fn Scene.bone_material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { text: standard.text(true), numbers: standard.numbers(), pictures: standard.pictures(), bones: true }) }
+fn Scene.bone_material(mut me: Scene, standard: Standard) -> Material { me.skin(Skin { standard: .Some(standard), text: standard.text(true), numbers: standard.numbers(), pictures: standard.pictures(), bones: true }) }
 
 /// A material with a look of your own, written in the shading language of Godot.
 pub fn Scene.shader(mut me: Scene, text: str) -> Material { me.skin(Skin { text: text.clone() }) }
@@ -319,7 +323,7 @@ pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
     let bones = me.skins[at].bones
     let pictures = standard.pictures()
     for (name, texture) in me.skins[at].pictures { if name == "moves" { pictures.push((name.clone(), texture)) } }
-    me.skins[at] = Skin { text: standard.text(bones), numbers: standard.numbers(), pictures, version, bones }
+    me.skins[at] = Skin { standard: .Some(standard), text: standard.text(bones), numbers: standard.numbers(), pictures, version, bones }
 }
 
 /// Gives a look of your own the numbers for one of its uniforms.

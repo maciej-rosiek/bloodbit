@@ -1,0 +1,90 @@
+namespace bump
+
+/// A pile of planks, a chain with a ball, a wheel with a motor, a slope of triangles and a land of heights.
+fn a_pile() -> (Space, Vec<Body>) {
+    let space = Space {}
+    let all: Vec<Body> = []
+    space.add(.Box { size: geo.vec3(80.0, 1.0, 80.0) }, geo.vec3(0.0, -0.5, 0.0))
+    let gone = space.add(.Ball { radius: 1.0 }, geo.vec3(30.0, 5.0, 0.0), heavy: 1.0)
+    for i in 0i32..24 {
+        let floor = i / 3
+        let turn = geo.Quat.turned(geo.Vec3.UP, if floor % 2 == 0 { 0.0 } else { geo.PI * 0.5 })
+        all.push(space.add(.Box { size: geo.vec3(3.0, 0.5, 0.9) }, turn.apply(geo.vec3(0.0, 0.25 + floor.to_f32() * 0.5, (i % 3 - 1).to_f32())), turn: turn, heavy: 8.0, grip: 0.45, tag: i.to_u64()))
+    }
+    space.remove(gone)
+    let before = Body.NONE
+    for i in 0..5 {
+        let at = geo.vec3(-6.0 + i.to_f32() * 0.8, 5.0, 0.0)
+        let link = space.add(.Capsule { radius: 0.09, height: 0.78 }, at, turn: geo.Quat.turned(geo.Vec3.BACK, geo.PI * 0.5), heavy: 20.0)
+        space.pin(link, before, at.sub(geo.vec3(0.4, 0.0, 0.0)))
+        before = link
+        all.push(link)
+    }
+    let ball = space.add(.Ball { radius: 0.9 }, geo.vec3(-2.0, 5.0, 0.0), heavy: 700.0)
+    space.weld(ball, before, geo.vec3(-2.6, 5.0, 0.0))
+    all.push(ball)
+    let beam = Shape.Box { size: geo.vec3(4.0, 0.5, 0.3) }
+    let cross = space.group([Piece { shape: beam }, Piece { shape: beam, turn: geo.Quat.turned(geo.Vec3.UP, geo.PI * 0.5) }])
+    let wheel = space.add(cross, geo.vec3(4.0, 0.55, 0.0), heavy: 60.0)
+    space.hinge(wheel, Body.NONE, geo.vec3(4.0, 0.55, 0.0), geo.Vec3.UP, speed: 1.5, force: 900.0)
+    all.push(wheel)
+    let slope = space.solid([geo.vec3(0.0, 0.0, 0.0), geo.vec3(6.0, 3.0, 0.0), geo.vec3(6.0, 3.0, 6.0), geo.vec3(0.0, 0.0, 6.0)], [0, 1, 2, 0, 2, 3])
+    space.add(slope, geo.vec3(8.0, 0.0, 8.0))
+    all.push(space.add(.Ball { radius: 0.4 }, geo.vec3(13.0, 4.0, 11.0), heavy: 5.0, bounce: 0.6))
+    let heights: Vec<f32> = []
+    for i in 0..81u64 { heights.push(geo.sin(i.to_f32())) }
+    space.add(space.land(heights, 9, 1.0), geo.vec3(-12.0, 1.0, 12.0))
+    all.push(space.add(.Capsule { radius: 0.3, height: 1.4 }, geo.vec3(-12.2, 4.0, 12.1), heavy: 70.0))
+    (space, all)
+}
+
+fn from_paper(text: str) -> (Space, Vec<str>) {
+    let paper = papers.read_paper("pile", std.bytes.of_str(text))
+    let space = papers.Kept.read<Space>(mut paper, 0)
+    (move space, paper.faults.clone())
+}
+
+test "a space that is written and read goes on in the same way, bit for bit" {
+    let (space, all) = a_pile()
+    for _ in 0..70 { space.step(1.0 / 60.0) }
+    let text = papers.text_of(space)
+    let (same, faults) = from_paper(text)
+    assert faults == []
+    assert papers.text_of(same) == text
+    assert same.count() == space.count()
+    let moved: f32 = 0.0
+    for turn in 0..240 {
+        if turn == 100 {
+            let (a, b) = (space.add(.Ball { radius: 0.5 }, geo.vec3(0.2, 9.0, 0.1), heavy: 30.0), same.add(.Ball { radius: 0.5 }, geo.vec3(0.2, 9.0, 0.1), heavy: 30.0))
+            assert a == b
+            all.push(a)
+        }
+        if turn == 160 { space.remove(all[3]); same.remove(all[3]) }
+        space.step(1.0 / 60.0)
+        same.step(1.0 / 60.0)
+        assert space.knocks.len() == same.knocks.len()
+        for body in all {
+            let (a, b) = (space.at(body), same.at(body))
+            assert a.x.to_bits() == b.x.to_bits() && a.y.to_bits() == b.y.to_bits() && a.z.to_bits() == b.z.to_bits()
+            assert space.asleep(body) == same.asleep(body)
+            moved += space.speed(body).length()
+        }
+    }
+    assert moved > 100.0
+}
+
+test "a person can change a body, take one away and add one" {
+    let (space, faults) = from_paper("[body.0]\nshape = { Box = { size = [10, 1, 10] } }\n[body.4]\nshape = { Ball = { radius = 0.5 } }\nat = [0, 3, 0]\nheavy = 2\n")
+    assert faults == []
+    assert space.count() == 2
+    let ball = Body { index: 4, age: 0 }
+    for _ in 0..200 { space.step(1.0 / 60.0) }
+    assert std.f32.abs(space.at(ball).y - 1.0) < 0.02
+    assert space.add(.Ball { radius: 0.1 }, geo.Vec3.ZERO).index < 4
+}
+
+test "wrong places in a file are told, and break nothing" {
+    let (space, faults) = from_paper("[body.1]\nshape = { Solid = { index = 7 } }\n[body.99999999999]\nshape = { Ball = { radius = 1 } }\n[solid.0]\npoints = [0, 0, 0]\ncorners = [0, 1, 2]\n[solid.1]\nheights = [1, 2]\nacross = 0\n[joint.0]\ntie = \"Pin\"\nbody_one = 3\nbody_other = \"none\"\ninner_one = [0, 0, 0]\ninner_other = [0, 0, 0]\n[body.2]\nshape = 3\n")
+    assert faults.len() == 6
+    space.step(0.1)
+}

@@ -1,0 +1,445 @@
+/// A whole game as text, and back: the scene, and the struct of the game with its bodies.
+namespace bloodbit
+
+impl papers.Kept for Node {
+    fn write(me: Node, mut on: papers.Paper) -> u32 { if me == Node.NONE { on.write_place(papers.NOWHERE, 0) } else { on.write_place(me.index, me.age - 1) } }
+    fn read(mut on: papers.Paper, at: u32) -> Node { let (index, age) = on.read_place(at); if index == papers.NOWHERE { Node.NONE } else { Node { index, age: age + 1 } } }
+}
+impl papers.Kept for Geometry { fn write(me: Geometry, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) } fn read(mut on: papers.Paper, at: u32) -> Geometry { let (index, age) = on.read_place(at); Geometry { index, age } } }
+impl papers.Kept for Material { fn write(me: Material, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) } fn read(mut on: papers.Paper, at: u32) -> Material { let (index, age) = on.read_place(at); Material { index, age } } }
+impl papers.Kept for Texture { fn write(me: Texture, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) } fn read(mut on: papers.Paper, at: u32) -> Texture { let (index, age) = on.read_place(at); Texture { index, age } } }
+impl papers.Kept for Model { fn write(me: Model, mut on: papers.Paper) -> u32 { on.write_place(me.index, me.age) } fn read(mut on: papers.Paper, at: u32) -> Model { let (index, age) = on.read_place(at); Model { index, age } } }
+
+/// A file of another number is of another engine.
+const KEPT_FORM: u32 = 1
+const KEPT_HEAD: str = "# A game of bloodbit, as text. Change what you like: a number, a colour, a place. A field that is not here has its first value.\n# The names of nodes, materials and bodies are their numbers. `pushes` is what the bodies press on each other now; you can delete it.\n\n"
+
+/// So many numbers of a mesh or bytes of a picture fit into a file.
+const MOST_NUMBERS: u64 = 4000000
+const MOST_BYTES: u64 = 4 << 20
+
+@derive(papers.Kept) struct SkinText {
+    standard: Option<Standard> = Option.None
+    shader: str = ""
+    /// What `Scene.give` changed.
+    numbers: Vec<(str, Vec<f32>)> = []
+    pictures: Vec<(str, Texture)> = []
+    bones: bool = false
+    order: i32 = 0
+    /// Equal things share it by themselves.
+    shared: bool = false
+    age: u32 = 0
+}
+
+@derive(Copy, Eq, papers.Kept) enum Layout { Full, Plain, Half }
+
+@derive(papers.Kept) struct ShapeText { basic: Option<Form> = Option.None, layout: Layout = Layout.Full, numbers: Vec<f32> = [], corners: Vec<u32> = [], age: u32 = 0 }
+
+@derive(papers.Kept) struct PictureText { source: str = "", width: u32 = 1, height: u32 = 1, single: bool = false, wide: bool = false, bytes: Vec<u8> = [], age: u32 = 0 }
+
+/// A model stays in its file. Here is which geometries, textures and materials of the scene are its own.
+@derive(papers.Kept) struct ModelText { file: str = "", geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], age: u32 = 0 }
+
+@derive(papers.Kept) struct SceneText {
+    eye: Node = Node.NONE
+    @papers.Kept(how: "colour") background: u32 = 0x1f2126
+    sky: Option<Sky> = Option.Some(Sky {})
+    surroundings: Option<Surroundings> = Option.None
+    @papers.Kept(how: "colour") ambient: u32 = 0x4d525c
+    tone: Tone = Tone.Neutral
+    exposure: f32 = 1.0
+    view: View = View.Picture
+    ray_tracing: bool = false
+    sampled_lights: Vec<Light> = []
+    filter_light: bool = true
+    motion_blur: f32 = 0.0
+    fog: Option<Fog> = Option.None
+    bloom: Option<Bloom> = Option.None
+    occlusion: Option<Occlusion> = Option.None
+    grade: Option<Grade> = Option.None
+    time: f32 = 0.0
+    node: papers.Rows<Entry> = papers.Rows<Entry> {}
+    material: papers.Rows<SkinText> = papers.Rows<SkinText> {}
+    geometry: papers.Rows<ShapeText> = papers.Rows<ShapeText> {}
+    texture: papers.Rows<PictureText> = papers.Rows<PictureText> {}
+    model: papers.Rows<ModelText> = papers.Rows<ModelText> {}
+    puppet: papers.Rows<Puppet> = papers.Rows<Puppet> {}
+    tweens: Vec<Tween> = []
+    particles: papers.Rows<Cloud> = papers.Rows<Cloud> {}
+    words: papers.Rows<Written> = papers.Rows<Written> {}
+    table: papers.Rows<Colours> = papers.Rows<Colours> {}
+    pictures_of_folders: Vec<(str, Texture)> = []
+    /// Numbers that a new thing gets, the last one first, each with its age.
+    free_nodes: Vec<(u32, u32)> = []
+    free_materials: Vec<(u32, u32)> = []
+    free_geometries: Vec<(u32, u32)> = []
+    free_textures: Vec<(u32, u32)> = []
+    free_models: Vec<(u32, u32)> = []
+    free_puppets: Vec<u32> = []
+}
+
+@derive(papers.Kept) struct AppText { form: u32 = 0, time: f32 = 0.0, before: f32 = -1.0, camera: Hand = Hand.Game, chance: geo.Chance = geo.Chance.new(1) }
+
+fn Pixels.remember(mut me: Pixels) { if me.source == "" && me.bytes.len() > 0 && me.bytes.len() <= MOST_BYTES { me.own = me.bytes.clone() } }
+
+fn Places.freed(me: Places) -> Vec<(u32, u32)> {
+    let all: Vec<(u32, u32)> = []
+    for index in me.free { all.push((index, me.ages[index.to_u64()])) }
+    all
+}
+
+/// The scene as values that a file can hold. What it cannot hold goes to `lost`.
+fn Scene.told(me: Scene, files: std.Map<str, Model>, mut lost: Vec<str>) -> SceneText {
+    let text = SceneText {
+        eye: me.eye, background: me.background, sky: me.sky, surroundings: me.surroundings, ambient: me.ambient, tone: me.tone, exposure: me.exposure, view: me.view, ray_tracing: me.ray_tracing
+        sampled_lights: me.sampled_lights.clone(), filter_light: me.filter_light, motion_blur: me.motion_blur, fog: me.fog, bloom: me.bloom, occlusion: me.occlusion, grade: me.grade, time: me.time
+        tweens: me.tweens.clone(), free_materials: me.skin_places.freed(), free_geometries: me.geometry_places.freed(), free_textures: me.texture_places.freed(), free_models: me.kit_places.freed(), free_puppets: me.free_puppets.clone()
+    }
+    for index in me.free { text.free_nodes.push((index, me.entries[index.to_u64()].age)) }
+    for i in 1..me.entries.len() {
+        if !me.entries[i].alive { continue }
+        let one = me.entries[i].clone()
+        if one.age == 1 { one.age = 0 }
+        if one.waits { lost.push("node $i waits for its model") }
+        text.node.all.push((i.to_u32(), move one))
+    }
+    let from_models: std.Set<(u32, bool)> = std.Set.new()
+    for i in 0..me.kits.len() {
+        if me.kit_places.ages[i] % 2 == 1 { continue }
+        let kit = me.kits[i]
+        let one = ModelText { geometries: kit.geometries.clone(), textures: kit.textures.clone(), materials: kit.materials.clone(), skinned: kit.skinned.clone(), age: me.kit_places.ages[i] }
+        for (path, model) in files.entries() { if model.index.to_u64() == i && model.age == one.age { one.file = path.clone() } }
+        for geometry in kit.geometries { from_models.insert((geometry.index, true)) }
+        for texture in kit.textures { from_models.insert((texture.index, false)) }
+        text.model.all.push((i.to_u32(), move one))
+    }
+    for i in 0..me.skins.len() { if me.skin_places.ages[i] % 2 == 0 { text.material.all.push((i.to_u32(), me.skin_text(i))) } }
+    for i in 0..me.geometries.len() {
+        if me.geometry_places.ages[i] % 2 == 1 || from_models.contains((i.to_u32(), true)) { continue }
+        let one = ShapeText { basic: me.shared.form_of.lookup(Geometry { index: i.to_u32(), age: me.geometry_places.ages[i] }), age: me.geometry_places.ages[i] }
+        let mesh = me.geometries[i]
+        if one.basic is .None {
+            if mesh.numbers.len() > MOST_NUMBERS { lost.push("geometry $i has ${mesh.indices.len() / 3} triangles, more than a file can hold") }
+            else { one.layout = match mesh.form { .Full => .Full, .Plain => .Plain, .Half => .Half }; one.numbers = mesh.numbers.clone(); one.corners = mesh.indices.clone() }
+        }
+        text.geometry.all.push((i.to_u32(), move one))
+    }
+    for i in 0..me.textures.len() {
+        if me.texture_places.ages[i] % 2 == 1 || from_models.contains((i.to_u32(), false)) { continue }
+        let pixels = me.textures[i]
+        let one = PictureText { source: pixels.source.clone(), width: pixels.width, height: pixels.height, single: pixels.single, wide: pixels.wide, age: me.texture_places.ages[i] }
+        if pixels.source == "" {
+            one.bytes = if pixels.bytes.is_empty() { pixels.own.clone() } else { pixels.bytes.clone() }
+            if one.bytes.is_empty() || one.bytes.len() > MOST_BYTES { lost.push("texture $i is larger than 1024 x 1024 pixels, or it came ready made") }
+        }
+        text.texture.all.push((i.to_u32(), move one))
+    }
+    for i in 0..me.puppets.len() { if me.alive(me.puppets[i].node) { text.puppet.all.push((i.to_u32(), me.puppets[i].clone())) } }
+    for i in 0..me.clouds.len() { if me.clouds[i].alive { text.particles.all.push((i.to_u32(), me.clouds[i].clone())) } }
+    for i in 0..me.written.len() { text.words.all.push((i.to_u32(), me.written[i].clone())) }
+    for i in 0..me.tables.len() { text.table.all.push((i.to_u32(), me.tables[i].clone())) }
+    let names: Vec<str> = []
+    for name in me.shared_textures.keys() { names.push(name.clone()) }
+    names.sort()
+    for name in names { if me.shared_textures.lookup(name) is .Some(texture) { if me.texture_places.has(texture.index, texture.age) { text.pictures_of_folders.push((name.clone(), texture)) } } }
+    text
+}
+
+fn Scene.skin_text(me: Scene, i: u64) -> SkinText {
+    let skin = me.skins[i]
+    let one = SkinText { standard: skin.standard, bones: skin.bones, order: skin.order, age: me.skin_places.ages[i], shared: me.shared.look_of.contains(Material { index: i.to_u32(), age: me.skin_places.ages[i] }) }
+    let plain = if skin.standard is .Some(standard) { Skin { text: standard.text(skin.bones), numbers: standard.numbers(), pictures: standard.pictures() } } else { Skin { text: "" } }
+    if plain.text != skin.text { one.shader = skin.text.clone() }
+    for number in skin.numbers { if !plain.numbers.contains(number) { one.numbers.push(number.clone()) } }
+    for picture in skin.pictures { if !plain.pictures.contains(picture) { one.pictures.push(picture.clone()) } }
+    one
+}
+
+/// The whole game as text: the scene, the camera, the dice, and the struct of the game, which needs `@derive(papers.Kept)`.
+/// What a text cannot hold is told as a trouble, for example a node whose model is not read yet.
+pub fn App.game_text<G: papers.Kept>(mut app: App, game: G) -> str {
+    let on = papers.Paper {}
+    let table = papers.begin(mut on)
+    let first = AppText { form: KEPT_FORM, time: app.time, before: app.before, camera: app.hand, chance: app.chance.clone() }
+    papers.put<AppText>(mut on, table, "app", first)
+    papers.put<G>(mut on, table, "game", game)
+    let lost: Vec<str> = []
+    papers.put<SceneText>(mut on, table, "scene", app.scene.told(app.files.known, mut lost))
+    for one in lost { app.scene.trouble("the saved game lacks something: $one") }
+    "$KEPT_HEAD${on.print(table)}"
+}
+
+/// Puts the game back to a text of `game_text`: the scene and `game` are as they were, and all nodes, materials and bodies have their old names.
+/// False when the text is wrong, and then nothing changes; `app.faults` has the mistakes with their lines. Models, pictures and tables stay in their files, so `start` must ask for the same ones.
+pub fn App.read_game<G: papers.Kept>(mut app: App, text: str, mut game: G, name: str = "game") -> bool {
+    let on = papers.read_paper(name, std.bytes.of_str(text))
+    if on.under(0, "app") is .None { on.fault(1, "this is no game of bloodbit: the part [app] is missing") }
+    papers.known_names(mut on, 0, "app game scene")
+    let first = papers.wanted<AppText>(mut on, 0, "app")
+    if on.faults.is_empty() && first.form != KEPT_FORM { on.fault(1, "this file has the form ${first.form}, and this engine reads the form $KEPT_FORM${if first.form > KEPT_FORM { ": it is from a newer engine" } else { "" }}") }
+    if on.faults.is_empty() {
+        let scene = papers.wanted<SceneText>(mut on, 0, "scene")
+        let new = papers.wanted<G>(mut on, 0, "game")
+        if app.loading().left > 0 || app.files.waits() { on.fault(1, "files of the game are still on their way: load it when `app.loading().left` is 0, and not in `start`") }
+        if on.faults.is_empty() { for wrong in app.scene.cannot_be(scene, app.files.known) { on.fault(1, wrong) } }
+        if on.faults.is_empty() {
+            app.become_scene(move scene)
+            game = move new
+            app.time = first.time
+            app.before = first.before
+            app.hand = first.camera
+            app.chance = first.chance.clone()
+        }
+    }
+    for fault in on.faults { app.fault(fault) }
+    on.faults.is_empty()
+}
+
+fn Files.waits(me: Files) -> bool { me.pictures.len() + me.models.len() + me.materials.len() + me.tables.len() + me.shapes.len() > 0 }
+
+/// What in the text does not belong together, or is not there.
+fn Scene.cannot_be(me: Scene, text: SceneText, files: std.Map<str, Model>) -> Vec<str> {
+    let wrong: Vec<str> = []
+    let above: std.Map<u32, Node> = std.Map.new()
+    for one in text.node.all { if one.0 == 0 { wrong.push("scene.node.0: the numbers of nodes begin with 1") }; let _ = above.insert(one.0, one.1.parent) }
+    for one in text.node.all {
+        let next = one.1.parent
+        let steps: u64 = 0
+        while next != Node.NONE {
+            next = above.lookup(next.index) ?? { wrong.push("scene.node.${one.0}: its parent is not there"); break }
+            steps += 1
+            if steps > text.node.all.len() { wrong.push("scene.node.${one.0}: it stands on itself"); break }
+        }
+    }
+    let materials: std.Set<u32> = std.Set.new()
+    for one in text.material.all { materials.insert(one.0) }
+    let models: std.Map<u32, u64> = std.Map.new()
+    for one in text.model.all {
+        let kit = me.kit_for(one.0, one.1, files) ?? { wrong.push("scene.model.${one.0}: the game does not have ${if one.1.file == "" { "this model, which it made itself" } else { "`${one.1.file}`" }}; ask for it in `start`"); continue }
+        let own = me.kits[kit]
+        if own.geometries.len() != one.1.geometries.len() || own.textures.len() != one.1.textures.len() || own.materials.len() != one.1.materials.len() || own.skinned.len() != one.1.skinned.len() { wrong.push("scene.model.${one.0}: `${one.1.file}` is another model than before") }
+        let _ = models.insert(one.0, kit)
+    }
+    for one in text.geometry.all {
+        let shape = one.1
+        let each: u64 = if shape.layout == .Full { stage.CORNER } else { 9 }
+        if shape.basic is .Some(_) { continue }
+        if shape.numbers.len() % each != 0 || shape.corners.len() % 3 != 0 { wrong.push("scene.geometry.${one.0}: a corner needs $each numbers, and a triangle 3 corners"); continue }
+        for corner in shape.corners { if corner.to_u64() * each >= shape.numbers.len() { wrong.push("scene.geometry.${one.0}: there is no corner $corner"); break } }
+    }
+    for one in text.texture.all {
+        let picture = one.1
+        let need = picture.width.to_u64() * picture.height.to_u64() * (if picture.wide { 8u64 } else { 4 })
+        if picture.source == "" { if picture.bytes.len() != need || need == 0 { wrong.push("scene.texture.${one.0}: ${picture.width} x ${picture.height} pixels need $need bytes, not ${picture.bytes.len()}") } }
+        else if picture.source != WORDS && me.texture_from(picture.source, []) is .None { wrong.push("scene.texture.${one.0}: the game does not have `${picture.source}`; ask for it in `start`") }
+    }
+    let puppets: std.Map<u32, u64> = std.Map.new()
+    for one in text.puppet.all {
+        let puppet = one.1
+        let kit = models.lookup(puppet.model.index) ?? { wrong.push("scene.puppet.${one.0}: its model is not there"); continue }
+        let model = me.kits[kit].model
+        let good = puppet.limbs.len() == model.limbs.len() && above.contains(puppet.node.index)
+        for limb in puppet.limbs { good = good && above.contains(limb.index) }
+        for player in puppet.players { good = good && player.clip < model.clips.len() }
+        if !good { wrong.push("scene.puppet.${one.0}: it does not belong to its model") }
+        let _ = puppets.insert(one.0, model.skeletons.len())
+    }
+    for one in text.node.all {
+        if one.1.puppet is .Some(puppet) { if !puppets.contains(puppet) { wrong.push("scene.node.${one.0}: there is no puppet $puppet") } }
+        if one.1.strings is .Some(strings) { if strings.skeleton.to_u64() >= (puppets.lookup(strings.puppet) ?? 0) { wrong.push("scene.node.${one.0}: there are no such bones") } }
+    }
+    for one in text.particles.all { if one.1.numbers.len() % 20 != 0 || !materials.contains(one.1.material.index) || !above.contains(one.1.node.index) { wrong.push("scene.particles.${one.0}: its node, its material or some of its numbers are missing") } }
+    for one in text.table.all { if one.1.bytes.len() != (one.1.size * one.1.size * one.1.size * 4).to_u64() { wrong.push("scene.table.${one.0}: the colours do not have the size ${one.1.size}") } }
+    if text.grade is .Some(grade) { if grade.table.index.to_u64() >= text.table.all.len() { wrong.push("scene.grade: there is no table ${grade.table.index}") } }
+    wrong
+}
+
+/// The place of the same model in this scene.
+fn Scene.kit_for(me: Scene, index: u32, text: ModelText, files: std.Map<str, Model>) -> Option<u64> {
+    if text.file == "" { return if me.kit_places.has(index, text.age) { .Some(index.to_u64()) } else { .None } }
+    let model = files.lookup(text.file) ?? return .None
+    if me.kit_places.has(model.index, model.age) { .Some(model.index.to_u64()) } else { .None }
+}
+
+/// A texture of the scene that came from this place, but none of `used`.
+fn Scene.texture_from(me: Scene, source: str, used: Vec<u32>) -> Option<u32> {
+    for i in 0..me.textures.len() { if me.texture_places.ages[i] % 2 == 0 && me.textures[i].source == source && !used.contains(i.to_u32()) { return .Some(i.to_u32()) } }
+    .None
+}
+
+fn Places.of(taken: Vec<(u32, u32)>, free: Vec<(u32, u32)>) -> Places {
+    let places = Places {}
+    let live: std.Set<u32> = std.Set.new()
+    for (index, age) in taken { while places.ages.len() <= index.to_u64() { places.ages.push(GONE) }; places.ages[index.to_u64()] = age / 2 * 2; live.insert(index) }
+    let listed: Vec<u32> = []
+    for (index, age) in free {
+        if index >= papers.MOST_ROWS || live.contains(index) || listed.contains(index) { continue }
+        while places.ages.len() <= index.to_u64() { places.ages.push(GONE) }
+        places.ages[index.to_u64()] = age | 1
+        listed.push(index)
+    }
+    for i in 0..places.ages.len() { if !live.contains(i.to_u32()) && !listed.contains(i.to_u32()) { places.free.push(i.to_u32()) } }
+    for index in listed { places.free.push(index) }
+    places
+}
+
+fn ShapeText.mesh(move text: ShapeText) -> stage.Mesh {
+    if text.basic is .Some(form) { return form.mesh() }
+    let mesh = stage.Mesh { form: match text.layout { .Full => .Full, .Plain => .Plain, .Half => .Half }, numbers: move text.numbers, indices: move text.corners }
+    for i in 0..mesh.corners() { mesh.low = mesh.low.min(mesh.place(i)); mesh.high = mesh.high.max(mesh.place(i)) }
+    mesh
+}
+
+/// Which texture of the scene before stands for a new one, and with which age.
+@derive(Copy) struct Heir { old: u32, new: u32, age: u32 }
+
+fn App.become_scene(mut app: App, move text: SceneText) {
+    let old = std.mem.replace(mut app.scene, Scene {})
+    let new = Scene {
+        eye: text.eye, background: text.background, sky: text.sky, surroundings: text.surroundings, ambient: text.ambient, tone: text.tone, exposure: text.exposure, view: text.view, ray_tracing: text.ray_tracing
+        sampled_lights: std.mem.take(mut text.sampled_lights), filter_light: text.filter_light, motion_blur: text.motion_blur, fog: text.fog, bloom: text.bloom, occlusion: text.occlusion, grade: text.grade, time: text.time
+        tweens: std.mem.take(mut text.tweens), troubles: std.mem.take(mut old.troubles), told: std.mem.take(mut old.told)
+    }
+    let geometries: Vec<(u32, u32)> = []
+    let textures: Vec<(u32, u32)> = []
+    let skins: Vec<(u32, u32)> = []
+    let models: Vec<(u32, u32)> = []
+    let heirs: Vec<Heir> = []
+    let used: Vec<u32> = []
+    let known: std.Map<str, Model> = std.Map.new()
+    for one in move std.mem.take(mut text.model.all) {
+        let (index, row) = move one
+        let kit_at = old.kit_for(index, row, app.files.known) ?? continue
+        let kit = std.mem.replace(mut old.kits[kit_at], Kit {})
+        for k in 0..row.geometries.len() {
+            let to = row.geometries[k]
+            place_in(mut new.geometries, to.index, stage.Mesh {})
+            new.geometries[to.index.to_u64()] = std.mem.replace(mut old.geometries[kit.geometries[k].index.to_u64()], stage.Mesh {})
+            geometries.push((to.index, to.age))
+        }
+        for k in 0..row.textures.len() { if !used.contains(kit.textures[k].index) { used.push(kit.textures[k].index); heirs.push(Heir { old: kit.textures[k].index, new: row.textures[k].index, age: row.textures[k].age }) } }
+        if row.file != "" { let _ = known.insert(row.file.clone(), Model { index, age: row.age }) }
+        kit.geometries = move row.geometries
+        kit.textures = move row.textures
+        kit.materials = move row.materials
+        kit.skinned = move row.skinned
+        while new.kits.len() <= index.to_u64() { new.kits.push(Kit {}) }
+        new.kits[index.to_u64()] = move kit
+        models.push((index, row.age))
+    }
+    for one in move std.mem.take(mut text.geometry.all) {
+        let (index, row) = move one
+        let geometry = Geometry { index, age: row.age }
+        if row.basic is .Some(form) { new.shared.forms.insert(form, (geometry, 0)); new.shared.form_of.insert(geometry, form) }
+        geometries.push((index, row.age))
+        place_in(mut new.geometries, index, stage.Mesh {})
+        new.geometries[index.to_u64()] = row.mesh()
+    }
+    for one in move std.mem.take(mut text.texture.all) {
+        let (index, row) = move one
+        place_in(mut new.textures, index, Pixels { width: 1, height: 1 })
+        textures.push((index, row.age))
+        if row.source == "" { new.textures[index.to_u64()] = Pixels { width: row.width, height: row.height, single: row.single, wide: row.wide, bytes: move row.bytes }; continue }
+        if row.source == WORDS { new.textures[index.to_u64()] = Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 0], source: WORDS }; continue }
+        let from_ = old.texture_from(row.source, used) ?? old.texture_from(row.source, []) ?? continue
+        used.push(from_)
+        heirs.push(Heir { old: from_, new: index, age: row.age })
+    }
+    for heir in heirs {
+        place_in(mut new.textures, heir.new, Pixels { width: 1, height: 1 })
+        new.textures[heir.new.to_u64()] = std.mem.replace(mut old.textures[heir.old.to_u64()], Pixels { width: 1, height: 1 })
+        textures.push((heir.new, heir.age))
+    }
+    for one in move std.mem.take(mut text.material.all) {
+        let (index, row) = move one
+        while new.skins.len() <= index.to_u64() { new.skins.push(Skin { text: "" }) }
+        let material = Material { index, age: row.age }
+        if row.shared { if row.standard is .Some(standard) { new.shared.looks.insert(standard, (material, 0)); new.shared.look_of.insert(material, standard) } }
+        skins.push((index, row.age))
+        new.skins[index.to_u64()] = row.skin()
+    }
+    new.geometry_places = Places.of(geometries, text.free_geometries)
+    new.texture_places = Places.of(textures, text.free_textures)
+    new.skin_places = Places.of(skins, text.free_materials)
+    new.kit_places = Places.of(models, text.free_models)
+    place_in(mut new.geometries, (new.geometry_places.ages.len()).to_u32(), stage.Mesh {})
+    new.geometries.truncate(new.geometry_places.ages.len())
+    while new.textures.len() < new.texture_places.ages.len() { new.textures.push(Pixels { width: 1, height: 1 }) }
+    while new.skins.len() < new.skin_places.ages.len() { new.skins.push(Skin { text: "" }) }
+    while new.kits.len() < new.kit_places.ages.len() { new.kits.push(Kit {}) }
+    new.take_nodes(mut text)
+    for one in move std.mem.take(mut text.puppet.all) { let (index, row) = move one; while new.puppets.len() <= index.to_u64() { new.puppets.push(Puppet { node: Node.NONE, model: row.model, limbs: [] }) }; new.puppets[index.to_u64()] = move row }
+    for index in text.free_puppets { if index.to_u64() < new.puppets.len() && !new.alive(new.puppets[index.to_u64()].node) { new.free_puppets.push(index) } }
+    for one in move std.mem.take(mut text.particles.all) { let (_, row) = move one; new.clouds.push(move row) }
+    for one in move std.mem.take(mut text.words.all) { let (_, row) = move one; new.written.push(move row) }
+    for one in move std.mem.take(mut text.table.all) { let (_, row) = move one; new.tables.push(move row) }
+    for one in move std.mem.take(mut text.pictures_of_folders) { let _ = new.shared_textures.insert(one.0.clone(), one.1) }
+    app.files.known = move known
+    app.shown.start_again(old, new, heirs, mut app.menu.ui.stage)
+    app.scene = move new
+}
+
+fn place_in<T: std.Clone>(mut list: Vec<T>, index: u32, empty: T) { while list.len() <= index.to_u64() { list.push(empty.clone()) } }
+
+fn SkinText.skin(move text: SkinText) -> Skin {
+    let skin = if text.standard is .Some(standard) { Skin { standard: .Some(standard), text: standard.text(text.bones), numbers: standard.numbers(), pictures: standard.pictures(), bones: text.bones, order: text.order } } else { Skin { text: "", bones: text.bones, order: text.order } }
+    if text.shader != "" { skin.text = text.shader.clone() }
+    for one in text.numbers {
+        let there = false
+        for i in 0..skin.numbers.len() { if skin.numbers[i].0 == one.0 { skin.numbers[i] = one.clone(); there = true } }
+        if !there { skin.numbers.push(one.clone()) }
+    }
+    for one in text.pictures {
+        let there = false
+        for i in 0..skin.pictures.len() { if skin.pictures[i].0 == one.0 { skin.pictures[i] = one.clone(); there = true } }
+        if !there { skin.pictures.push(one.clone()) }
+    }
+    skin
+}
+
+fn Scene.take_nodes(mut me: Scene, mut text: SceneText) {
+    for one in move std.mem.take(mut text.node.all) {
+        let (index, row) = move one
+        while me.entries.len() <= index.to_u64() { me.entries.push(Entry { age: 0 }) }
+        row.age = std.num.max(row.age, 1)
+        row.alive = true
+        if row.own is .Some((geometry, material)) {
+            if me.shared.form_of.lookup(geometry) is .Some(form) { if me.shared.forms.lookup(form) is .Some(found) { me.shared.forms.insert(form, (geometry, found.1 + 1)) } }
+            if me.shared.look_of.lookup(material) is .Some(look) { if me.shared.looks.lookup(look) is .Some(found) { me.shared.looks.insert(look, (material, found.1 + 1)) } }
+        }
+        me.entries[index.to_u64()] = move row
+    }
+    for i in 1..me.entries.len() {
+        if !me.entries[i].alive { continue }
+        let parent = me.entries[i].parent.index.to_u64()
+        if parent != NOBODY { me.entries[i].parent = Node { index: parent.to_u32(), age: me.entries[parent].age }; me.entries[parent].children.push(Node { index: i.to_u32(), age: me.entries[i].age }) }
+    }
+    let listed: Vec<u32> = []
+    for (index, age) in text.free_nodes {
+        if index == 0 || index >= papers.MOST_ROWS || listed.contains(index) { continue }
+        while me.entries.len() <= index.to_u64() { me.entries.push(Entry { age: 0 }) }
+        if me.entries[index.to_u64()].alive { continue }
+        me.entries[index.to_u64()].age = age
+        listed.push(index)
+    }
+    for i in 1..me.entries.len() { if !me.entries[i].alive && !listed.contains(i.to_u32()) { me.free.push(i.to_u32()) } }
+    for index in listed { me.free.push(index) }
+}
+
+/// The card gets all of the new scene, but it keeps the pictures that both scenes have.
+fn Shown.start_again(mut me: Shown, old: Scene, new: Scene, heirs: Vec<Heir>, mut to: stage.Stage) {
+    for i in 0..me.meshes.len() { if me.meshes[i].1 % 2 == 0 { me.drop_batches(.Some(i.to_u32()), .None, mut to); to.drop_mesh(me.meshes[i].0) } }
+    me.meshes = []
+    for i in 0..me.materials.len() { me.materials[i].age = NONE }
+    let pictures: Vec<(u32, u32)> = Vec.filled(new.textures.len(), (0u32, GONE))
+    let kept: Vec<u32> = []
+    for heir in heirs {
+        let at = heir.old.to_u64()
+        if at < me.pictures.len() && me.pictures[at].1 == old.texture_places.ages[at] { pictures[heir.new.to_u64()] = (me.pictures[at].0, heir.age); kept.push(heir.old) }
+    }
+    for i in 0..me.pictures.len() { if me.pictures[i].1 % 2 == 0 && !kept.contains(i.to_u32()) { to.drop_picture(me.pictures[i].0) } }
+    me.pictures = move pictures
+    for (thing, _, _) in std.mem.take(mut me.clouds) { if thing != NONE { to.drop(thing) } }
+    me.table = .None
+    me.bone_numbers = []
+}

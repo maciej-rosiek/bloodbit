@@ -1,0 +1,160 @@
+/// Writes `Kept` for a struct or an enum.
+namespace papers
+
+@budget(max_steps: 6000000)
+pub fn derive_kept(s: std.meta.Schema) -> std.meta.DerivePlan {
+    try { kept_plan(s)? } catch { std.meta.Refused { field, reason } => std.meta.DerivePlan.Refuse { field, reason } }
+}
+
+fn kept_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let (write, read) = match std.meta.def_info(s, s.target).shape {
+        .Struct { linear: false, fields } => (write_struct(mut b, s, fields)?, read_struct(mut b, s, fields)?),
+        .Enum { linear: false, variants } => (write_enum(mut b, s, variants)?, read_enum(mut b, s, variants)?),
+        _ => fail std.meta.Refused { field: "", reason: "papers.Kept is for a struct or an enum" },
+    }
+    std.meta.emit(b, [std.meta.ImplFn { name: "write", overflow: .Default, body: write }, std.meta.ImplFn { name: "read", overflow: .Default, body: read }])
+}
+
+fn call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, move types: Vec<std.meta.Ty>, move args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
+    let callee = std.meta.declared_use(s, name)?
+    std.meta.push_expr(mut b, .Call { callee, type_args: types, has_member: false, member: "", args })
+}
+
+fn field_of(mut b: std.meta.Builder, base: std.meta.Expr, name: str) -> std.meta.CallArg { std.meta.read_arg(std.meta.push_expr(mut b, .Field { field: name.clone(), base })) }
+fn how_of(field: std.meta.Field) -> str fails { std.meta.Refused } { std.meta.attr_str(field.attrs, "how", "")? }
+
+fn number_type(mut b: std.meta.Builder) -> std.meta.Ty { std.meta.push_ty(mut b, .Scalar { kind: .U32 }) }
+
+/// The struct with its first values; a field without one is empty.
+fn first_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let must: Vec<std.meta.FieldInit> = []
+    for field in fields {
+        if !(field.default is .Required) { continue }
+        if how_of(field)? == "not" { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
+        must.push(std.meta.FieldInit { name: field.name.clone(), value: call(mut b, s, "papers.blank", [field.ty], [])? })
+    }
+    std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields: must })
+}
+
+fn write_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Step> = []
+    let own = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let number = number_type(mut b)
+    let table = call(mut b, s, "papers.begin", [], [std.meta.inout_arg(std.meta.param(mut b, 1))])?
+    steps.push(.Let { name: "table", ty: number, value: table })
+    steps.push(.Let { name: "first", ty: own, value: first_struct(mut b, s, fields)? })
+    for field in fields {
+        let how = how_of(field)?
+        if how == "not" { continue }
+        let me = std.meta.param(mut b, 0)
+        let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.local(mut b, "table")), std.meta.read_arg(std.meta.str_lit(mut b, field.name)), field_of(mut b, me, field.name)]
+        let must = field.default is .Required
+        if !must { let first = std.meta.local(mut b, "first"); args.push(field_of(mut b, first, field.name)) }
+        if must && how == "colour" { fail std.meta.Refused { field: field.name.clone(), reason: "a colour needs a first value" } }
+        steps.push(.Do { expr: call(mut b, s, if must { "papers.put" } else if how == "colour" { "papers.put_colour" } else { "papers.put_other" }, if how == "colour" { [] } else { [field.ty] }, args)? })
+    }
+    let made = std.meta.local(mut b, "table")
+    std.meta.seq(mut b, steps, made)
+}
+
+fn known(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, at: std.meta.Expr) -> std.meta.Step fails { std.meta.Refused } {
+    let names: Vec<str> = []
+    for field in fields { if how_of(field)? != "not" { names.push(field.name.clone()) } }
+    let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(at), std.meta.read_arg(std.meta.str_lit(mut b, std.text.join(names, " ")))]
+    .Do { expr: call(mut b, s, "papers.known_names", [], args)? }
+}
+
+fn read_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let own = std.meta.push_ty(mut b, .Named { def: s.target, args: [] })
+    let must: Vec<std.meta.FieldInit> = []
+    let can: Vec<std.meta.Step> = []
+    for field in fields {
+        let how = how_of(field)?
+        let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.str_lit(mut b, field.name))]
+        if field.default is .Required {
+            if how == "not" { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
+            must.push(std.meta.FieldInit { name: field.name.clone(), value: call(mut b, s, "papers.wanted", [field.ty], args)? })
+        } else if how != "not" {
+            let base = std.meta.local(mut b, "made")
+            args.push(std.meta.inout_arg(std.meta.push_expr(mut b, .Field { field: field.name.clone(), base })))
+            can.push(.Do { expr: call(mut b, s, "papers.other", [field.ty], args)? })
+        }
+    }
+    let at = std.meta.param(mut b, 1)
+    let steps: Vec<std.meta.Step> = [known(mut b, s, fields, at)?]
+    steps.push(.Let { name: "made", ty: own, value: std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields: must }) })
+    for step in can { steps.push(step.clone()) }
+    let made = std.meta.local(mut b, "made")
+    let given_back = std.meta.push_expr(mut b, .Move { value: made })
+    std.meta.seq(mut b, steps, given_back)
+}
+
+/// A kind is its name, or a table with its name and its values.
+fn write_enum(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let number = number_type(mut b)
+    let arms: Vec<std.meta.MatchArm> = []
+    for one in variants {
+        let binds: Vec<std.meta.PatField> = []
+        for field in one.fields { binds.push(std.meta.PatField { name: field.name.clone(), pat: std.meta.push_pat(mut b, .Bind { name: "v_${field.name}" }) }) }
+        let pat = std.meta.push_pat(mut b, .Variant { ty: s.target, variant: one.name.clone(), fields: binds })
+        let name = std.meta.read_arg(std.meta.str_lit(mut b, one.name))
+        if one.fields.is_empty() {
+            let word = call(mut b, s, "papers.word", [], [std.meta.inout_arg(std.meta.param(mut b, 1)), name])?
+            arms.push(std.meta.arm(mut b, pat, word))
+            continue
+        }
+        if one.positional && one.fields.len() == 1 {
+            let spot = call(mut b, s, "papers.spot_of", [one.fields[0].ty], [std.meta.inout_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.local(mut b, "v_0"))])?
+            let whole = call(mut b, s, "papers.within", [], [std.meta.inout_arg(std.meta.param(mut b, 1)), name, std.meta.read_arg(std.meta.local(mut b, "spot"))])?
+            let body = std.meta.seq(mut b, [.Let { name: "spot", ty: number, value: spot }], whole)
+            arms.push(std.meta.arm(mut b, pat, body))
+            continue
+        }
+        let table = call(mut b, s, "papers.begin", [], [std.meta.inout_arg(std.meta.param(mut b, 1))])?
+        let steps: Vec<std.meta.Step> = [.Let { name: "table", ty: number, value: table }]
+        for field in one.fields {
+            let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.local(mut b, "table")), std.meta.read_arg(std.meta.str_lit(mut b, field.name)), std.meta.read_arg(std.meta.local(mut b, "v_${field.name}"))]
+            steps.push(.Do { expr: call(mut b, s, "papers.put", [field.ty], args)? })
+        }
+        let whole = call(mut b, s, "papers.within", [], [std.meta.inout_arg(std.meta.param(mut b, 1)), name, std.meta.read_arg(std.meta.local(mut b, "table"))])?
+        let body = std.meta.seq(mut b, steps, whole)
+        arms.push(std.meta.arm(mut b, pat, body))
+    }
+    let me = std.meta.param(mut b, 0)
+    std.meta.match_expr(mut b, me, arms)
+}
+
+fn read_enum(mut b: std.meta.Builder, s: std.meta.Schema, variants: Vec<std.meta.Variant>) -> std.meta.Expr fails { std.meta.Refused } {
+    let number = number_type(mut b)
+    let names: Vec<str> = []
+    let arms: Vec<std.meta.MatchArm> = []
+    for i in 0..variants.len() {
+        let one = variants[i]
+        names.push(one.name.clone())
+        let pat = if i + 1 == variants.len() { std.meta.push_pat(mut b, .Wildcard) } else { std.meta.push_pat(mut b, .U64 { value: i }) }
+        if one.fields.is_empty() { let unit = std.meta.enum_unit(mut b, s.target, one.name); arms.push(std.meta.arm(mut b, pat, unit)); continue }
+        if one.positional && one.fields.len() == 1 {
+            let value = call(mut b, s, "papers.at_spot", [one.fields[0].ty], [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.local(mut b, "within"))])?
+            let made = std.meta.positional_variant(mut b, s.target, one.name, [std.meta.FieldInit { name: "0", value }])
+            arms.push(std.meta.arm(mut b, pat, made))
+            continue
+        }
+        let within = std.meta.local(mut b, "within")
+        let steps: Vec<std.meta.Step> = [known(mut b, s, one.fields, within)?]
+        let fields: Vec<std.meta.FieldInit> = []
+        for field in one.fields {
+            let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.local(mut b, "within")), std.meta.read_arg(std.meta.str_lit(mut b, field.name))]
+            fields.push(std.meta.FieldInit { name: field.name.clone(), value: call(mut b, s, "papers.wanted", [field.ty], args)? })
+        }
+        let made = if std.meta.is_positional(one.fields) { std.meta.positional_variant(mut b, s.target, one.name, fields) } else { std.meta.push_expr(mut b, .EnumInit { ty: s.target, type_args: [], variant: one.name.clone(), fields }) }
+        let body = std.meta.seq(mut b, steps, made)
+        arms.push(std.meta.arm(mut b, pat, body))
+    }
+    let words = std.meta.read_arg(std.meta.str_lit(mut b, std.text.join(names, " ")))
+    let at = std.meta.read_arg(std.meta.param(mut b, 1))
+    let found = call(mut b, s, "papers.choice", [], [std.meta.inout_arg(std.meta.param(mut b, 0)), at, words])?
+    let below = call(mut b, s, "papers.one_name", [], [std.meta.read_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.param(mut b, 1))])?
+    let which = std.meta.match_expr(mut b, found, arms)
+    std.meta.seq(mut b, [.Let { name: "within", ty: number, value: below }], which)
+}

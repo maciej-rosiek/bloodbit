@@ -1,0 +1,134 @@
+/// A paper as text.
+namespace papers
+
+/// A value that is longer than this gets more than one line.
+const WIDE: u64 = 180
+
+/// The table at a place as text: the short values first, then the tables below it, each with its head.
+pub fn Paper.print(me: Paper, at: u32) -> str {
+    let text = ""
+    let names: Vec<str> = []
+    me.print_table(at, mut names, mut text)
+    text
+}
+
+fn is_table(what: Value) -> bool { what is .Table(_) }
+
+fn Paper.print_table(me: Paper, at: u32, mut names: Vec<str>, mut text: str) {
+    let entries = if me.value(at) is .Table(entries) { entries.clone() } else { return }
+    let below: Vec<(str, u32)> = []
+    for one in entries {
+        if me.has_head(one) || names.is_empty() && me.is_plain_table(one.1) { below.push((one.0.clone(), one.1)); continue }
+        text.push(key(one.0))
+        text.push(" = ")
+        me.print_value(one.1, false, mut text)
+        text.push("\n")
+    }
+    for one in below {
+        names.push(key(one.0))
+        if me.has_values(one.1) { text.push("${if text == "" { "" } else { "\n" }}[${std.text.join(names, ".")}]\n") }
+        me.print_table(one.1, mut names, mut text)
+        let _ = names.pop() ?? ""
+    }
+}
+
+/// A table that is numbered, that is long, or that holds such tables gets lines of its own.
+fn Paper.has_head(me: Paper, entry: (str, u32)) -> bool {
+    let below = if me.value(entry.1) is .Table(below) { below.clone() } else { return false }
+    if me.long(entry.1) > WIDE || entry.0.byte(0) >= '0' && entry.0.byte(0) <= '9' && !me.is_kind(below) { return true }
+    for one in below { if me.has_head(one) { return true } }
+    false
+}
+
+/// A table that is no kind with its values.
+fn Paper.is_plain_table(me: Paper, at: u32) -> bool { if me.value(at) is .Table(entries) { !me.is_kind(entries) } else { false } }
+
+/// A kind with its values, as in `{ Ball = { radius = 1 } }`.
+fn Paper.is_kind(me: Paper, entries: [(str, u32)]) -> bool { entries.len() == 1 && entries[0].0.byte(0) >= 'A' && entries[0].0.byte(0) <= 'Z' }
+
+/// A head stands over a table that has something of its own, or nothing at all.
+fn Paper.has_values(me: Paper, at: u32) -> bool {
+    let entries = if me.value(at) is .Table(entries) { entries.clone() } else { return true }
+    for one in entries { if !me.has_head(one) { return true } }
+    entries.is_empty()
+}
+
+/// About how many letters a value needs. It stops to count when there are too many.
+fn Paper.long(me: Paper, at: u32) -> u64 {
+    let sum: u64 = 2
+    match me.spots[at.to_u64()].what {
+        .Word(word) => sum += word.len(),
+        .List(all) => for one in all { sum += me.long(one) + 2; if sum > WIDE { return sum } },
+        .Table(all) => for one in all { sum += one.0.len() + me.long(one.1) + 5; if sum > WIDE { return sum } },
+        .Small(number) => sum = short(number).len(),
+        .Colour(_) => sum = 8,
+        .Whole(number) => sum = "$number".len(),
+        .Broken(number) => sum = "$number".len(),
+        .Nothing | .Truth(_) => sum = 5,
+    }
+    sum
+}
+
+fn key(name: str) -> str {
+    let plain = name.len() > 0
+    for letter in std.bytes.of_str(name) { plain = plain && in_name(letter) }
+    if plain { name.clone() } else { quoted(name) }
+}
+
+fn quoted(word: str) -> str {
+    let made = "\""
+    let from_: u64 = 0
+    for at in 0..word.len() {
+        let letter = word.byte(at)
+        if letter >= 32 && letter != 34 && letter != 92 { continue }
+        made.push(word[from_..at])
+        from_ = at + 1
+        match letter { '\n' => made.push("\\n"), 9 => made.push("\\t"), 13 => made.push("\\r"), 34 => made.push("\\\""), 92 => made.push("\\\\"), _ => {} }
+    }
+    made.push(word[from_..word.len()])
+    made.push("\"")
+    made
+}
+
+/// A text with many lines stands between three marks, when nothing in it would end it.
+fn many_lines(word: str) -> bool { word.contains("\n") && !word.contains("'''") && !word.contains("\r") && !word.ends_with("'") && !word.starts_with("\n") }
+
+/// The shortest number that reads back as the same.
+fn short(number: f32) -> str {
+    if !(number - number == 0.0) { return if number > 0.0 { "\"inf\"" } else if number < 0.0 { "\"-inf\"" } else { "\"nan\"" } }
+    let text = "$number"
+    if text.ends_with(".0") && text != "-0.0" { text[0..text.len() - 2].clone() } else { text }
+}
+
+fn Paper.print_value(me: Paper, at: u32, inside: bool, mut text: str) {
+    match me.spots[at.to_u64()].what {
+        .Nothing => text.push("\"none\""),
+        .Whole(number) => text.push("$number"),
+        .Broken(number) => text.push("$number"),
+        .Small(number) => text.push(short(number)),
+        .Colour(colour) => { text.push("0x"); for i in 0..6u32 { let digit = (colour >> (20 - i * 4) & 15).to_u64(); text.push("0123456789abcdef"[digit..digit + 1]) } }
+        .Truth(yes) => text.push("$yes"),
+        .Word(word) => if !inside && many_lines(word) { text.push("'''\n"); text.push(word); text.push("'''") } else { text.push(quoted(word)) },
+        .List(all) => {
+            let lines = me.long(at) > WIDE && is_wide(me.spots[all[0].to_u64()].what)
+            let used: u64 = WIDE
+            text.push("[")
+            for i in 0..all.len() {
+                let long = me.long(all[i]) + 2
+                if i > 0 { text.push(",") }
+                used += long
+                if lines && used > WIDE { text.push("\n    "); used = long } else if i > 0 { text.push(" ") }
+                me.print_value(all[i], true, mut text)
+            }
+            text.push(if lines { ",\n]" } else { "]" })
+        }
+        .Table(all) => {
+            if all.is_empty() { text.push("{}"); return }
+            text.push("{ ")
+            for i in 0..all.len() { if i > 0 { text.push(", ") }; text.push(key(all[i].0)); text.push(" = "); me.print_value(all[i].1, true, mut text) }
+            text.push(" }")
+        }
+    }
+}
+
+fn is_wide(what: Value) -> bool { what is .Table(_) || what is .List(_) || what is .Word(_) }
