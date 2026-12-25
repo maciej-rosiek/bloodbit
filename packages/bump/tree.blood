@@ -1,0 +1,308 @@
+/// Boxes in a tree, so that a question looks at few of them.
+namespace bump
+
+const NOTHING: u32 = 0xFFFF_FFFF
+const DEEP: u64 = 96
+const SORTED_AT_DEPTH: u32 = 40
+const BINS: u64 = 12
+
+/// `one` and `other` are the parts below, or the item and nothing.
+@derive(Copy) struct Branch { low: geo.Vec3, one: u32, high: geo.Vec3, other: u32 }
+
+pub struct Tree {
+    branches: Vec<Branch> = []
+    above: Vec<u32> = []
+    heights: Vec<u32> = []
+    root: u32 = NOTHING
+    free: u32 = NOTHING
+}
+
+fn Branch.item(branch: Branch) -> bool { branch.other == NOTHING }
+fn Branch.meets(branch: Branch, low: geo.Vec3, high: geo.Vec3) -> bool {
+    branch.low.x <= high.x && low.x <= branch.high.x && branch.low.y <= high.y && low.y <= branch.high.y && branch.low.z <= high.z && low.z <= branch.high.z
+}
+
+/// Half of the surface; a line meets a box as often as this is large.
+fn surface(low: geo.Vec3, high: geo.Vec3) -> f32 {
+    let size = high.sub(low)
+    size.x * size.y + size.y * size.z + size.z * size.x
+}
+
+fn Tree.fresh(mut tree: Tree, branch: Branch, height: u32) -> u32 {
+    if tree.free != NOTHING {
+        let at = tree.free
+        tree.free = tree.above[at.to_u64()]
+        tree.branches[at.to_u64()] = branch
+        tree.above[at.to_u64()] = NOTHING
+        tree.heights[at.to_u64()] = height
+        return at
+    }
+    tree.branches.push(branch)
+    tree.above.push(NOTHING)
+    tree.heights.push(height)
+    (tree.branches.len() - 1).to_u32()
+}
+
+fn Tree.drop(mut tree: Tree, at: u32) {
+    tree.above[at.to_u64()] = tree.free
+    tree.free = at
+}
+
+/// Puts a box in the tree and gives its place there.
+pub fn Tree.add(mut tree: Tree, low: geo.Vec3, high: geo.Vec3, item: u32) -> u32 {
+    let leaf = tree.fresh(Branch { low, one: item, high, other: NOTHING }, 0)
+    tree.hang(leaf)
+    leaf
+}
+
+fn Tree.hang(mut tree: Tree, leaf: u32) {
+    if tree.root == NOTHING { tree.root = leaf; tree.above[leaf.to_u64()] = NOTHING; return }
+    let new = tree.branches[leaf.to_u64()]
+    let at = tree.root
+    while !tree.branches[at.to_u64()].item() {
+        let here = tree.branches[at.to_u64()]
+        let whole = surface(here.low.min(new.low), here.high.max(new.high))
+        let below = 2.0 * (whole - surface(here.low, here.high))
+        let one = tree.cost(here.one, new)
+        let other = tree.cost(here.other, new)
+        if 2.0 * whole < below + std.f32.min(one, other) { break }
+        at = if one < other { here.one } else { here.other }
+    }
+    let beside = tree.branches[at.to_u64()]
+    let parent = tree.above[at.to_u64()]
+    let joint = tree.fresh(Branch { low: beside.low.min(new.low), one: at, high: beside.high.max(new.high), other: leaf }, tree.heights[at.to_u64()] + 1)
+    tree.above[at.to_u64()] = joint
+    tree.above[leaf.to_u64()] = joint
+    tree.above[joint.to_u64()] = parent
+    if parent == NOTHING { tree.root = joint } else { tree.swap_below(parent, at, joint) }
+    tree.repair(joint)
+}
+
+fn Tree.cost(tree: Tree, at: u32, new: Branch) -> f32 {
+    let branch = tree.branches[at.to_u64()]
+    let grown = surface(branch.low.min(new.low), branch.high.max(new.high))
+    if branch.item() { grown } else { grown - surface(branch.low, branch.high) }
+}
+
+fn Tree.swap_below(mut tree: Tree, parent: u32, old: u32, new: u32) {
+    if tree.branches[parent.to_u64()].one == old { tree.branches[parent.to_u64()].one = new } else { tree.branches[parent.to_u64()].other = new }
+}
+
+/// Makes boxes and heights right from here up to the root.
+fn Tree.repair(mut tree: Tree, from_: u32) {
+    let at = from_
+    while at != NOTHING {
+        at = tree.level(at)
+        tree.fit(at)
+        at = tree.above[at.to_u64()]
+    }
+}
+
+fn Tree.fit(mut tree: Tree, at: u32) {
+    let branch = tree.branches[at.to_u64()]
+    let one = tree.branches[branch.one.to_u64()]
+    let other = tree.branches[branch.other.to_u64()]
+    tree.branches[at.to_u64()].low = one.low.min(other.low)
+    tree.branches[at.to_u64()].high = one.high.max(other.high)
+    tree.heights[at.to_u64()] = 1 + std.num.max(tree.heights[branch.one.to_u64()], tree.heights[branch.other.to_u64()])
+}
+
+/// Lifts the higher side when the two sides differ by more than one, and gives the branch that is now in this place.
+fn Tree.level(mut tree: Tree, at: u32) -> u32 {
+    let branch = tree.branches[at.to_u64()]
+    let one = tree.heights[branch.one.to_u64()]
+    let other = tree.heights[branch.other.to_u64()]
+    if one > other + 1 { return tree.lift(at, branch.one) }
+    if other > one + 1 { return tree.lift(at, branch.other) }
+    at
+}
+
+fn Tree.lift(mut tree: Tree, at: u32, up: u32) -> u32 {
+    let parent = tree.above[at.to_u64()]
+    let raised = tree.branches[up.to_u64()]
+    let first_higher = tree.heights[raised.one.to_u64()] > tree.heights[raised.other.to_u64()]
+    let stays = if first_higher { raised.one } else { raised.other }
+    let moves = if first_higher { raised.other } else { raised.one }
+    tree.swap_below(at, up, moves)
+    tree.above[moves.to_u64()] = at
+    tree.branches[up.to_u64()].one = at
+    tree.branches[up.to_u64()].other = stays
+    tree.above[at.to_u64()] = up
+    tree.above[up.to_u64()] = parent
+    if parent == NOTHING { tree.root = up } else { tree.swap_below(parent, at, up) }
+    tree.fit(at)
+    up
+}
+
+fn Tree.unhang(mut tree: Tree, leaf: u32) {
+    let parent = tree.above[leaf.to_u64()]
+    if parent == NOTHING { tree.root = NOTHING; return }
+    let branch = tree.branches[parent.to_u64()]
+    let beside = if branch.one == leaf { branch.other } else { branch.one }
+    let higher = tree.above[parent.to_u64()]
+    tree.above[beside.to_u64()] = higher
+    if higher == NOTHING { tree.root = beside } else { tree.swap_below(higher, parent, beside) }
+    tree.drop(parent)
+    tree.repair(higher)
+}
+
+pub fn Tree.remove(mut tree: Tree, leaf: u32) {
+    tree.unhang(leaf)
+    tree.drop(leaf)
+}
+
+/// Gives the leaf another box. Nothing else changes when the old box still holds the new one and is not much larger.
+pub fn Tree.move_(mut tree: Tree, leaf: u32, low: geo.Vec3, high: geo.Vec3, spare: f32) {
+    let old = tree.branches[leaf.to_u64()]
+    let holds = old.low.x <= low.x && old.low.y <= low.y && old.low.z <= low.z && old.high.x >= high.x && old.high.y >= high.y && old.high.z >= high.z
+    let much = geo.vec3(spare * 4.0, spare * 4.0, spare * 4.0)
+    let near = old.low.x >= low.x - much.x && old.low.y >= low.y - much.y && old.low.z >= low.z - much.z && old.high.x <= high.x + much.x && old.high.y <= high.y + much.y && old.high.z <= high.z + much.z
+    if holds && near { return }
+    tree.unhang(leaf)
+    let room = geo.vec3(spare, spare, spare)
+    tree.branches[leaf.to_u64()].low = low.sub(room)
+    tree.branches[leaf.to_u64()].high = high.add(room)
+    tree.hang(leaf)
+}
+
+/// Calls `see` with each item whose box meets this one.
+pub fn Tree.near(tree: Tree, low: geo.Vec3, high: geo.Vec3, see: |u32|) {
+    if tree.root == NOTHING { return }
+    let waiting: [u32; 96] = [0; 96]
+    let count: u64 = 1
+    waiting[0] = tree.root
+    while count > 0 {
+        count -= 1
+        let branch = tree.branches[waiting[count].to_u64()]
+        if !branch.meets(low, high) { continue }
+        if branch.item() { see(branch.one); continue }
+        waiting[count] = branch.other
+        waiting[count + 1] = branch.one
+        count += 2
+    }
+}
+
+/// Sends a box of this half size along `way`. Calls `see` with the items on the line, near ones first; `see` gives the share of `way` that is still of interest.
+pub fn Tree.along(tree: Tree, from_: geo.Vec3, way: geo.Vec3, half: geo.Vec3, see: |u32, f32| -> f32) {
+    if tree.root == NOTHING { return }
+    let turned = geo.vec3(1.0 / way.x, 1.0 / way.y, 1.0 / way.z)
+    let reach: f32 = 1.0
+    let waiting: [(u32, f32); 96] = [(0, 0.0); 96]
+    let count: u64 = 0
+    let first = tree.branches[tree.root.to_u64()].entered(from_, turned, half)
+    if first <= reach { waiting[0] = (tree.root, first); count = 1 }
+    while count > 0 {
+        count -= 1
+        let (at, entered) = waiting[count]
+        if entered > reach { continue }
+        let branch = tree.branches[at.to_u64()]
+        if branch.item() { reach = std.f32.min(reach, see(branch.one, reach)); continue }
+        let one = tree.branches[branch.one.to_u64()].entered(from_, turned, half)
+        let other = tree.branches[branch.other.to_u64()].entered(from_, turned, half)
+        let near = if one <= other { (branch.one, one) } else { (branch.other, other) }
+        let far = if one <= other { (branch.other, other) } else { (branch.one, one) }
+        if far.1 <= reach { waiting[count] = far; count += 1 }
+        if near.1 <= reach { waiting[count] = near; count += 1 }
+    }
+}
+
+/// The share of the way where the line comes into the box, or infinity.
+fn Branch.entered(branch: Branch, from_: geo.Vec3, turned: geo.Vec3, half: geo.Vec3) -> f32 {
+    let low = branch.low.sub(half).sub(from_)
+    let high = branch.high.add(half).sub(from_)
+    let near: f32 = 0.0
+    let far = std.f32.INFINITY
+    for (low, high, turned) in [(low.x, high.x, turned.x), (low.y, high.y, turned.y), (low.z, high.z, turned.z)] {
+        if std.f32.abs(turned) == std.f32.INFINITY { if low > 0.0 || high < 0.0 { return std.f32.INFINITY }; continue }
+        near = std.f32.max(near, std.f32.min(low * turned, high * turned))
+        far = std.f32.min(far, std.f32.max(low * turned, high * turned))
+    }
+    if near <= far { near } else { std.f32.INFINITY }
+}
+
+@derive(Copy) struct Leaf { low: geo.Vec3, item: u32, high: geo.Vec3 }
+
+fn Leaf.middle(leaf: Leaf, axis: i32) -> f32 { (leaf.low.part(axis) + leaf.high.part(axis)) * 0.5 }
+
+/// A tree of boxes that will not move: slower to make than one `add`, faster to ask. The items are the places in the list.
+pub fn Tree.of(boxes: [(geo.Vec3, geo.Vec3)]) -> Tree {
+    let tree = Tree {}
+    if boxes.len() == 0 { return tree }
+    let leaves: Vec<Leaf> = Vec.with_capacity(boxes.len())
+    for i in 0..boxes.len() { leaves.push(Leaf { low: boxes[i].0, item: i.to_u32(), high: boxes[i].1 }) }
+    tree.branches.reserve(boxes.len() * 2)
+    tree.above.reserve(boxes.len() * 2)
+    tree.heights.reserve(boxes.len() * 2)
+    tree.root = tree.grow(mut leaves, 0, boxes.len(), 0)
+    tree
+}
+
+fn Tree.grow(mut tree: Tree, mut leaves: Vec<Leaf>, first: u64, end: u64, depth: u32) -> u32 {
+    if end - first == 1 { return tree.fresh(Branch { low: leaves[first].low, one: leaves[first].item, high: leaves[first].high, other: NOTHING }, 0) }
+    let middle = divide(mut leaves, first, end, depth)
+    let one = tree.grow(mut leaves, first, middle, depth + 1)
+    let other = tree.grow(mut leaves, middle, end, depth + 1)
+    let at = tree.fresh(Branch { low: geo.Vec3.ZERO, one, high: geo.Vec3.ZERO, other }, 1)
+    tree.above[one.to_u64()] = at
+    tree.above[other.to_u64()] = at
+    tree.fit(at)
+    at
+}
+
+@derive(Copy) struct Bin { count: u32 = 0, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST }
+
+/// Sorts the leaves into two groups whose boxes are small, and gives the first of the second group.
+fn divide(mut leaves: Vec<Leaf>, first: u64, end: u64, depth: u32) -> u64 {
+    let low = geo.Vec3.INF
+    let high = geo.Vec3.LOWEST
+    for i in first..end {
+        let middle = leaves[i].low.add(leaves[i].high).scale(0.5)
+        low = low.min(middle)
+        high = high.max(middle)
+    }
+    let size = high.sub(low)
+    let axis: i32 = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 }
+    let half = first + (end - first) / 2
+    let long = size.part(axis)
+    if !(long > 0.0) { return half }
+    let from_ = low.part(axis)
+    let per_metre = BINS.to_f32() * 0.9999 / long
+    if depth >= SORTED_AT_DEPTH {
+        std.slice.sort_by_key(mut leaves[first..end], { leaf => ((leaf.middle(axis) - from_) * per_metre * 1e6).to_u64() })
+        return half
+    }
+    let bins: [Bin; 12] = [Bin {}; 12]
+    for i in first..end {
+        let bin = ((leaves[i].middle(axis) - from_) * per_metre).to_u64()
+        bins[bin].count += 1
+        bins[bin].low = bins[bin].low.min(leaves[i].low)
+        bins[bin].high = bins[bin].high.max(leaves[i].high)
+    }
+    let right: [f32; 12] = [0.0; 12]
+    let sum = Bin {}
+    for back in 1..BINS {
+        let i = BINS - back
+        sum = sum.with_(bins[i])
+        right[i] = sum.count.to_f32() * (if sum.count > 0 { surface(sum.low, sum.high) } else { 0.0 })
+    }
+    let best = std.f32.INFINITY
+    let border: u64 = 0
+    sum = Bin {}
+    for i in 1..BINS {
+        sum = sum.with_(bins[i - 1])
+        let cost = right[i] + sum.count.to_f32() * (if sum.count > 0 { surface(sum.low, sum.high) } else { 0.0 })
+        if sum.count > 0 && sum.count < (end - first).to_u32() && cost < best { best = cost; border = i }
+    }
+    let at = first
+    for i in first..end {
+        if ((leaves[i].middle(axis) - from_) * per_metre).to_u64() < border {
+            let leaf = leaves[i]
+            leaves[i] = leaves[at]
+            leaves[at] = leaf
+            at += 1
+        }
+    }
+    if at == first || at == end { half } else { at }
+}
+
+fn Bin.with_(one: Bin, other: Bin) -> Bin { Bin { count: one.count + other.count, low: one.low.min(other.low), high: one.high.max(other.high) } }

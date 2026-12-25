@@ -1,0 +1,269 @@
+/// Bodies in a space, and what a line, a shape or a move meets there.
+namespace bump
+
+/// All layers.
+pub const ALL: u32 = 0xFFFF_FFFF
+/// How far a body may move before its place in the tree changes.
+const SPARE: f32 = 0.1
+
+@derive(Copy, Eq, Hash, bind.Pack) pub struct Body { index: u32 = NOTHING, age: u32 = 0 }
+pub const Body.NONE: Body = Body { index: NOTHING, age: 0 }
+
+/// In metres, with the middle at the place of the body. The height of a capsule is its whole height.
+@derive(Copy) pub enum Shape {
+    Ball { radius: f32 },
+    Box { size: geo.Vec3 },
+    Capsule { radius: f32, height: f32 },
+    /// Triangles that `Space.solid` keeps. They stop all other shapes from both sides, but not one another.
+    Solid { index: u32 },
+}
+
+/// `normal` shows away from the body that was met. `distance` is in metres along the way.
+@derive(Copy) pub struct Hit { pub body: Body, pub at: geo.Vec3, pub normal: geo.Vec3, pub distance: f32 }
+
+/// `normal` shows away from the other body; a move of `deep` along it ends the touch.
+@derive(Copy) pub struct Touch { pub body: Body, pub at: geo.Vec3, pub normal: geo.Vec3, pub deep: f32 }
+
+/// The layers are bits: a question names those that it wants. `tag` is a number of the game, for example of a node or an entity.
+@derive(Copy) pub struct Kept { pub turn: geo.Quat = geo.Quat.IDENTITY, pub layer: u32 = 1, pub tag: u64 = 0 }
+
+/// The turn of the shape that asks, the layers that it can meet, one body that it does not meet, and how near a body must be to touch.
+@derive(Copy) pub struct Asked { pub turn: geo.Quat = geo.Quat.IDENTITY, pub layers: u32 = ALL, pub but: Body = Body.NONE, pub spare: f32 = 0.0 }
+
+struct Solid { points: Vec<geo.Vec3>, corners: Vec<u32>, tree: Tree }
+
+@derive(Copy) struct Held { shape: Shape, at: geo.Vec3, turn: geo.Quat, layer: u32, tag: u64, leaf: u32, age: u32, alive: bool }
+
+pub struct Space { held: Vec<Held> = [], free: Vec<u32> = [], solids: Vec<Solid> = [], tree: Tree = Tree {} }
+
+pub fn Space.count(space: Space) -> u64 { space.held.len() - space.free.len() }
+
+/// Keeps triangles as a shape for any number of bodies: three `corners` for each, which are places in `points`.
+pub fn Space.solid(mut space: Space, move points: Vec<geo.Vec3>, move corners: Vec<u32>) -> Shape {
+    let boxes: Vec<(geo.Vec3, geo.Vec3)> = Vec.with_capacity(corners.len() / 3)
+    for i in 0..corners.len() / 3 {
+        let a = points[corners[i * 3].to_u64()]
+        let b = points[corners[i * 3 + 1].to_u64()]
+        let c = points[corners[i * 3 + 2].to_u64()]
+        boxes.push((a.min(b).min(c), a.max(b).max(c)))
+    }
+    space.solids.push(Solid { points, corners, tree: Tree.of(boxes) })
+    Shape.Solid { index: (space.solids.len() - 1).to_u32() }
+}
+
+pub fn Space.add(mut space: Space, shape: Shape, at: geo.Vec3, with_: Kept = Kept {}) -> Body {
+    let index = space.free.pop() ?? space.held.len().to_u32()
+    let held = Held { shape, at, turn: with_.turn, layer: with_.layer, tag: with_.tag, leaf: NOTHING, age: 0, alive: true }
+    if index.to_u64() == space.held.len() { space.held.push(held) } else { held.age = space.held[index.to_u64()].age; space.held[index.to_u64()] = held }
+    let (low, high) = space.room(held)
+    space.held[index.to_u64()].leaf = space.tree.add(low, high, index)
+    Body { index, age: held.age }
+}
+
+pub fn Space.alive(space: Space, body: Body) -> bool {
+    body.index.to_u64() < space.held.len() && space.held[body.index.to_u64()].alive && space.held[body.index.to_u64()].age == body.age
+}
+
+pub fn Space.remove(mut space: Space, body: Body) {
+    if !space.alive(body) { return }
+    let index = body.index.to_u64()
+    space.tree.remove(space.held[index].leaf)
+    space.held[index].alive = false
+    space.held[index].age = space.held[index].age.wrapping_add(1)
+    space.free.push(body.index)
+}
+
+pub fn Space.move_to(mut space: Space, body: Body, at: geo.Vec3) {
+    if space.alive(body) { space.put(body, at, space.held[body.index.to_u64()].turn) }
+}
+
+pub fn Space.put(mut space: Space, body: Body, at: geo.Vec3, turn: geo.Quat) {
+    if !space.alive(body) { return }
+    let index = body.index.to_u64()
+    space.held[index].at = at
+    space.held[index].turn = turn
+    let (low, high) = space.room(space.held[index])
+    space.tree.move_(space.held[index].leaf, low, high, SPARE)
+}
+
+pub fn Space.at(space: Space, body: Body) -> geo.Vec3 { if space.alive(body) { space.held[body.index.to_u64()].at } else { geo.Vec3.ZERO } }
+pub fn Space.turn(space: Space, body: Body) -> geo.Quat { if space.alive(body) { space.held[body.index.to_u64()].turn } else { geo.Quat.IDENTITY } }
+pub fn Space.tag(space: Space, body: Body) -> u64 { if space.alive(body) { space.held[body.index.to_u64()].tag } else { 0 } }
+
+/// Nothing for triangles.
+fn Shape.core(shape: Shape, at: geo.Vec3, turn: geo.Quat) -> Option<Core> {
+    match shape {
+        .Ball { radius } => .Some(Core { kind: .Point, at, round: radius }),
+        .Box { size } => .Some(Core { kind: .Box, at, x: turn.apply(geo.vec3(size.x * 0.5, 0.0, 0.0)), y: turn.apply(geo.vec3(0.0, size.y * 0.5, 0.0)), z: turn.apply(geo.vec3(0.0, 0.0, size.z * 0.5)) }),
+        .Capsule { radius, height } => {
+            let half = height * 0.5 - radius
+            .Some(if half > 0.0 { Core { kind: .Line, at, y: turn.apply(geo.vec3(0.0, half, 0.0)), round: radius } } else { Core { kind: .Point, at, round: radius } })
+        },
+        .Solid { .. } => .None,
+    }
+}
+
+fn Space.room(space: Space, held: Held) -> (geo.Vec3, geo.Vec3) {
+    if held.shape.core(held.at, held.turn) is .Some(core) {
+        let (middle, half) = core.room()
+        return (middle.sub(half), middle.add(half))
+    }
+    let tree = if held.shape is .Solid { index } { space.solids[index.to_u64()].tree } else { space.tree }
+    if tree.root == NOTHING { return (held.at, held.at) }
+    let whole = tree.branches[tree.root.to_u64()]
+    let half = whole.high.sub(whole.low).scale(0.5)
+    let basis = held.turn.basis()
+    let middle = held.at.add(basis.apply(whole.low.add(half)))
+    let round = basis.x.abs().scale(half.x).add(basis.y.abs().scale(half.y)).add(basis.z.abs().scale(half.z))
+    (middle.sub(round), middle.add(round))
+}
+
+fn Solid.triangle(solid: Solid, item: u32) -> Core {
+    let first = item.to_u64() * 3
+    let at = solid.points[solid.corners[first].to_u64()]
+    Core { kind: .Triangle, at, x: solid.points[solid.corners[first + 1].to_u64()].sub(at), y: solid.points[solid.corners[first + 2].to_u64()].sub(at) }
+}
+
+fn Space.asks(space: Space, item: u32, asked: Asked) -> bool { (space.held[item.to_u64()].layer & asked.layers) != 0 && item != asked.but.index }
+
+fn Space.body(space: Space, item: u32) -> Body { Body { index: item, age: space.held[item.to_u64()].age } }
+
+/// The first body on the line from here to `from_ + way`.
+pub fn Space.ray(space: Space, from_: geo.Vec3, way: geo.Vec3, asked: Asked = Asked {}) -> Option<Hit> {
+    space.first(Core { kind: .Point, at: from_ }, way, asked)
+}
+
+/// The first body that the shape meets when it moves by `way`. The move ends less than a millimetre before it. A body that it touches already counts only when the move goes against it.
+pub fn Space.sweep(space: Space, shape: Shape, at: geo.Vec3, way: geo.Vec3, asked: Asked = Asked {}) -> Option<Hit> {
+    space.first(shape.core(at, asked.turn) ?? return .None, way, asked)
+}
+
+fn Space.first(space: Space, core: Core, way: geo.Vec3, asked: Asked) -> Option<Hit> {
+    let (middle, half) = core.room()
+    let best: Option<Hit> = Option.None
+    let long = way.length()
+    if long == 0.0 { return .None }
+    space.tree.along(middle, way, half, { item, longest =>
+        let met: Option<(f32, Near)> = if space.asks(item, asked) { space.meets(space.held[item.to_u64()], core, way, longest) } else { .None }
+        if met is .Some((share, found)) {
+            best = .Some(Hit { body: space.body(item), at: found.at, normal: found.normal, distance: share * long })
+            share
+        } else { longest }
+    })
+    best
+}
+
+fn Space.meets(space: Space, held: Held, core: Core, way: geo.Vec3, longest: f32) -> Option<(f32, Near)> {
+    let here = core.moved(held.at.neg())
+    if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(other) {
+        let (share, found) = reach(here, way, other, longest) ?? return .None
+        return .Some((share, Near { at: found.at.add(held.at), ..found }))
+    }
+    let index = if held.shape is .Solid { index } { index } else { return .None }
+    let (share, found) = space.solids[index.to_u64()].meets(here.turned(held.turn.inverse()), held.turn.inverse().apply(way), longest) ?? return .None
+    .Some((share, found.placed(held)))
+}
+
+fn Near.placed(found: Near, held: Held) -> Near { Near { gap: found.gap, normal: held.turn.apply(found.normal), at: held.turn.apply(found.at).add(held.at) } }
+
+fn Solid.meets(solid: Solid, core: Core, way: geo.Vec3, longest: f32) -> Option<(f32, Near)> {
+    let (middle, half) = core.room()
+    let best: Option<(f32, Near)> = Option.None
+    let thin = core.kind == .Point && core.round == 0.0
+    let line = geo.Ray { from_: core.at, way }
+    solid.tree.along(middle, way, half, { item, reached =>
+        let limit = std.f32.min(longest, reached)
+        let triangle = solid.triangle(item)
+        let met = if thin { through(line, triangle, limit) } else { reach(core, way, triangle, limit) }
+        if met is .Some((share, found)) { best = .Some((share, found)); share } else { limit }
+    })
+    best
+}
+
+fn through(line: geo.Ray, triangle: Core, longest: f32) -> Option<(f32, Near)> {
+    let found = line.meets_triangle(triangle.at, triangle.at.add(triangle.x), triangle.at.add(triangle.y)) ?? return .None
+    if found.x > longest { return .None }
+    .Some((found.x, Near { gap: 0.0, normal: signed(line.way.neg(), triangle.x.cross(triangle.y)).normalized(), at: line.at(found.x) }))
+}
+
+/// Calls `see` with each touch of the shape in this place; of triangles only the deepest for each side. With `spare` also bodies that are so near, with `deep` below 0.
+pub fn Space.touches(space: Space, shape: Shape, at: geo.Vec3, see: |Touch|, asked: Asked = Asked {}) {
+    space.around(shape.core(at, asked.turn) ?? return, asked, see)
+}
+
+fn Space.around(space: Space, core: Core, asked: Asked, see: |Touch|) {
+    let spare = asked.spare
+    let (middle, half) = core.room()
+    let room = half.add(geo.vec3(spare, spare, spare))
+    space.tree.near(middle.sub(room), middle.add(room), { item =>
+        if space.asks(item, asked) { space.beside(item, core, spare, see) }
+    })
+}
+
+fn Space.beside(space: Space, item: u32, core: Core, spare: f32, see: |Touch|) {
+    let held = space.held[item.to_u64()]
+    let body = space.body(item)
+    let here = core.moved(held.at.neg())
+    if held.shape is .Solid { index } {
+        let found = space.solids[index.to_u64()].around(here.turned(held.turn.inverse()), spare)
+        for i in 0..found.count {
+            let one = found.list[i].placed(held)
+            see(Touch { body, at: one.at, normal: one.normal, deep: -one.gap })
+        }
+    } else if held.shape.core(geo.Vec3.ZERO, held.turn) is .Some(other) {
+        let one = near(here, other)
+        if one.gap <= spare { see(Touch { body, at: one.at.add(held.at), normal: one.normal, deep: -one.gap }) }
+    }
+}
+
+const MANY: u64 = 8
+
+/// The deepest touch for each of a few directions.
+@derive(Copy) struct Found { list: [Near; 8] = [Near { gap: 0.0, normal: geo.Vec3.UP, at: geo.Vec3.ZERO }; 8], count: u64 = 0 }
+
+fn Found.add(mut found: Found, new: Near) {
+    let least: u64 = 0
+    for i in 0..found.count {
+        if found.list[i].normal.dot(new.normal) > 0.98 { if new.gap < found.list[i].gap { found.list[i] = new }; return }
+        if found.list[i].gap > found.list[least].gap { least = i }
+    }
+    if found.count < MANY { found.list[found.count] = new; found.count += 1 } else if new.gap < found.list[least].gap { found.list[least] = new }
+}
+
+fn Solid.around(solid: Solid, core: Core, spare: f32) -> Found {
+    let (middle, half) = core.room()
+    let room = half.add(geo.vec3(spare, spare, spare))
+    let found = Found {}
+    solid.tree.near(middle.sub(room), middle.add(room), { item =>
+        let one = near(core, solid.triangle(item))
+        if one.gap <= spare { found.add(one) }
+    })
+    found
+}
+
+/// Calls `see` once for each two bodies that touch, the first from the layers `of`, the second from `with_`. The touch is that of the first against the second.
+pub fn Space.meetings(space: Space, of: u32, with_: u32, see: |Body, Touch|) {
+    for index in 0..space.held.len() {
+        let held = space.held[index]
+        if !held.alive || (held.layer & of) == 0 { continue }
+        let core = held.shape.core(held.at, held.turn) ?? continue
+        let body = Body { index: index.to_u32(), age: held.age }
+        space.around(core, Asked { layers: with_, but: body }, { touch =>
+            let other = space.held[touch.body.index.to_u64()]
+            let twice = (other.layer & of) != 0 && (held.layer & with_) != 0 && !(other.shape is .Solid { .. })
+            if !twice || touch.body.index > body.index { see(body, touch) }
+        })
+    }
+}
+
+/// The shortest of a few tries to a place where the shape touches nothing.
+pub fn Space.free(space: Space, shape: Shape, at: geo.Vec3, asked: Asked = Asked {}) -> geo.Vec3 {
+    let core = shape.core(at, asked.turn) ?? return at
+    for _ in 0..8 {
+        let worst: Option<Touch> = Option.None
+        space.around(core, asked, { touch => if worst is .Some(old) { if touch.deep > old.deep { worst = .Some(touch) } } else { worst = .Some(touch) } })
+        let touch = worst ?? break
+        core = core.moved(touch.normal.scale(touch.deep + TOUCHES))
+    }
+    core.at
+}

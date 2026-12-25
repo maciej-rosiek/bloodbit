@@ -1,0 +1,211 @@
+/// How far two simple bodies are from each other. Each is a point, a line, a triangle or a box with a round skin.
+namespace bump
+
+/// Nearer than this the direction between two cores is not exact, and the sides of the bodies give it.
+const CLOSE: f32 = 0.002
+
+@derive(Copy, Eq) enum Kind { Point, Line, Triangle, Box }
+
+/// A line reaches from `at - y` to `at + y`, a triangle has the corners `at`, `at + x` and `at + y`, a box reaches from `at` by `x`, `y` and `z` to both sides.
+@derive(Copy) struct Core { kind: Kind, at: geo.Vec3, x: geo.Vec3 = geo.Vec3.ZERO, y: geo.Vec3 = geo.Vec3.ZERO, z: geo.Vec3 = geo.Vec3.ZERO, round: f32 = 0.0 }
+
+/// `gap` is below 0 when they overlap. `normal` shows from the second to the first, `at` is on the skin of the second.
+@derive(Copy) struct Near { gap: f32, normal: geo.Vec3, at: geo.Vec3 }
+
+fn Core.moved(core: Core, by: geo.Vec3) -> Core { Core { at: core.at.add(by), ..core } }
+
+fn Core.turned(core: Core, turn: geo.Quat) -> Core { Core { at: turn.apply(core.at), x: turn.apply(core.x), y: turn.apply(core.y), z: turn.apply(core.z), ..core } }
+
+fn signed(way: geo.Vec3, side: geo.Vec3) -> geo.Vec3 { if way.dot(side) < 0.0 { side.neg() } else { side } }
+
+/// The point of the core that is farthest in this direction.
+fn Core.farthest(core: Core, way: geo.Vec3) -> geo.Vec3 {
+    match core.kind {
+        .Point => core.at,
+        .Line => core.at.add(signed(way, core.y)),
+        .Triangle => {
+            let x = way.dot(core.x)
+            let y = way.dot(core.y)
+            if x <= 0.0 && y <= 0.0 { core.at } else if x > y { core.at.add(core.x) } else { core.at.add(core.y) }
+        },
+        .Box => core.at.add(signed(way, core.x)).add(signed(way, core.y)).add(signed(way, core.z)),
+    }
+}
+
+/// Half the size of the box round the body, and its middle.
+fn Core.room(core: Core) -> (geo.Vec3, geo.Vec3) {
+    let round = geo.vec3(core.round, core.round, core.round)
+    match core.kind {
+        .Point => (core.at, round),
+        .Line => (core.at, core.y.abs().add(round)),
+        .Triangle => {
+            let low = core.at.min(core.at.add(core.x)).min(core.at.add(core.y))
+            let high = core.at.max(core.at.add(core.x)).max(core.at.add(core.y))
+            (low.add(high).scale(0.5), high.sub(low).scale(0.5).add(round))
+        },
+        .Box => (core.at, core.x.abs().add(core.y.abs()).add(core.z.abs()).add(round)),
+    }
+}
+
+/// `way` is a corner of the first minus a corner of the second, `on` is the corner of the second.
+@derive(Copy) struct Tip { way: geo.Vec3 = geo.Vec3.ZERO, on: geo.Vec3 = geo.Vec3.ZERO, share: f32 = 1.0 }
+
+fn tip(a: Core, b: Core, way: geo.Vec3) -> Tip {
+    let on = b.farthest(way.neg())
+    Tip { way: a.farthest(way).sub(on), on }
+}
+
+/// Few corners that hold the point nearest to zero.
+@derive(Copy) struct Tips { count: u64, first: Tip, second: Tip = Tip {}, third: Tip = Tip {}, fourth: Tip = Tip {} }
+
+fn Tips.way(tips: Tips) -> geo.Vec3 {
+    let sum = tips.first.way.scale(tips.first.share)
+    if tips.count > 1 { sum = sum.add(tips.second.way.scale(tips.second.share)) }
+    if tips.count > 2 { sum = sum.add(tips.third.way.scale(tips.third.share)) }
+    sum
+}
+
+fn Tips.on(tips: Tips) -> geo.Vec3 {
+    let sum = tips.first.on.scale(tips.first.share)
+    if tips.count > 1 { sum = sum.add(tips.second.on.scale(tips.second.share)) }
+    if tips.count > 2 { sum = sum.add(tips.third.on.scale(tips.third.share)) }
+    sum
+}
+
+fn Tips.with_(tips: Tips, new: Tip) -> Tips {
+    if tips.count == 1 { Tips { count: 2, second: new, ..tips } } else if tips.count == 2 { Tips { count: 3, third: new, ..tips } } else { Tips { count: 4, fourth: new, ..tips } }
+}
+
+fn Tips.has(tips: Tips, new: Tip) -> bool {
+    tips.first.way == new.way || tips.count > 1 && tips.second.way == new.way || tips.count > 2 && tips.third.way == new.way
+}
+
+fn on_line(a: Tip, b: Tip) -> Tips {
+    let way = b.way.sub(a.way)
+    let along = -a.way.dot(way)
+    let whole = way.length_squared()
+    if along <= 0.0 { return Tips { count: 1, first: Tip { share: 1.0, ..a } } }
+    if along >= whole { return Tips { count: 1, first: Tip { share: 1.0, ..b } } }
+    let share = along / whole
+    Tips { count: 2, first: Tip { share: 1.0 - share, ..a }, second: Tip { share, ..b } }
+}
+
+fn on_triangle(a: Tip, b: Tip, c: Tip) -> Tips {
+    let ab = b.way.sub(a.way)
+    let ac = c.way.sub(a.way)
+    let normal = ab.cross(ac)
+    let whole = normal.length_squared()
+    let beside_c = normal.dot(a.way.cross(b.way))
+    let beside_a = normal.dot(b.way.cross(c.way))
+    let beside_b = normal.dot(c.way.cross(a.way))
+    if whole > 0.0 && beside_a > 0.0 && beside_b > 0.0 && beside_c > 0.0 {
+        let sum = beside_a + beside_b + beside_c
+        return Tips { count: 3, first: Tip { share: beside_a / sum, ..a }, second: Tip { share: beside_b / sum, ..b }, third: Tip { share: beside_c / sum, ..c } }
+    }
+    nearer(nearer(on_line(a, b), on_line(b, c)), on_line(a, c))
+}
+
+fn nearer(one: Tips, other: Tips) -> Tips { if other.way().length_squared() < one.way().length_squared() { other } else { one } }
+
+/// Nothing when zero is inside.
+fn on_body(a: Tip, b: Tip, c: Tip, d: Tip) -> Option<Tips> {
+    let best: Option<Tips> = Option.None
+    for (one, two, three, inner) in [(a, b, c, d), (a, c, d, b), (a, d, b, c), (b, d, c, a)] {
+        let normal = two.way.sub(one.way).cross(three.way.sub(one.way))
+        let outside = -one.way.dot(normal)
+        let inside = inner.way.sub(one.way).dot(normal)
+        if outside * inside > 0.0 { continue }
+        let found = on_triangle(one, two, three)
+        best = .Some(if best is .Some(old) { nearer(old, found) } else { found })
+    }
+    best
+}
+
+/// The gap between two bodies whose cores do not touch; nothing when they do or nearly do.
+fn apart(a: Core, b: Core) -> Option<Near> {
+    let start = a.at.sub(b.at)
+    let tips = Tips { count: 1, first: tip(a, b, start.neg()) }
+    let way = tips.first.way
+    for _ in 0..24 {
+        let size = way.length_squared()
+        if size < CLOSE * CLOSE { return .None }
+        let new = tip(a, b, way.neg())
+        if size - way.dot(new.way) <= size * 1e-6 || tips.has(new) { break }
+        let next = if tips.count == 1 { on_line(tips.first, new) } else if tips.count == 2 { on_triangle(tips.first, tips.second, new) } else { on_body(tips.first, tips.second, tips.third, new) ?? return .None }
+        let nearer = next.way()
+        if nearer.length_squared() >= size { break }
+        tips = next
+        way = nearer
+    }
+    let long = way.length()
+    let normal = way.over(long)
+    .Some(Near { gap: long - a.round - b.round, normal, at: tips.on().add(normal.scale(b.round)) })
+}
+
+/// The side through which the way out is the shortest.
+@derive(Copy) struct Sides { a: Core, b: Core, gap: f32 = std.f32.NEG_INFINITY, normal: geo.Vec3 = geo.Vec3.UP }
+
+fn Sides.try_(mut me: Sides, side: geo.Vec3) {
+    let size = side.length_squared()
+    if size < 1e-12 { return }
+    let normal = signed(me.a.at.sub(me.b.at), side).over(std.f32.sqrt(size))
+    let one = me.a.farthest(normal.neg()).sub(me.b.farthest(normal)).dot(normal)
+    if one > me.gap { me.gap = one; me.normal = normal }
+    if me.a.kind != .Triangle && me.b.kind != .Triangle { return }
+    let other = me.b.farthest(normal.neg()).sub(me.a.farthest(normal)).dot(normal)
+    if other > me.gap { me.gap = other; me.normal = normal.neg() }
+}
+
+fn Sides.faces(mut me: Sides, core: Core) {
+    if core.kind is .Triangle { me.try_(core.x.cross(core.y)) }
+    if core.kind is .Box { me.try_(core.x); me.try_(core.y); me.try_(core.z) }
+}
+
+fn Sides.edges(mut me: Sides, edge: geo.Vec3) {
+    let b = me.b
+    match b.kind {
+        .Point => {},
+        .Line => me.try_(edge.cross(b.y)),
+        .Triangle => { me.try_(edge.cross(b.x)); me.try_(edge.cross(b.y)); me.try_(edge.cross(b.y.sub(b.x))) },
+        .Box => { me.try_(edge.cross(b.x)); me.try_(edge.cross(b.y)); me.try_(edge.cross(b.z)) },
+    }
+}
+
+fn overlap(a: Core, b: Core) -> Near {
+    let sides = Sides { a, b }
+    sides.faces(a)
+    sides.faces(b)
+    match a.kind {
+        .Point => {},
+        .Line => sides.edges(a.y),
+        .Triangle => { sides.edges(a.x); sides.edges(a.y); sides.edges(a.y.sub(a.x)) },
+        .Box => { sides.edges(a.x); sides.edges(a.y); sides.edges(a.z) },
+    }
+    if sides.gap == std.f32.NEG_INFINITY {
+        let line = if a.kind is .Line { a.y } else { b.y }
+        sides.normal = if std.f32.abs(line.x) + std.f32.abs(line.z) > std.f32.abs(line.y) * 0.01 { line.cross(geo.Vec3.UP).normalized() } else if line.y != 0.0 { geo.Vec3.RIGHT } else { geo.Vec3.UP }
+        sides.gap = 0.0
+    }
+    let lifted = apart(a.moved(sides.normal.scale(CLOSE * 4.0 - sides.gap)), b)
+    let at = if lifted is .Some(found) { found.at } else { b.farthest(sides.normal).add(sides.normal.scale(b.round)) }
+    Near { gap: sides.gap - a.round - b.round, normal: sides.normal, at }
+}
+
+fn near(a: Core, b: Core) -> Near { apart(a, b) ?? overlap(a, b) }
+
+/// The share of `way` that the first can go before the gap is `spare`; nothing when it does not come so near.
+fn reach(a: Core, way: geo.Vec3, b: Core, longest: f32) -> Option<(f32, Near)> {
+    let share: f32 = 0.0
+    for _ in 0..32 {
+        let now = near(a.moved(way.scale(share)), b)
+        let closing = -way.dot(now.normal)
+        if closing <= 0.0 { return .None }
+        if now.gap <= TOUCHES { return .Some((share, now)) }
+        share += (now.gap - TOUCHES * 0.5) / closing
+        if share > longest { return .None }
+    }
+    .None
+}
+
+/// A move ends this many metres before the other body.
+const TOUCHES: f32 = 0.0005

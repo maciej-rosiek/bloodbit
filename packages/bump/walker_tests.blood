@@ -1,0 +1,92 @@
+namespace bump
+
+const TICK: f32 = 0.016666668
+
+fn block(mut space: Space, at: geo.Vec3, size: geo.Vec3) -> Body { space.add(Shape.Box { size }, at) }
+
+fn ramp(mut space: Space, x: f32, angle: f32) -> Body {
+    space.add(Shape.Box { size: geo.vec3(20.0, 1.0, 4.0) }, geo.vec3(x, 0.0, 0.0).add(geo.vec3(10.0 * std.f32.cos(angle), 10.0 * std.f32.sin(angle), 0.0)).sub(geo.vec3(-std.f32.sin(angle), std.f32.cos(angle), 0.0).scale(0.5)), turn: geo.Quat.turned(geo.Vec3.BACK, angle))
+}
+
+fn walked(space: Space, from_: geo.Vec3, wish: geo.Vec3, ticks: i32) -> Walker {
+    let walker = Walker { at: from_ }
+    for _ in 0..ticks { walker.walk(space, wish, TICK) }
+    walker
+}
+
+test "a walker falls to the ground, stands and jumps as high as asked" {
+    let space = Space {}
+    let ground = space.add(floor(mut space), geo.Vec3.ZERO)
+    let walker = walked(space, geo.vec3(0.0, 2.0, 0.0), geo.Vec3.ZERO, 60)
+    assert walker.ground == ground && walker.at.y >= 0.0 && walker.at.y < 0.02
+    let still = walker.at
+    for _ in 0..200 { walker.walk(space, geo.Vec3.ZERO, TICK) }
+    assert walker.at.distance_to(still) < 0.001
+    walker.jump(1.2)
+    let top: f32 = 0.0
+    for _ in 0..90 { walker.walk(space, geo.Vec3.ZERO, TICK); top = std.f32.max(top, walker.at.y) }
+    assert top > 1.1 && top < 1.25 && walker.stands()
+}
+
+test "a walker climbs steps, but not a wall" {
+    let space = Space {}
+    let _ = block(mut space, geo.vec3(0.0, -0.5, 0.0), geo.vec3(60.0, 1.0, 20.0))
+    for i in 0..10 { let _ = block(mut space, geo.vec3(12.0 + i.to_f32() * 0.3, 0.15 + i.to_f32() * 0.3, 0.0), geo.vec3(20.0, 0.3, 4.0)) }
+    let up = walked(space, geo.vec3(0.0, 0.0, 0.0), geo.vec3(4.0, 0.0, 0.0), 120)
+    assert std.f32.abs(up.at.y - 3.0) < 0.02 && up.at.x > 7.5 && up.stands()
+    let down = up
+    for _ in 0..130 { down.walk(space, geo.vec3(-4.0, 0.0, 0.0), TICK); assert down.stands() }
+    assert down.at.y < 0.02
+    let _ = block(mut space, geo.vec3(-10.0, 0.25, 0.0), geo.vec3(2.0, 0.5, 4.0))
+    let stopped = walked(space, geo.vec3(-6.0, 0.0, 0.0), geo.vec3(-4.0, 0.0, 0.0), 120)
+    assert stopped.at.y < 0.02 && std.f32.abs(stopped.at.x + 8.7) < 0.03
+}
+
+test "a walker slides along a wall and stops in a corner" {
+    let space = Space {}
+    let _ = block(mut space, geo.vec3(0.0, -0.5, 0.0), geo.vec3(60.0, 1.0, 60.0))
+    let _ = block(mut space, geo.vec3(5.0, 1.0, 0.0), geo.vec3(1.0, 2.0, 20.0))
+    let _ = block(mut space, geo.vec3(0.0, 1.0, 8.0), geo.vec3(20.0, 2.0, 1.0))
+    let along = walked(space, geo.vec3(3.0, 0.0, -6.0), geo.vec3(3.0, 0.0, 3.0), 120)
+    assert std.f32.abs(along.at.x - 4.19) < 0.03 && std.f32.abs(along.at.z) < 0.4
+    let corner = walked(space, geo.vec3(3.0, 0.0, 5.0), geo.vec3(3.0, 0.0, 2.0), 240)
+    assert corner.at.x < 4.21 && corner.at.z < 7.21 && corner.at.x > 4.1 && corner.at.z > 7.1
+    let then = corner
+    for _ in 0..60 { then.walk(space, geo.vec3(3.0, 0.0, 2.0), TICK) }
+    assert then.at.distance_to(corner.at) < 0.005
+}
+
+test "a walker goes up a slope of 40 degrees and slides down one of 60" {
+    for (angle, climbs) in [(0.7f32, true), (1.05, false)] {
+        let space = Space {}
+        let _ = block(mut space, geo.vec3(0.0, -0.5, 0.0), geo.vec3(60.0, 1.0, 20.0))
+        let _ = ramp(mut space, 2.0, angle)
+        let walker = walked(space, geo.vec3(0.0, 0.0, 0.0), geo.vec3(3.0, 0.0, 0.0), 120)
+        if climbs { assert walker.at.y > 2.5 && walker.stands() } else { assert walker.at.y < 0.3 }
+        let dropped = walked(space, geo.vec3(5.0, 8.0, 0.0), geo.Vec3.ZERO, 240)
+        if climbs { assert dropped.stands() && dropped.at.y > 2.0 } else { assert dropped.at.y < 0.4 }
+    }
+}
+
+test "a walker never goes through a rough body of triangles" {
+    let chance = geo.Chance.new(12)
+    let points: Vec<geo.Vec3> = []
+    let corners: Vec<u32> = []
+    for z in 0..=30 { for x in 0..=30 { points.push(geo.vec3(x.to_f32() - 15.0, if x == 0 || z == 0 || x == 30 || z == 30 { 6.0 } else { chance.single() * 0.9 }, z.to_f32() - 15.0)) } }
+    for z in 0u32..30 { for x in 0u32..30 {
+        let at = z * 31 + x
+        for corner in [at, at + 1, at + 32, at, at + 32, at + 31] { corners.push(corner) }
+    } }
+    let space = Space {}
+    let _ = space.add(space.solid(move points, move corners), geo.Vec3.ZERO)
+    let walker = Walker { at: geo.vec3(0.0, 2.0, 0.0) }
+    let far: f32 = 0.0
+    for i in 0..4000 {
+        let angle = (i / 90).to_f32() * 2.4
+        if i % 200 == 0 { walker.jump(1.0) }
+        walker.walk(space, geo.vec3(std.f32.cos(angle) * 6.0, 0.0, std.f32.sin(angle) * 6.0), TICK)
+        far = std.f32.max(far, walker.at.length())
+        assert walker.at.y > -0.05 && walker.at.y < 8.0 && std.f32.abs(walker.at.x) < 15.0 && std.f32.abs(walker.at.z) < 15.0
+    }
+    assert far > 9.0
+}

@@ -1,0 +1,187 @@
+namespace bump
+
+fn within(mut chance: geo.Chance, least: f32, most: f32) -> f32 { least + chance.single() * (most - least) }
+
+fn found(hit: Option<Hit>) -> Hit { hit ?? Hit { body: Body.NONE, at: geo.Vec3.ZERO, normal: geo.Vec3.ZERO, distance: -1.0 } }
+
+fn spot(mut chance: geo.Chance, wide: f32) -> geo.Vec3 { geo.vec3(within(mut chance, -wide, wide), within(mut chance, -wide, wide), within(mut chance, -wide, wide)) }
+
+fn any_turn(mut chance: geo.Chance) -> geo.Quat {
+    if chance.below(4) == 0 { return geo.Quat.IDENTITY }
+    geo.Quat.turned(spot(mut chance, 1.0).add(geo.vec3(0.0, 0.01, 0.0)).normalized(), within(mut chance, 0.0, 6.0))
+}
+
+fn any_shape(mut chance: geo.Chance) -> Shape {
+    match chance.below(3) {
+        0 => Shape.Ball { radius: within(mut chance, 0.05, 1.0) },
+        1 => Shape.Capsule { radius: within(mut chance, 0.1, 0.5), height: within(mut chance, 1.0, 2.5) },
+        _ => Shape.Box { size: geo.vec3(within(mut chance, 0.1, 2.0), within(mut chance, 0.1, 2.0), within(mut chance, 0.1, 2.0)) },
+    }
+}
+
+fn any_core(mut chance: geo.Chance, at: geo.Vec3) -> Core {
+    if chance.below(4) == 0 { return Core { kind: .Triangle, at, x: spot(mut chance, 1.5), y: spot(mut chance, 1.5) } }
+    let shape = any_shape(mut chance)
+    shape.core(at, any_turn(mut chance)) ?? Core { kind: .Point, at }
+}
+
+/// The room between the two along this direction.
+fn between(a: Core, b: Core, way: geo.Vec3) -> f32 { a.farthest(way.neg()).sub(b.farthest(way)).dot(way) - a.round - b.round }
+
+test "the gap is true from both sides" {
+    let chance = geo.Chance.new(5)
+    let touching: i32 = 0
+    for _ in 0..40000 {
+        let a = any_core(mut chance, spot(mut chance, 1.5))
+        let b = any_core(mut chance, spot(mut chance, 1.5))
+        let found = near(a, b)
+        assert std.f32.abs(found.normal.length() - 1.0) < 0.001
+        assert std.f32.abs(between(a, b, found.normal) - found.gap) < 0.002
+        let ended = near(a.moved(found.normal.scale(-found.gap)), b)
+        assert std.f32.abs(ended.gap) < 0.004
+        if found.gap > 0.0 { assert std.f32.abs(near(Core { kind: .Point, at: found.at }, b).gap) < 0.004; continue }
+        touching += 1
+        for _ in 0..12 { assert between(a, b, spot(mut chance, 1.0).add(geo.vec3(0.001, 0.0, 0.0)).normalized()) <= found.gap + 0.004 }
+    }
+    assert touching > 5000
+}
+
+fn slow_reach(a: Core, way: geo.Vec3, b: Core) -> f32 {
+    for i in 0..=400 { if near(a.moved(way.scale(i.to_f32() / 400.0)), b).gap <= 0.0 { return i.to_f32() / 400.0 } }
+    2.0
+}
+
+test "a move ends where small steps end" {
+    let chance = geo.Chance.new(6)
+    let met: i32 = 0
+    for _ in 0..1500 {
+        let a = any_core(mut chance, spot(mut chance, 3.0))
+        let b = any_core(mut chance, spot(mut chance, 1.0))
+        let way = spot(mut chance, 1.0).sub(a.at).scale(1.5)
+        if near(a, b).gap <= 0.001 { continue }
+        let slow = slow_reach(a, way, b)
+        let fast = if reach(a, way, b, 1.0) is .Some((share, _)) { share } else { 2.0 }
+        if fast <= 1.0 { assert near(a.moved(way.scale(fast)), b).gap >= 0.0 }
+        if slow <= 1.0 { met += 1; assert fast <= slow + 0.0001 }
+        if slow > 1.0 && fast <= 1.0 { assert near(a.moved(way.scale(fast)), b).gap < 0.001 }
+        if slow <= 1.0 && fast <= 1.0 { assert near(a.moved(way.scale(fast)), b).gap < 0.001 }
+    }
+    assert met > 200
+}
+
+struct Boxes { low: Vec<geo.Vec3>, high: Vec<geo.Vec3>, leaf: Vec<u32> }
+
+fn same_answers(tree: Tree, boxes: Boxes, mut chance: geo.Chance) -> bool {
+    let low = spot(mut chance, 20.0)
+    let high = low.add(geo.vec3(within(mut chance, 0.0, 9.0), within(mut chance, 0.0, 9.0), within(mut chance, 0.0, 9.0)))
+    let sum: u64 = 0
+    tree.near(low, high, { item => sum += item.to_u64() * 7 + 1 })
+    let way = spot(mut chance, 20.0)
+    let lines: u64 = 0
+    tree.along(low, way, geo.vec3(0.1, 0.1, 0.1), { item, reached => lines += item.to_u64() * 7 + 1; reached })
+    let plain_sum: u64 = 0
+    let plain_lines: u64 = 0
+    for i in 0..boxes.leaf.len() {
+        if boxes.leaf[i] == NOTHING { continue }
+        let branch = tree.branches[boxes.leaf[i].to_u64()]
+        if branch.low.max(boxes.low[i]) != boxes.low[i] || branch.high.min(boxes.high[i]) != boxes.high[i] { return false }
+        if branch.meets(low, high) { plain_sum += i * 7 + 1 }
+        if branch.entered(low, geo.vec3(1.0 / way.x, 1.0 / way.y, 1.0 / way.z), geo.vec3(0.1, 0.1, 0.1)) <= 1.0 { plain_lines += i * 7 + 1 }
+    }
+    sum == plain_sum && lines == plain_lines
+}
+
+test "the tree answers as a plain list does" {
+    let chance = geo.Chance.new(7)
+    let tree = Tree {}
+    let boxes = Boxes { low: [], high: [], leaf: [] }
+    for round in 0..6000 {
+        let low = spot(mut chance, 20.0)
+        let high = low.add(geo.vec3(within(mut chance, 0.0, 2.0), within(mut chance, 0.0, 2.0), 1.0))
+        let which = chance.below(400).to_u64()
+        if which >= boxes.leaf.len() {
+            boxes.leaf.push(tree.add(low, high, boxes.leaf.len().to_u32()))
+            boxes.low.push(low)
+            boxes.high.push(high)
+        } else if boxes.leaf[which] == NOTHING {
+            boxes.leaf[which] = tree.add(low, high, which.to_u32())
+            boxes.low[which] = low
+            boxes.high[which] = high
+        } else if chance.below(3) == 0 { tree.remove(boxes.leaf[which]); boxes.leaf[which] = NOTHING } else {
+            let by = spot(mut chance, 0.2)
+            boxes.low[which] = boxes.low[which].add(by)
+            boxes.high[which] = boxes.high[which].add(by)
+            tree.move_(boxes.leaf[which], boxes.low[which], boxes.high[which], 0.1)
+        }
+        if round % 10 == 0 { assert same_answers(tree, boxes, mut chance) }
+    }
+    assert tree.heights[tree.root.to_u64()] < 16
+}
+
+test "a tree that is made at once answers as a plain list does" {
+    let chance = geo.Chance.new(8)
+    for count in [1i32, 2, 3, 50, 3000] {
+        let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
+        for i in 0..count {
+            let low = if i % 5 == 0 { geo.vec3(1.0, 1.0, 1.0) } else { spot(mut chance, 20.0) }
+            boxes.push((low, low.add(geo.vec3(0.5, 0.5, 0.5))))
+        }
+        let tree = Tree.of(boxes)
+        let lists = Boxes { low: [], high: [], leaf: [] }
+        for (low, high) in boxes { lists.low.push(low); lists.high.push(high); lists.leaf.push(0) }
+        for at in 0..tree.branches.len() { if tree.branches[at].item() { lists.leaf[tree.branches[at].one.to_u64()] = at.to_u32() } }
+        for _ in 0..40 { assert same_answers(tree, lists, mut chance) }
+    }
+}
+
+/// A floor of two triangles, 20 metres wide, with its top at zero.
+fn floor(mut space: Space) -> Shape {
+    space.solid([geo.vec3(-10.0, 0.0, -10.0), geo.vec3(10.0, 0.0, -10.0), geo.vec3(10.0, 0.0, 10.0), geo.vec3(-10.0, 0.0, 10.0)], [0, 1, 2, 0, 2, 3])
+}
+
+test "lines and moves find the first body of the layers that are asked" {
+    let space = Space {}
+    let ground = floor(mut space)
+    let low = space.add(ground, geo.vec3(0.0, 1.0, 0.0), turn: geo.Quat.turned(geo.Vec3.UP, 0.7), tag: 11)
+    let ball = space.add(Shape.Ball { radius: 0.5 }, geo.vec3(1.0, 3.0, 0.0), layer: 2)
+    let down = geo.vec3(0.0, -10.0, 0.0)
+    let first = found(space.ray(geo.vec3(1.0, 6.0, 0.0), down))
+    assert first.body == ball && std.f32.abs(first.distance - 2.5) < 0.001 && first.normal.nearly(geo.Vec3.UP)
+    let second = found(space.ray(geo.vec3(1.0, 6.0, 0.0), down, layers: 1))
+    assert second.body == low && std.f32.abs(second.distance - 5.0) < 0.001 && space.tag(second.body) == 11
+    let third = found(space.sweep(Shape.Capsule { radius: 0.3, height: 1.8 }, geo.vec3(1.0, 6.0, 0.0), down, but: ball))
+    assert third.body == low && std.f32.abs(third.distance - 4.1) < 0.002 && third.normal.y > 0.999
+    space.remove(ball)
+    assert !space.alive(ball) && space.count() == 1
+    let new = space.add(Shape.Box { size: geo.vec3(1.0, 1.0, 1.0) }, geo.vec3(-3.0, 3.0, 0.0))
+    assert !space.alive(ball) && space.alive(new) && new != ball
+    space.put(new, geo.vec3(1.0, 3.0, 0.0), geo.Quat.turned(geo.Vec3.BACK, 0.785398))
+    let edge = found(space.ray(geo.vec3(1.0, 6.0, 0.0), down))
+    assert edge.body == new && std.f32.abs(edge.distance - 2.2929) < 0.002
+    assert space.ray(geo.vec3(30.0, 6.0, 0.0), down) is .None
+    assert space.free(Shape.Ball { radius: 0.5 }, geo.vec3(5.0, 1.2, 0.0)).distance_to(geo.vec3(5.0, 1.5, 0.0)) < 0.002
+}
+
+test "each two bodies that touch are named once" {
+    let chance = geo.Chance.new(9)
+    let space = Space {}
+    let bodies: Vec<(Body, Shape, geo.Vec3, geo.Quat)> = []
+    for _ in 0..500 {
+        let at = spot(mut chance, 5.0)
+        let shape = any_shape(mut chance)
+        let turn = any_turn(mut chance)
+        bodies.push((space.add(shape, at, turn: turn), shape, at, turn))
+    }
+    let plain: u64 = 0
+    for i in 0..bodies.len() {
+        for j in i + 1..bodies.len() {
+            let a = bodies[i].1.core(bodies[i].2, bodies[i].3) ?? continue
+            let b = bodies[j].1.core(bodies[j].2, bodies[j].3) ?? continue
+            if near(a, b).gap <= 0.0 { plain += 1 }
+        }
+    }
+    let found: u64 = 0
+    space.meetings(ALL, ALL, { _, _ => found += 1 })
+    assert found > 500
+    assert std.i64.abs(found.to_i64() - plain.to_i64()) <= 1
+}
