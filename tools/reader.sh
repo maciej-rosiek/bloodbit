@@ -38,5 +38,5 @@ take vorbis xiph/vorbis 0657aee69dec8508a0011f47f3b69d7538e9d262 /include /lib /
 generator="-G Ninja"
 case "$(uname)" in MINGW* | MSYS*) generator="" JOBS="${JOBS:-$(nproc)}" ;; esac
 cmake $generator -S "$here/tools/reader" -B "$build" -DLIBS="$libs" -DCMAKE_BUILD_TYPE=Release > "$here/.tools/reader/log" || { cat "$here/.tools/reader/log" >&2; exit 1; }
-cmake --build "$build" --config Release ${JOBS:+-j "$JOBS"} >> "$here/.tools/reader/log" || { tail -40 "$here/.tools/reader/log" >&2; exit 1; }
+cmake --build "$build" --config Release ${JOBS:+-j "$JOBS"} >> "$here/.tools/reader/log" || { grep -iE "(error|fatal|unresolved)[ :]" "$here/.tools/reader/log" | sort -u | head -20 >&2; tail -20 "$here/.tools/reader/log" >&2; exit 1; }
 echo "bloodbit-read is in $build"

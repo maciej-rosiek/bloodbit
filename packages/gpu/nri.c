@@ -245,6 +245,11 @@ int32_t gpu_grower(NriDevice* device, uint32_t width, uint32_t height, uint32_t 
     if (!growers.IsUpscalerSupported(device, desc.type)) return NriResult_UNSUPPORTED;
     return growers.CreateUpscaler(device, &desc, grower);
 }
+/* The most samples for each pixel that the card can paint, for the light and the depth. */
+uint32_t gpu_most_samples(NriDevice* device) {
+    NriFormatSupportBits both = core.GetFormatSupport(device, NriFormat_RGBA16_SFLOAT) & core.GetFormatSupport(device, NriFormat_D32_SFLOAT);
+    return both & NriFormatSupportBits_MULTISAMPLE_8X ? 8 : both & NriFormatSupportBits_MULTISAMPLE_4X ? 4 : both & NriFormatSupportBits_MULTISAMPLE_2X ? 2 : 1;
+}
 /* Whether the closed library is there and works with this card and its driver: only a trial tells. */
 uint32_t gpu_learns(NriDevice* device) {
     NriUpscaler* trial = NULL;
