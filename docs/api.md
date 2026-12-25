@@ -15,6 +15,8 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 - Files (asked for in `start`, read before the next frame): `app.model("fox")`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
   `app.font("pacifico")` gives all words on the window the letters of a TTF file. A name without an ending is a file in `assets` that [`tools/bit add`](assets.md) made.
 
+- Even steps for rules and weight: keep a `Steady {}` in the game, then `for _ in 0..me.beat.steps(app.seconds) { me.space.step(me.beat.each) }`. `me.beat.between()` says how
+  far the picture is between two steps.
 - What stays for the next start: `app.save("best", 12)`, and `app.saved<i64>("best")` also in `start` (`.None` at first). A struct needs `@derive(bind.Pack)`, which is part
   of Blood. `app.unsave("best")` throws it away. It lies in one file of the system, in a browser in the storage of the page.
   A run without a window saves nothing, unless `BLOODBIT_SAVES=file` names a file.

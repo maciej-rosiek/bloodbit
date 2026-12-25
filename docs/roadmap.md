@@ -124,7 +124,6 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 ## Missing, by value for a small game
 
 1. **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
-6. **Fixed time steps** for the rules of a game, apart from the frames.
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 13. **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
