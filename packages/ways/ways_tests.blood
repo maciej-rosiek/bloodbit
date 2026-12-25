@@ -187,3 +187,52 @@ test "who walks on the map alone stays on its floors, and comes up the stairs" {
     }
     assert map.walk(geo.vec3(50.0, 0.0, 0.0), geo.vec3(1.0, 0.0, 0.0)) == geo.vec3(50.0, 0.0, 0.0)
 }
+
+test "an old flow still works after a change of the map, and knows no way where the floor is new" {
+    let space = house()
+    let size = geo.vec3(3.0, 2.0, 3.0)
+    let at = geo.vec3(7.0, 1.0, 7.0)
+    let room = geo.Aabb { at: at.sub(size.scale(0.5)), size }
+    let block = space.add(bump.Shape.Box { size }, at)
+    let map = Map.of(space, geo.Aabb { at: geo.vec3(-10.0, -1.0, -10.0), size: geo.vec3(20.0, 6.0, 20.0) })
+    let goal = geo.vec3(8.0, 0.0, -8.0)
+    let old = map.flow([goal])
+    let begun = map.flow_start([goal])
+    let _ = begun.work(map, 500)
+    space.remove(block)
+    map.refresh(space, room)
+    while !begun.work(map, 500) {}
+    let new = map.flow([goal])
+    let known: i32 = 0
+    for i in 0..map.chunks.len() {
+        for k in 0..map.chunks[i].cells.len() {
+            let place = map.place((i.to_u32() << 16) | k.to_u32())
+            let _ = begun.way(map, place)
+            let metres = old.metres(map, place)
+            if metres == std.f32.INFINITY { assert old.way(map, place) == geo.Vec3.ZERO; continue }
+            known += 1
+            assert metres >= new.metres(map, place)
+        }
+    }
+    assert known > 1000 && old.metres(map, at.with_y(0.0)) == std.f32.INFINITY && new.metres(map, at.with_y(0.0)) < 30.0
+}
+
+test "a search begins again when the map changes under it" {
+    let space = house()
+    let area = geo.Aabb { at: geo.vec3(-10.0, -1.0, -10.0), size: geo.vec3(20.0, 6.0, 20.0) }
+    let (start, goal) = (geo.vec3(8.0, 0.0, 8.0), geo.vec3(8.0, 0.0, -8.0))
+    let size = geo.vec3(6.0, 2.0, 3.0)
+    let at = geo.vec3(7.0, 1.0, 0.0)
+    let room = geo.Aabb { at: at.sub(size.scale(0.5)), size }
+    for plates in 1..30i32 {
+        let block = space.add(bump.Shape.Box { size }, at)
+        let map = Map.of(space, area)
+        let search = map.search(start, goal)
+        let _ = search.work(map, plates)
+        space.remove(block)
+        map.refresh(space, room)
+        assert search.path(map).is_empty()
+        while !search.work(map, 1) {}
+        assert search.path(map) == map.path(start, goal) && !search.path(map).is_empty()
+    }
+}

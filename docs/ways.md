@@ -17,7 +17,7 @@ crowd.apart(at); crowd.near(at, { who, place => ... })                          
 ```
 
 - Over some frames: `map.search(from_, to)` with `search.work(map, 200)` and `search.path(map)`, or `map.flow_start(goals)` with `flow.work(map, 12000)`.
-  Both `work` calls say whether they have ended. After `refresh` make new searches and flows.
+  Both `work` calls say whether they have ended. After `refresh` a search begins again in its next `work`, and flows must be made new. Until a new flow is ready the old one still works: `way` is zero where the floor changed.
 - `map.near(at)` is the nearest place to walk on, `map.count()` the squares and the plates.
 - How it works: rays find the floors in squares of `cell` metres, and a trial with `bump.Walker` proves each step up. Equal squares become
   large plates, A* goes over the plates, and the path is pulled tight round the corners. A flow goes over all squares.

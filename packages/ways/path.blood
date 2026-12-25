@@ -18,12 +18,13 @@ pub struct Search {
     heap: std.BinaryHeap<Next> = std.BinaryHeap.new<Next>()
     ended: bool = false
     found: u32 = NOTHING
+    refreshes: u32
 }
 
 pub fn Map.search(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Search {
     let first = map.under(from_)
     let last = map.under(to)
-    let search = Search { start: from_, goal: to, first, last }
+    let search = Search { start: from_, goal: to, first, last, refreshes: map.refreshes }
     if first == NOTHING || last == NOTHING { search.ended = true; return search }
     let goal = map.place(last)
     if last != map.find_exact(to) { search.goal = goal }
@@ -36,8 +37,9 @@ pub fn Map.search(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Search {
 
 fn Map.find_exact(map: Map, at: geo.Vec3) -> u32 { let (x, z) = map.square(at); map.find(x, z, at.y, std.f32.max(map.person.height, 1.0)) }
 
-/// Looks at up to `most` plates more, and says whether the search has ended. After a change of the map start a new search.
+/// Looks at up to `most` plates more, and says whether the search has ended. After a change of the map it begins again.
 pub fn Search.work(mut search: Search, map: Map, most: i32) -> bool {
+    if search.refreshes != map.refreshes { search = map.search(search.start, search.goal) }
     let goal = search.goal.flat()
     let last = if search.last == NOTHING { NOTHING } else { map.cell(search.last).plate }
     for _ in 0..most {
@@ -84,9 +86,9 @@ fn through(from_: geo.Vec2, goal: geo.Vec2, door: Door) -> geo.Vec2 {
     geo.vec2(geo.clamp(x, std.f32.min(door.right.x, door.left.x), std.f32.max(door.right.x, door.left.x)), door.right.y)
 }
 
-/// The corners of the way, the goal last. Empty when there is no way, or when the search has not ended.
+/// The corners of the way, the goal last. Empty when there is no way, when the search has not ended, or when the map changed after its last `work`.
 pub fn Search.path(search: Search, map: Map) -> Vec<geo.Vec3> {
-    if search.found == NOTHING { return [] }
+    if search.found == NOTHING || search.refreshes != map.refreshes { return [] }
     let doors: Vec<Visit> = []
     let at = search.found
     while at != NOTHING { let visit = search.visits[at.to_u64()]; if visit.from_ != NOTHING { doors.push(visit) }; at = visit.from_ }

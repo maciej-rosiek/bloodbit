@@ -27,9 +27,10 @@ const FLOORS: i32 = 16
 /// The squares through which one goes from one plate to the next: the ends of the border, as one sees them who goes through.
 @derive(Copy, Eq) struct Door { to: u32, right: geo.Vec2, left: geo.Vec2 }
 
-struct Chunk { columns: Vec<u32> = [], cells: Vec<Cell> = [], plates: Vec<Plate> = [], doors: Vec<Door> = [] }
+/// `version` grows when `refresh` finds other squares here, so that numbers of the old squares are not used for the new ones.
+struct Chunk { version: u32 = 0, columns: Vec<u32> = [], cells: Vec<Cell> = [], plates: Vec<Plate> = [], doors: Vec<Door> = [] }
 
-pub struct Map { person: Person, at: geo.Vec3, size: geo.Vec3, wide: i32, deep: i32, chunks: Vec<Chunk> }
+pub struct Map { person: Person, at: geo.Vec3, size: geo.Vec3, wide: i32, deep: i32, chunks: Vec<Chunk>, refreshes: u32 = 0 }
 
 impl std.Show for Map { fn show(map: Map, mut s: str) { let (squares, plates) = map.count(); s.push("$squares squares, $plates plates") } }
 
@@ -77,10 +78,14 @@ pub fn Map.refresh(mut map: Map, space: bump.Space, room: geo.Aabb) {
     let (low_x, low_z) = map.square(wide.at)
     let (high_x, high_z) = map.square(wide.end())
     let changed: Vec<bool> = Vec.filled(map.chunks.len(), false)
+    map.refreshes += 1
     for i in 0..map.chunks.len() {
         let (x, z) = map.corner(i)
         if x > high_x || z > high_z || x + SIDE <= low_x || z + SIDE <= low_z { continue }
-        map.chunks[i] = map.look(space, i)
+        let chunk = map.look(space, i)
+        let old = map.chunks[i].version
+        chunk.version = if chunk.columns == map.chunks[i].columns { old } else { old + 1 }
+        map.chunks[i] = move chunk
         changed[i] = true
         if x > 0 { changed[i - 1] = true }
         if z > 0 { changed[i - map.across().to_u64()] = true }
