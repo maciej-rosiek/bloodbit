@@ -16,19 +16,23 @@ test "a letter with a rim covers more than the letter" {
     }
 }
 
-test "a broken font gives no font or wrong letters, but no crash" {
-    provide { std.sys.Host } {
-        let whole = std.sys.Fs.read(LETTERS)?
-        let chance = geo.Chance.new(1)
-        let heads: u64 = 0
-        for _ in 0..3000 {
-            let font = try { Font.read(chance.broken(whole))? } catch { NoFont {} => { heads += 1; continue } }
-            for letter in [65u32, 233, 8364, 40, 103] {
-                let _ = paint_glyph(font, font.glyph(letter), 20.0, 0.25, if letter == 65 { 1.0 } else { 0.0 })
-                let _ = font.pair(font.glyph(65), font.glyph(letter))
-            }
+/// Reads and paints a thousand broken copies of a font. A test has 30 s, also on a busy computer, so three tests share the work.
+fn paint_broken(seed: i32) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let whole = std.sys.Fs.read(LETTERS)?
+    let chance = geo.Chance.new(seed)
+    let heads: u64 = 0
+    for _ in 0..1000 {
+        let font = try { Font.read(chance.broken(whole))? } catch { NoFont {} => { heads += 1; continue } }
+        for letter in [65u32, 233, 8364, 40, 103] {
+            let _ = paint_glyph(font, font.glyph(letter), 20.0, 0.25, if letter == 65 { 1.0 } else { 0.0 })
+            let _ = font.pair(font.glyph(65), font.glyph(letter))
         }
-        assert heads > 0 && heads < 3000
-        let _ = try { Font.read([])?; assert false } catch { NoFont {} => {} }
     }
+    assert heads > 0 && heads < 1000
 }
+
+test "a broken font gives no font or wrong letters, but no crash" { provide { std.sys.Host } { paint_broken(1)? } }
+test "a second thousand of broken fonts does not crash" { provide { std.sys.Host } { paint_broken(2)? } }
+test "a third thousand of broken fonts does not crash" { provide { std.sys.Host } { paint_broken(3)? } }
+
+test "an empty font is no font" { let _ = try { Font.read([])?; assert false } catch { NoFont {} => {} } }
