@@ -12,7 +12,7 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 - Window: `app.size()` in points, `app.aspect()`, `app.full_screen(true)`, `app.resize(1280, 720)`. `app.catch_mouse(true)` hides the mouse and gives only its
   movement, `app.mouse_caught()` says whether it is so.
 - Mouse and scene: `app.pick()` is the node below the mouse with place and normal (`Hit`), `app.ray()` the ray.
-- Files (asked for in `start`, read before the next frame): `app.model("fox")`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`.
+- Files (asked for in `start`, read before the next frame): `app.model("fox")`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
 
 ## Values
 
@@ -41,6 +41,8 @@ A game is `impl bloodbit.Game`: `window` gives the title and the size, `start` b
 - Models: `scene.play`, `scene.blend`, `scene.rest`, `scene.playing`, `scene.clips`, `scene.find(fox, "Head")`, `scene.room` (the box round it). For a model that code makes:
   `scene.keep_model` and `scene.model`.
 - Particles: `scene.particles(Particles { .. })`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
+- Marks: `scene.decal(Decal { .. })` throws a picture on solid things, `scene.words(Words { .. })` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
+  `Lines`. `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.
 - Rays: `scene.cast(ray)` finds the first node.
 - Mistakes: `scene.trouble("no road to the town")` writes it once on the error output, also when each frame says it.
 

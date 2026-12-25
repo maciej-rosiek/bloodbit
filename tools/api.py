@@ -37,7 +37,14 @@ def short(thing):
     first, *fields = thing["text"]
     if thing["kind"] == "fn":
         first = re.split(r" needs |\s\{(?:\s|$)", re.sub(r"\b(?:mut )?me: \w+(?:, )?", "", first), maxsplit=1)[0]
-    shown = [line for line in fields if line.strip().startswith(("///", "pub ", "fn ")) or thing["kind"] == "enum"]
+    shown, waiting = [], []
+    for line in fields:
+        if line.strip().startswith("///"):
+            waiting.append(line)
+            continue
+        if line.strip().startswith(("pub ", "fn ")) or thing["kind"] == "enum":
+            shown += [*waiting, line]
+        waiting = []
     return "\n".join([*thing["words"], re.sub(r"^(?:@\w+(?:\([^)]*\))?\s*)*pub ", "", first), *(line.replace("pub ", "", 1) for line in shown)])
 
 
@@ -51,7 +58,7 @@ def show(words):
                 print(f"{file}: {' '.join(dict.fromkeys(names))}")
         return 0
     wanted = [word.lower() for word in words]
-    hits = [thing for package in PACKAGES for thing in things(package) if all(word in f"{thing['file']} {thing['name']} {' '.join(thing['words'])}".lower() for word in wanted)]
+    hits = [thing for package in PACKAGES for thing in things(package) if all(word in f"{thing['file']} {thing['name']} {' '.join(thing['words'])} {' '.join(re.findall(r'pub (\w+):', ' '.join(thing['text'])))}".lower() for word in wanted)]
     last = ""
     for thing in hits:
         if thing["file"] != last:
