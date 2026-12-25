@@ -64,6 +64,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
+| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 
@@ -82,7 +83,6 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 
 What works is in the table above. Open:
 
-- **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
 - **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
 - **Errors that help** ([#21](https://github.com/maciej-rosiek/bloodbit/issues/21)): the file, the line, the wrong value and the likely repair. Checks for NaN and wrong sizes at the
   border of the API. A game that nobody watches never hangs: it ends with an error.
@@ -107,7 +107,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 ## Missing, by value for a small game
 
 - **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
-- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line.
+- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line. With them `check` can find keys that no button and no hint shows.
 - **Content files** ([#26](https://github.com/maciej-rosiek/bloodbit/issues/26)): text into a struct, errors with file and line, new values in an open game.
 - **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.

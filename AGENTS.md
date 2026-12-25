@@ -15,6 +15,12 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
 - A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`. Rules alone are faster to test in Blood, without a
   graphics card: `bloodbit.trial<Coins>()` in `examples/coins/coins_tests.blood`, run by `blood test coins`.
+- **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
+  jump or vanish when the camera moves, menus that are cut or covered in the windows of a computer, a wide screen and a phone, late frames, and a game that
+  does not close or start again. It looks at the present moment and 1.5 s later, so bring the game first to the place in question:
+  `tools/bit coins hold Right 1 check menus`. Each fault has the steps that show it. `resize 390 844` gives the window another size.
+  A fault that is wanted gets a line in `check.txt` beside the game: the part and a name, such as `flicker water`. The test of the check is a game full of
+  faults: `tools/bit faulty checks/faulty/test.txt`.
 - When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, and why some
   frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it
   `report against old`: that tells only differences larger than chance. For true numbers `tools/bit GAME fast report`. Read the lines with

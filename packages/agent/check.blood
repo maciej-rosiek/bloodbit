@@ -9,12 +9,16 @@ const WANTED: str = "check.txt"
 const PARTS: [str; 5] = ["flicker", "jumps", "menus", "stutter", "end"]
 
 /// Time stands still for `flicker`. It is not 0, because games divide by it.
-const STILL: f64 = 0.0001
+const STILL: f64 = 0.00001
 /// So many turns after the present one the check looks again.
 const LATER: u64 = 90
 /// The camera goes less than one pixel in so many steps.
 const HAIR: u64 = 9
 const SWEEP: u64 = 14
+/// Far leaves and wires also flicker a little when the camera moves. Two surfaces in the same place fill more of a square than this many pixels.
+const DENSE: f64 = 64.0
+/// In its first turns a game still loads, and nobody calls that stutter.
+const LOADED: u64 = 30
 /// A frame that is later than this is seen. A development build gets twice the time.
 const LATE: f64 = 17.0
 
@@ -36,14 +40,24 @@ fn wanted(lines: [str], fault: Fault) -> bool {
     false
 }
 
-/// The same fault at another place or in another window is one fault.
+fn all_in(some: [str], others: Vec<str>) -> bool { for one in some { if !others.contains(one) { return false } }; true }
+
+/// The same fault at another place, at another time or in another window is one fault. The one that names more things stays.
 fn note(mut all: Vec<Fault>, move fault: Fault) {
     for i in 0..all.len() {
-        if all[i].part != fault.part || all[i].text != fault.text { continue }
+        if all[i].part != fault.part || all[i].text != fault.text || !all_in(fault.names, all[i].names) && !all_in(all[i].names, fault.names) { continue }
+        if fault.names.len() > all[i].names.len() { all[i].names = fault.names.clone() }
         for place in fault.places { if !all[i].places.contains(place) { all[i].places.push(place.clone()) } }
         return
     }
     all.push(move fault)
+}
+
+fn Fault.words(me: Fault) -> str {
+    let shown = me.places[0..std.num.min(me.places.len(), 3)].to_vec()
+    let more = if me.places.len() > 3 { ", and ${me.places.len() - 3} more" } else { "" }
+    let who = if me.part == "flicker" || me.part == "jumps" { "${if me.names.len() == 0 { "a thing without a name" } else { std.text.join(me.names, ", ") }}: " } else { "" }
+    "fault, ${me.part}: $who${me.text}; ${std.text.join(shown, ", or ")}$more"
 }
 
 /// `check [flicker] [jumps] [menus] [stutter] [end] [anyway]`
@@ -62,13 +76,14 @@ fn Run.check<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lin
     for turn in [first, first + LATER] {
         for part in ["flicker", "jumps", "menus"] {
             if !all && !parts.contains(part) { continue }
-            me.go_to(turn, lines, watch)?
+            me.start(lines)?
+            me.turns(turn, lines, watch)?
             if me.play.app.menu.ui.closing is .Some(_) { break }
             match part { "flicker" => me.find_flicker(mut found, lines, watch)?, "jumps" => me.find_jumps(mut found, lines, watch)?, _ => me.find_clashes(mut found, lines, watch)? }
         }
     }
-    me.go_to(0, lines, watch)?
-    me.go_to(start, lines, watch)?
+    me.start(lines)?
+    me.turns(start, lines, watch)?
     me.play.app.scene.guest = guest
     if all || parts.contains("stutter") { me.find_stutter(mut found, lines, watch)? }
     me.tape.length = length
@@ -83,11 +98,10 @@ fn Run.tell_faults<G>(mut me: Run<G>, parts: [str], move found: Vec<Fault>, anyw
     found.retain({ (one: Fault) -> bool => !wanted(lines, one) })
     let excused = if found.len() < count { ", ${count - found.len()} are wanted (see $WANTED)" } else { "" }
     for one in found {
-        let places = if one.places.len() == 0 { "" } else { "; ${std.text.join(one.places, " or ")}" }
-        me.say("fault, ${one.part}: ${one.text}$places")
+        me.say(one.words())
         if one.sheet is .Some(sheet) { me.show(sheet, "", "of this fault") }
     }
-    me.say("checked ${std.text.join(parts.to_vec(), ", ")} from ${me.when()}: ${if found.len() == 0 { "no fault" } else { "${found.len()} faults" }}$excused")
+    me.say("checked ${std.text.join(parts.to_vec(), ", ")} from ${me.when()}: ${if found.len() == 0 { "no fault" } else { "${found.len()} fault${if found.len() == 1 { "" } else { "s" }}" }}$excused")
     let faulty = found.len() > 0
     me.faults = .Some(move found)
     if faulty && !anyway { fail Trouble { message: "the game has faults; one that is wanted gets a line in $WANTED beside the game, such as `${PARTS[0]} NAME`" } }
@@ -127,13 +141,18 @@ fn Run.warm<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) n
     for _ in 0..4u32 { me.painted(watch)?; me.play.machine.exchange(lines, mut me.play.app.menu.ui) }
 }
 
+/// Who is where in the picture of this turn.
+struct Known { sight: Sight, names: Names }
+
+fn Run.known<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) -> Known needs { Machine } fails { gpu.Error } { Known { sight: me.sight(lines, watch)?, names: me.names() } }
+
 /// The nodes in a part of the picture, those with the most pixels first, or the parts of the menus there.
-fn Run.who_is_in<G>(me: Run<G>, area: Area, sheet: Sheet) -> Vec<str> {
+fn Run.who_is_in<G>(me: Run<G>, area: Area, sheet: Sheet, known: Known) -> Vec<str> {
     let ui = me.play.app.menu.ui
     let place = scaled(geo.rect(area.x.to_f32(), area.y.to_f32(), area.width.to_f32(), area.height.to_f32()), 1.0 / ui.screen.scale)
     let names: Vec<str> = []
     for one in ui.drawn() { if ui.is_part(one.node) && one.left.meets(place) && names.len() < 3 { names.push(names_on(ui, [one.node])[0].clone()) } }
-    let sight = Sight.of(me.play.app.scene, me.play.app.aspect())
+    let sight = known.sight
     let counts: std.Map<u32, u64> = std.Map.new()
     for y in area.y * sight.height / sheet.height..std.num.min((area.y + area.height) * sight.height / sheet.height + 1, sight.height) {
         for x in area.x * sight.width / sheet.width..std.num.min((area.x + area.width) * sight.width / sheet.width + 1, sight.width) {
@@ -143,14 +162,11 @@ fn Run.who_is_in<G>(me: Run<G>, area: Area, sheet: Sheet) -> Vec<str> {
     }
     let order = counts.keys_view().to_vec()
     order.sort_by_key { node => (std.u64.MAX - (counts.lookup(node) ?? 0), node) }
-    let known = me.names()
-    for node in order { if names.len() < 4 { names.push(known.name(node)) } }
+    for node in order { if names.len() < 4 { names.push(known.names.name(node)) } }
     names
 }
 
 fn scaled(area: geo.Rect, by: f32) -> geo.Rect { geo.Rect { at: area.at.scale(by), size: area.size.scale(by) } }
-
-fn listed(names: [str]) -> str { if names.len() == 0 { "nothing that has a name is there" } else { std.text.join(names.to_vec(), ", ") } }
 
 fn at_place(area: Area) -> str { "${area.x} ${area.y} ${area.width} ${area.height}" }
 
@@ -176,18 +192,25 @@ fn Run.find_flicker<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lin
     let shots: Vec<Sheet> = []
     for i in 0..HAIR { shots.push(me.through(nudged(camera, i.to_f32() / HAIR.to_f32(), height), lines, watch)?) }
     me.play.app.scene.guest = .None
-    me.note_flicker(mut found, shots, flicker(shots, 24, 3), "when the camera moves by less than a pixel", when)
+    me.note_flicker(mut found, shots, flicker(shots, 24, 3, DENSE), "when the camera moves by less than a pixel", when, lines, watch)?
     shots.clear()
     for _ in 0..HAIR { me.still_turn(lines, watch)?; shots.push(me.see(watch)?) }
-    me.note_flicker(mut found, shots, flicker(shots, 12, 3), "while the time and the camera stand still", when)
+    me.note_flicker(mut found, shots, flicker(shots, 12, 3, 6.0), "while the time and the camera stand still", when, lines, watch)?
 }
 
-fn Run.note_flicker<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, shots: [Sheet], spots: [Spot], how: str, when: str) {
+fn Run.note_flicker<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, shots: [Sheet], spots: [Spot], how: str, when: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    if spots.len() == 0 { return }
+    let known = me.known(lines, watch)?
+    me.still_turn(lines, watch)?
+    let after = me.known(lines, watch)?
     for i in 0..std.num.min(spots.len(), 3) {
         let area = spots[i].area
-        let names = me.who_is_in(area, shots[0])
+        let (before, now) = (me.who_is_in(area, shots[0], known), me.who_is_in(area, shots[0], after))
+        let names: Vec<str> = []
+        for one in now { if !before.contains(one) { names.push(one.clone()) } }
+        for one in before { names.push(one.clone()) }
         let sheet = arranged([shots[0].part(area).fit(SMALL / 2), shots[1].part(area).fit(SMALL / 2)], if area.width > area.height * 2 { 1 } else { 2 })
-        note(mut found, Fault { part: "flicker", text: "${listed(names)}: pixels change back and forth $how", names, places: ["at $when look ${at_place(area)} (${rounded(spots[i].much, 0)} pixels)"], sheet: .Some(sheet) })
+        note(mut found, Fault { part: "flicker", text: "pixels change back and forth $how", names, places: ["at $when look ${at_place(area)} (${rounded(spots[i].much, 0)} pixels)"], sheet: .Some(sheet) })
     }
 }
 
@@ -225,10 +248,9 @@ fn Run.find_jumps<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lines
             let (step, spot) = all[k]
             let old = me.through(on_way(camera, way, step, height), lines, watch)?
             let new = me.through(on_way(camera, way, step + 1, height), lines, watch)?
-            let names = me.who_is_in(spot.area, new)
+            let names = me.who_is_in(spot.area, new, me.known(lines, watch)?)
             let sheet = arranged([old.part(spot.area).fit(SMALL / 2), new.part(spot.area).fit(SMALL / 2)], if spot.area.width > spot.area.height * 2 { 1 } else { 2 })
-            let how = ["turns", "goes to the side", "comes nearer"][way]
-            note(mut found, Fault { part: "jumps", text: "${listed(names)}: something appears, vanishes or jumps between two pictures while the camera $how slowly", names, places: ["at $when look ${at_place(spot.area)}"], sheet: .Some(sheet) })
+            note(mut found, Fault { part: "jumps", text: "something appears, vanishes or jumps while the camera moves slowly", names, places: ["at $when look ${at_place(spot.area)}"], sheet: .Some(sheet) })
         }
     }
     me.play.app.scene.guest = .None
@@ -260,8 +282,13 @@ fn Run.find_clashes<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lin
 }
 
 fn Run.find_stutter<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    let start = me.turn()
+    if start < LOADED { me.turns(LOADED - start, lines, watch)? }
     let (_, whole, _) = me.measured(turns_of(2.0), lines, watch)?
+    if start < LOADED { me.start(lines)?; me.turns(start, lines, watch)? }
     let frames = whole.values("frame")
+    let lost = whole.values("lost")
+    for i in 0..std.num.min(frames.len(), lost.len()) { frames[i] = std.f64.max(frames[i] - lost[i], 0.0) }
     let usual = middle_of(frames)
     let late = std.f64.max(if whole.about.contains("development") { LATE * 2.0 } else { LATE }, usual * 2.0)
     let busy = whole.mean("load") > BUSY
@@ -271,5 +298,5 @@ fn Run.find_stutter<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lin
     if busy { me.say("careful: the computer is busy, so what `check` says of stutter is not sure") }
     if slow == 0 { return }
     let when = rounded(me.tape.seconds(whole.start + worst), 2)
-    note(mut found, Fault { part: "stutter", text: "$slow of ${frames.len()} frames come late; the worst takes ${rounded(frames[worst], 1)} ms, the others ${rounded(usual, 1)} ms: ${whole.special(worst)}", names: [], places: ["at ${me.when()} report (it is at $when s)"] })
+    note(mut found, Fault { part: "stutter", text: "$slow of ${frames.len()} frames come late; the worst takes ${rounded(frames[worst], 1)} ms, the others ${rounded(usual, 1)} ms: ${whole.special(worst)}", names: [], places: ["at ${rounded(me.tape.seconds(whole.start), 3)} s report (it is at $when s)"] })
 }

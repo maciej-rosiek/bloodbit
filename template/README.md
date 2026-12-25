@@ -4,6 +4,7 @@
 | --- | --- | --- |
 | Once | `sh bloodbit/tools/setup.sh` | `bloodbit\tools\bloodbit.ps1 setup` |
 | Play | `sh run.sh` | `bloodbit\tools\bloodbit.ps1 run game` |
+| Look for faults | `bloodbit/tools/bit game check` | `bloodbit\tools\bloodbit.ps1 bit game check` |
 | Finished game | `sh bloodbit/tools/pack.sh game` | `bloodbit\tools\bloodbit.ps1 pack game` |
 | Web page | `sh bloodbit/tools/web.sh game` | |
 

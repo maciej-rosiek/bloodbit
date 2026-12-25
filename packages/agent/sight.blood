@@ -26,16 +26,28 @@ pub struct Seen {
     pub samples: Vec<u32> = []
 }
 
-pub struct Sight { pub width: u64, pub height: u64, pub all: Vec<Seen> = [], depth: Vec<f32>, nearest: Vec<u32>, own: Vec<f32> }
+pub struct Sight {
+    pub width: u64
+    pub height: u64
+    pub all: Vec<Seen> = []
+    depth: Vec<f32>
+    nearest: Vec<u32>
+    own: Vec<f32>
+    /// Where each node stands in `all`, plus 1.
+    places: Vec<u32> = []
+}
 
 @derive(Copy) struct Point { x: f32, y: f32, z: f32 }
 
 /// One mesh node on its way into the picture.
 struct Shape { node: u32, triangles: Vec<Point>, turned: Vec<bool>, clear: bool, both: bool }
 
-pub fn Sight.of(scene: bloodbit.Scene, aspect: f32) -> Sight {
+pub fn Sight.of(scene: bloodbit.Scene, aspect: f32) -> Sight { Sight.with(scene, aspect, stage.Stage {}, []) }
+
+/// The same, faster: `there` has the coarse shapes that the engine made of the geometries, and `known` says which mesh of it is which geometry.
+pub fn Sight.with(scene: bloodbit.Scene, aspect: f32, there: stage.Stage, known: [(u32, u32)]) -> Sight {
     let height = std.num.max((ACROSS.to_f32() / aspect).to_u64(), 1)
-    let sight = Sight { width: ACROSS, height, depth: Vec.filled(ACROSS * height, -1.0f32), nearest: Vec.filled(ACROSS * height, 0u32), own: Vec.filled(ACROSS * height, -1.0f32) }
+    let sight = Sight { width: ACROSS, height, depth: Vec.filled(ACROSS * height, -1.0f32), nearest: Vec.filled(ACROSS * height, 0u32), own: Vec.filled(ACROSS * height, -1.0f32), places: Vec.filled(scene.entries.len(), 0u32) }
     let camera = scene.seen_through()
     let view = camera.place.inverse()
     let whole = camera.projection(aspect).mul(view.matrix())
@@ -48,9 +60,13 @@ pub fn Sight.of(scene: bloodbit.Scene, aspect: f32) -> Sight {
             let text = scene.skins[material.index.to_u64()].text
             let place = scene.shape_place(bloodbit.Node { index: i.to_u32(), age: one.age })
             let shape = Shape { node: i.to_u32(), triangles: [], turned: [], clear: text.contains("ALPHA"), both: text.contains("cull_disabled") }
-            sight.project(scene.geometries[geometry.index.to_u64()], view.mul(place), whole.mul(place.matrix()), place.basis.determinant() < 0.0, mut shape, mut seen)
+            let (local, all, mirrored) = (view.mul(place), whole.mul(place.matrix()), place.basis.determinant() < 0.0)
+            let mesh = if geometry.index.to_u64() < known.len() { known[geometry.index.to_u64()].0.to_u64() } else { there.meshes.len() }
+            if mesh < there.meshes.len() && there.meshes[mesh].levels.len() > 0 { sight.project(there.meshes[mesh], local, all, mirrored, mut shape, mut seen) }
+            else { sight.project(scene.geometries[geometry.index.to_u64()], local, all, mirrored, mut shape, mut seen) }
             shapes.push(move shape)
             sight.all.push(move seen)
+            sight.places[i] = sight.all.len().to_u32()
         }
     }
     for shape in shapes { if !shape.clear { sight.paint(shape) } }
@@ -58,17 +74,60 @@ pub fn Sight.of(scene: bloodbit.Scene, aspect: f32) -> Sight {
     sight
 }
 
+/// A shape with more triangles than this is drawn as its box when it is outside of the picture, or not larger than `TINY` pixels.
+const FEW: u64 = 12
+const TINY: f32 = 3.0
+
+/// Notes the box of a mesh. `.None` when that is enough, else how large a mistake in the shape may be, in its own metres.
+fn Sight.project_box(me: Sight, mesh: stage.Mesh, local: geo.Transform, whole: geo.Matrix, mut shape: Shape, mut seen: Seen) -> Option<f32> {
+    let low = geo.vec2(1e9, 1e9)
+    let high = geo.vec2(-1e9, -1e9)
+    let (near, far, depth) = (1e9f32, -1e9f32, -1e9f32)
+    for i in 0u32..8 {
+        let corner = mesh.low.add(mesh.high.sub(mesh.low).mul(geo.vec3((i % 2).to_f32(), (i / 2 % 2).to_f32(), (i / 4).to_f32())))
+        let one = whole.apply(geo.vec4(corner.x, corner.y, corner.z, 1.0))
+        if one.w <= 0.0 || one.w - one.z < 0.0 { return .Some(mesh.high.sub(mesh.low).length() * 0.001) }
+        let away = -local.apply(corner).z
+        near = std.f32.min(near, away)
+        far = std.f32.max(far, away)
+        depth = std.f32.max(depth, one.z / one.w)
+        let at = geo.vec2((one.x / one.w + 1.0) / 2.0, (1.0 - one.y / one.w) / 2.0)
+        low = low.min(at)
+        high = high.max(at)
+    }
+    let gone = high.x < 0.0 || high.y < 0.0 || low.x > 1.0 || low.y > 1.0
+    let (wide, tall) = (me.width.to_f32(), me.height.to_f32())
+    let long = std.f32.max((high.x - low.x) * wide, (high.y - low.y) * tall)
+    if !gone && long > TINY { return .Some(mesh.high.sub(mesh.low).length() / long) }
+    seen.near = near
+    seen.far = far
+    seen.low = low
+    seen.high = high
+    let corners = [geo.vec2(low.x, low.y), geo.vec2(high.x, low.y), geo.vec2(high.x, high.y), geo.vec2(low.x, high.y)]
+    for k in [0u64, 1, 2, 0, 2, 3] { shape.triangles.push(Point { x: corners[k].x * wide, y: corners[k].y * tall, z: depth }) }
+    for _ in 0..2u32 { shape.turned.push(false) }
+    .None
+}
+
 /// The corners of the mesh in the small picture. What is behind the near side of the view is cut away.
 fn Sight.project(me: Sight, mesh: stage.Mesh, local: geo.Transform, whole: geo.Matrix, mirrored: bool, mut shape: Shape, mut seen: Seen) {
-    let corners: Vec<geo.Vec4> = []
-    for i in 0..mesh.corners() {
-        let place = mesh.place(i)
+    let (first, count) = (0u64, mesh.full().to_u64())
+    if mesh.indices.len() > FEW * 3 {
+        let mistake = me.project_box(mesh, local, whole, mut shape, mut seen) ?? return
+        for level in mesh.levels { if level.0 <= mistake { first = level.1.to_u64(); count = level.2.to_u64() } }
+    }
+    let corners: Vec<geo.Vec4> = Vec.filled(mesh.corners().to_u64(), geo.vec4(0.0, 0.0, 0.0, 0.0))
+    let ready: Vec<bool> = Vec.filled(mesh.corners().to_u64(), false)
+    for index in mesh.indices[first..first + count] {
+        let i = index.to_u64()
+        if ready[i] { continue }
+        ready[i] = true
+        let place = mesh.place(index)
         let far = -local.apply(place).z
         seen.near = std.f32.min(seen.near, far)
         seen.far = std.f32.max(seen.far, far)
-        corners.push(whole.apply(geo.vec4(place.x, place.y, place.z, 1.0)))
+        corners[i] = whole.apply(geo.vec4(place.x, place.y, place.z, 1.0))
     }
-    let (first, count) = if mesh.levels.len() > 0 { (mesh.levels[mesh.levels.len() - 1].1.to_u64(), mesh.levels[mesh.levels.len() - 1].2.to_u64()) } else { (0u64, mesh.indices.len()) }
     let all_turned = count > 0
     for t in 0..count / 3 {
         let kept: Vec<geo.Vec4> = []
@@ -193,4 +252,7 @@ fn Seen.hide(mut me: Seen, by: u32) {
     me.hidden_by.push((by, 1))
 }
 
-pub fn Sight.node(me: Sight, index: u32) -> Option<u64> { for i in 0..me.all.len() { if me.all[i].node == index { return .Some(i) } }; .None }
+pub fn Sight.node(me: Sight, index: u32) -> Option<u64> {
+    let place = if index.to_u64() < me.places.len() { me.places[index.to_u64()] } else { 0 }
+    if place == 0 { .None } else { .Some(place.to_u64() - 1) }
+}
