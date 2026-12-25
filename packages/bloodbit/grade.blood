@@ -1,0 +1,109 @@
+/// Colour tables: each colour of the finished picture becomes another one, for an evening, a dream or an old film.
+namespace bloodbit
+
+/// A colour for each mixture of red, green and blue, that `app.table` read or `scene.table` made.
+@derive(Copy, Eq, std.Show) pub struct Table { index: u32 }
+
+/// Gives the finished picture the colours of a table: `app.scene.grade = .Some(.{ table: evening })`. The menus keep theirs.
+@derive(Copy, std.Show) pub struct Grade {
+    pub table: Table
+    /// 0 is the picture without the table, and 1 all of it. A game can change it in each turn.
+    pub strength: f32 = 1.0
+}
+
+/// The colours of a table: red goes fastest, then green, then blue.
+struct Colours { size: u32 = 0, bytes: Vec<u8> = [] }
+
+const SIDE_OF_TABLE: u32 = 32
+
+/// A table from code: `let night = app.scene.table(|colour| bloodbit.blend(colour, 0x102048, 0.4))`.
+pub fn Scene.table(mut me: Scene, change: |u32| -> u32) -> Table {
+    let made = Colours { size: SIDE_OF_TABLE }
+    for blue in 0..SIDE_OF_TABLE { for green in 0..SIDE_OF_TABLE { for red in 0..SIDE_OF_TABLE {
+        let last = SIDE_OF_TABLE - 1
+        let colour = change(red * 255 / last << 16 | green * 255 / last << 8 | blue * 255 / last)
+        for byte in [colour >> 16 & 255, colour >> 8 & 255, colour & 255, 255] { made.bytes.push(byte.to_u8()) }
+    } } }
+    me.tables.push(move made)
+    Table { index: (me.tables.len() - 1).to_u32() }
+}
+
+/// A table from a file, read before the next frame: a `.cube` of a program for films, or a picture with squares beside each other as Unreal and Unity have it (32 squares of 32 x 32 pixels:
+/// red to the right, green down, blue from square to square). Change the colours of the plain picture in any paint program, together with a picture of the game.
+pub fn App.table(mut app: App, path: str) -> Table {
+    app.scene.tables.push(Colours {})
+    let made = Table { index: (app.scene.tables.len() - 1).to_u32() }
+    app.files.tables.push((made, path.clone()))
+    made
+}
+
+/// The picture of a table that changes nothing, to start with.
+pub fn plain_table() -> Pixels {
+    let bytes: Vec<u8> = []
+    let last = SIDE_OF_TABLE - 1
+    for green in 0..SIDE_OF_TABLE { for blue in 0..SIDE_OF_TABLE { for red in 0..SIDE_OF_TABLE { for one in [red, green, blue, last] { bytes.push((one * 255 / last).to_u8()) } } } }
+    Pixels { width: SIDE_OF_TABLE * SIDE_OF_TABLE, height: SIDE_OF_TABLE, bytes: move bytes }
+}
+
+/// Reads squares that lie beside each other or below each other.
+fn table_of(pixels: Pixels) -> Option<Colours> {
+    let size = std.num.min(pixels.width, pixels.height)
+    if size < 2 || size > 64 || pixels.width * pixels.height != size * size * size { return .None }
+    let below = pixels.height > pixels.width
+    let bytes: Vec<u8> = []
+    for blue in 0..size { for green in 0..size { for red in 0..size {
+        let at = if below { (blue * size + green) * size + red } else { (green * size + blue) * size + red }
+        for k in 0..4u32 { bytes.push(pixels.bytes[(at * 4 + k).to_u64()]) }
+    } } }
+    .Some(Colours { size, bytes: move bytes })
+}
+
+/// Reads the text of a `.cube` file. Nothing when it is no whole table of three dimensions from 0 to 1.
+fn table_in(text: str) -> Option<Colours> {
+    let size: u32 = 0
+    let bytes: Vec<u8> = []
+    for line in text.lines() {
+        let words: Vec<str> = []
+        for word in line.replace("\t", " ").trim().split(" ") { if word != "" { words.push(word.clone()) } }
+        if words.len() == 0 || words[0].starts_with("#") || words[0] == "TITLE" { continue }
+        if words[0] == "LUT_3D_SIZE" { if words.len() < 2 { return .None }; size = std.num.parse_u32(words[1]) ?? return .None; continue }
+        if words[0] == "LUT_1D_SIZE" { return .None }
+        if words[0] == "DOMAIN_MIN" || words[0] == "DOMAIN_MAX" {
+            for word in words[1..words.len()] { if (std.num.parse_f32(word) ?? return .None) != (if words[0] == "DOMAIN_MIN" { 0.0 } else { 1.0 }) { return .None } }
+            continue
+        }
+        if words.len() < 3 { return .None }
+        for i in 0..3u64 { bytes.push(std.f32.round(geo.clamp(std.num.parse_f32(words[i]) ?? return .None, 0.0, 1.0) * 255.0).to_u8()) }
+        bytes.push(255)
+    }
+    if size < 2 || size > 129 || bytes.len() != (size * size * size * 4).to_u64() { return .None }
+    .Some(Colours { size, bytes: move bytes })
+}
+
+fn App.read_table(mut app: App, table: Table, path: str) needs { engine.Os } {
+    let whole = app.place.file(path)
+    let read: Option<Colours> = .None
+    if path.ends_with(".cube") { read = table_in(std.sys.Fs.read_text(whole) ?? "") } else {
+        let image = app.menu.ui.image_load_from_file(whole)
+        if image != 0 {
+            app.menu.ui.image_convert(image, engine.RGBA8)
+            read = table_of(Pixels { width: app.menu.ui.image_get_width(image).to_u32(), height: app.menu.ui.image_get_height(image).to_u32(), bytes: app.menu.ui.image_get_data(image) })
+            app.menu.ui.godot_object_dispose(image)
+        }
+    }
+    if move read is .Some(colours) { app.scene.tables[table.index.to_u64()] = move colours } else { std.sys.Stdio.eprintln(app.place.missing(path, "a `.cube` with 3 dimensions from 0 to 1, or a picture with 16, 32 or 64 squares beside each other")) }
+}
+
+/// Hands the colours to the stage when another table counts than before.
+fn Scene.give_grade(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    to.grade.strength = 0.0
+    let grade = me.grade ?? return
+    let at = grade.table.index.to_u64()
+    if at >= me.tables.len() || me.tables[at].size == 0 { return }
+    to.grade.strength = geo.clamp(grade.strength, 0.0, 1.0)
+    if shown.table == .Some(grade.table) { return }
+    shown.table = .Some(grade.table)
+    to.grade.size = me.tables[at].size
+    to.grade.colours = me.tables[at].bytes.clone()
+    to.grade.version += 1
+}

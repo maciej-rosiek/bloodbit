@@ -59,6 +59,9 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Tweens | (Tween.js) | `Scene.tween` |
 | Tone mapping (neutral, filmic), exposure, 4 samples for each pixel | `toneMapping` | `Scene.tone`, `Scene.exposure` |
 | Motion of each pixel, motion blur, views of depth, normals, motion and light | `motionBlur`, `velocity` | `Scene.motion_blur`, `Scene.view` |
+| Soft edges in the finished picture (SMAA) | `SMAAPass` | `app.menu.ui.screen.smooth`, `examples/shore` |
+| Colour tables from code, `.cube` files and pictures, with a strength | `LUTPass`, `LUTCubeLoader` | `Scene.grade`, `Scene.table`, `App.table`, `examples/shore` |
+| Looks that read the depth and the light of the screen: water with foam, mist without an edge | `Water`, `DepthTexture` | `Scene.shader`, `examples/shore` |
 | Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
@@ -107,16 +110,6 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
-
-## In the lower packages, not yet in `bloodbit`
-
-These parts work in `engine`, `render` or `host`. They have no short API and no example here, so nobody tried them through `bloodbit` ([#33](https://github.com/maciej-rosiek/bloodbit/issues/33)).
-
-| Feature | Where it is | What is left |
-| --- | --- | --- |
-| Softer edges (SMAA) | `app.menu.ui.screen.smooth` | an example |
-| Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
-| Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
 
 ## Made for agents
 

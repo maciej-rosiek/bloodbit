@@ -1,0 +1,166 @@
+/// A bay with a lighthouse. The keys 1, 2 and 3 change the colours to a day, an evening and a night: only a table of colours and the lamp change. The key 4 changes how edges are made soft.
+namespace shore
+
+const HALF: f32 = 40.0
+const CELLS: u32 = 160
+
+/// Reads the depth and the light of what is under the water: clear at the shore, foam where it is shallow, and the ground bent by the waves.
+const WATER: str = "shader_type spatial;
+render_mode cull_back;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+uniform sampler2D under : hint_screen_texture, filter_linear, repeat_disable;
+varying vec3 world;
+float metres(vec2 at) { vec4 place = INV_PROJECTION_MATRIX * vec4(at * 2.0 - 1.0, max(texture(depths, at).r, 0.0000001), 1.0); return -place.z / place.w; }
+float wave(vec2 p) { return sin(p.x * 1.3 + TIME * 0.9) + sin(p.y * 1.7 - TIME * 0.7 + p.x * 0.4) + 0.5 * sin(dot(p, vec2(2.9, 2.1)) + TIME * 1.6); }
+float grit(vec2 i) { vec3 h = fract(i.xyx * 0.1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
+float grain(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y); }
+void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+    vec2 p = world.xz;
+    float e = 0.12;
+    vec3 up = normalize(vec3(wave(p) - wave(p + vec2(e, 0.0)), 14.0 * e, wave(p) - wave(p + vec2(0.0, e))));
+    float here = -VERTEX.z;
+    vec2 bent = SCREEN_UV + up.xz * 0.35 / max(here, 1.0);
+    float far = metres(bent);
+    if (far < here) { bent = SCREEN_UV; far = metres(bent); }
+    float thick = far - here;
+    float still = metres(SCREEN_UV) - here;
+    vec3 ground = texture(under, bent).rgb;
+    vec3 taken = exp(-thick * vec3(0.55, 0.16, 0.11));
+    float edge = still * 1.1 + grain(p * 1.7 + TIME * 0.2) * 0.5;
+    float line = smoothstep(0.55, 0.35, edge) + 0.55 * smoothstep(0.1, 0.0, abs(edge - 0.95 - 0.15 * sin(TIME * 0.8)));
+    float foam = clamp(line, 0.0, 1.0) * smoothstep(0.2, 0.5, grain(p * 6.0 - TIME * 0.3));
+    NORMAL = normalize((VIEW_MATRIX * vec4(up, 0.0)).xyz);
+    EMISSION = ground * taken * (1.0 - foam);
+    ALBEDO = mix(vec3(0.01, 0.10, 0.13) * (1.0 - taken.g), vec3(0.9), foam);
+    ROUGHNESS = mix(0.08, 0.9, foam);
+    METALLIC = 0.0;
+}"
+
+/// A slab of mist: the more of it lies before a thing, the more it hides, so it has no edge where the ground goes through it.
+const MIST: str = "shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+varying vec3 world;
+float grit(vec2 i) { vec3 h = fract(i.xyx * 0.1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
+float grain(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y); }
+void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);
+    float thick = VERTEX.z - behind.z / behind.w;
+    vec2 p = world.xz * 0.16 + vec2(TIME * 0.05, 0.0);
+    float cloud = smoothstep(0.35, 0.8, grain(p) * 0.65 + grain(p * 2.7) * 0.35);
+    ALBEDO = vec3(0.80, 0.86, 0.90);
+    ALPHA = clamp(thick * 0.35, 0.0, 1.0) * cloud * 0.4 * smoothstep(38.0, 24.0, length(world.xz));
+}"
+
+struct Shore { evening: bloodbit.Table, night: bloodbit.Table, lamp: bloodbit.Node, head: bloodbit.Node, strength: f32 = 0.0, goal: f32 = 0.0, wanted: Option<bloodbit.Table> = .None, way: u32 = 0, words: bloodbit.Control }
+
+/// The height of the land in metres. The bay is in the middle, and the water at 0.
+fn height(x: f32, z: f32) -> f32 {
+    let far = std.f32.sqrt(x * x * 0.7 + (z - 6.0) * (z - 6.0))
+    let land = (far - 15.0) * 0.16 + bloodbit.sin(x * 0.23 + 1.0) * 0.8 + bloodbit.cos(z * 0.31) * 0.7
+    let hill = 5.5 * std.f32.exp(-((x + 13.0) * (x + 13.0) + (z + 13.0) * (z + 13.0)) / 70.0)
+    let rough = bloodbit.sin(x * 1.1 + z * 0.7) * 0.12 + bloodbit.sin(x * 0.6 - z * 1.3) * 0.16
+    bloodbit.clamp(land, -3.0, 4.0) + hill + rough
+}
+
+fn land() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let step = HALF * 2.0 / CELLS.to_f32()
+    for i in 0..CELLS + 1 { for k in 0..CELLS + 1 {
+        let (x, z) = (k.to_f32() * step - HALF, i.to_f32() * step - HALF)
+        let high = height(x, z)
+        let normal = bloodbit.vec3(height(x - 0.3, z) - height(x + 0.3, z), 0.6, height(x, z - 0.3) - height(x, z + 0.3)).normalized()
+        let sand = geo.hex(0xd8bf86)
+        let green = geo.hex(0x5f8a3a).lerp(geo.hex(0x47702f), 0.5 + 0.5 * bloodbit.sin(x * 2.3) * bloodbit.cos(z * 1.9))
+        let colour = sand.lerp(green, bloodbit.clamp((high - 0.7) * 2.0, 0.0, 1.0)).lerp(geo.hex(0x7d7468), bloodbit.clamp((0.86 - normal.y) * 6.0, 0.0, 1.0))
+        let _ = mesh.corner(stage.Corner { place: bloodbit.vec3(x, high, z), normal, colour })
+    } }
+    for i in 0..CELLS { for k in 0..CELLS {
+        let a = i * (CELLS + 1) + k
+        mesh.triangle(a, a + 1, a + CELLS + 2)
+        mesh.triangle(a, a + CELLS + 2, a + CELLS + 1)
+    } }
+    mesh
+}
+
+fn pine(mut app: bloodbit.App, x: f32, z: f32, size: f32) {
+    let all = app.scene.group(at: .{ x, y: height(x, z), z })
+    app.scene.size_to(all, size)
+    app.scene.cylinder(0.12, 1.0, parent: all, at: .{ y: 0.4 }, colour: 0x5a3d26)
+    for i in 0..3 { let k = i.to_f32(); app.scene.cone(1.0 - k * 0.24, 1.3, parent: all, at: .{ y: 1.3 + k * 0.75 }, colour: 0x2f5a32, roughness: 0.95) }
+}
+
+fn pier(mut app: bloodbit.App) {
+    for i in 0..14 { app.scene.box(1.6, 0.08, 0.42, at: .{ x: 6.0, y: 0.55, z: 17.0 - i.to_f32() * 0.5 }, colour: if i % 3 == 0 { 0x8d6b47 } else { 0xa07a50 }, roughness: 0.95) }
+    for i in 0..4 { for side in [-0.7f32, 0.7] { app.scene.cylinder(0.09, 3.0, at: .{ x: 6.0 + side, y: -0.4, z: 16.6 - i.to_f32() * 1.9 }, colour: 0x6b4d30) } }
+    let boat = app.scene.group(at: .{ x: 3.2, y: 0.12, z: 11.5 }, turn: .{ y: 0.5 })
+    app.scene.box(1.1, 0.1, 2.6, parent: boat, colour: 0x8a3b2a)
+    for side in [-0.55f32, 0.55] { app.scene.box(0.08, 0.45, 2.6, parent: boat, at: .{ x: side, y: 0.2 }, colour: 0xf1ead8) }
+    for end in [-1.3f32, 1.3] { app.scene.box(1.18, 0.45, 0.08, parent: boat, at: .{ y: 0.2, z: end }, colour: 0xf1ead8) }
+    let _ = app.scene.box(1.1, 0.06, 0.35, parent: boat, at: .{ y: 0.28 }, colour: 0xa07a50)
+}
+
+fn lighthouse(mut app: bloodbit.App) -> (bloodbit.Node, bloodbit.Node) {
+    let base = height(-13.0, -13.0)
+    for i in 0..5 { let k = i.to_f32(); app.scene.cylinder(1.25 - k * 0.12, 1.5, at: .{ x: -13.0, y: base + 0.5 + k * 1.5, z: -13.0 }, colour: if i % 2 == 0 { 0xf4efe4 } else { 0xc23b2e }, roughness: 0.6) }
+    app.scene.cylinder(1.0, 0.12, at: .{ x: -13.0, y: base + 7.3, z: -13.0 }, colour: 0x39404a)
+    let head = app.scene.cylinder(0.5, 0.8, at: .{ x: -13.0, y: base + 7.75, z: -13.0 }, colour: 0xfff0c0, emission: 0xffd890, emission_energy: 0.6)
+    app.scene.cone(0.8, 0.7, at: .{ x: -13.0, y: base + 8.5, z: -13.0 }, colour: 0xc23b2e)
+    let lamp = app.scene.lamp(at: .{ x: -12.0, y: base + 8.0, z: -11.2 }, colour: 0xffd9a0, energy: 0.0, reach: 26.0)
+    (head, lamp)
+}
+
+fn Shore.edges(mut me: Shore, mut app: bloodbit.App) {
+    app.menu.ui.screen.samples = if me.way == 0 { 4 } else { 1 }
+    app.menu.ui.screen.smooth = me.way == 1
+    app.say(me.words, ["Edges: 4 samples for each pixel", "Edges: SMAA over the finished picture", "Edges: hard"][me.way.to_u64()])
+}
+
+impl bloodbit.Game for Shore {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Shore" } }
+
+    fn start(mut app: bloodbit.App) -> Shore {
+        app.action("day", "Day", keys: [.One])
+        app.action("evening", "Evening", keys: [.Two])
+        app.action("night", "Night", keys: [.Three])
+        app.action("edges", "Edges", keys: [.Four])
+        app.orbit(distance: 29.0, target: .{ x: -2.0, y: 2.6, z: 0.0 }, turn: 0.35, lift: 0.3)
+        app.scene.sun(at: .{ x: 9.0, y: 10.0, z: 4.0 }, colour: 0xffeccc, energy: 2.2, reach: 90.0)
+        app.scene.fog = .Some(.{ density: 0.006, colour: 0xb9cfdd })
+        app.scene.bloom = .Some(.{ strength: 0.5 })
+        app.scene.occlusion = .Some(.{})
+        app.scene.add(land(), roughness: 0.95)
+        app.scene.plane(HALF * 2.0, HALF * 2.0, material: app.scene.shader(WATER))
+        for (x, z) in [(-15.0f32, 3.0f32), (-17.5, 6.5), (-18.5, 0.5), (16.0, -4.0), (18.5, -7.5), (14.5, -10.0), (20.0, 1.0), (3.0, -16.0), (6.5, -18.0), (-3.0, -19.0), (-21.0, -6.0), (12.5, -15.0)] { pine(mut app, x, z, 1.1 + app.chance.single() * 0.7) }
+        for _ in 0..26 {
+            let turn = app.chance.single() * bloodbit.TAU
+            let far = 11.0 + app.chance.single() * 6.0
+            let (x, z) = (bloodbit.sin(turn) * far, 6.0 + bloodbit.cos(turn) * far * 0.8)
+            let stone = app.scene.sphere(0.3 + app.chance.single() * 0.6, at: .{ x, y: height(x, z) + 0.05, z }, turn: .{ y: turn * 7.0 }, colour: 0x7b756c, roughness: 0.95)
+            app.scene.stretch_to(stone, .{ x: 1.3, y: 0.7, z: 1.0 })
+        }
+        pier(mut app)
+        app.scene.plane(HALF * 2.0, HALF * 2.0, at: .{ y: 1.5 }, material: app.scene.shader(MIST), shadow: false)
+        let (head, lamp) = lighthouse(mut app)
+        let game = Shore { evening: app.table("examples/shore/evening.png"), night: app.table("examples/shore/night.png"), lamp, head, words: app.label() }
+        game.edges(mut app)
+        game
+    }
+
+    fn turn(mut me: Shore, mut app: bloodbit.App) {
+        if app.input.did("day") { me.goal = 0.0 }
+        for (name, table) in [("evening", me.evening), ("night", me.night)] { if app.input.did(name) { me.wanted = .Some(table); me.goal = 1.0 } }
+        if app.input.did("edges") { me.way = (me.way + 1) % 3; me.edges(mut app) }
+        let now: Option<bloodbit.Table> = if app.scene.grade is .Some(grade) { .Some(grade.table) } else { .None }
+        let goal = if now == me.wanted { me.goal } else { 0.0 }
+        me.strength += bloodbit.clamp(goal - me.strength, -app.seconds * 1.6, app.seconds * 1.6)
+        if me.strength <= 0.0 { now = me.wanted }
+        app.scene.grade = if now is .Some(table) { .Some(.{ table, strength: me.strength }) } else { .None }
+        let dark = if now == .Some(me.night) { me.strength } else { 0.0 }
+        app.scene.set_light(me.lamp, colour: 0xffd9a0, energy: dark * 60.0, reach: 26.0)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Shore>() } }

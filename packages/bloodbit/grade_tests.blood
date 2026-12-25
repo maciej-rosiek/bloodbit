@@ -1,0 +1,67 @@
+/// Colour tables from code, pictures and `.cube` files.
+namespace bloodbit
+
+test "the plain picture gives a table that changes nothing" {
+    let read = table_of(plain_table()) ?? Colours {}
+    let scene = Scene {}
+    let _ = scene.table(|colour| colour)
+    assert read.size == 32 && read.bytes == scene.tables[0].bytes
+}
+
+fn numbered(width: u32, height: u32, order: Vec<u8>) -> Pixels {
+    let bytes: Vec<u8> = []
+    for one in order { for k in 0..4u8 { bytes.push(one * 10 + k) } }
+    Pixels { width, height, bytes: move bytes }
+}
+
+test "squares below each other are the same table as squares beside each other" {
+    let beside = table_of(numbered(4, 2, [0u8, 1, 4, 5, 2, 3, 6, 7])) ?? Colours {}
+    let below = table_of(numbered(2, 4, [0u8, 1, 2, 3, 4, 5, 6, 7])) ?? Colours {}
+    assert beside.bytes == below.bytes && beside.bytes[16] == 40
+}
+
+test "a picture of another form is no table" {
+    assert table_of(Pixels { width: 3, height: 2, bytes: [0u8 for _ in 0..24] }) is .None
+}
+
+const SMALL_CUBE: str = "TITLE \"small\"
+# a comment
+LUT_3D_SIZE 2
+DOMAIN_MIN 0 0 0
+DOMAIN_MAX 1.0 1.0 1.0
+
+0 0 0
+1 0 0
+0 1 0
+1 1 0
+0 0 1
+1 0 1
+0 1 1
+2.5 -1 0.5
+"
+
+test "a cube file gives its colours, and one with a missing line gives nothing" {
+    let read = table_in(SMALL_CUBE) ?? Colours {}
+    assert read.size == 2 && read.bytes[4..8] == [255u8, 0, 0, 255] && read.bytes[28..32] == [255u8, 0, 128, 255]
+    assert table_in(SMALL_CUBE.replace("1 0 1\n", "")) is .None
+    assert table_in(SMALL_CUBE.replace("DOMAIN_MAX 1.0", "DOMAIN_MAX 4.0")) is .None
+    assert table_in("LUT_1D_SIZE 2\n0 0 0\n1 1 1") is .None && table_in("LUT_3D_SIZE") is .None && table_in("DOMAIN_MIN") is .None
+}
+
+test "the stage gets the colours once and the strength each time" {
+    let scene = Scene {}
+    let red = scene.table(|colour| colour | 0xff0000)
+    let blue = scene.table(|colour| colour | 0x0000ff)
+    let shown = Shown {}
+    let to = stage.Stage {}
+    scene.give_grade(mut shown, mut to)
+    assert to.grade.strength == 0.0 && to.grade.version == 0
+    scene.grade = .Some(.{ table: red, strength: 0.5 })
+    scene.give_grade(mut shown, mut to)
+    scene.grade = .Some(.{ table: red, strength: 3.0 })
+    scene.give_grade(mut shown, mut to)
+    assert to.grade.version == 1 && to.grade.strength == 1.0 && to.grade.colours[0] == 255
+    scene.grade = .Some(.{ table: blue })
+    scene.give_grade(mut shown, mut to)
+    assert to.grade.version == 2 && to.grade.colours[2] == 255
+}

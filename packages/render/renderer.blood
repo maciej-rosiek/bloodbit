@@ -117,6 +117,7 @@ pub struct Renderer {
     copy_pipeline: gpu.Pipeline
     copy_other: gpu.Pipeline
     grades: gpu.Picture
+    graded: u32 = 0
     samplers: std.Map<u32, gpu.Sampler> = std.Map.new()
     smooth: gpu.Sampler
     /// For pictures that go on beyond their edge.
@@ -500,6 +501,7 @@ pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
     me.printer.groups = std.Map.new()
     for picture in std.mem.take(mut me.pictures) { if picture is .Some(shown) { me.device.free_picture(shown.picture) } }
     me.camera_bound = false
+    me.graded = 0
 }
 
 /// Which triangles of a mesh are good enough when a pixel is this many metres wide: the first index and the count.
@@ -674,7 +676,7 @@ fn Renderer.write_screen(mut me: Renderer, scene: stage.Stage, seen: geo.Matrix,
     for number in [me.brightness * scene.exposure, match scene.tone { .Clip => 0.0f32, .Neutral => 1.0, .Filmic => 2.0 }, scene.effects.motion_blur, scene.time] { numbers.push(number) }
     let bloom = scene.effects.bloom ?? stage.Bloom { strength: 0.0, threshold: 1.0, radius: 0.0 }
     let occlusion = scene.effects.occlusion ?? stage.Occlusion { radius: 1.0, strength: 0.0 }
-    for number in [bloom.strength, bloom.threshold, bloom.radius, 0.0, occlusion.radius, occlusion.strength, if scene.camera.perspective { 0.0 } else { 1.0 }, 0.0, shift[0], shift[1], shift[2], shift[3]] { numbers.push(number) }
+    for number in [bloom.strength, bloom.threshold, bloom.radius, if me.graded == 0 { 0.0 } else { scene.grade.strength }, occlusion.radius, occlusion.strength, if scene.camera.perspective { 0.0 } else { 1.0 }, 0.0, shift[0], shift[1], shift[2], shift[3]] { numbers.push(number) }
     me.device.write_floats(me.screen, 0, numbers)
 }
 
@@ -762,6 +764,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
 /// with the colours of a screen.
 pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     me.pictures_drawn += 1
+    if scene.grade.version != me.graded && scene.grade.colours.len() > 0 { me.grade(scene.grade.size, scene.grade.colours)?; me.graded = scene.grade.version }
     let wish = wish_of(scene, me.quality)
     wish.hardware = me.device.ray_queries && wish.rays.copies > 0
     if wish.rays.copies > 0 && (wish.samples > 1 || wish.growth.gathers()) { wish.smooth = true }

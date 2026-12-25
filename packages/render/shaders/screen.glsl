@@ -10,7 +10,7 @@ layout(std140, set = 0, binding = NUMBERS) uniform Screen {
     mat4 screen_before;
     // The brightness, the tone, the length of the blur, the seconds.
     vec4 screen_tone;
-    // How much is added, how bright a thing must be, how wide the rim is.
+    // How much is added, how bright a thing must be, how wide the rim is, and how much the table of colours counts.
     vec4 screen_bloom;
     // The metres, the strength, 1 for a camera without depth.
     vec4 screen_occlusion;
