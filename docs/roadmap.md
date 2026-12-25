@@ -204,7 +204,15 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Games for all people** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
 - **More languages** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
-- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Then apps for Android and iOS.
+- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
+- **More than one view** ([#45](https://github.com/maciej-rosiek/bloodbit/issues/45)): split screen, a small map, mirrors, a view as a picture, and cameras that follow, shake, avoid walls and blend.
+- **Levels from parts** ([#46](https://github.com/maciej-rosiek/bloodbit/issues/46)): curves for roads and fences, cut and extruded shapes, kits that snap, reusable things with variants, levels from Blender, Tiled and LDtk.
+- **Flow of a game** ([#47](https://github.com/maciej-rosiek/bloodbit/issues/47)): levels that start and end, pause, slow motion, timers, events between things.
+- **Release to players** ([#48](https://github.com/maciej-rosiek/bloodbit/issues/48)): achievements, cloud saves, crash reports, signing, small updates.
+- **Story as text** ([#49](https://github.com/maciej-rosiek/bloodbit/issues/49)): dialogue with choices and conditions, quests, and a check for branches that nobody can reach.
+- **Sharp 2D** ([#50](https://github.com/maciej-rosiek/bloodbit/issues/50)): large sprites, atlases, skeletons and layers of background, built on `Scene` with a flat camera. `pixel` stays the way for large pixels.
+- **Sound that reacts** ([#51](https://github.com/maciej-rosiek/bloodbit/issues/51)): music in layers that changes on the beat, variants, walls that muffle.
+- **Rules as data** ([#52](https://github.com/maciej-rosiek/bloodbit/issues/52)): abilities, effects that last and stack, inventory, loot, recipes.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;
@@ -212,6 +220,16 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - pictures on voxels, and another look for the top and the sides of one;
   - shapes smaller than a voxel: steps, fences, doors;
   - the bodies of small parts in the ground on other threads, and seams without tiny light dots where a large face meets small ones.
+
+## Useful for fewer games
+
+- **Effects** ([#53](https://github.com/maciej-rosiek/bloodbit/issues/53)): trails, particles that hit things and start others.
+- **Look** ([#54](https://github.com/maciej-rosiek/bloodbit/issues/54)): depth of field, automatic exposure, clear coat, contact shadows, HDR screens, toon and outlines.
+- **Characters** ([#55](https://github.com/maciej-rosiek/bloodbit/issues/55)): clothes that change, a graph of states as text, clips on top of clips, motion matching.
+- **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
+- **Online services** ([#57](https://github.com/maciej-rosiek/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
+- **Live games** ([#58](https://github.com/maciej-rosiek/bloodbit/issues/58)): statistics, remote settings, experiments, purchases.
+- **Devices** ([#59](https://github.com/maciej-rosiek/bloodbit/issues/59)): gyro, pen, microphone, video.
 
 ## Next for tarn
 
@@ -321,6 +339,8 @@ Factories for assets, worlds with proof, characters that think, and a video mode
 
 ## Later
 
+- **Apps for Android and iOS** ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) and **consoles** ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)). Now we only keep the way open, by the [rules in AGENTS.md](../AGENTS.md#ready-for-phones-and-consoles): no build, no port and no tests on them.
+  Blood, NRI and SDL name Android and iOS as systems that they support; nobody tried it here. Consoles also need a contract with each maker and a target in Blood.
 - **Tests of macOS at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). It works on a true Mac, and the CI tests it.
 
 ## Not planned

@@ -109,6 +109,21 @@ A change must work on Linux and the web: test both here. The CI tests Windows an
 - WebGPU has 1 or 4 samples for a pixel, no bias for mip levels, and no way to wait for the card.
 - In a browser there are no threads, no processes and no files to write. `std.os.target() is .Wasm` tells it.
 
+## Ready for phones and consoles
+
+Apps for Android and iOS ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) and consoles ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)) come later. Today they have no build and no tests: only keep the way open. For each change of the engine:
+
+- **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. Files, time and threads go through the capabilities of Blood (`needs`).
+- **Shaders**: each one is known when `tools/pack.sh` runs, so that a finished game starts without a compiler.
+- **Files**: a game reads through `app`, by a path from its own folder, and keeps things with `app.save`.
+- **Input**: a gamepad alone can play all of it, menus too, and so can fingers. `app.action` gives both.
+- **Sleep**: the system can stop the game, take its window away and wake it at any time. Keep what must stay with `app.save` when it happens, not at the end.
+- **Limits**: a feature that needs much memory, many threads or a new card has a smaller form, chosen by asking the card or the system.
+- **Pictures**: a new packed form has a way back to plain pixels, because most phones cannot read BC3.
+- **Stores**: achievements, users and friends get one API for all stores ([#48](https://github.com/maciej-rosiek/bloodbit/issues/48)).
+
+When a feature cannot keep one of these, write it into the issue of the port.
+
 ## Thousands of things
 
 For thousands of equal things use entities, not nodes: `docs/ecs.md` has the whole API on one page, and `examples/swarm` is a game with them.
