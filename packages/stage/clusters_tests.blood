@@ -1,0 +1,73 @@
+namespace stage
+
+/// How many edges of the triangles have no other triangle beside them, by the places of their ends.
+fn open_edges(mesh: Mesh, indices: [u32]) -> u64 {
+    let places: Vec<geo.Vec3> = []
+    for i in 0..mesh.corners() { places.push(mesh.place(i)) }
+    let (same, _) = twins_of(places)
+    let edges: std.Map<(u32, u32), i32> = std.Map.new()
+    for i in 0..indices.len() {
+        let a = same[indices[i].to_u64()]
+        let b = same[indices[if i % 3 == 2 { i - 2 } else { i + 1 }].to_u64()]
+        if a == b { continue }
+        let (key, side) = if a < b { ((a, b), 1i32) } else { ((b, a), -1i32) }
+        edges.insert(key, (edges.lookup(key) ?? 0) + side)
+    }
+    let open: u64 = 0
+    for count in edges.values_view() { if count != 0 { open += 1 } }
+    open
+}
+
+/// A ball with hills. It is closed.
+fn a_rough_ball(around: u32) -> Mesh {
+    let mesh = ball(1.0, 2.0, around, around / 2)
+    let rough = Mesh {}
+    for i in 0..mesh.corners() {
+        let place = mesh.place(i).scale(4096.0).round().scale(1.0 / 4096.0)
+        let high = 1.0 + 0.04 * std.f32.sin(place.x * 9.0) * std.f32.cos(place.y * 7.0 + place.z * 5.0)
+        let _ = rough.corner(Corner { place: place.scale(high), normal: place.normalized() })
+    }
+    rough.indices = mesh.indices.clone()
+    rough
+}
+
+test "clusters of all levels fit together without a gap" {
+    let mesh = a_rough_ball(160)
+    let (made, levels) = clustered(mesh, 60.0)
+    assert open_edges(mesh, mesh.indices) == 0
+    assert made.at(0.0).len() == mesh.indices.len()
+    for one in made.list { assert one.count <= 384 && one.count % 3 == 0 && one.error <= one.over_error }
+    for error in [0.0001f32, 0.0005, 0.002, 0.01, 0.05] { assert open_edges(mesh, made.at(error)) == 0 }
+    assert made.at(0.05).len() * 10 < mesh.indices.len()
+    assert levels.len() > 2
+}
+
+fn good_from(eye: geo.Vec3, error: f32, middle: geo.Vec3, wide: f32) -> bool { error <= 0.02 * std.f32.max(middle.distance_to(eye) - wide, 0.0) }
+
+test "clusters that are fine near an eye and coarse far from it fit together" {
+    let mesh = a_rough_ball(160)
+    let (made, _) = clustered(mesh, 60.0)
+    let eye = geo.vec3(0.0, 0.0, 1.2)
+    let picked: Vec<u32> = []
+    let finest: u64 = 0
+    for one in made.list {
+        if !good_from(eye, one.error, one.middle, one.wide) || good_from(eye, one.over_error, one.over_middle, one.over_wide) { continue }
+        if one.error == 0.0 { finest += 1 }
+        for i in one.first..one.first + one.count { picked.push(made.indices[i.to_u64()]) }
+    }
+    assert finest > 0 && picked.len() * 2 < mesh.indices.len()
+    assert open_edges(mesh, picked) == 0
+}
+
+test "things are put into parts of neighbours" {
+    let places: Vec<geo.Vec3> = []
+    let order: Vec<u32> = []
+    for i in 0..100u32 { places.push(geo.vec3((i * 37 % 100).to_f32(), 0.0, 0.0)); order.push(i) }
+    gather(mut order, places, 10, 0.36)
+    for part in 0..10u64 {
+        let low: f32 = 1000.0
+        let high: f32 = -1.0
+        for i in part * 10..part * 10 + 10 { let x = places[order[i].to_u64()].x; low = std.f32.min(low, x); high = std.f32.max(high, x) }
+        assert high - low == 9.0
+    }
+}

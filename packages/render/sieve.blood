@@ -74,7 +74,7 @@ fn Sieve.job(sieve: Sieve, thing: u64, view: Option<u64>) -> Option<Job> {
 fn sieve_for(mut device: gpu.Device, texts: Texts) -> Sieve needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let layout = device.group_layout([.Rows, .Rows, .Rows, .Uniform, .Written, .Written, .Written, .Written, .Uniform, .Written])?
     let made: Vec<gpu.Computer> = []
-    for late in [false, true] { for step in SIEVE_STEPS { made.push(device.computer(layout, device.shader(texts.sieve(step, late))?)?) } }
+    for late in [false, true] { for step in SIEVE_STEPS { made.push(device.computer(layout, device.shader(texts.sieve("sieve", step, late))?)?) } }
     Sieve { layout: move layout, see: made[0], add: made[1], keep: made[2], late: [made[3], made[4], made[5]] }
 }
 
@@ -83,9 +83,10 @@ fn Sieve.make_room(mut sieve: Sieve, mut device: gpu.Device, needed: [u64; 9]) -
     let usages: [u16; 9] = [gpu.ROWS, gpu.ROWS, gpu.UNIFORM, gpu.WRITTEN, gpu.WRITTEN | gpu.VERTICES, gpu.WRITTEN | gpu.DRAWS, gpu.WRITTEN, gpu.UNIFORM, gpu.WRITTEN]
     let changed = false
     for i in 0..9 {
-        if needed[i] <= sieve.stores[i].room { continue }
+        let needed = std.num.max(needed[i], 1)
+        if needed <= sieve.stores[i].room { continue }
         if sieve.stores[i].buffer is .Some(old) { device.free_buffer(old) }
-        let room = if i == 2 || i == 7 { needed[i] } else { needed[i] + needed[i] / 2 }
+        let room = if i == 2 || i == 7 { needed } else { needed + needed / 2 }
         sieve.stores[i] = Store { buffer: .Some(device.buffer(usages[i], room * 4)?), room }
         changed = true
     }
@@ -140,6 +141,8 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     let chunks: u64 = 0
     let cells: u64 = 0
     let draws: u64 = 0
+    me.find_cuts(scene)?
+    let cuts = if me.cutter is .Some(cutter) { cutter.jobs.len() } else { 0u64 }
     let guessed: f32 = 0.0
     let numbers: Vec<u32> = []
     for i in 0..scene.things.len() {
@@ -150,6 +153,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
         if me.held[i] is .Some(held) && me.shapes[thing.mesh.to_u64()] is .Some(_) {
             let mesh = scene.meshes[thing.mesh.to_u64()]
             let count = held.instance_count.to_u64()
+            if cuts > 0 && me.cutter is .Some(cutter) { if cutter.jobs_of(i.to_u32()) is .Some(_) { continue } }
             if count < 2 || count * mesh.full().to_u64() / 3 < LEAST || chunks + chunks_of(count) > MOST_CHUNKS { continue }
             let levels = std.num.min(mesh.levels.len() + 1, LEVELS)
             sieve.jobs.push(Job { thing: i.to_u32(), count, levels, kept: copies, draws })
@@ -166,9 +170,9 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             for level in 0..LEVELS { numbers.push((if level > 0 && level < levels { mesh.levels[level - 1].0 } else { 0.0f32 }).to_bits()) }
         }
     }
-    let hide: Option<Hidden> = if guessed >= WORTH_HIDING { around } else { .None }
+    let hide: Option<Hidden> = if guessed >= WORTH_HIDING || cuts > 0 { around } else { .None }
     let wanted = if hide is .Some(_) && sights.len() < VIEWS { sights.len() + 1 } else { sights.len() }
-    let views = views_for(copies, wanted)
+    let views = if copies == 0 && cuts > 0 { wanted } else { views_for(copies, wanted) }
     sieve.again = if views > sights.len() { .Some(sights.len()) } else { .None }
     sieve.views = views
     if views == 0 { me.sieve = .Some(move sieve); return }
@@ -194,6 +198,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             }
         }
     }
+    if std.mem.take(mut me.cutter) is .Some(cutter) { let cutter = move cutter; cutter.push_draws(mut list, views); me.cutter = .Some(move cutter) }
     let grown = sieve.make_room(mut me.device, [numbers.len(), chunks * 2, VIEWS * EYE, cells * views * 3, copies * views, list.len(), chunks * 4, HIDE, if hide is .Some(hide) { squares_of(hide.width, hide.height) } else { 1 }])?
     let counts: Vec<u64> = []
     for job in sieve.jobs { counts.push(job.count) }
@@ -221,9 +226,12 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     if sieve.group is .Some(group) && sieve.stores[5].buffer is .Some(written) {
         me.device.mark("sieve")
         let now = views.to_u32() - (if sieve.again is .Some(_) { 1u32 } else { 0 })
-        me.device.compute(sieve.see, group, chunks.to_u32(), now)
-        me.device.compute(sieve.add, group, sieve.jobs.len().to_u32(), now)
-        me.device.compute(sieve.keep, group, chunks.to_u32(), now)
+        if chunks > 0 {
+            me.device.compute(sieve.see, group, chunks.to_u32(), now)
+            me.device.compute(sieve.add, group, sieve.jobs.len().to_u32(), now)
+            me.device.compute(sieve.keep, group, chunks.to_u32(), now)
+        }
+        me.cut(scene, sieve, grown)?
         if sieve.again is .None { me.device.ask(written, sieve.written)? }
     }
     if grown { if std.mem.take(mut me.hidden_by) is .Some(old) { me.device.free_group(old.group) } }

@@ -1,0 +1,98 @@
+/// Fourteen towers of sandstone with a million triangles each. The card takes only those that are fine enough where they stand. The key 1 turns that off.
+namespace rocks
+
+const AROUND: u32 = 1000
+const UP: u32 = 500
+const TOWERS: i32 = 14
+
+struct Rocks {}
+
+fn chance(x: i32, y: i32, z: i32) -> f32 {
+    let mixed = (x + 4096).to_u32().wrapping_mul(374761393) ^ (y + 4096).to_u32().wrapping_mul(668265263) ^ (z + 4096).to_u32().wrapping_mul(2147483647)
+    mixed = (mixed ^ (mixed >> 13)).wrapping_mul(1274126177)
+    ((mixed ^ (mixed >> 16)) & 0xffff).to_f32() / 65535.0
+}
+
+fn soft(x: f32) -> f32 { x * x * (3.0 - 2.0 * x) }
+fn mix(a: f32, b: f32, much: f32) -> f32 { a + (b - a) * much }
+
+/// Hills between 0 and 1 in a room of any size.
+fn hills(at: geo.Vec3) -> f32 {
+    let (x, y, z) = (std.f32.floor(at.x), std.f32.floor(at.y), std.f32.floor(at.z))
+    let (a, b, c) = (soft(at.x - x), soft(at.y - y), soft(at.z - z))
+    let (i, j, k) = (x.to_i32(), y.to_i32(), z.to_i32())
+    let low = mix(mix(chance(i, j, k), chance(i + 1, j, k), a), mix(chance(i, j, k + 1), chance(i + 1, j, k + 1), a), c)
+    let high = mix(mix(chance(i, j + 1, k), chance(i + 1, j + 1, k), a), mix(chance(i, j + 1, k + 1), chance(i + 1, j + 1, k + 1), a), c)
+    mix(low, high, b)
+}
+
+/// The surface of a tower at a turn and a height from 0 to 1, and its colour.
+fn stone(turn: f32, up: f32) -> (geo.Vec3, geo.Colour) {
+    let way = geo.vec3(std.f32.cos(turn), 0.0, std.f32.sin(turn))
+    let at = way.scale(1.1).add(geo.vec3(0.0, up * 7.0, 0.0))
+    let bend = hills(at.scale(0.8)) - 0.5
+    let layer = up * 15.0 + bend * 1.6
+    let part = layer - std.f32.floor(layer)
+    let hard = chance(std.f32.floor(layer).to_i32(), 7, 3)
+    let wide = 0.78 + 0.35 * bend + 0.16 * (hard - 0.5) * std.f32.min(std.f32.min(part, 1.0 - part) * 6.0, 1.0) + 0.3 * (1.0 - up) * (1.0 - up)
+    let rough: f32 = 0.0
+    let size: f32 = 0.16
+    let often: f32 = 2.2
+    for _ in 0..7 {
+        let ridge = 1.0 - std.f32.abs(hills(at.scale(often).add(geo.vec3(often, 0.0, 9.0))) * 2.0 - 1.0)
+        rough += (ridge * ridge - 0.4) * size
+        size *= 0.5
+        often *= 2.1
+    }
+    let end = std.f32.sqrt(std.f32.max(1.0 - std.f32.pow(up, 14.0), 0.0))
+    let warm = geo.hex(0xc8764a).lerp(geo.hex(0xe9c08f), hard).lerp(geo.hex(0x7d4130), std.f32.clamp(0.35 - rough * 3.0, 0.0, 0.75))
+    (way.scale((wide + rough) * end).add(geo.vec3(0.0, up * 5.0 + rough * 0.4, 0.0)), warm)
+}
+
+fn tower() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let places: Vec<geo.Vec3> = []
+    let colours: Vec<geo.Colour> = []
+    for row in 0..UP + 1 { for column in 0..AROUND {
+        let (place, colour) = stone(column.to_f32() / AROUND.to_f32() * 6.2831853, row.to_f32() / UP.to_f32())
+        places.push(place)
+        colours.push(colour)
+    } }
+    for row in 0..UP + 1 { for column in 0..AROUND {
+        let along = places[number_of(row, column + 1)].sub(places[number_of(row, column + AROUND - 1)])
+        let rise = places[number_of(std.num.min(row + 1, UP), column)].sub(places[number_of(row.saturating_sub(1), column)])
+        let _ = mesh.corner(stage.Corner { place: places[number_of(row, column)], normal: rise.cross(along).normalized(), colour: colours[number_of(row, column)] })
+    } }
+    for row in 0..UP { for column in 0..AROUND {
+        let a = number_of(row, column).to_u32()
+        let b = number_of(row, column + 1).to_u32()
+        mesh.triangle(a, b, a + AROUND)
+        mesh.triangle(b, b + AROUND, a + AROUND)
+    } }
+    mesh
+}
+
+fn number_of(row: u32, column: u32) -> u64 { (row * AROUND + column % AROUND).to_u64() }
+
+impl bloodbit.Game for Rocks {
+    fn start(mut app: bloodbit.App) -> Rocks {
+        app.scene.camera(angle: 45.0, far: 400.0)
+        app.orbit(distance: 7.5, target: .{ x: 0.0, y: 2.6, z: 0.0 }, turn: 0.7, lift: 0.12, drift: 0.04)
+        app.scene.sun(at: .{ x: 7.0, y: 5.0, z: 4.0 }, colour: 0xffdcb0, energy: 2.8, reach: 70.0)
+        app.scene.sky = .Some(.{ top: 0x3d78c4, horizon: 0xf0dcc0, energy: 0.8 })
+        app.scene.fog = .Some(.{ colour: 0xe6cfb4, density: 0.012, glow: 0.4 })
+        app.scene.add(bloodbit.plane(400.0, 400.0), colour: 0xc99a68, roughness: 1.0)
+        let geometry = app.scene.geometry(tower())
+        let sandstone = app.scene.material(roughness: 0.95)
+        for one in 0..TOWERS {
+            let far = if one == 0 { 0.0f32 } else { 4.0 + one.to_f32() * 2.1 }
+            let turn = one.to_f32() * 2.4
+            app.scene.mesh(geometry, material: sandstone, at: .{ x: std.f32.cos(turn) * far, y: -0.2, z: std.f32.sin(turn) * far }, turn: .{ y: one.to_f32() * 1.7 }, size: 0.8 + chance(one, 5, 1) * 0.9)
+        }
+        Rocks {}
+    }
+
+    fn turn(mut me: Rocks, mut app: bloodbit.App) { if app.input.pressed(.One) { app.menu.ui.screen.sieve = !app.menu.ui.screen.sieve } }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Rocks>() } }

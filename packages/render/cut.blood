@@ -1,0 +1,192 @@
+/// Meshes with very many triangles: the card picks their clusters for each picture, see `cut.glsl` and `stage.Clusters`.
+namespace render
+
+/// The numbers of one cluster and of one job on the card, and those that come before the jobs.
+const CLUSTER: u64 = 20
+const CUT_JOB: u64 = 16
+const CUT_HEAD: u64 = 8
+/// So many copies of such meshes are cut in one picture. Things with more copies than `CUT_COPIES` take levels as all others.
+const CUT_JOBS: u64 = 64
+const CUT_COPIES: u64 = 16
+/// The numbers of a cell, and those before all of them.
+const CUT_CELL: u64 = 48
+/// So many chunks are added together, and the numbers of such a sum.
+const SUMMED: u64 = 64
+const CUT_SUM: u64 = 17
+const CUT_CELLS: u64 = 32
+/// The most indices that one picture gets. When there are more, all clusters get coarser.
+const CUT_ROOM: u64 = 3000000
+
+/// Where the clusters of a mesh lie among all.
+@derive(Copy) struct Cuttings { mesh: u32, version: u32, first: u64, count: u64, triangles: u64 }
+
+@derive(Copy) struct CutJob { thing: u32, copy: u32, cuttings: u64 }
+
+struct Cutter {
+    layout: gpu.GroupLayout
+    steps: Vec<gpu.Computer>
+    meshes: Vec<Cuttings> = []
+    jobs: Vec<CutJob> = []
+    /// The first draw of this frame, and how many chunks and pictures there are.
+    draws: u64 = 0
+    chunks: u64 = 0
+    sums: u64 = 0
+    views: u64 = 0
+    /// Clusters, indices, chunks, jobs, cells, kept indices, what was seen.
+    stores: [Store; 7] = [Store {}; 7]
+    group: Option<gpu.Group> = Option.None
+}
+
+fn Cutter.kept(cutter: Cutter) -> Option<gpu.Buffer> { cutter.stores[5].buffer }
+
+/// The first job of a thing and how many it has.
+fn Cutter.jobs_of(cutter: Cutter, thing: u32) -> Option<(u64, u64)> {
+    let first: Option<u64> = .None
+    let count: u64 = 0
+    for i in 0..cutter.jobs.len() { if cutter.jobs[i].thing == thing { if first is .None { first = .Some(i) }; count += 1 } }
+    if first is .Some(first) { .Some((first, count)) } else { .None }
+}
+
+fn cutter_for(mut device: gpu.Device, texts: Texts) -> Cutter needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let layout = device.group_layout([.Rows, .Rows, .Rows, .Uniform, .Uniform, .Written, .Written, .Written, .Written, .Uniform, .Written])?
+    let steps: Vec<gpu.Computer> = []
+    for late in [false, true] { for step in CUT_STEPS { steps.push(device.computer(layout, device.shader(texts.sieve("cut", step, late))?)?) } }
+    Cutter { layout: move layout, steps: move steps }
+}
+
+/// A buffer of at least this many numbers, and whether it is a new one.
+fn Store.grow(mut store: Store, mut device: gpu.Device, usage: u16, needed: u64) -> bool needs { gpu.Nri } fails { gpu.Error } {
+    if needed <= store.room { return false }
+    if store.buffer is .Some(old) { device.free_buffer(old) }
+    store.buffer = .Some(device.buffer(usage, needed * 4)?)
+    store.room = needed
+    true
+}
+
+fn push_cluster(mut to: Vec<f32>, one: stage.Cluster, first: u32) {
+    let half = one.room.size.scale(0.5)
+    push_quad(mut to, one.middle.with_w(one.wide))
+    push_quad(mut to, one.over_middle.with_w(one.over_wide))
+    push_quad(mut to, one.room.at.add(half).with_w(one.error))
+    push_quad(mut to, half.with_w(one.over_error))
+    for number in [first + one.first, one.count, 0, 0] { to.push(std.f32.from_bits(number)) }
+}
+
+fn Cutter.holds(cutter: Cutter, meshes: [(u32, u32)]) -> bool {
+    if cutter.meshes.len() != meshes.len() { return false }
+    for i in 0..meshes.len() { if (cutter.meshes[i].mesh, cutter.meshes[i].version) != meshes[i] { return false } }
+    true
+}
+
+fn room_of(meshes: [(u32, u32)], mesh: u32) -> u64 { for i in 0..meshes.len() { if meshes[i].0 == mesh { return i } }; meshes.len() }
+
+/// Finds the things of this frame that are cut. `cut` does the rest when the sieve has its eyes.
+fn Renderer.find_cuts(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.cutter is .Some(old) { me.cutter = .Some(Cutter { jobs: [], chunks: 0, ..move old }) }
+    if !me.quality.sieve { return }
+    let meshes: Vec<(u32, u32)> = []
+    let jobs: Vec<CutJob> = []
+    for i in 0..scene.things.len() {
+        let thing = scene.things[i]
+        let mesh = scene.meshes[thing.mesh.to_u64()]
+        if mesh.clusters.list.is_empty() || !thing.shown || thing.room is .Some(_) { continue }
+        let how = if me.programs[scene.materials[thing.material.to_u64()].look.to_u64()] is .Some(program) { program.sifted } else { Sifted.Never }
+        let copies = thing.instances.len() / stage.INSTANCE
+        if how == .Never || copies == 0 || copies > CUT_COPIES || jobs.len() + copies > CUT_JOBS || me.held[i] is .None { continue }
+        let at = room_of(meshes, thing.mesh)
+        if at == meshes.len() { meshes.push((thing.mesh, mesh.version)) }
+        for copy in 0..copies { jobs.push(CutJob { thing: i.to_u32(), copy: copy.to_u32(), cuttings: at }) }
+    }
+    if jobs.is_empty() { return }
+    let cutter = std.mem.take(mut me.cutter) ?? cutter_for(mut me.device, me.texts)?
+    if !cutter.holds(meshes) { me.load_clusters(mut cutter, scene, meshes)? }
+    for job in jobs { cutter.chunks += chunks_of(cutter.meshes[job.cuttings].count) }
+    cutter.jobs = move jobs
+    me.cutter = .Some(move cutter)
+}
+
+/// Brings the clusters of all meshes to the card, beside each other.
+fn Renderer.load_clusters(mut me: Renderer, mut cutter: Cutter, scene: stage.Stage, meshes: [(u32, u32)]) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    cutter.meshes = []
+    let numbers: Vec<f32> = []
+    let indices: Vec<u32> = []
+    for (mesh, version) in meshes {
+        let clusters = scene.meshes[mesh.to_u64()].clusters.list.view_of()
+        cutter.meshes.push(Cuttings { mesh, version, first: numbers.len() / CLUSTER, count: clusters.len(), triangles: scene.meshes[mesh.to_u64()].full().to_u64() })
+        for one in clusters { push_cluster(mut numbers, one, indices.len().to_u32()) }
+        for index in scene.meshes[mesh.to_u64()].clusters.indices { indices.push(index) }
+    }
+    let first = cutter.stores[0].grow(mut me.device, gpu.ROWS, numbers.len())?
+    let second = cutter.stores[1].grow(mut me.device, gpu.ROWS, indices.len())?
+    if first || second { me.drop_cuts(mut cutter) }
+    if cutter.stores[0].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, numbers) }
+    if cutter.stores[1].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, indices) }
+}
+
+fn Renderer.drop_cuts(mut me: Renderer, mut cutter: Cutter) { if std.mem.take(mut cutter.group) is .Some(old) { me.device.free_group(old) } }
+
+/// The numbers of the draws, which stand in the same list as those of the sieve: for each picture one for each job.
+fn Cutter.push_draws(mut cutter: Cutter, mut to: Vec<u32>, views: u64) {
+    cutter.draws = to.len() / DRAW
+    cutter.views = views
+    for _ in 0..views { for job in cutter.jobs { for number in [0u32, 1, 0, 0, 0, job.thing] { to.push(number) } } }
+}
+
+/// Lets the card pick the clusters for all pictures of a frame.
+fn Renderer.cut(mut me: Renderer, scene: stage.Stage, sieve: Sieve, renewed: bool) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let cutter = std.mem.take(mut me.cutter) ?? return
+    if cutter.jobs.is_empty() { me.cutter = .Some(move cutter); return }
+    let most: u64 = 0
+    let chunk: u64 = 0
+    let table: Vec<u32> = []
+    let summed: Vec<u32> = []
+    let numbers: Vec<f32> = []
+    for i in 0..cutter.jobs.len() {
+        let job = cutter.jobs[i]
+        let mesh = cutter.meshes[job.cuttings]
+        let thing = scene.things[job.thing.to_u64()]
+        let at = job.copy.to_u64() * stage.INSTANCE
+        for k in 0..12u64 { numbers.push(thing.instances[at + k]) }
+        let moves = if me.programs[scene.materials[thing.material.to_u64()].look.to_u64()] is .Some(program) { program.sifted == .Ball } else { false }
+        let own = chunks_of(mesh.count)
+        let sums = (own + SUMMED - 1) / SUMMED
+        for number in [chunk, summed.len() / 4, sums, if moves { 1 } else { 0 }] { numbers.push(std.f32.from_bits(number.to_u32())) }
+        for k in 0..sums { for number in [chunk + k * SUMMED, std.num.min(own - k * SUMMED, SUMMED), 0, 0] { summed.push(number.to_u32()) } }
+        for k in 0..own { for number in [i, mesh.first + k * CHUNK, std.num.min(mesh.count - k * CHUNK, CHUNK), 0] { table.push(number.to_u32()) } }
+        chunk += own
+        most += mesh.triangles
+    }
+    cutter.sums = summed.len() / 4
+    for number in summed { table.push(number) }
+    let room = std.num.min(most, CUT_ROOM)
+    let head: Vec<f32> = []
+    for number in [cutter.chunks, room, cutter.jobs.len(), cutter.draws, cutter.sums, cutter.views, 0, 0] { head.push(std.f32.from_bits(number.to_u32())) }
+    let changed = renewed || cutter.group is .None
+    let needed: [(u64, u16, u64); 5] = [(2, gpu.ROWS, table.len()), (3, gpu.UNIFORM, CUT_HEAD + CUT_JOBS * CUT_JOB), (4, gpu.WRITTEN, CUT_CELLS + cutter.views * (cutter.chunks * CUT_CELL + cutter.sums * CUT_SUM)), (5, gpu.WRITTEN | gpu.INDICES, cutter.views * room), (6, gpu.WRITTEN, cutter.chunks * 4)]
+    for (at, usage, count) in needed { if cutter.stores[at].grow(mut me.device, usage, count)? { changed = true } }
+    if cutter.stores[2].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, table) }
+    if cutter.stores[3].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, head); me.device.write_floats(buffer, CUT_HEAD * 4, numbers) }
+    if changed {
+        me.drop_cuts(mut cutter)
+        let bounds: Vec<gpu.Bound> = []
+        let order: [(bool, u64); 11] = [(true, 0), (true, 1), (true, 2), (true, 3), (false, 2), (true, 4), (true, 5), (false, 5), (true, 6), (false, 7), (false, 8)]
+        for i in 0..order.len() {
+            let (own, at) = order[i]
+            let store = if own { cutter.stores[at] } else { sieve.stores[at] }
+            let size = match i { 3 => (CUT_HEAD + CUT_JOBS * CUT_JOB) * 4, 4 => VIEWS * EYE * 4, 9 => HIDE * 4, _ => store.room * 4 }
+            if store.buffer is .Some(buffer) { bounds.push(match i { 0 | 1 | 2 => .Rows(buffer, size), 3 | 4 | 9 => .Uniform(buffer, size), _ => .Written(buffer, size) }) }
+        }
+        cutter.group = .Some(me.device.group(cutter.layout, bounds)?)
+    }
+    me.device.mark("cut")
+    me.run_cuts(cutter, 0, cutter.views - (if sieve.again is .Some(_) { 1u64 } else { 0 }))
+    me.cutter = .Some(move cutter)
+}
+
+/// The four steps from `first` on, for so many pictures.
+fn Renderer.run_cuts(mut me: Renderer, cutter: Cutter, first: u64, views: u64) needs { gpu.Native, std.Unsafe } {
+    if cutter.jobs.is_empty() { return }
+    if cutter.group is .Some(group) {
+        for (step, across) in [(0u64, cutter.chunks), (1, cutter.sums), (2, 1), (3, cutter.chunks)] { me.device.compute(cutter.steps[first + step], group, across.to_u32(), views.to_u32()) }
+    }
+}

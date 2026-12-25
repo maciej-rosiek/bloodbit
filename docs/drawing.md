@@ -49,12 +49,24 @@ The look costs 0.1 to 0.3 ms, so it turns itself on when about a million triangl
 It counts for the copies that the card picks (above). Things that are drawn whole hide others, but are never hidden themselves.
 `app.menu.ui.screen.hide = false` turns it off; the key 2 in `forest` does that.
 
-## Later: clusters
+## Now: meshes with millions of triangles
 
-Meshes with a million triangles are not fine or coarse as a whole. The way for them:
+A mesh with more than 100,000 triangles is not fine or coarse as a whole. The engine cuts it into clusters of at most 128 triangles
+(`packages/stage/clusters.blood`). Eight neighbours together become half as many triangles, and are cut again, up to the top. The rim of such a
+group stays where it is, and the next groups lie elsewhere, so fine and coarse clusters fit together without a gap; a test counts the open edges.
 
-- cut meshes into clusters of 128 triangles with [meshoptimizer](https://github.com/zeux/meshoptimizer) (MIT) when an asset is made, with groups that get simpler together, so that no gaps appear;
-- pick clusters in the same sieve, with their error in pixels, and write one list of triangles for each thing;
-- mesh shaders are only a faster way for the last step, and neither WebGPU nor MoltenVK has them, so they come last.
+For each picture the card takes the clusters that are fine enough there, less than one pixel wrong, in the picture and not behind something
+(`packages/render/shaders/cut.glsl`), and writes one list of triangles. When a picture would get more than a million triangles, all its clusters get coarser.
 
-No game here has such a mesh yet, and `tools/bit add` makes assets smaller. So the first step is an example with one.
+| `rocks`: 14 towers of sandstone with a million triangles each | Triangles | The card, all in all |
+| --- | --- | --- |
+| drawn whole | 70 million | 10.4 ms |
+| as clusters | 2.8 million | 2.1 ms, of it 0.8 ms to pick them |
+
+- It works by itself, on Vulkan and in a browser. The key 1 in `rocks` turns it off.
+- To cut a million triangles takes a second. Threads beside the game do it, and until then the mesh is drawn whole. In a browser the game waits for it.
+- The clusters need about twice the room of the triangles. All of a mesh lies on the card; nothing is loaded in parts.
+- 16 copies of one thing at most, 64 in all. More copies of a mesh take its simpler shapes, as above. So do looks that the card cannot pick, and meshes whose copies have a room of their own.
+- A mesh that changes is cut again.
+
+Mesh shaders would only be a faster way for the last step, and neither WebGPU nor MoltenVK has them.

@@ -145,10 +145,55 @@ fn hides_what_is_behind(mut renderer: Renderer, mut scene: stage.Stage) needs { 
         let now = renderer.pixels_of(mut scene)?
         if hide { assert now == before } else { before = move now }
     }
+    let _ = scene.still(stage.box(geo.vec3(1.5, 2.0, 0.5)), 0)
+    let pictures: Vec<Vec<u8>> = []
+    for hide in [false, true] {
+        renderer.take_quality(Quality { hide, ..all })?
+        for _ in 0..4 { let _ = renderer.pixels_of(mut scene)? }
+        pictures.push(renderer.pixels_of(mut scene)?)
+    }
+    assert pictures[0] == pictures[1]
     renderer.take_quality(all)?
 }
 
-test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind and hides what is behind a wall" {
+/// A field with waves of 200,000 triangles, as it is and as the card cuts it.
+fn cuts_fine_meshes(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look(PLAIN)
+    let green = scene.material(look)
+    let field = stage.Mesh {}
+    let side: u32 = 320
+    for z in 0..side + 1 { for x in 0..side + 1 {
+        let place = geo.vec3(x.to_f32() * 0.05 - 8.0, -0.6 + 0.1 * std.f32.sin(x.to_f32() * 0.1) * std.f32.cos(z.to_f32() * 0.07), 2.0 - z.to_f32() * 0.05)
+        let _ = field.corner(stage.Corner { place })
+    } }
+    for z in 0..side { for x in 0..side {
+        let a = z * (side + 1) + x
+        field.triangle(a, a + side + 1, a + 1)
+        field.triangle(a + 1, a + side + 1, a + side + 2)
+    } }
+    scene.sun.shadow = false
+    let thing = scene.still(move field, green)
+    for _ in 0..4 { let _ = renderer.pixels_of(mut scene)? }
+    let whole = renderer.pixels_of(mut scene)?
+    assert renderer.drawn_triangles == 204800
+    scene.want_levels(scene.things[thing.to_u64()].mesh)
+    let jobs = std.sync.Channel.new<stage.LevelJob>(0)
+    let done = std.sync.Channel.new<stage.LevelsDone>(0)
+    let shapes = std.mem.take(mut scene.level_jobs)
+    for job in move shapes { let _ = jobs.try_send(move job) }
+    stage.work_off_levels(jobs, done)
+    while done.try_recv() is .Ok(one) { scene.take_levels(move one) }
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move done)
+    for _ in 0..6 { let _ = renderer.pixels_of(mut scene)? }
+    let cut = renderer.pixels_of(mut scene)?
+    assert renderer.drawn_triangles > 1000 && renderer.drawn_triangles < 50000
+    let apart: u64 = 0
+    for i in 0..cut.len() { if cut[i] != whole[i] { apart += 1 } }
+    assert apart < 128 * 2
+}
+
+test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind, hides what is behind a wall and cuts fine meshes" {
     provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Heap } {
         let renderer = a_renderer()?
         let scene = stage.Stage {}
@@ -170,5 +215,8 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         hides_what_is_behind(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        cuts_fine_meshes(mut renderer, mut scene)?
     }
 }

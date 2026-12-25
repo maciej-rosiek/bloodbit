@@ -92,7 +92,7 @@ fn levels_of(mesh: Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
 /// A mesh that wants lists of fewer triangles, and what somebody made for it. The game goes on while other threads do the work.
 pub struct LevelJob { mesh: u32, version: u32, shape: Mesh }
 /// The simpler shapes that a `LevelJob` found.
-pub struct LevelsDone { mesh: u32, version: u32, levels: Vec<(f32, Vec<i32>)> }
+pub struct LevelsDone { mesh: u32, version: u32, levels: Vec<(f32, Vec<i32>)>, clusters: Clusters = Clusters {} }
 
 /// The angle between two corners at one place, in degrees, up to which they count as one.
 const MERGE_DEGREES: f32 = 60.0
@@ -104,12 +104,19 @@ pub fn Stage.want_levels(mut me: Stage, mesh: u32) { me.level_jobs.push(LevelJob
 pub fn Stage.take_levels(mut me: Stage, move done: LevelsDone) {
     let at = done.mesh.to_u64()
     if at >= me.meshes.len() || me.meshes[at].version != done.version || done.levels.len() == 0 { return }
-    for one in done.levels { me.meshes[at].level(one.0, one.1) }
+    if me.meshes[at].levels.is_empty() { for one in done.levels { me.meshes[at].level(one.0, one.1) } }
+    me.meshes[at].clusters = move done.clusters
     me.made_meshes += 1
     me.meshes[at].version = me.made_meshes
 }
 
-fn LevelsDone.of(job: LevelJob) -> LevelsDone { LevelsDone { mesh: job.mesh, version: job.version, levels: levels_of(job.shape, MERGE_DEGREES) } }
+fn LevelsDone.of(job: LevelJob) -> LevelsDone {
+    if job.shape.full() >= CLUSTERED {
+        let (clusters, levels) = clustered(job.shape, MERGE_DEGREES)
+        return LevelsDone { mesh: job.mesh, version: job.version, levels: move levels, clusters: move clusters }
+    }
+    LevelsDone { mesh: job.mesh, version: job.version, levels: levels_of(job.shape, MERGE_DEGREES) }
+}
 
 /// Does the work that waits, without a thread.
 pub fn work_off_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) {

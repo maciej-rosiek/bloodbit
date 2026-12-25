@@ -1,0 +1,215 @@
+/// Meshes with very many triangles, cut into clusters that are fine or coarse each for itself. Neighbours that get simpler do that together
+/// and keep their common rim, so a picture that takes some fine and some coarse ones has no gaps.
+/// The idea is that of Nanite (Karis, Stubbe, Wihlidal 2021) and of meshoptimizer's clusterlod.
+namespace stage
+
+/// The most triangles of one cluster.
+pub const CLUSTER_TRIANGLES: u64 = 128
+/// So many clusters get simpler together.
+const GROUP: u64 = 8
+/// How much more the colour and the normal of a corner count than its place, so that light does not jump when a cluster changes.
+const LOOKS_COUNT: f32 = 4.0
+/// A mesh with this many indices is cut into clusters.
+pub const CLUSTERED: u32 = 300000
+
+/// It is fine enough where `error` metres are too small to see, and it is needed where `over_error`, that of the coarser ones over it, can be seen.
+/// Both are looked at from the nearest point of a ball, so that all clusters of a group say the same.
+@derive(Copy) pub struct Cluster {
+    pub middle: geo.Vec3
+    pub wide: f32
+    pub error: f32
+    pub over_middle: geo.Vec3
+    pub over_wide: f32
+    pub over_error: f32 = FAR
+    pub room: geo.Aabb
+    /// Its triangles in `Clusters.indices`.
+    pub first: u32
+    pub count: u32
+}
+
+/// All clusters of a mesh, from the finest to the coarsest, and the corners of their triangles.
+pub struct Clusters { pub list: Vec<Cluster> = [], pub indices: Vec<u32> = [] }
+
+/// Moves the `half` smallest numbers along an axis to the front.
+fn split(mut order: [u32], middles: [geo.Vec3], axis: u64, half: u64) {
+    let low: u64 = 0
+    let high = order.len() - 1
+    while low < high {
+        let pivot = along(middles[order[(low + high) / 2].to_u64()], axis)
+        let i = low
+        let j = high
+        while true {
+            while along(middles[order[i].to_u64()], axis) < pivot { i += 1 }
+            while along(middles[order[j].to_u64()], axis) > pivot { j -= 1 }
+            if i >= j { break }
+            order.swap(i, j)
+            i += 1
+            j -= 1
+        }
+        if half <= j { high = j } else { low = j + 1 }
+    }
+}
+
+fn along(place: geo.Vec3, axis: u64) -> f32 { match axis { 0 => place.x, 1 => place.y, _ => place.z } }
+
+/// Puts neighbours beside each other, in parts of `most` things. The last one may be smaller. `share` moves the first cut, so that the rims of two levels lie elsewhere.
+fn gather(mut order: Vec<u32>, middles: [geo.Vec3], most: u64, share: f32) {
+    let open: Vec<(u64, u64, bool)> = [(0, order.len(), true)]
+    while open.len() > 0 {
+        let (from_, to, first) = open.pop() ?? break
+        let parts = (to - from_ + most - 1) / most
+        if parts < 2 { continue }
+        let low = geo.Vec3.INF
+        let high = geo.Vec3.LOWEST
+        for i in from_..to { let place = middles[order[i].to_u64()]; low = low.min(place); high = high.max(place) }
+        let size = high.sub(low)
+        let axis: u64 = if size.x >= size.y && size.x >= size.z { 0 } else if size.y >= size.z { 1 } else { 2 }
+        let before = if first { std.num.max(std.num.min((parts.to_f32() * share).to_u64(), parts - 1), 1) } else { parts / 2 }
+        split(mut order[from_..to], middles, axis, before * most)
+        open.push((from_, from_ + before * most, false))
+        open.push((from_ + before * most, to, false))
+    }
+}
+
+fn middles_of(places: [geo.Vec3], indices: [u32]) -> Vec<geo.Vec3> {
+    let middles: Vec<geo.Vec3> = Vec.with_capacity(indices.len() / 3)
+    for i in 0..indices.len() / 3 { middles.push(places[indices[i * 3].to_u64()].add(places[indices[i * 3 + 1].to_u64()]).add(places[indices[i * 3 + 2].to_u64()]).scale(1.0 / 3.0)) }
+    middles
+}
+
+/// Cuts triangles into new clusters, all with the same error seen from the same ball.
+fn Clusters.cut(mut made: Clusters, places: [geo.Vec3], indices: [u32], error: f32, ball: Option<(geo.Vec3, f32)>) -> Vec<u32> {
+    let order: Vec<u32> = Vec.with_capacity(indices.len() / 3)
+    for i in 0..indices.len() / 3 { order.push(i.to_u32()) }
+    gather(mut order, middles_of(places, indices), CLUSTER_TRIANGLES, 0.5)
+    let new: Vec<u32> = []
+    let at: u64 = 0
+    while at < order.len() {
+        let count = std.num.min(CLUSTER_TRIANGLES, order.len() - at)
+        let low = geo.Vec3.INF
+        let high = geo.Vec3.LOWEST
+        let first = made.indices.len().to_u32()
+        for i in at..at + count {
+            for k in 0..3u64 {
+                let corner = indices[order[i].to_u64() * 3 + k]
+                made.indices.push(corner)
+                low = low.min(places[corner.to_u64()])
+                high = high.max(places[corner.to_u64()])
+            }
+        }
+        let (middle, wide) = ball ?? (low.lerp(high, 0.5), high.sub(low).length() * 0.5)
+        new.push(made.list.len().to_u32())
+        made.list.push(Cluster { middle, wide, error, over_middle: middle, over_wide: wide, room: geo.Aabb { at: low, size: high.sub(low) }, first, count: (count * 3).to_u32() })
+        at += count
+    }
+    new
+}
+
+/// A ball round the balls of some clusters.
+fn Clusters.ball(made: Clusters, some: [u32]) -> (geo.Vec3, f32) {
+    let middle = geo.Vec3.ZERO
+    for one in some { middle = middle.add(made.list[one.to_u64()].middle) }
+    middle = middle.scale(1.0 / some.len().to_f32())
+    let wide: f32 = 0.0
+    for one in some { wide = std.f32.max(wide, made.list[one.to_u64()].middle.distance_to(middle) + made.list[one.to_u64()].wide) }
+    (middle, wide)
+}
+
+/// The corners of some triangles as a cloud of their own, and which corner of the whole each of them is.
+fn Cloud.excerpt(cloud: Cloud, mut indices: Vec<u32>) -> (Cloud, Vec<u32>) {
+    let few = Cloud { count: cloud.count }
+    let of_whole: Vec<u32> = []
+    let found: std.Map<u32, u32> = std.Map.new()
+    for i in 0..indices.len() {
+        let corner = indices[i]
+        if found.lookup(corner) is .Some(known) { indices[i] = known; continue }
+        let number = of_whole.len().to_u32()
+        found.insert(corner, number)
+        of_whole.push(corner)
+        few.places.push(cloud.places[corner.to_u64()])
+        for k in 0..cloud.count { few.numbers.push(cloud.numbers[corner.to_u64() * cloud.count + k] * LOOKS_COUNT) }
+        indices[i] = number
+    }
+    (few, of_whole)
+}
+
+/// Where the first cut of each level lies.
+const SHARES: [f32; 3] = [0.5, 0.36, 0.61]
+
+/// Clusters over the triangles of a cloud, from fine to coarse.
+fn clusters_of(cloud: Cloud, indices: [u32]) -> Clusters {
+    let made = Clusters {}
+    let open = made.cut(cloud.places, indices, 0.0, .None)
+    let level: u64 = 0
+    while open.len() > 1 {
+        let middles: Vec<geo.Vec3> = []
+        let order: Vec<u32> = []
+        for i in 0..open.len() { middles.push(made.list[open[i].to_u64()].room.middle()); order.push(i.to_u32()) }
+        gather(mut order, middles, GROUP, SHARES[level % 3])
+        let next: Vec<u32> = []
+        let better = false
+        let at: u64 = 0
+        while at < order.len() {
+            let group: Vec<u32> = []
+            for i in at..std.num.min(at + GROUP, order.len()) { group.push(open[order[i].to_u64()]) }
+            at += GROUP
+            if made.simpler(cloud, group) is .Some(coarse) { better = true; for one in coarse { next.push(one) } } else { for one in group { next.push(one) } }
+        }
+        open = move next
+        level += 1
+        if !better { break }
+    }
+    made
+}
+
+/// New clusters with half of the triangles of a group, when that is possible.
+fn Clusters.simpler(mut made: Clusters, cloud: Cloud, group: [u32]) -> Option<Vec<u32>> {
+    let whole: Vec<u32> = []
+    let error: f32 = 0.0
+    for one in group {
+        let cluster = made.list[one.to_u64()]
+        error = std.f32.max(error, cluster.error)
+        for i in cluster.first..cluster.first + cluster.count { whole.push(made.indices[i.to_u64()]) }
+    }
+    let count = whole.len()
+    let (few, of_whole) = cloud.excerpt(mut whole)
+    let (fewer, step) = few.simplify(whole, count / 6 * 3, 1.0, false)
+    if fewer.len() < 3 || fewer.len().to_f32() > count.to_f32() * 0.8 { return .None }
+    for i in 0..fewer.len() { fewer[i] = of_whole[fewer[i].to_u64()] }
+    error = std.f32.max(error, step * few.extent())
+    let ball = made.ball(group)
+    for one in group {
+        made.list[one.to_u64()].over_middle = ball.0
+        made.list[one.to_u64()].over_wide = ball.1
+        made.list[one.to_u64()].over_error = error
+    }
+    .Some(made.cut(cloud.places, fewer, error, .Some(ball)))
+}
+
+/// The triangles that are good enough where this many metres are too small to see, everywhere the same.
+pub fn Clusters.at(made: Clusters, error: f32) -> Vec<u32> {
+    let list: Vec<u32> = []
+    for one in made.list { if one.error <= error && one.over_error > error { for i in one.first..one.first + one.count { list.push(made.indices[i.to_u64()]) } } }
+    list
+}
+
+/// Clusters of a mesh, over its own corners, and some of them as levels for things that are drawn as a whole.
+fn clustered(mesh: Mesh, merge_degrees: f32) -> (Clusters, Vec<(f32, Vec<i32>)>) {
+    let whole = merged(mesh, geo.cos(merge_degrees * (3.14159265358979 / 180.0)))
+    let made = clusters_of(whole.cloud, whole.indices)
+    for i in 0..made.indices.len() { made.indices[i] = whole.of_mesh[made.indices[i].to_u64()] }
+    let levels: Vec<(f32, Vec<i32>)> = []
+    let error = whole.cloud.extent() * 0.00002
+    let last = mesh.full().to_u64()
+    for _ in 0..16 {
+        let list = made.at(error)
+        if list.len() * 2 < last && list.len() > 0 {
+            last = list.len()
+            let level: Vec<i32> = Vec.with_capacity(last)
+            for index in list { level.push(index.to_i32()) }
+            levels.push((error, move level))
+        }
+        error *= 2.0
+    }
+    (move made, move levels)
+}
