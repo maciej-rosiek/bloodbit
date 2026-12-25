@@ -79,7 +79,7 @@ function layGlass(waiting, stick, lines) {
     liftGlass();
     liftGlass = () => {};
     document.querySelectorAll(".glass").forEach((old) => old.remove());
-    if (!matchMedia("(pointer: coarse)").matches) return;
+    if (!matchMedia("(pointer: coarse)").matches) return 0;
     const add = (kind, name, follow) => {
         const piece = Object.assign(document.createElement("div"), { className: `glass ${kind}`, textContent: name });
         for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
@@ -143,6 +143,7 @@ function layGlass(waiting, stick, lines) {
         for (const finger of [...fingers.keys()]) hold(finger, null);
         if (thumb !== null) lean(stickPiece, { x: 0, y: 0 });
     };
+    return Number(stick || lines !== "");
 }
 
 export function windowCalls({ memory, canvas }) {
@@ -320,7 +321,7 @@ export function windowCalls({ memory, canvas }) {
         window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
-        window_glass(stick, buttons, length) { layGlass(waiting, stick === 1, memory.text(buttons, length)); },
+        window_glass(stick, buttons, length) { return layGlass(waiting, stick === 1, memory.text(buttons, length)); },
         window_rumble(seat, low, high, seconds) {
             navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
         },

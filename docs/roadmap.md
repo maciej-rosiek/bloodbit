@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
+| Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
 | Content files: TOML into structs, limits, names of other entries, mistakes with file and line, new values in an open game | `JSON` and a schema library | `app.content`, `app.renew`, `docs/content.md`, `examples/golf` |
 
 ## In the lower packages, not yet in `bloodbit`
@@ -110,7 +111,7 @@ contains nothing of them, and the engine measures while the game sets the limits
 
 1. **Promises**: a game says once what must always hold, and the engine checks it in each turn of each run. Also: put the game into a state, play some turns, look at the result.
 2. **Bots that play**: a thousand sessions on all threads find crashes, places where a player is stuck, and states that nobody saw. With a goal: can the game be won, and how
-   hard is it. They need the named actions of [#25](https://github.com/maciej-rosiek/bloodbit/issues/25).
+   hard is it. They can use the actions of `app.action`, as `tools/bit GAME do jump` does.
 3. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
 4. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
 5. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
@@ -163,7 +164,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 ## Missing, by value for a small game
 
 - **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
-- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line. With them `check` can find keys that no button and no hint shows.
+- **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, and ready parts such as a pause menu.
 - **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 - **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.

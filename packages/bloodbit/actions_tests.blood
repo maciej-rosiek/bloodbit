@@ -1,0 +1,81 @@
+namespace bloodbit
+
+struct Jumper { jumps: u32 = 0, runs: f32 = 0.0 }
+
+impl Game for Jumper {
+    fn start(mut app: App) -> Jumper {
+        app.hints(true, way: "Walk")
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.action("run", "Run", keys: [.Shift], pad: [.LeftStick, .RightShoulder])
+        app.action("cheat", "", keys: [.C])
+        Jumper {}
+    }
+    fn turn(mut me: Jumper, mut app: App) {
+        if app.input.did("jump") { me.jumps += 1 }
+        if app.input.does("run") { me.runs += app.seconds }
+    }
+}
+
+fn read(trial: Trial<Jumper>) -> str {
+    let words: Vec<str> = []
+    for one in trial.app.menu.ui.drawn() { if trial.app.menu.ui.said(one.node) != "" { words.push(trial.app.menu.ui.said(one.node)) } }
+    std.text.join(words, " ")
+}
+
+fn middle(trial: Trial<Jumper>, name: str) -> geo.Vec2 {
+    for one in trial.app.menu.ui.drawn() { if trial.app.menu.ui.said(one.node) == name { return one.left.at.add(one.left.size.scale(0.5)) } }
+    geo.Vec2.ZERO
+}
+
+test "an action has a hint with its key, and with a gamepad the button of that" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Jumper>()
+        trial.wait(0.1)
+        assert read(trial) == "W A S D Walk Space Jump Shift Run"
+        trial.turn([.Seat { seat: 0, here: true }, .Pad { seat: 0, button: 0, pressed: true }])
+        trial.wait(0.1)
+        assert trial.game.jumps == 1 && read(trial) == "Left stick Walk A Jump LS Run"
+        trial.act("jump")
+        trial.wait(0.1)
+        assert trial.game.jumps == 2 && read(trial) == "W A S D Walk Space Jump Shift Run"
+        trial.app.input.bind("jump", keys: [.J])
+        trial.wait(0.1)
+        assert read(trial) == "W A S D Walk J Jump Shift Run"
+        trial.app.hints(false)
+        trial.wait(0.1)
+        assert read(trial) == ""
+    }
+}
+
+test "a click on a hint does its action as long as the button is down, and takes no keys" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Jumper>()
+        trial.wait(0.1)
+        let at = middle(trial, "Space")
+        trial.click(at.x, at.y)
+        assert trial.game.jumps == 1 && !trial.app.menu.ui.takes_keys()
+        let at = middle(trial, "Shift")
+        let free = window.Held {}
+        trial.turn([.Motion { x: at.x, y: at.y, across: 0.0, down: 0.0, held: free }, .Button { button: 1, pressed: true, twice: false, x: at.x, y: at.y, held: window.Held { buttons: 1 } }])
+        trial.wait(0.5)
+        trial.turn([.Button { button: 1, pressed: false, twice: false, x: at.x, y: at.y, held: free }])
+        let runs = trial.game.runs
+        trial.wait(0.5)
+        assert runs > 0.45 && runs < 0.6 && trial.game.runs == runs
+        trial.press(.Space)
+        assert trial.game.jumps == 2
+    }
+}
+
+test "a phone gets the buttons of the actions that have a place for fingers" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Jumper>()
+        assert trial.app.glass == .Some((true, "0 Jump\n10 Run\n"))
+        trial.app.hints.fingers = true
+        trial.app.hints.stale = true
+        trial.wait(0.1)
+        assert read(trial) == ""
+        trial.app.hints(false)
+        assert trial.app.glass == .Some((false, ""))
+    }
+}

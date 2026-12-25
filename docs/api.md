@@ -75,12 +75,15 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to 4.
 
 - `input.way()` is where the player wants to go: W, A, S, D, the arrows, the left stick and the cross in one. x is right, y is forward (-z of the scene).
-- `input.bind("jump", keys: [.Space], pad: [.South])` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on).
+- What the player can do: `app.action("jump", "Jump", keys: [.Space], pad: [.South])` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on). The window shows
+  "Space Jump", or "A Jump" when the player has a gamepad, a click there does the same, and a phone gets a button for it. `mouse: [.Left]` is possible too.
+  `app.hints(true, way: "Walk", at: .Bottom)` says where the hints stand and what `input.way()` does, `app.hints(false)` hides them and the buttons of a phone while a menu is open.
+  Without words (`""`) an action has no hint. `input.bind("jump", keys: [.J])` gives it other keys, for example from the settings.
 - Keys (`Key`): `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1.
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it.
-- Phones: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse. `.Start` and `.Back` are small and above, for a pause or another view, and `.Left` and `.Right` lie under the left thumb. Call it again when the screen changes: `app.touch([], false)` takes all away for a menu.
+- Phones: `app.action` puts its buttons there by itself. By hand: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse. `.Start` and `.Back` are small and above, for a pause or another view, and `.Left` and `.Right` lie under the left thumb. Call it again when the screen changes: `app.touch([], false)` takes all away for a menu.
 - The cross and the lower button work the menus while a control has the focus. A key or a button that a menu took does not reach the game.
 - Cameras that know all of this: one call in `start` and nothing in `turn`. `app.orbit()` turns round a place (labels of `Orbit`: `target`, `distance`, `turn`, `lift`, `drift`), `app.walk()`
   is first person. `app.hold_camera()` gives the camera back to the game. For a walk that walls stop: `Walk.step` with a `bump.Walker`, see `examples/walk`.
@@ -101,6 +104,6 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 ## Tests of the rules
 
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
-the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.click(x, y)` is the mouse. See
+the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.act("jump")` is an action, `trial.click(x, y)` is the mouse. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). For pictures, the state as text and the time of a frame use `tools/bit`, and
-`tools/bit GAME check` looks for flicker, jumps, broken menus and late frames.
+`tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, and late frames.

@@ -37,6 +37,7 @@ pub struct App {
     /// Shakes of gamepads: the seat, the two motors, the seconds.
     shakes: Vec<(u32, f32, f32, f32)> = []
     glass: Option<(bool, str)> = .None
+    hints: Hints = Hints {}
     was_caught: bool = false
     place: Place = Place {}
 }
@@ -78,6 +79,7 @@ pub fn App.mouse_caught(app: App) -> bool { app.caught }
 pub fn App.quit(mut app: App) { app.menu.ui.closing = .Some(0) }
 
 fn App.feel(mut app: App, event: window.Event, used: bool) {
+    app.note_hands(event)
     match event {
         .Key { .. } | .Button { .. } | .Motion { .. } => app.input.feel(host.input_of(event, app.menu.ui.screen.scale), used || app.menu.writes()),
         .Away => { app.input.drop_all(); app.caught = false }
@@ -152,9 +154,10 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     for event in events { let used = play.machine.take_event(event, mut play.app.menu.ui)?; play.app.feel(event, used) }
     for wish in std.mem.take(mut play.app.wishes) { play.machine.change_window(wish) }
     for shake in std.mem.take(mut play.app.shakes) { play.machine.rumble(shake.0, shake.1, shake.2, shake.3) }
-    if std.mem.take(mut play.app.glass) is .Some((stick, buttons)) { play.machine.glass(stick, buttons) }
+    if std.mem.take(mut play.app.glass) is .Some((stick, buttons)) { play.app.hints.fingers = play.machine.glass(stick, buttons); play.app.hints.stale = true }
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
     play.app.menu.signals = play.app.menu.ui.take_signals()
+    play.app.press_hints()
     play.app.seconds = seconds.to_f32()
     play.app.before = if play.app.menu.ui.screen.frames == 0 { -1.0 } else { play.app.time }
     play.app.time += play.app.seconds
@@ -167,6 +170,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     let shapes = G.shapes(play.game)
     if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
     play.laps.end("shapes")
+    play.app.lay_hints()
     play.app.menu.ui.turn(seconds)
     play.laps.end("menus")
     play.machine.exchange(lines, mut play.app.menu.ui)

@@ -1,0 +1,119 @@
+/// What the player can do: one line gives an action its keys, its button for a phone and its hint on the window.
+namespace bloodbit
+
+/// Where the hints stand, and what they say of `input.way()`: `way: "Walk"` shows W, A, S, D or the left stick. Without `stick` a phone shows only the buttons.
+pub struct HintLook { pub at: Corner = .BottomLeft, pub way: str = "", pub stick: bool = true }
+
+struct Hints {
+    /// The names of the actions with what they are called on the window.
+    all: Vec<(str, str)> = []
+    look: HintLook = HintLook {}
+    hidden: bool = false
+    /// The column of the panel, and the button of each action.
+    panel: Control = Control {}
+    caps: Vec<(Control, str)> = []
+    /// The player took a gamepad last, or has the buttons of the page under the fingers.
+    pad: bool = false
+    fingers: bool = false
+    stale: bool = false
+    room: f32 = 0.0
+}
+
+/// The buttons that `app.touch` has a place for.
+const FOR_FINGERS: [PadButton; 10] = [.South, .East, .West, .North, .LeftShoulder, .RightShoulder, .Start, .Back, .Left, .Right]
+
+/// Gives an action its name, its words for the player and its buttons, in `start`: `app.action("jump", "Jump", keys: [.Space], pad: [.South])`. Then ask
+/// `app.input.did("jump")` and `app.input.does("jump")`. The window shows the first key, or the button when the player has a gamepad, and a click on it does the same.
+/// A phone gets a button in its place. The same name again changes the action, and without words nothing is shown.
+pub fn App.action(mut app: App, name: str, words: str, move means: Means) {
+    app.input.bind(name, means)
+    app.hints.all.retain({ (one: (str, str)) -> bool => one.0 != name })
+    if words != "" { app.hints.all.push((name.clone(), words.clone())) }
+    app.hints.stale = true
+    app.lay_touch()
+}
+
+/// Shows or hides the hints of all actions, and the buttons on a phone: `app.hints(false)` while a menu is open. The labels say more: `app.hints(true, way: "Walk", at: .Bottom)`.
+pub fn App.hints(mut app: App, shown: bool, move look: HintLook = HintLook {}) {
+    app.hints.hidden = !shown
+    if shown { app.hints.look = look }
+    app.hints.stale = true
+    app.lay_touch()
+}
+
+fn App.lay_touch(mut app: App) {
+    let buttons: Vec<(PadButton, str)> = []
+    for (name, words) in app.hints.all {
+        let means = app.input.means.lookup_str(name) ?? continue
+        for one in means.pad { if FOR_FINGERS.to_vec().contains(one) { buttons.push((one, words.clone())); break } }
+    }
+    if app.hints.hidden { app.touch([], false) } else { app.touch(buttons, app.hints.look.stick) }
+}
+
+/// What stands on a key.
+fn Key.shown(key: Key) -> str {
+    let number = key.number()
+    if number >= 48 && number <= 57 { "${number - 48}" } else { match key { .PageUp => "Page up", .PageDown => "Page down", _ => "$key".replace("Key.", "") } }
+}
+
+/// The letters of an Xbox pad, which most pads have.
+fn PadButton.shown(button: PadButton) -> str {
+    match button {
+        .South => "A", .East => "B", .West => "X", .North => "Y", .LeftShoulder => "LB", .RightShoulder => "RB", .LeftStick => "LS", .RightStick => "RS",
+        .Up => "Cross up", .Down => "Cross down", .Left => "Cross left", .Right => "Cross right", _ => "$button".replace("PadButton.", "")
+    }
+}
+
+/// The button that a hint names.
+fn Means.shown(means: Means, pad: bool) -> str {
+    if pad && means.pad.len() > 0 { return means.pad[0].shown() }
+    if means.keys.len() > 0 { return means.keys[0].shown() }
+    if means.mouse.len() > 0 { return match means.mouse[0] { .Left => "Click", .Right => "Right click", .Middle => "Middle click" } }
+    if means.pad.len() > 0 { means.pad[0].shown() } else { "" }
+}
+
+/// A click on a hint does its action as long as the button is down.
+fn App.press_hints(mut app: App) {
+    let before = std.mem.take(mut app.input.hinted)
+    app.input.hinting.clear()
+    for (cap, name) in app.hints.caps {
+        if !app.menu.lives(cap) || !app.menu.ui.holds(cap.number) { continue }
+        if !before.contains(name) { app.input.hinting.push(name.clone()) }
+        app.input.hinted.push(name.clone())
+    }
+}
+
+/// Which hands the player uses now.
+fn App.note_hands(mut app: App, event: window.Event) {
+    let pad = match event { .Pad { .. } => true, .Stick { value, .. } => app.hints.pad || std.f32.abs(value) > 0.5, .Key { .. } | .Button { .. } => false, _ => app.hints.pad }
+    if pad != app.hints.pad { app.hints.pad = pad; app.hints.stale = true }
+}
+
+/// Lays the hints again when the actions, the hands of the player or the window changed.
+fn App.lay_hints(mut app: App) {
+    let room = app.size().x
+    if room != app.hints.room { app.hints.room = room; app.hints.stale = true }
+    if std.mem.take(mut app.input.bound) { app.hints.stale = true }
+    if !std.mem.take(mut app.hints.stale) { return }
+    app.menu.remove(app.hints.panel)
+    app.hints.panel = Control {}
+    app.hints.caps.clear()
+    let way = app.hints.look.way.clone()
+    if app.hints.hidden || app.hints.fingers || app.hints.all.len() == 0 && way == "" { return }
+    let lines: Vec<(str, str, str)> = []
+    if way != "" { lines.push(("", if app.hints.pad { "Left stick" } else { "W A S D" }, way)) }
+    for (name, words) in app.hints.all {
+        let means = app.input.means.lookup_str(name) ?? continue
+        lines.push((name.clone(), means.shown(app.hints.pad), words.clone()))
+    }
+    let long: f32 = 40.0
+    for line in lines { long += (line.1.len() + line.2.len()).to_f32() * 10.0 + 44.0 }
+    app.hints.panel = app.menu.panel(app.hints.look.at)
+    let row = if long < room { app.menu.row(app.hints.panel) } else { app.menu.grid(app.hints.panel, 2) }
+    for (name, cap, words) in lines {
+        let button = app.menu.button(row, cap)
+        app.menu.ui.control_set_focus_mode(button.number, 0)
+        if name == "" { app.menu.ui.control_set_mouse_filter(button.number, 2) } else { app.hints.caps.push((button, name.clone())) }
+        app.menu.label(row, words)
+    }
+}
