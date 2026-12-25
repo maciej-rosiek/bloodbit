@@ -6,6 +6,10 @@ pub trait Game {
     fn window() -> Window
     fn start(mut app: App) -> Self
     fn turn(mut me: Self, mut app: App)
+    /// How many large meshes the game wants after this turn. The engine calls `shape` for each of them on all threads at once, and then `shaped` with all, in their order.
+    fn shapes(me: Self) -> u64 { 0 }
+    fn shape(me: Self, number: u64) -> stage.Mesh { stage.Mesh {} }
+    fn shaped(mut me: Self, mut app: App, move meshes: Vec<stage.Mesh>) {}
 }
 
 pub struct Window { pub title: str = "Bloodbit", pub width: u32 = 1280, pub height: u32 = 720 }
@@ -106,6 +110,10 @@ fn Play.write_down<G>(play: Play<G>, events: [window.Event], seconds: f64) needs
     host.put_down(play.tape, lines)
 }
 
+fn shape_all<G: Game>(game: G, count: u64) -> Vec<stage.Mesh> needs { std.tasks.Tasks } {
+    std.tasks.for_n_bounded(count, std.tasks.Tasks.width()) { i => G.shape(game, i) }
+}
+
 /// What happens in one turn, without its picture.
 pub fn Play.turn<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.turn_with(events, seconds, lines) { mut game, mut app => G.turn(mut game, mut app) }?
@@ -120,6 +128,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.time += play.app.seconds
     play.app.scene.advance(play.app.seconds)
     turn(mut play.game, mut play.app)
+    let shapes = G.shapes(play.game)
+    if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
     play.app.menu.ui.turn(seconds)
     play.machine.exchange(lines, mut play.app.menu.ui)
     play.app.read_files()
