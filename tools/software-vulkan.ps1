@@ -18,4 +18,8 @@ Get-Checked "https://github.com/pal1000/mesa-dist-win/releases/download/26.3.3/m
 7z e -y "-o$to" "$to\mesa.7z" "x64\vulkan_lvp.dll" "x64\lvp_icd.x86_64.json" | Out-Null
 Copy-Item "$to\vulkan-1.dll" "$root\dist"
 $driver = "$to\lvp_icd.x86_64.json"
-if ($env:GITHUB_ENV) { "VK_DRIVER_FILES=$driver" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV } else { Write-Host "Set VK_DRIVER_FILES to $driver" }
+if ($env:GITHUB_ACTIONS) {
+    $drivers = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+    New-Item -Force -Path $drivers | Out-Null
+    New-ItemProperty -Force -Path $drivers -Name $driver -PropertyType DWord -Value 0 | Out-Null
+} else { Write-Host "Set VK_DRIVER_FILES to $driver" }
