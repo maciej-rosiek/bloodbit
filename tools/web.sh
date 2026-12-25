@@ -4,9 +4,8 @@
 set -e
 . "$(dirname "$0")/env.sh"
 [ $# -gt 0 ] || { echo "Give the name of the package with the game." >&2; exit 1; }
-NAGA=31.0.1
 naga="$bloodbit/.tools/naga/bin/naga"
-[ -x "$naga" ] || cargo install naga-cli --version $NAGA --locked --root "$bloodbit/.tools/naga"
+sh "$bloodbit/tools/naga.sh"
 if [ -z "$BLOOD_WASM_LD" ]; then
     for linker in "$HOME/.blood/lld/bin/wasm-ld" "$(command -v wasm-ld || true)" /opt/homebrew/opt/lld/bin/wasm-ld $(ls /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | sort -rV); do
         if [ -x "$linker" ]; then export BLOOD_WASM_LD="$linker"; break; fi

@@ -8,14 +8,17 @@ const HIDDEN_SEED: i32 = 1
 /// The frame that `NAME_PICTURE` keeps when nobody says which one.
 const PICTURED: u64 = 60
 
+/// So many frames before the last one are drawn in a sparing run: motion needs the frame before.
+const LEAD: u64 = 3
+
 pub struct Program {
     pub title: str
     pub width: u32 = 1600
     pub height: u32 = 900
     /// The first part of the names of the environment variables: `NAME_FRAMES=100` draws so many frames without a window,
     /// `NAME_WINDOW` with one; `NAME_HANDS=file` plays a hand, `NAME_SOUND=file` writes the sound, `NAME_MEASURE` writes the
-    /// frames a second, `NAME_CHECKED` lets the graphics library look for mistakes. Without a window `NAME_SPARING` draws only
-    /// the frames that the game keeps. `NAME_PICTURE=file.png` keeps the last frame, without a window and with even turns.
+    /// frames a second, `NAME_CHECKED` lets the graphics library look for mistakes. `NAME_SPARING` draws only
+    /// the last frames and those that a hand wants. `NAME_PICTURE=file.png` keeps the last frame, without a window and with even turns.
     pub name: str
     /// The folder with the packages of the engine, the one with the compiled shaders that came with the game, and the one for those that are compiled now.
     pub parts: str = "packages"
@@ -32,8 +35,6 @@ pub struct Host {
     /// No threads mix the sound and make the levels of meshes, so each frame does it.
     pub alone: bool = false
     sparing: bool = false
-    /// The game does not keep this frame.
-    pub unseen: bool = false
     /// The number of the last frame.
     pub last: u64 = std.u64.MAX
     picture: str = ""
@@ -70,7 +71,7 @@ pub fn Host.open(program: Program) -> Host needs { engine.Os, std.sys.Env, gpu.N
     let host = Host { renderer: render.Renderer.new(move device, render.Texts.read("${program.parts}/render/shaders")?, render.Quality {})? }
     let picture = std.sys.Env.var("${variable}_PICTURE")
     host.hidden = (frames is .Some(_) || picture is .Some(_)) && std.sys.Env.var("${variable}_WINDOW") is .None
-    host.sparing = host.hidden && std.sys.Env.var("${variable}_SPARING") is .Some(_)
+    host.sparing = std.sys.Env.var("${variable}_SPARING") is .Some(_)
     if frames is .Some(wanted) { host.last = std.num.parse_u64(wanted) ?? 0 }
     if picture is .Some(path) {
         if frames is .None { host.last = PICTURED }
@@ -211,7 +212,7 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
         if e.pointer() != host.pointer { host.pointer = e.pointer(); window.point_with(shape_of(host.pointer)) }
         if std.mem.take(mut e.screen.copied) is .Some(text) { window.copy(text) }
     }
-    if host.sparing && host.unseen { return true }
+    if host.sparing && host.shots.len() == 0 && e.screen.frames + LEAD < host.last { return true }
     host.renderer.device.start()?
     host.renderer.take_quality(quality_of(e.screen))?
     let picture = host.renderer.render(e.stage, e.screen.size.x.to_u32(), e.screen.size.y.to_u32())?

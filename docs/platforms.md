@@ -10,8 +10,9 @@
 | Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome on Ubuntu 24.04 |
 
 `.github/workflows/check.yml` does this for each push on Linux, Windows and macOS: build, tests, a picture of each example, a comparison
-with `docs/pictures`, a real window, and a finished game that starts without any tool. On the web it plays each example in Chrome,
-compares the pictures, turns the camera with the mouse, and starts the sound with a click.
+with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. `web.yml` plays each
+example in Chrome in four parallel parts and compares the pictures. Then it makes [the site](https://bloodbit.maciej-rosiek.workers.dev),
+turns the camera with the mouse, starts the sound with a click, and keeps the site as the artifact `site`.
 
 ## Real cards and software
 
@@ -43,7 +44,8 @@ button and two fingers are the wheel; no phone was tried yet.
   `window.js` gives the page in place of SDL. The game itself does not change.
 - `tools/web.sh` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
-- The page gets all files of the game before the start. A game cannot write files.
+- The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 1.5 to 2 MB for an
+  example. A hash in each name lets browsers keep them for ever; `tools/site.mjs` writes this rule for Cloudflare. A game cannot write files.
 - A game cannot read its own picture back; `tools/browser.mjs` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
 

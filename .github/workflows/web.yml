@@ -1,0 +1,103 @@
+name: web
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: web-${{ github.ref }}
+
+jobs:
+  pages:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the packages of the system
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends lld cmake ninja-build pkg-config mesa-vulkan-drivers libvulkan1 \
+            libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: web-linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}-${{ hashFiles('tools/naga.sh') }}
+          restore-keys: linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+      - run: sh tools/setup.sh
+      - run: sh tools/naga.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true' && matrix.part == 0
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: web-linux-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh') }}-${{ hashFiles('tools/naga.sh') }}
+      - name: Build this part of the examples
+        run: |
+          names=$(ls examples | awk 'NR % 4 == ${{ matrix.part }}' | tr '\n' ' ')
+          echo "NAMES=$names" >> "$GITHUB_ENV"
+          sh tools/web.sh $names
+          mkdir -p dist/pages dist/pictures
+          for name in $names; do cp -r dist/$name-web dist/pages/; done
+      - name: Paint the pictures in a browser
+        run: for name in $NAMES; do node tools/browser.mjs dist/$name-web --software --hands examples/$name/hands.txt --picture dist/pictures/$name.png; done
+      - run: python3 tools/compare.py dist/pictures $NAMES
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-web-${{ matrix.part }}
+          path: dist/pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pages-${{ matrix.part }}
+          path: dist/pages
+          retention-days: 1
+
+  site:
+    needs: pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.22.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pages-*
+          merge-multiple: true
+          path: dist
+      - run: node tools/site.mjs $(ls examples)
+      - name: Play on the site, turn the camera with the mouse, and let the sound start
+        run: |
+          mkdir -p dist/pictures
+          node tools/browser.mjs dist/site --page cube/ --software --drag 300,0 --picture dist/pictures/cube-turned.png
+          node tools/browser.mjs dist/site --page bells/ --software --drag 10,0 --sound --screen dist/pictures/page-bells.png
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-site
+          path: dist/pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: site
+          path: dist/site

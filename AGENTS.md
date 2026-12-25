@@ -27,7 +27,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
 - `sh tools/web.sh NAMES`: the web page of a game in `dist/NAME-web`. Needs `wasm-ld` and Rust. One at a time in a checkout.
 - `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
-  draws without a card, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `python3 tools/compare.py FOLDER [NAMES]`: compares pictures with `docs/pictures`.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.
 

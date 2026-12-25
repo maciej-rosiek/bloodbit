@@ -112,6 +112,7 @@ async function look() {
         await send("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
         const variables = new URLSearchParams({ BLOODBIT_WINDOW: "1", BLOODBIT_PICTURE: "page" });
         if (wish.hands) variables.set("BLOODBIT_HANDS", wish.hands);
+        if (wish.software) variables.set("BLOODBIT_SPARING", "1");
         if (wish.frames) variables.set("BLOODBIT_FRAMES", wish.frames);
         const from = performance.now();
         await send("Page.navigate", { url: `${address}?${variables}` });
