@@ -13,7 +13,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 ## Correct
 - [ ] No message from the Vulkan validation layer in any example, also with synchronisation checks.
 - [ ] No example grows in memory over 20,000 frames, on the processor or on the card.
-- [ ] A window that is resized, minimised, moved to another screen, or loses its card does not end the game.
+- [ ] A window that is resized, minimised or moved to another screen does not end the game. A lost card ends it with a clear text and a code of its own.
 - [ ] Every reader of files (models, pictures, sounds, fonts, saves) lives through 10,000 broken files without a crash or a hang.
 - [ ] `gpu`, `render`, `window` and `host` have tests; each repaired fault has a test that failed before.
 - [ ] A wrong use of the API gives an error with the name of the thing and the likely repair. No silent white picture, no crash.
@@ -30,7 +30,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 
 ## Ready to rely on
 - [ ] Names of the public API are fixed, versions follow semantic versioning, and a list of changes exists.
-- [ ] Each public function has a line that says what it does; each package has a page of at most one screen.
+- [x] Each public function has a line that says what it does (`tools/api.py --check`). [ ] Each package has a page of at most one screen.
 - [ ] Exact versions of all libraries and of Blood, their licences, and a script that finds new versions.
 - [ ] The lower packages contain only what bloodbit uses, with names of their own.
 - [ ] A release on GitHub with ready C libraries, so that setup needs no C compiler.

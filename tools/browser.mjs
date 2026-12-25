@@ -1,5 +1,6 @@
 // Opens a game that tools/web.sh made in a hidden Chrome and keeps its picture, without any package of npm:
 //   node tools/browser.mjs dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0] [--software]
+//   node tools/browser.mjs dist/coins-web --stick 1,-1 --frames 60 --screen dist/phone.png   (a phone, with a finger on the stick of `app.touch`)
 //   node tools/browser.mjs https://example.org/cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/site --page cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/cube-web --serve
@@ -14,13 +15,15 @@ import { setTimeout as nap } from "node:timers/promises";
 import { parseArgs } from "node:util";
 
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".json": "application/json", ".wasm": "application/wasm", ".png": "image/png" };
-const SIZE = { width: 1280, height: 720 };
+const PHONE = { width: 844, height: 390 };
 const PATIENCE_MS = 120_000;
 
 const { values: wish, positionals: [folder] } = parseArgs({
     allowPositionals: true,
-    options: { page: { type: "string", default: "" }, picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
+    options: { page: { type: "string", default: "" }, picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, stick: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
 });
+
+const SIZE = wish.stick ? PHONE : { width: 1280, height: 720 };
 
 const server = createServer(async (request, answer) => {
     const asked = normalize(decodeURIComponent(new URL(request.url, "http://page").pathname)).replace(/^[/\\]+/, "");
@@ -109,8 +112,9 @@ async function look() {
         listeners["Runtime.exceptionThrown"] = ({ exceptionDetails }) => errors.push(exceptionDetails.exception?.description ?? exceptionDetails.text);
         listeners["Log.entryAdded"] = ({ entry }) => { if (entry.level === "error" || entry.level === "warning") errors.push(`${entry.text} ${entry.url ?? ""}`); };
         for (const area of ["Runtime", "Log", "Page"]) await send(`${area}.enable`);
-        await send("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: false });
-        const variables = new URLSearchParams({ BLOODBIT_WINDOW: "1", BLOODBIT_PICTURE: "page" });
+        await send("Emulation.setDeviceMetricsOverride", { ...SIZE, deviceScaleFactor: 1, mobile: Boolean(wish.stick) });
+        if (wish.stick) await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+        const variables = new URLSearchParams({ BLOODBIT_WINDOW: "1", ...(!wish.stick && { BLOODBIT_PICTURE: "page" }) });
         if (wish.hands) variables.set("BLOODBIT_HANDS", wish.hands);
         if (wish.software) variables.set("BLOODBIT_SPARING", "1");
         if (wish.frames) variables.set("BLOODBIT_FRAMES", wish.frames);
@@ -131,6 +135,14 @@ async function look() {
             await mouse("mousePressed", middle.x, middle.y, 1);
             for (let step = 1; step <= 10; step++) await mouse("mouseMoved", middle.x + (across * step) / 10, middle.y + (down * step) / 10, 1);
             await mouse("mouseReleased", middle.x + across, middle.y + down, 0);
+        }
+        if (wish.stick) {
+            await until("running", "failed");
+            const [across, down] = wish.stick.split(",").map(Number);
+            const { result } = await send("Runtime.evaluate", { returnByValue: true, expression: "(({ left, top, width }) => ({ x: left + width / 2, y: top + width / 2, half: width / 2 }))(document.querySelector('.stick').getBoundingClientRect())" });
+            const { x, y, half } = result.value;
+            await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+            await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x + across * half, y: y + down * half }] });
         }
         await until("ended", "failed");
         if (wish.sound) {

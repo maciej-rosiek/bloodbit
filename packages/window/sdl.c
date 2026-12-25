@@ -192,6 +192,10 @@ static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
     return seat >= 0;
 }
 
+void window_glass(uint32_t stick, const uint8_t* buttons, uint64_t length) {
+    (void)stick, (void)buttons, (void)length;
+}
+
 void window_rumble(uint32_t seat, float low, float high, float seconds) {
     if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
 }

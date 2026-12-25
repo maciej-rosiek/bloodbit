@@ -58,6 +58,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it.
+- Phones: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse.
 - The cross and the lower button work the menus while a control has the focus. A key or a button that a menu took does not reach the game.
 - Cameras that know all of this: `Orbit` (round a place) and `Walk` (first person): `me.look.update(mut app)` in `turn`.
 

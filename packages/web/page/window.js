@@ -65,6 +65,46 @@ function padWatcher(waiting) {
     };
 }
 
+/// Sticks and buttons for fingers, which act as the gamepad of the first seat.
+function layGlass(waiting, stick, lines) {
+    document.querySelectorAll(".glass").forEach((old) => old.remove());
+    if (!matchMedia("(pointer: coarse)").matches) return;
+    const add = (kind, name, onMove) => {
+        const piece = Object.assign(document.createElement("div"), { className: `glass ${kind}`, textContent: name });
+        const follow = (event) => {
+            event.preventDefault();
+            const holds = event.type === "pointerdown" || event.type === "pointermove";
+            if (event.type === "pointerdown") piece.setPointerCapture(event.pointerId);
+            if (event.type === "pointermove" && !piece.hasPointerCapture(event.pointerId)) return;
+            piece.classList.toggle("held", holds);
+            onMove(piece, holds ? event : null);
+        };
+        for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) piece.addEventListener(type, follow, { passive: false });
+        document.body.append(piece);
+        return piece;
+    };
+    waiting.push({ kind: SEAT, key: 0, pressed: 1 });
+    if (stick) add("stick", "", (piece, event) => {
+        const { left, top, width } = piece.getBoundingClientRect();
+        const half = width / 2;
+        const way = event ? { x: (event.clientX - left - half) / half, y: (event.clientY - top - half) / half } : { x: 0, y: 0 };
+        const long = Math.max(Math.hypot(way.x, way.y), 1);
+        Object.entries(way).forEach(([name, value], axis) => {
+            waiting.push({ kind: STICK, key: 0, button: axis, x: value / long });
+            piece.style.setProperty(`--${name}`, `${(value / long) * half}px`);
+        });
+    });
+    lines.split("\n").filter(Boolean).forEach((line, row) => {
+        const button = parseInt(line, 10);
+        let was = false;
+        const piece = add("button", line.slice(line.indexOf(" ") + 1), (_, event) => {
+            if (Boolean(event) !== was) waiting.push({ kind: PAD, key: 0, button, pressed: Number(!was) });
+            was = Boolean(event);
+        });
+        piece.style.setProperty("--row", row);
+    });
+}
+
 export function windowCalls({ memory, canvas }) {
     const waiting = [];
     const watchPads = padWatcher(waiting);
@@ -160,7 +200,7 @@ export function windowCalls({ memory, canvas }) {
     addEventListener("mouseup", onButton);
     canvas.addEventListener("mousedown", (event) => {
         onButton(event);
-        if (caught && !document.pointerLockElement) canvas.requestPointerLock();
+        if (caught && !document.pointerLockElement) canvas.requestPointerLock?.();
     });
     addEventListener("mousemove", (event) =>
         waiting.push({ kind: MOTION, ...place(event), across: event.movementX * density(), down: event.movementY * density(), ...held(event) }),
@@ -201,6 +241,7 @@ export function windowCalls({ memory, canvas }) {
         window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
+        window_glass(stick, buttons, length) { layGlass(waiting, stick === 1, memory.text(buttons, length)); },
         window_rumble(seat, low, high, seconds) {
             navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
         },
@@ -210,7 +251,7 @@ export function windowCalls({ memory, canvas }) {
         },
         window_capture(yes) {
             caught = yes === 1;
-            if (caught) canvas.requestPointerLock()?.catch?.(() => {});
+            if (caught) canvas.requestPointerLock?.()?.catch?.(() => {});
             else if (document.pointerLockElement) document.exitPointerLock();
         },
         window_speaker(wanted) {
