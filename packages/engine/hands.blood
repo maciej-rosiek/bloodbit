@@ -25,9 +25,6 @@ pub struct Hands {
     grip: f32 = 0.0
 }
 
-pub fn Engine.input_is_key_pressed(mut e: Engine, keycode: i64) -> bool { e.hands.keys.contains(keycode) }
-pub fn Engine.input_is_mouse_button_pressed(mut e: Engine, button: i64) -> bool { e.hands.buttons >> (button - 1) & 1 == 1 }
-
 /// Notes what is held down. The game gets the event after this.
 pub fn Engine.feel(mut e: Engine, event: InputEvent) {
     e.hands.handled = false
@@ -88,18 +85,12 @@ pub fn Engine.hover(mut e: Engine) {
     e.hover_on(e.find_under(e.hands.at))
 }
 
-/// The control under the mouse is gone or hidden: nothing is under the mouse until it moves again.
-pub fn Engine.unhover(mut e: Engine) {
-    let at = e.hands.hovered
-    if at != 0 && (!e.lives(at) || !e.seen(at)) { e.hover_on(0) }
-}
-
 fn Engine.hover_on(mut e: Engine, found: u64) {
     let old = e.hands.hovered
     if found == old { return }
     e.hands.hovered = found
-    if old != 0 && e.lives(old) { e.nodes[row(old)].canvas.stale = true; e.emit(old, .MouseExited, Variant.None) }
-    if found != 0 { e.nodes[row(found)].canvas.stale = true; e.emit(found, .MouseEntered, Variant.None) }
+    if old != 0 && e.lives(old) { e.nodes[row(old)].canvas.stale = true; e.emit(old, .MouseExited) }
+    if found != 0 { e.nodes[row(found)].canvas.stale = true; e.emit(found, .MouseEntered) }
 }
 
 /// The controls that get an event of the mouse: the one under it, and those above it as long as they let it through.
@@ -121,8 +112,6 @@ pub fn Engine.stops(e: Engine, node: u64, event: InputEvent) -> bool {
     e.nodes[row(node)].box.filter == 0 && !(wheel && e.nodes[row(node)].box.lets_scroll)
 }
 
-pub fn Engine.gui_hooks(e: Engine, node: u64) -> Vec<u64> { e.hooks_of(node, .GuiInput) }
-
 /// The event as the control sees it: from its own top left corner.
 pub fn Engine.local(e: Engine, node: u64, event: InputEvent) -> InputEvent { InputEvent { position: event.position.sub(e.place(node)), ..event } }
 
@@ -138,7 +127,7 @@ pub fn Engine.act(mut e: Engine, node: u64, event: InputEvent) {
         e.nodes[i].canvas.stale = true
         e.hands.handled = true
         if event.pressed {
-            e.emit(node, .ButtonDown, Variant.None)
+            e.emit(node, .ButtonDown)
             if class == .OptionButton { e.open_list(node); return }
             if e.nodes[i].press.at_once { e.click(node) }
         } else if inside && !e.nodes[i].press.at_once && class != .OptionButton { e.click(node) }
@@ -213,9 +202,9 @@ fn Engine.click(mut e: Engine, node: u64) {
     if e.nodes[row(node)].press.toggles {
         let down = !e.nodes[row(node)].press.down
         e.press(node, down)
-        e.emit(node, .Toggled, .Bool(down))
+        e.emit(node, .Toggled)
     }
-    e.emit(node, .Pressed, Variant.None)
+    e.emit(node, .Pressed)
 }
 
 fn Engine.slide(mut e: Engine, node: u64, x: f32) {
@@ -273,7 +262,7 @@ fn Engine.type_text(mut e: Engine, node: u64, text: str) {
     let count = letters_of(text).len()
     e.nodes[row(node)].words.pen = std.num.min(e.nodes[row(node)].words.pen, count)
     e.nodes[row(node)].words.mark = std.num.min(e.nodes[row(node)].words.mark, count)
-    e.emit(node, .TextChanged, .Text(text.clone()))
+    e.emit(node, .TextChanged)
 }
 
 /// Puts letters where the pen is, in place of the chosen ones.
@@ -295,9 +284,6 @@ fn Engine.put_letters(mut e: Engine, node: u64, more: [u32]) {
     e.nodes[i].words.mark = pen
 }
 
-/// Puts words in a field as if the player typed them.
-pub fn Engine.fill_in(mut e: Engine, node: u64, text: str) { e.focus(node); e.type_text(node, text) }
-
 /// Letters that the player typed; true when a field took them.
 pub fn Engine.take_text(mut e: Engine, text: str) -> bool {
     let node = e.hands.focus
@@ -316,7 +302,7 @@ fn Engine.key_in_field(mut e: Engine, node: u64, event: InputEvent) -> bool {
     let next = pen
     match event.keycode {
         4194305 => { e.focus(0); return true }
-        4194309 | 4194310 => { let text = e.nodes[i].words.text.clone(); e.focus(0); e.emit(node, .TextSubmitted, .Text(text)); return true }
+        4194309 | 4194310 => { let text = e.nodes[i].words.text.clone(); e.focus(0); e.emit(node, .TextSubmitted); return true }
         4194308 => { if pen == mark && pen > 0 { e.nodes[i].words.mark = pen - 1 }; e.put_letters(node, []); return true }
         4194312 => { if pen == mark && pen < count { e.nodes[i].words.mark = pen + 1 }; e.put_letters(node, []); return true }
         4194319 => { if pen > 0 { next = pen - 1 } }
@@ -375,7 +361,7 @@ fn Engine.choose_in_list(mut e: Engine, node: u64) {
     if over < 0 || e.nodes[row(node)].press.choices[over.to_u64()].disabled { return }
     e.close_list()
     e.option_button_select(node, over)
-    e.emit(node, .ItemSelected, .Whole(over.to_i64()))
+    e.emit(node, .ItemSelected)
 }
 
 /// The shape of the pointer over the control under it, with Godot's numbers: 0 is the arrow, 2 a hand.
@@ -383,9 +369,6 @@ pub fn Engine.pointer(e: Engine) -> i64 {
     let at = if e.hands.held != 0 { e.hands.held } else { e.hands.hovered }
     if e.hands.opened != 0 || at == 0 || !e.lives(at) { 0 } else { e.nodes[row(at)].box.cursor }
 }
-
-/// Lets a control take the mouse only within its circle.
-pub fn Engine.make_round(mut e: Engine, node: u64) { e.nodes[row(node)].box.round = true }
 
 pub fn Engine.takes_part(e: Engine, node: u64) -> bool { e.class(node).control() }
 /// Whether the mouse goes no further than this control.

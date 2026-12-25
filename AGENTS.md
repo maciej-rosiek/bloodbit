@@ -79,7 +79,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `ecs` (entities and rules, needs nothing else), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
-`web` (the page of a browser in place of the system), `engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+`web` (the page of a browser in place of the system), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
 

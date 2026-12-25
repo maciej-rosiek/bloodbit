@@ -8,15 +8,14 @@ fn a_menu() -> Menu needs { engine.Os } {
     menu
 }
 
-fn Menu.pass(mut me: Menu) { me.signals.clear(); me.ui.begin_turn(0.02); me.run() }
+fn Menu.pass(mut me: Menu, seconds: f64 = 0.02) { me.ui.turn(seconds); me.hear() }
+fn Menu.hear(mut me: Menu) { me.signals = me.ui.take_signals() }
 
 /// Presses and lets go in the middle of a control.
 fn Menu.press(mut me: Menu, control: Control) {
     let at = me.ui.control_get_global_rect(control.number).middle()
-    for pressed in [true, false] {
-        me.ui.begin_event(engine.InputEvent { kind: .Button, pressed, button_index: 1, button_mask: if pressed { 1 } else { 0 }, position: at })
-        me.run()
-    }
+    for pressed in [true, false] { let _ = me.ui.take_event(engine.InputEvent { kind: .Button, pressed, button_index: 1, button_mask: if pressed { 1 } else { 0 }, position: at }) }
+    me.hear()
 }
 
 test "a panel lies at its corner, and its controls tell what the player did" {
@@ -56,11 +55,29 @@ test "a field takes letters and the key Enter" {
     let field = menu.field(menu.panel(.Middle), "Name")
     menu.pass()
     menu.focus(field)
-    menu.ui.begin_text("Ada")
-    menu.run()
+    assert menu.ui.take_letters("Ada")
+    menu.hear()
     assert menu.changed(field) && menu.words(field) == "Ada"
     menu.pass()
-    menu.ui.begin_event(engine.InputEvent { kind: .Key, pressed: true, keycode: 4194309 })
-    menu.run()
+    assert menu.ui.take_event(engine.InputEvent { kind: .Key, pressed: true, keycode: 4194309 })
+    menu.hear()
     assert menu.sent(field)
+}
+
+test "the words about a control come when the mouse rests on it, and the menu keeps a press from the game" {
+    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
+    let panel = menu.panel(.TopLeft)
+    let button = menu.button(panel, "Press")
+    menu.hint(button, "What it does")
+    menu.pass()
+    let at = menu.ui.control_get_global_rect(button.number).middle()
+    assert !menu.ui.take_event(engine.InputEvent { kind: .Motion, position: at })
+    let before = menu.ui.nodes.len()
+    menu.pass(0.3)
+    assert menu.ui.nodes.len() == before
+    menu.pass(0.3)
+    assert menu.ui.nodes.len() > before
+    assert menu.ui.take_event(engine.InputEvent { kind: .Button, pressed: true, button_index: 1, button_mask: 1, position: at })
+    let _ = menu.ui.take_event(engine.InputEvent { kind: .Button, button_index: 1, position: at })
+    assert !menu.ui.take_event(engine.InputEvent { kind: .Button, pressed: true, button_index: 1, button_mask: 1, position: geo.vec2(700.0, 500.0) })
 }

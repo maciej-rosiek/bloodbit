@@ -1,5 +1,5 @@
-/// Fewer triangles for small pictures, as Godot's `ImporterMesh.generate_lods` makes them.
-namespace engine
+/// Fewer triangles for meshes that are small in the picture. After `ImporterMesh.generate_lods` of the Godot Engine (MIT, see THIRD_PARTY.md).
+namespace stage
 
 /// The numbers that count in a comparison of two corners besides the place: normal 3, colour 3.
 const LOOKS: u64 = 6
@@ -7,14 +7,14 @@ const LEAST_INDICES: u64 = 12
 
 /// Corners at one place with nearly the same normal and the same colour count as one.
 struct Merged {
-    cloud: stage.Cloud
+    cloud: Cloud
     /// The corner of the mesh that each merged corner stands for.
     of_mesh: Vec<u32>
     indices: Vec<u32>
 }
 
-fn merged(mesh: stage.Mesh, turn: f32) -> Merged {
-    let made = Merged { cloud: stage.Cloud { count: LOOKS }, of_mesh: [], indices: [] }
+fn merged(mesh: Mesh, turn: f32) -> Merged {
+    let made = Merged { cloud: Cloud { count: LOOKS }, of_mesh: [], indices: [] }
     let n = mesh.numbers
     let corners = mesh.corners().to_u64()
     let same: Vec<u32> = Vec.with_capacity(corners)
@@ -22,7 +22,7 @@ fn merged(mesh: stage.Mesh, turn: f32) -> Merged {
     let counts: Vec<f32> = []
     let firsts: std.Map<(u32, u32, u32), u32> = std.Map.new()
     for i in 0..corners {
-        let at = i * stage.CORNER
+        let at = i * CORNER
         let place = geo.vec3(n[at], n[at + 1], n[at + 2])
         let normal = geo.vec3(n[at + 3], n[at + 4], n[at + 5])
         let key = ((place.x + 0.0).to_bits(), (place.y + 0.0).to_bits(), (place.z + 0.0).to_bits())
@@ -31,7 +31,7 @@ fn merged(mesh: stage.Mesh, turn: f32) -> Merged {
         let one = first
         while one != 0xFFFFFFFF {
             let k = one.to_u64()
-            let other = made.of_mesh[k].to_u64() * stage.CORNER
+            let other = made.of_mesh[k].to_u64() * CORNER
             let near = geo.vec3(n[other + 3], n[other + 4], n[other + 5])
             if near.dot(normal) > turn && n[at + 6].to_bits() == n[other + 6].to_bits() && alike(n, at, other) {
                 made.cloud.numbers[k * LOOKS] += near.x
@@ -67,7 +67,7 @@ fn alike(n: [f32], a: u64, b: u64) -> bool {
 }
 
 /// Lists of ever fewer triangles, each with the length in metres that it is wrong by.
-fn levels_of(mesh: stage.Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
+fn levels_of(mesh: Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
     let levels: Vec<(f32, Vec<i32>)> = []
     if mesh.full() == 0 { return levels }
     let whole = merged(mesh, geo.cos(merge_degrees * (3.14159265358979 / 180.0)))
@@ -90,11 +90,26 @@ fn levels_of(mesh: stage.Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
     levels
 }
 
-/// A surface of a mesh that needs lists of fewer triangles.
-pub struct LevelJob { round: u32, mesh: u64, surface: u64, shape: stage.Mesh, turn: f32 }
-pub struct LevelsDone { round: u32, mesh: u64, surface: u64, levels: Vec<(f32, Vec<i32>)> }
+/// A mesh that wants lists of fewer triangles, and what somebody made for it. The game goes on while other threads do the work.
+pub struct LevelJob { mesh: u32, version: u32, shape: Mesh }
+pub struct LevelsDone { mesh: u32, version: u32, levels: Vec<(f32, Vec<i32>)> }
 
-fn LevelsDone.of(job: LevelJob) -> LevelsDone { LevelsDone { round: job.round, mesh: job.mesh, surface: job.surface, levels: levels_of(job.shape, job.turn) } }
+/// The angle between two corners at one place, in degrees, up to which they count as one.
+const MERGE_DEGREES: f32 = 60.0
+
+/// Wants fewer triangles for a mesh when it is small in the picture.
+pub fn Stage.want_levels(mut me: Stage, mesh: u32) { me.level_jobs.push(LevelJob { mesh, version: me.meshes[mesh.to_u64()].version, shape: me.meshes[mesh.to_u64()].clone() }) }
+
+/// Gives a mesh its levels, when it is still the same mesh.
+pub fn Stage.take_levels(mut me: Stage, move done: LevelsDone) {
+    let at = done.mesh.to_u64()
+    if at >= me.meshes.len() || me.meshes[at].version != done.version || done.levels.len() == 0 { return }
+    for one in done.levels { me.meshes[at].level(one.0, one.1) }
+    me.made_meshes += 1
+    me.meshes[at].version = me.made_meshes
+}
+
+fn LevelsDone.of(job: LevelJob) -> LevelsDone { LevelsDone { mesh: job.mesh, version: job.version, levels: levels_of(job.shape, MERGE_DEGREES) } }
 
 /// Does the work that waits, without a thread.
 pub fn work_off_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) {

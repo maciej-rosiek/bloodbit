@@ -15,6 +15,8 @@ pub struct App {
     pub input: Input = Input {}
     pub sounds: Sounds = Sounds {}
     pub menu: Menu
+    /// Dice. Without a window they always fall the same way.
+    pub chance: geo.Chance = geo.Chance.new(1)
     /// How long this turn is, and how long the game runs, in seconds.
     pub seconds: f32 = 0.0
     pub time: f32 = 0.0
@@ -63,10 +65,9 @@ fn App.read_pictures(mut app: App) needs { engine.Os } {
     }
 }
 
-fn App.feel(mut app: App, event: window.Event) {
-    app.menu.run()
+fn App.feel(mut app: App, event: window.Event, used: bool) {
     match event {
-        .Key { .. } | .Button { .. } | .Motion { .. } => app.input.feel(host.input_of(event, app.menu.ui.screen.scale), app.menu.ui.hands.handled || app.menu.ui.hands.focus != 0 && app.menu.ui.is_field(app.menu.ui.hands.focus)),
+        .Key { .. } | .Button { .. } | .Motion { .. } => app.input.feel(host.input_of(event, app.menu.ui.screen.scale), used || app.menu.writes()),
         .Away => { app.input.drop_all(); app.caught = false }
         _ => {}
     }
@@ -85,6 +86,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     let machine = host.Host.open(host.Program { title: wish.title.clone(), name: "BLOODBIT", width: wish.width, height: wish.height, parts: place.parts.clone(), shaders: place.shaders.clone(), cache: place.cache.clone() })?
     let app = new_app(wish, place)
     machine.meet(mut app.menu.ui)?
+    app.chance = geo.Chance.new(machine.seed())
     let game = G.start(mut app)
     machine.start_clock()
     Play { app: move app, machine: move machine, game: move game }
@@ -98,7 +100,6 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     if !play.paint(time.seconds)? { return play.app.menu.ui.closing is .None }
     for path in std.mem.take(mut play.machine.shots) { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
     play.machine.tidy(mut play.app.menu.ui)
-    play.app.menu.run()
     play.app.menu.ui.screen.frames < play.machine.last && play.app.menu.ui.closing is .None
 }
 
@@ -109,15 +110,14 @@ pub fn Play.turn<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f6
 
 fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f64, lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     play.app.input.next_frame()
-    play.app.menu.signals.clear()
-    for event in events { play.machine.begin_event(event, mut play.app.menu.ui)?; play.app.feel(event) }
+    for event in events { let used = play.machine.take_event(event, mut play.app.menu.ui)?; play.app.feel(event, used) }
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
+    play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.seconds = seconds.to_f32()
     play.app.time += play.app.seconds
     play.app.scene.advance(play.app.seconds)
     turn(mut play.game, mut play.app)
-    play.app.menu.ui.begin_turn(seconds)
-    play.app.menu.run()
+    play.app.menu.ui.turn(seconds)
     play.machine.exchange(lines, mut play.app.menu.ui)
     play.app.read_pictures()
     play.app.menu.read_pictures(play.app.place)

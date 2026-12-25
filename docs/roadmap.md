@@ -37,6 +37,8 @@ Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [t
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
+| Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
+| Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/pack.sh` |
@@ -48,10 +50,9 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
 | Feature | Where it is | What is left |
 | --- | --- | --- |
 | Lists, scroll boxes, themes, 2D drawing | `engine` | a short API; labels over 3D places |
-| Softer edges (SMAA), upscaling (FSR 1) | `app.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
+| Softer edges (SMAA), upscaling (FSR 1) | `app.menu.ui.screen.smooth`, `.sharpness` | an example with pictures side by side |
 | Colour tables | `render` (`Renderer.grade`) | a field in `Scene` |
 | Looks that read depth, normals and light of the screen | `stage/look.blood` | an example: water or fog |
-| Fewer triangles for far meshes | `stage/simplify.blood` | make the levels when a geometry is large |
 | New code in a running game | `host/renewal.blood`, `hot` | `bloodbit.play_on` and a script |
 
 ## Made for agents

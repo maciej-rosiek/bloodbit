@@ -1,12 +1,9 @@
 /// The window, the graphics card, the loudspeaker and the clock of a running game.
 namespace host
 
-/// How many frames given up meshes wait at most.
-const SWEEP_EVERY: u64 = 60
-
 /// The time that one turn takes when the sound goes to a file.
 const RECORDED_TURN: f64 = 1.0 / 60.0
-const RECORDED_SEED: u64 = 1
+const HIDDEN_SEED: i32 = 1
 
 /// The frame that `NAME_PICTURE` keeps when nobody says which one.
 const PICTURED: u64 = 60
@@ -109,7 +106,6 @@ pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Na
         host.screens.push(host.renderer.device.screen(handle, e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), e.screen.wait)?)
     }
     if host.hidden { e.screen.size = host.wish; e.resized() }
-    if host.tape is .Some(_) || host.picture != "" { e.gd_seed(RECORDED_SEED) } else if !host.hidden { e.gd_seed(std.sys.Clock.now()) }
     host.mixed = host.tape is .Some(_) || host.frame is .Some(_) && window.open_speaker()
     host.waited = e.screen.wait
 }
@@ -149,31 +145,34 @@ pub fn Host.events(mut host: Host, more: [window.Event], e: engine.Engine) -> Ve
     events
 }
 
-/// Wants an event to reach the game; then the game does its calls.
-pub fn Host.begin_event(mut host: Host, event: window.Event, mut e: engine.Engine) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+/// Where the chance of the game begins: always the same without a window, so that a run can be repeated.
+pub fn Host.seed(host: Host) -> i32 needs { std.sys.Clock } { if host.hidden { HIDDEN_SEED } else { (std.sys.Clock.now() % 2147483647).to_i32() } }
+
+/// Gives an event to the menus. True when they used it, so that the game behind them does not.
+pub fn Host.take_event(mut host: Host, event: window.Event, mut e: engine.Engine) -> bool needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     if wants_picture(event) { host.look(mut e)? }
     match event {
-        .Quit => e.begin_close(),
-        .Text(text) => e.begin_text(text),
-        .Size => {}
-        .Away => e.let_go(),
-        _ => e.begin_event(input_of(event, e.screen.scale)),
+        .Quit => { e.closing = .Some(0); false }
+        .Text(text) => e.take_letters(text)
+        .Size => false
+        .Away => { e.let_go(); false }
+        _ => e.take_event(input_of(event, e.screen.scale))
     }
 }
 
 /// The game made its first scene again: what the card has of the old one goes.
 pub fn Host.forget(mut host: Host, lines: Lines) needs { gpu.Native, std.Unsafe } {
-    let old: Vec<engine.LevelJob> = []
+    let old: Vec<stage.LevelJob> = []
     let _ = lines.jobs.drain(mut old)
     host.renderer.forget()
 }
 
 /// Gives the threads beside the game their work, and takes what they finished.
 pub fn Host.exchange(mut host: Host, lines: Lines, mut e: engine.Engine) {
-    let shapes = std.mem.take(mut e.level_jobs)
+    let shapes = std.mem.take(mut e.stage.level_jobs)
     for job in move shapes { let _ = lines.jobs.try_send(move job) }
-    if host.alone { engine.work_off_levels(lines.jobs, lines.levels) }
-    while lines.levels.try_recv() is .Ok(done) { e.take_levels(move done) }
+    if host.alone || host.hidden { stage.work_off_levels(lines.jobs, lines.levels) }
+    while lines.levels.try_recv() is .Ok(done) { e.stage.take_levels(move done) }
 }
 
 /// Gives the mixer its orders, and tells which voices came to their end. Nothing when there is no mixer. `notes` say what a listener hears, for the text beside a recording.
@@ -195,8 +194,7 @@ pub fn Host.sing(mut host: Host, lines: Lines, seconds: f64, move orders: Vec<so
 
 /// Gets the picture of this turn ready. The menus of it are for `draw`.
 pub fn Host.set_stage(mut host: Host, seconds: f64, mut e: engine.Engine) -> stage.Paper needs { engine.Os, gpu.Native, std.Unsafe } fails { gpu.Error } {
-    e.set_stage(seconds.to_f32())
-    if e.grade() is .Some(table) { host.renderer.grade(table.0, table.1)? }
+    e.stage.time += seconds.to_f32()
     let paper = e.paper()
     if host.measure is .Some(much) && much == "all" { weigh(e.stage, seconds) }
     paper
@@ -216,7 +214,6 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     if host.sparing && host.unseen { return true }
     host.renderer.device.start()?
     host.renderer.take_quality(quality_of(e.screen))?
-    host.renderer.brighten(e.brightness())
     let picture = host.renderer.render(e.stage, e.screen.size.x.to_u32(), e.screen.size.y.to_u32())?
     host.renderer.print(e.stage, paper, picture)?
     e.stage.unload()
@@ -238,8 +235,6 @@ pub fn Host.catch_mouse(host: Host, yes: bool) needs { window.Sdl } { if host.fr
 /// Takes away what the game gave up; then the game does its calls.
 pub fn Host.tidy(host: Host, mut e: engine.Engine) {
     e.reap()
-    let _ = e.settles()
-    if e.screen.frames % SWEEP_EVERY == 0 { e.sweep() }
 }
 
 pub fn Host.close(mut host: Host) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } {

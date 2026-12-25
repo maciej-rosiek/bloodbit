@@ -1,0 +1,114 @@
+/// The words that come when the mouse rests on a control.
+namespace engine
+
+const TIP_WAIT: f64 = 0.5
+/// How far the mouse may move while it rests, in points.
+const TIP_REST: f32 = 5.0
+/// How far the tip lies from the mouse.
+const TIP_AWAY: f32 = 10.0
+
+/// The words about the thing under the mouse: the box, the control under the mouse, the control that has the words, and the
+/// seconds until the box comes.
+pub struct Tip {
+    layer: u64 = 0
+    box: u64 = 0
+    over: u64 = 0
+    owner: u64 = 0
+    shown: str = ""
+    at: geo.Vec2 = geo.Vec2.ZERO
+    wait: Option<f64> = Option.None
+}
+
+fn Engine.tip_cancel(mut e: Engine) {
+    e.tip.over = 0
+    e.tip.wait = .None
+    if e.tip.box == 0 { return }
+    if e.lives(e.tip.box) { e.node_queue_free(e.tip.box) }
+    e.tip.box = 0
+}
+
+/// The control under the mouse that a tip can be about.
+fn Engine.tip_over(e: Engine) -> u64 { if e.hands.held != 0 { e.hands.held } else if e.hands.opened != 0 { 0 } else { e.hands.hovered } }
+
+/// What the player does starts and ends the tip. True for a key that closes it; that key does nothing else.
+fn Engine.tip_feels(mut e: Engine, event: InputEvent) -> bool {
+    if event.kind == .Button { if event.pressed { e.tip_cancel() }; return false }
+    if event.kind == .Key {
+        let shown = e.tip.box != 0
+        if !event.pressed || event.keycode != ESCAPE { return false }
+        e.tip_cancel()
+        return shown
+    }
+    let over = e.tip_over()
+    if over == 0 { e.tip_cancel(); return false }
+    if event.button_mask & 7 != 0 { return false }
+    if e.tip.box == 0 { e.tip_rests(over) } else if e.tip_words(e.tip_owner(over)) != e.tip.shown {
+        e.tip_cancel()
+        e.tip_rests(over)
+    }
+    false
+}
+
+fn Engine.tip_rests(mut e: Engine, over: u64) {
+    if over == e.tip.over && e.hands.at.sub(e.tip.at).length() <= TIP_REST { return }
+    e.tip.over = over
+    e.tip.at = e.hands.at
+    e.tip.wait = .Some(TIP_WAIT)
+}
+
+/// Shows the words when the mouse rested on a control for long enough.
+fn Engine.tip_follows(mut e: Engine, seconds: f64) {
+    if e.tip.over != 0 && (!e.lives(e.tip.over) || !e.seen(e.tip.over)) { e.tip_cancel() }
+    let .Some(wait) = e.tip.wait else { return }
+    e.tip.wait = .Some(wait - seconds)
+    if wait - seconds > 0.0 { return }
+    e.tip.wait = .None
+    e.tip.owner = e.tip_owner(e.tip.over)
+    e.tip.shown = e.tip_words(e.tip.owner)
+    if e.tip.shown != "" { e.tip_shows() }
+}
+
+fn Engine.tip_words(e: Engine, owner: u64) -> str { if owner == 0 { "" } else { e.control_tooltip_text(owner).trim().clone() } }
+
+fn Engine.tip_owner(e: Engine, over: u64) -> u64 {
+    let at = over
+    while at != 0 && e.lives(at) && e.takes_part(at) {
+        if e.control_tooltip_text(at) != "" { return at }
+        if e.blocks(at) { return 0 }
+        at = e.node_get_parent(at)
+    }
+    0
+}
+
+fn Engine.tip_shows(mut e: Engine) {
+    if e.tip.layer == 0 || !e.lives(e.tip.layer) {
+        e.tip.layer = e.new_canvas_layer()
+        e.canvas_layer_set_layer_(e.tip.layer, 1000)
+        e.node_add_child(ROOT, e.tip.layer, false, 0)
+    }
+    let inside = e.new_label()
+    let words = e.tip.shown.clone()
+    e.label_set_text(inside, words)
+    e.control_set_theme_type_variation(inside, "TooltipLabel")
+    let box = e.new_panel_container()
+    let theme = e.theme_around(e.tip.owner)
+    e.control_set_theme_type_variation(box, "TooltipPanel")
+    e.control_set_mouse_filter(box, 2)
+    e.control_set_theme(box, theme)
+    e.node_add_child(box, inside, false, 0)
+    e.node_add_child(e.tip.layer, box, false, 0)
+    e.tip.box = box
+    e.settle()
+}
+
+fn Engine.tip_place(mut e: Engine) {
+    let box = e.tip.box
+    let mouse = e.tip.at
+    let size = e.control_get_combined_minimum_size(box)
+    let room = e.points()
+    let at = mouse.add(geo.vec2(TIP_AWAY, TIP_AWAY))
+    if at.x + size.x > room.x { at.x = mouse.x - size.x - TIP_AWAY; if at.x < 0.0 { at.x = room.x - size.x } }
+    if at.y + size.y > room.y { at.y = mouse.y - size.y - TIP_AWAY; if at.y < 0.0 { at.y = room.y - size.y } }
+    e.control_set_position(box, at)
+    e.control_set_size(box, size)
+}
