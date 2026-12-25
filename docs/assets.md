@@ -75,6 +75,18 @@ Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 The engine has no cameras and lights of files, no shape keys (morph targets), and one way for all pictures of a material to lie on a mesh. `add` says when it
 leaves something out.
 
+## Clips for another skeleton
+
+`tools/bit add run.fbx --onto hero` takes only the clips of a file and fits them to the skeleton of `assets/hero.model`. A file without a mesh is enough, such as the
+animations of Mixamo "without skin". `--clips walk,run` takes some, and `--name run` is the name when the file has one clip. The game plays them as its own:
+`app.scene.play(hero, "run")`.
+
+- **Bones** are found by their names: Mixamo, Unreal, Blender and Rigify, 3ds Max Biped, VRM, KayKit and the like. When the names tell nothing, the shape of the skeleton does: two feet, two
+  hands, a head. `add` says which bones find no partner; they stay with the bone above.
+- **Another stand** (arms out or down), another size and longer or shorter arms and legs do not matter. The feet go as far as the legs are long, so they do not slide or sink.
+- A figure that looks to the other side gets the clips turned round.
+- It works for persons, not for animals. Look at the picture: arms that go through a wide body need a person.
+
 ## Files are not trusted
 
 `bloodbit-read` is a program of its own, so a broken file cannot harm the command or a game. It has limits for the size of a file (1 GB), corners (20 million),

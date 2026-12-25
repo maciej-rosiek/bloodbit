@@ -1,0 +1,179 @@
+/// Which bone of a skeleton is the hips, a knee or a hand: by its name, else by the shape of the skeleton.
+namespace bring
+
+/// The bones of a figure with their meaning: `hips`, `spine`, `neck`, `head`, and with `.l` or `.r` behind it `arm0` (the collar bone) to `arm3` (the hand),
+/// `leg1` (the thigh) to `leg4` (the toes), and fingers such as `index1`. `turns` and `places` are how the figure stands when nothing moves it, and a bone
+/// goes from its place to its tip, where the next one begins.
+struct Bones { roles: std.Map<str, u64> = std.Map.new(), spine: Vec<u64> = [], turns: Vec<geo.Quat> = [], places: Vec<geo.Vec3> = [], tips: Vec<geo.Vec3> = [], by_shape: bool = false, back: bool = false }
+
+const MUST: [str; 9] = ["hips", "leg1.l", "leg1.r", "leg2.l", "leg2.r", "arm1.l", "arm1.r", "arm2.l", "arm2.r"]
+const NO_BONE: [str; 13] = ["ik", "pole", "poletarget", "control", "roll", "twist", "target", "end", "nub", "mch", "org", "metacarpal", "socket"]
+
+/// The words in a name: `mixamorig:LeftForeArm` has left, fore and arm, `DEF-upper_arm.L.001` has def, upper, arm, l and 001.
+fn name_words(name: str) -> Vec<str> {
+    let last: u64 = 0
+    for i in 0..name.len() { if name.byte(i) == 58 { last = i + 1 } }
+    let words: Vec<str> = []
+    let word: Vec<u8> = []
+    let was: u32 = 0
+    for i in last..name.len() {
+        let c = name.byte(i)
+        let kind: u32 = if c >= 65 && c <= 90 { 2 } else if c >= 97 && c <= 122 { 1 } else if c >= 48 && c <= 57 { 3 } else { 0 }
+        let new = kind == 0 || kind == 3 && was != 3 || was == 3 && kind != 3 || kind == 2 && was == 1
+        if new && word.len() > 0 { words.push(std.mem.take(mut word).into_str() ?? "") }
+        if kind != 0 { word.push(if kind == 2 { c + 32 } else { c }) }
+        was = kind
+    }
+    if word.len() > 0 { words.push(word.into_str() ?? "") }
+    words
+}
+
+fn has(text: str, words: [str]) -> bool { for word in words { if text.contains(word) { return true } }; false }
+
+/// What the name of a bone says, or nothing.
+fn role_of(name: str) -> str {
+    let words = name_words(name)
+    let side = ""
+    let number = ""
+    let text = ""
+    for word in words {
+        if NO_BONE.to_vec().contains(word) { return "" }
+        if word == "l" || word == "left" { side = ".l"; continue }
+        if word == "r" || word == "right" { side = ".r"; continue }
+        if word.byte(0) >= 48 && word.byte(0) <= 57 { if number == "" { number = "${std.num.parse_u64(word) ?? 0}" }; continue }
+        text.push(word)
+    }
+    if side != "" {
+        for finger in ["thumb", "index", "middle", "ring", "pinky", "little"] { if text.contains(finger) { return "${if finger == "little" { "pinky" } else { finger.clone() }}${if number == "" { "1" } else { number }}$side" } }
+        if has(text, ["toe", "ball"]) { return "leg4$side" }
+        if has(text, ["foot", "ankle"]) { return "leg3$side" }
+        if has(text, ["thigh", "upleg", "upperleg", "legupper", "hip"]) { return "leg1$side" }
+        if has(text, ["calf", "shin", "lowerleg", "leglower", "knee", "leg"]) { return "leg2$side" }
+        if has(text, ["clavicle", "shoulder", "collar"]) { return "arm0$side" }
+        if has(text, ["forearm", "lowerarm", "armlower", "elbow"]) { return "arm2$side" }
+        if has(text, ["slot"]) { return "" }
+        if has(text, ["hand", "palm"]) { return "arm3$side" }
+        if has(text, ["wrist"]) { return "wrist$side" }
+        if text.contains("arm") { return "arm1$side" }
+        return ""
+    }
+    if has(text, ["hips", "pelvis"]) || text == "hip" { return "hips" }
+    if has(text, ["spine", "chest", "torso", "abdomen"]) { return "spine" }
+    if text.contains("neck") { return "neck" }
+    if text == "head" { return "head" }
+    ""
+}
+
+/// The bones of the skeletons, or all limbs without a shape when the file has no skeleton.
+fn bones_in(model: assets.Model) -> Vec<bool> {
+    let bones: Vec<bool> = Vec.filled(model.limbs.len(), false)
+    let count: u64 = 0
+    for skeleton in model.skeletons { for bone in skeleton.bones { if !bones[bone.to_u64()] { bones[bone.to_u64()] = true; count += 1 } } }
+    if count < 8 { for i in 1..bones.len() { bones[i] = model.limbs[i].bodies.len() == 0 } }
+    bones
+}
+
+fn turn_of(place: geo.Transform) -> geo.Quat { geo.Quat.of_basis(geo.Basis { x: place.basis.x.normalized(), y: place.basis.y.normalized(), z: place.basis.z.normalized() }) }
+
+fn Bones.of_model(model: assets.Model) -> Option<Bones> {
+    let bones = bones_in(model)
+    let found = Bones {}
+    for place in model.places(model.rests()) { found.turns.push(turn_of(place)); found.places.push(place.origin) }
+    found.tips = found.places.clone()
+    for i in 1..bones.len() { if model.limbs[i].parent is .Some(parent) { let at = parent.to_u64(); if found.places[i].distance_to(found.places[at]) > found.tips[at].distance_to(found.places[at]) { found.tips[at] = found.places[i] } } }
+    for i in 1..bones.len() {
+        let role = if bones[i] { role_of(model.limbs[i].name) } else { "" }
+        if role == "spine" { found.spine.push(i) } else if role != "" && !found.roles.contains(role) { found.roles.insert(role, i) }
+    }
+    for side in [".l", ".r"] { if found.roles.lookup("wrist$side") is .Some(wrist) { if !found.roles.contains("arm3$side") { found.roles.insert("arm3$side", wrist) } } }
+    found.find_front()
+    if found.whole() { return .Some(found) }
+    found.roles = std.Map.new()
+    found.spine.clear()
+    found.by_shape = true
+    found.guess(model, bones)
+    found.find_front()
+    if found.whole() { .Some(found) } else { .None }
+}
+
+/// A figure that looks to +z has its left arm where the others have the right one. Without names the toes tell it.
+fn Bones.find_front(mut me: Bones) {
+    let left = me.roles.lookup_str("arm1.l") ?? return
+    let right = me.roles.lookup_str("arm1.r") ?? return
+    if !me.by_shape { me.back = me.places[left].x > me.places[right].x; return }
+    let ahead: f32 = 0.0
+    for side in [".l", ".r"] { if me.roles.lookup("leg3$side") is .Some(foot) { ahead += me.tips[foot].z - me.places[foot].z } }
+    if ahead <= 0.0 { return }
+    me.back = true
+    let old = std.mem.replace(mut me.roles, std.Map.new())
+    for (role, bone) in old.entries() { me.roles.insert(if role.ends_with(".l") { role.replace(".l", ".r") } else { role.replace(".r", ".l") }, bone) }
+}
+
+fn Bones.whole(me: Bones) -> bool { for role in MUST { if !me.roles.contains(role) { return false } }; true }
+
+/// From the hips or the chest down to the end of a leg or an arm.
+fn way_down(model: assets.Model, top: u64, end: u64) -> Vec<u64> {
+    let row: Vec<u64> = []
+    let at = end
+    while at != top { row.push(at); at = (model.limbs[at].parent ?? return []).to_u64() }
+    row.reverse()
+    row
+}
+
+fn above_both(model: assets.Model, a: u64, b: u64) -> u64 {
+    let row: Vec<u64> = [a]
+    while model.limbs[row[row.len() - 1]].parent is .Some(parent) { row.push(parent.to_u64()) }
+    let at = b
+    while !row.contains(at) { at = (model.limbs[at].parent ?? return 0).to_u64() }
+    at
+}
+
+/// Two feet are the lowest ends, two hands the ends far to the sides, and the head is the highest one.
+fn Bones.guess(mut me: Bones, model: assets.Model, bones: [bool]) {
+    let ends = bones.to_vec()
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for i in 1..bones.len { if bones[i] { if model.limbs[i].parent is .Some(parent) { ends[parent.to_u64()] = false }; low = low.min(me.places[i]); high = high.max(me.places[i]) } }
+    let tall = high.y - low.y
+    let middle = (low.x + high.x) * 0.5
+    if !(tall > 0.0) { return }
+    let (feet, hands, head): ([Option<u64>; 2], [Option<u64>; 2], Option<u64>) = ([.None, .None], [.None, .None], .None)
+    for i in 1..ends.len() {
+        if !ends[i] { continue }
+        let at = me.places[i]
+        let side: u64 = if at.x < middle { 0 } else { 1 }
+        if std.f32.abs(at.x - middle) > tall * 0.02 {
+            if at.y < low.y + tall * 0.2 { if feet[side] is .Some(old) { if at.y < me.places[old].y { feet[side] = .Some(i) } } else { feet[side] = .Some(i) } }
+            else if hands[side] is .Some(old) { if std.f32.abs(at.x - middle) > std.f32.abs(me.places[old].x - middle) { hands[side] = .Some(i) } } else { hands[side] = .Some(i) }
+        }
+        if std.f32.abs(at.x - middle) < tall * 0.06 && at.y > low.y + tall * 0.6 { if head is .Some(old) { if at.y > me.places[old].y { head = .Some(i) } } else { head = .Some(i) } }
+    }
+    let (left_foot, right_foot, left_hand, right_hand) = (feet[0] ?? return, feet[1] ?? return, hands[0] ?? return, hands[1] ?? return)
+    let hips = above_both(model, left_foot, right_foot)
+    let chest = above_both(model, left_hand, right_hand)
+    if hips == 0 || chest == 0 { return }
+    me.roles.insert("hips", hips)
+    me.name_row(way_down(model, hips, left_foot), "leg", ".l")
+    me.name_row(way_down(model, hips, right_foot), "leg", ".r")
+    me.name_row(way_down(model, chest, left_hand), "arm", ".l")
+    me.name_row(way_down(model, chest, right_hand), "arm", ".r")
+    me.spine = way_down(model, hips, chest)
+    if head is .Some(head) {
+        let row = way_down(model, chest, head)
+        if row.len() > 1 { me.roles.insert("neck", row[0]) }
+        if row.len() > 0 { me.roles.insert("head", if row.len() > 1 { row[1] } else { row[0] }) }
+    }
+}
+
+/// The two longest bones of a row are the upper and the lower part.
+fn Bones.name_row(mut me: Bones, row: [u64], kind: str, side: str) {
+    if row.len < 3 { return }
+    let best: (f32, u64) = (-1.0, 0)
+    for i in 0..row.len - 2 {
+        let both = me.places[row[i]].distance_to(me.places[row[i + 1]]) + me.places[row[i + 1]].distance_to(me.places[row[i + 2]])
+        if both > best.0 { best = (both, i) }
+    }
+    let first = best.1
+    if first > 0 { me.roles.insert("${kind}0$side", row[first - 1]) }
+    for k in 0..3u64 { me.roles.insert("$kind${k + 1}$side", row[first + k]) }
+    if kind == "leg" && row.len > first + 3 { me.roles.insert("leg4$side", row[first + 3]) }
+}

@@ -1,0 +1,149 @@
+/// Clips of one figure for another one: `tools/bit add run.glb --onto hero`.
+namespace bring
+
+const BEATS: f32 = 30.0
+
+/// One bone of the figure that gets the clip, the bone that it follows, and the turn between how both of them stand.
+@derive(Copy) struct Tie { to: u64, from_: u64, turn: geo.Quat }
+
+/// What goes over from one figure to the other.
+struct Ties { from_: Bones, to: Bones, ties: Vec<Tie> = [], size: f32 = 1.0, around: geo.Transform = geo.Transform {}, missing: Vec<str> = [] }
+
+fn between(from_: geo.Vec3, to: geo.Vec3) -> geo.Quat {
+    let axis = from_.cross(to)
+    let long = axis.length()
+    if long < 0.0000001 { geo.Quat.IDENTITY } else { geo.Quat.turned(axis.scale(1.0 / long), from_.angle_to(to)) }
+}
+
+fn Bones.way(me: Bones, role: str, next: str) -> geo.Vec3 {
+    let a = me.roles.lookup_str(role) ?? return geo.Vec3.ZERO
+    let end = if me.roles.lookup_str(next) is .Some(b) { me.places[b] } else { me.tips[a] }
+    end.sub(me.places[a]).normalized()
+}
+
+/// How a limb that follows stands before it moves: it points where the other one points. Hands and fingers go with the lower arm.
+fn Ties.lean(me: Ties, role: str) -> geo.Quat {
+    let side = role[role.len() - 2..role.len()].clone()
+    if !(side == ".l" || side == ".r") { return geo.Quat.IDENTITY }
+    let kind = role[0..role.len() - 2].clone()
+    let (own, next) = match kind { "arm0" | "leg3" | "leg4" => return geo.Quat.IDENTITY, "arm1" => ("arm1", "arm2"), "leg1" => ("leg1", "leg2"), "leg2" => ("leg2", "leg3"), _ => ("arm2", "arm3") }
+    between(me.to.way("$own$side", "$next$side"), me.from_.way("$own$side", "$next$side"))
+}
+
+/// Finds the bones that belong together.
+fn tie(from_: assets.Model, to: assets.Model) -> Ties fails { assets.Broken } {
+    let a = Bones.of_model(from_) ?? fail assets.Broken { what: "its skeleton does not look like a person: hips, two arms and two legs with two parts each" }
+    let b = Bones.of_model(to) ?? fail assets.Broken { what: "the skeleton of the model that should get the clips does not look like a person" }
+    let made = Ties { from_: move a, to: move b }
+    if made.from_.back != made.to.back {
+        let turn = geo.Quat.turned(geo.Vec3.UP, 3.1415927)
+        made.around = geo.placed(geo.Vec3.ZERO, turn, geo.Vec3.ONE)
+        for i in 0..made.from_.turns.len() { made.from_.turns[i] = turn.mul(made.from_.turns[i]); made.from_.places[i] = turn.apply(made.from_.places[i]) }
+    }
+    let roles = made.to.roles.keys()
+    roles.sort()
+    for role in roles {
+        let to = made.to.roles.lookup_str(role) ?? continue
+        if role.starts_with("wrist") { continue }
+        if made.from_.roles.lookup_str(role) is .Some(from_) { let turn = made.lean(role); made.ties.push(Tie { to, from_, turn }) } else { made.missing.push(role.clone()) }
+    }
+    let (count, whole) = (made.to.spine.len(), made.from_.spine.len())
+    for i in 0..count { if whole > 0 { made.ties.push(Tie { to: made.to.spine[i], from_: made.from_.spine[((i + 1) * whole + count - 1) / count - 1], turn: geo.Quat.IDENTITY }) } }
+    let (tall, small) = (made.to.high_hips(), made.from_.high_hips())
+    made.size = if small > 0.001 { tall / small } else { 1.0 }
+    made
+}
+
+/// From the ankles, or from the ground, up to the hips.
+fn Bones.high_hips(me: Bones) -> f32 {
+    let hips = me.roles.lookup_str("hips") ?? return 1.0
+    let foot = me.roles.lookup_str("leg3.l") ?? return me.places[hips].y
+    me.places[hips].y - me.places[foot].y
+}
+
+/// Where the ankle should be: its movement in the size of this figure, and the legs as wide apart as this figure has them.
+fn Ties.ankle(me: Ties, side: str, moved: [geo.Transform]) -> Option<geo.Vec3> {
+    let from_ = me.from_.roles.lookup_str("leg3$side") ?? return .None
+    let to = me.to.roles.lookup_str("leg3$side") ?? return .None
+    let (first, rest) = (me.from_.places[from_], me.to.places[to])
+    let way = moved[from_].origin.sub(first)
+    let wide = if std.f32.abs(first.x) > 0.02 { std.f32.max(0.2, std.f32.min(rest.x / first.x, 3.0)) } else { me.size }
+    .Some(rest.add(geo.vec3(way.x * std.f32.min(wide, me.size), way.y * me.size, way.z * me.size)))
+}
+
+struct Figure { turns: Vec<geo.Quat>, places: Vec<geo.Vec3>, stands: Vec<assets.Stand> }
+
+/// All limbs in the world, from the turns of those that follow. The others keep their stand.
+fn Ties.build(me: Ties, model: assets.Model, wanted: [Option<geo.Quat>], hips: geo.Vec3) -> Figure {
+    let figure = Figure { turns: [], places: [], stands: model.rests() }
+    let ways: Vec<geo.Transform> = []
+    let middle = me.to.roles.lookup_str("hips") ?? 0
+    for i in 0..model.limbs.len() {
+        let (above, turn) = if model.limbs[i].parent is .Some(parent) { (ways[parent.to_u64()], figure.turns[parent.to_u64()]) } else { (geo.Transform {}, geo.Quat.IDENTITY) }
+        if wanted[i] is .Some(want) { figure.stands[i].turn = turn.inverse().mul(want).normalized() }
+        if i == middle { figure.stands[i].at = above.inverse().apply(hips) }
+        let own = above.mul(geo.placed(figure.stands[i].at, figure.stands[i].turn, figure.stands[i].size))
+        figure.turns.push(turn.mul(figure.stands[i].turn).normalized())
+        figure.places.push(own.origin)
+        ways.push(own)
+    }
+    figure
+}
+
+fn inner(side: f32, other: f32, far: f32) -> f32 { std.f32.acos(std.f32.max(-1.0, std.f32.min((side * side + other * other - far * far) / std.f32.max(2.0 * side * other, 0.0000001), 1.0))) }
+
+/// Bends a leg so that its ankle comes to a place.
+fn Ties.step(me: Ties, figure: Figure, side: str, place: geo.Vec3, mut wanted: [Option<geo.Quat>]) {
+    let hip = me.to.roles.lookup_str("leg1$side") ?? return
+    let knee = me.to.roles.lookup_str("leg2$side") ?? return
+    let foot = me.to.roles.lookup_str("leg3$side") ?? return
+    let (a, b, c) = (figure.places[hip], figure.places[knee], figure.places[foot])
+    let (upper, lower) = (a.distance_to(b), b.distance_to(c))
+    let far = std.f32.max(std.f32.abs(upper - lower) * 1.001 + 0.0001, std.f32.min(a.distance_to(place), (upper + lower) * 0.9995))
+    let bend = c.sub(a).cross(b.sub(a))
+    let axis = if bend.length() > 0.0005 * upper * lower { bend.normalized() } else { geo.Vec3.RIGHT }
+    let now = a.distance_to(c)
+    let first = geo.Quat.turned(axis, inner(upper, far, lower) - inner(upper, now, lower))
+    let second = geo.Quat.turned(axis, inner(upper, lower, far) - inner(upper, lower, now))
+    let new_knee = a.add(first.apply(b.sub(a)))
+    let new_foot = new_knee.add(first.mul(second).apply(c.sub(b)))
+    let aim = between(new_foot.sub(a), place.sub(a))
+    wanted[hip] = .Some(aim.mul(first).mul(figure.turns[hip]).normalized())
+    wanted[knee] = .Some(aim.mul(first).mul(second).mul(figure.turns[knee]).normalized())
+    if wanted[foot] is .None { wanted[foot] = .Some(figure.turns[foot]) }
+}
+
+/// The same clip for the other figure.
+fn Ties.clip(me: Ties, from_: assets.Model, to: assets.Model, clip: assets.Clip) -> assets.Clip {
+    let count = std.num.max(1, std.f32.ceil(clip.length * BEATS).to_u64())
+    let hips = (me.from_.roles.lookup_str("hips") ?? 0, me.to.roles.lookup_str("hips") ?? 0)
+    let limbs: Vec<u64> = []
+    for one in me.ties { limbs.push(one.to) }
+    let turns: Vec<assets.Track> = []
+    for limb in limbs { turns.push(assets.Track { limb: limb.to_u32(), path: .Turn }) }
+    let path = assets.Track { limb: hips.1.to_u32(), path: .Place }
+    for beat in 0..=count {
+        let time = clip.length * beat.to_f32() / count.to_f32()
+        let stands = from_.rests()
+        clip.pose(time, mut stands)
+        let moved: Vec<geo.Transform> = []
+        for place in from_.places(stands) { moved.push(me.around.mul(place)) }
+        let wanted: Vec<Option<geo.Quat>> = Vec.filled(to.limbs.len(), .None)
+        for one in me.ties { wanted[one.to] = .Some(turn_of(moved[one.from_]).mul(me.from_.turns[one.from_].inverse()).mul(one.turn).mul(me.to.turns[one.to]).normalized()) }
+        let middle = me.to.places[hips.1].add(moved[hips.0].origin.sub(me.from_.places[hips.0]).scale(me.size))
+        let figure = me.build(to, wanted, middle)
+        for side in [".l", ".r"] { if me.ankle(side, moved) is .Some(place) { me.step(figure, side, place, mut wanted) } }
+        let figure = me.build(to, wanted, middle)
+        path.times.push(time)
+        for value in [figure.stands[hips.1].at.x, figure.stands[hips.1].at.y, figure.stands[hips.1].at.z] { path.values.push(value) }
+        for k in 0..limbs.len() {
+            let turn = figure.stands[limbs[k]].turn
+            turns[k].times.push(time)
+            for value in [turn.x, turn.y, turn.z, turn.w] { turns[k].values.push(value) }
+        }
+    }
+    let made = assets.Clip { name: clip.name.clone(), length: clip.length }
+    for track in turns { let whole = track.clone(); straighten(mut whole); if !still(whole, to.limbs[whole.limb.to_u64()]) { made.tracks.push(thinned(whole)) } }
+    if !still(path, to.limbs[hips.1]) { made.tracks.push(thinned(path)) }
+    made
+}

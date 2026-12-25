@@ -42,7 +42,7 @@ fn save(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
 }
 
 /// What one asset is, for the answer of the command.
-struct Told { path: str, lines: Vec<str>, use_: str, source: Source, notes: Vec<str> }
+struct Told { path: str, lines: Vec<str>, use_: str, source: Source, notes: Vec<str>, kept: bool = false, clips: Vec<str> = [] }
 
 fn fact(facts: [(str, str)], name: str) -> str { for one in facts { if one.0 == name { return one.1.clone() } }; "" }
 
@@ -106,12 +106,46 @@ fn told_model(made: Made, bytes: u64) -> Vec<str> {
 fn Bench.add_model(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     let raw = bench.raw("model", file, ["${order.texture}", folder_of(file)])?
     let made = try { raw.finish(order.wish)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be used: $what" } }
+    if order.onto != "" { return bench.add_clips(made, order, name, known)? }
+    if made.model.skeletons.len() > 0 { if Bones.of_model(made.model) is .Some(bones) { if bones.back { made.notes.push("it looks backwards: its left arm is on the right; add --front -z") } } }
     let path = "${order.folder}/$name.model"
     let bytes = made.model.write()
     let size = bytes.len()
     save(path, bytes)?
     let lines = told_model(made, size)
     Told { path: path.clone(), lines, use_: use_of("model", order.folder, name, path), source: source_of(order, made.facts, known, name), notes: made.notes.clone() }
+}
+
+/// Gives the clips of a file to a model that is in the game.
+fn Bench.add_clips(bench: Bench, made: Made, order: Order, name: str, known: Source) -> Told needs { std.sys.Fs } fails { Trouble } {
+    let path = if order.onto.ends_with(".model") { order.onto.clone() } else { "${order.folder}/${order.onto}.model" }
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "no model $path that could get the clips; add it first" }
+    if made.model.clips.len() == 0 { fail Trouble { message: "it has no clips" } }
+    let (model, names, ties) = try {
+        let model = assets.Model.read(move bytes)?
+        let ties = tie(made.model, model)?
+        let names: Vec<str> = []
+        for clip in made.model.clips {
+            let new = ties.clip(made.model, model, clip)
+            if made.model.clips.len() == 1 && (order.name != "" || clip.name.starts_with("clip ") || clip.name.contains("mixamo")) { new.name = name.clone() }
+            names.push(new.name.clone())
+            model.clips.retain({ (old: assets.Clip) -> bool => old.name != new.name })
+            model.clips.push(move new)
+        }
+        (model, names, ties)
+    } catch { assets.Broken { what } => fail Trouble { message: "the clips do not fit: $what" } }
+    hold_clips(mut model)
+    let written = model.write()
+    save(path, written)?
+    let notes = made.notes.clone()
+    notes.push("made for another skeleton: ${ties.ties.len()} bones follow, ${round(ties.size, 100.0)} times the size${if ties.from_.by_shape || ties.to.by_shape { "; the names of the bones tell nothing, so their places counted" } else { "" }}")
+    if ties.from_.back != ties.to.back { notes.push("the two figures look to opposite sides: turned the clips round") }
+    if ties.missing.len() > 0 { notes.push("these bones find no partner and stay with the one above: ${listed(ties.missing, 20)}") }
+    let own = source_of(order, made.facts, known, name)
+    own.changes = listed(notes, 20)
+    save("$path.$name.clips.txt", std.bytes.of_str(own.text()))?
+    let use_ = "app.scene.play(${plain_name(ending_of(path).1).replace("-", "_")}, \"${names[0]}\")"
+    Told { path, lines: ["new clips: ${listed(names, 40)}", "${model.clips.len()} clips now, ${room(written.len())} on the disk"], use_, source: own, notes, kept: true, clips: names }
 }
 
 fn turn_green(mut picture: RawPicture) { for i in 0..picture.pixels.len() / 4 { picture.pixels[i * 4 + 1] = 255 - picture.pixels[i * 4 + 1] } }
@@ -191,10 +225,12 @@ fn Bench.add_other(mut bench: Bench, file: str, order: Order, name: str, known: 
 }
 
 /// Draws the asset from several sides without a window. Nothing when there is no graphics card or no program for it.
-fn Bench.look_at(bench: Bench, path: str) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
+fn Bench.look_at(bench: Bench, path: str, clips: [str]) -> str needs { std.sys.Process, std.sys.Fs, std.sys.Env } {
     let (ending, name) = ending_of(path)
     if bench.look == "" || !(ending == "model" || ending == "material") { return "" }
-    bench.paint([path.clone()], name)
+    let words: Vec<str> = [path.clone()]
+    for clip in clips { words.push(clip.clone()) }
+    bench.paint(words, name)
 }
 
 /// Starts the program `look` with words and gives the path of its picture.

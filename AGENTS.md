@@ -85,6 +85,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   an https address, the page of an asset, `font:Pacifico`, and files that you have. For Kenney, itch.io and others a person downloads the file first.
   It answers with the size in metres, the clips, the names of the limbs, the licence, what it changed, and a picture in `.cache/look`.
   Look at it: a wrong front needs `--front`, a wrong size `--height`. `tools/bit add --help` shows all words, [`docs/assets.md`](docs/assets.md) all formats.
+- `tools/bit add dance.fbx --onto hero` gives the clips of one figure to another one, whatever its skeleton is.
 - `let fox = app.model("fox")` shows it. In `start` the model is whole. For that the engine runs `start` a second time when a game asks for models.
 - `app.scene.play(fox, "Run")` plays a clip and fades the old one out. `app.scene.play(fox, "Hit", once: true, then: "Run")` plays it one time,
   `part: "chest"` moves only that limb and what it carries, and `app.scene.blend(fox, "Walk", "Run", 0.4)` keeps two clips in step.
