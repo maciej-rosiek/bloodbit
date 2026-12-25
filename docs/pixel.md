@@ -51,6 +51,7 @@ screen.follow(hero_at, app.seconds, low, high)                            // mov
 screen.shake(3.0)                                                         // ends by itself
 screen.light(at, 60.0); screen.dark(0x303050)                             // lights first, then the dark takes all else
 screen.over()                                                             // from here places count from the corner of the picture: points, words
+screen.whole = false                                                      // fills the window; else each pixel is the same whole number of pixels of the window
 screen.show(mut app)                                                      // the last call of a turn; `pixel.sheet(320, 180)` is a picture without a window
 
 screen.mouse(app)                                                         // the place of the world below the mouse or the finger
@@ -102,7 +103,8 @@ It climbs small steps, runs up slopes with an even speed, goes along with lifts 
 
 ## A game with a renderer or a synthesizer of its own
 
-`screen.take` shows a finished picture, and `screen.resize` changes its size with the window (`app.size()`). For music and motors that are made while the
+[`retro`](retro.md) has two: a world in 256 colours, and drawn figures with a dark line. For another one `screen.take` shows a finished picture, and
+`screen.resize` changes its size with the window (`app.size()`). For music and motors that are made while the
 game plays: `app.sounds.live(numbers)` in each turn, with as many numbers as `app.sounds.wanted(app.seconds)` says, 44100 for each second.
 
 ## How it works

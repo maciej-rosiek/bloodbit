@@ -1,0 +1,139 @@
+/// A chick that is drawn by the program, with a dark line round it. A click throws a seed, and the chick runs there and eats it. It grows a little each time.
+namespace chick
+
+const INK: u32 = 0x3a2440
+
+struct Seed { x: f32, y: f32, high: f32 = 90.0, fast: f32 = 0.0 }
+
+struct Chick {
+    canvas: retro.Canvas = retro.Canvas {}
+    picture: pixel.Screen
+    band: retro.Band = retro.Band {}
+    seeds: Vec<Seed> = []
+    x: f32 = 150.0
+    y: f32 = 215.0
+    /// 1 looks to the right, and between the two it turns round.
+    look: f32 = 1.0
+    size: f32 = 1.0
+    walk: f32 = 0.0
+    hurry: f32 = 0.0
+    /// 1 when it begins to peck.
+    peck: f32 = 0.0
+    eaten: i32 = 0
+}
+
+fn paint_meadow(mut c: retro.Canvas) {
+    let here = retro.spot(0.0, 0.0, 1.0)
+    let wide = c.right() - c.left
+    for i in 0u32..5 { c.box(here, 150.0, c.top + i.to_f32() * 40.0 + 195.0, wide + 9.0, 400.0, 0.0, [0x7cc8f4u32, 0x92d4f8, 0xaae0fa, 0xc4ecfa, 0xdcf6fa][i.to_u64()]) }
+    c.stamp_plain()
+    c.oval(here, 262.0, 52.0, 20.0, 20.0, 0xffdc50)
+    c.stamp(0xf0a838)
+    for (x, y) in [(20.0f32, 50.0f32), (170.0, 78.0), (370.0, 90.0), (-90.0, 92.0)] {
+        for (dx, r) in [(-16.0f32, 9.0f32), (0.0, 14.0), (16.0, 10.0)] { c.oval(here, x + dx, y - r * 0.4, r, r, 0xffffff, true) }
+        c.stick(here, x - 21.0, y + 3.0, x + 21.0, y + 3.0, 4.0, 4.0, 0xffffff, true)
+        c.stamp_plain()
+    }
+    for (x, r) in [(-60.0f32, 150.0f32), (190.0, 190.0), (400.0, 140.0)] { c.oval(here, x, 160.0 + r * 0.45, r, r * 0.55, 0x9cdc74, true); c.stamp_plain() }
+    c.box(here, 150.0, 250.0, wide + 9.0, 170.0, 0.0, 0x78cc58)
+    c.stamp_plain()
+    for i in 0u64..60 {
+        let (x, y) = (c.left + retro.scatter(i) * wide, 172.0 + retro.scatter(i + 100) * 128.0)
+        if i % 4 == 0 { c.oval(here, x, y, 2.6, 2.6, 0xffffff, true); c.oval(here, x, y, 1.0, 1.0, 0xffd040, true) } else { c.stick(here, x, y, x + 1.5, y - 4.0, 0.9, 0.5, 0x58b048, true) }
+    }
+    c.stamp_plain()
+    c.scenery = c.pixels.clone()
+}
+
+fn Chick.paint_chick(me: Chick, mut c: retro.Canvas) {
+    let hop = std.f32.abs(std.f32.sin(me.walk)) * me.hurry
+    c.shadow(me.x, me.y, 26.0 * me.size, 7.0 * me.size)
+    let body = c.snap(retro.spot(me.x, me.y - 8.0 * me.size - hop * 9.0, me.size))
+    // Flatter when it lands, and thinner in the middle of a turn.
+    body.wide *= if std.f32.abs(me.look) < 0.3 { 0.3 } else { me.look }
+    body.tall *= 0.94 + hop * 0.1
+    for side in [-1.0f32, 1.0] {
+        let step = std.f32.sin(me.walk * 2.0) * side * 6.0 * me.hurry
+        c.stick(body, side * 7.0, -6.0, side * 7.0 + step, 6.0, 2.0, 2.0, 0xf08c30, true)
+        c.stick(body, side * 7.0 + step, 6.0, side * 7.0 + step + 6.0, 7.0, 2.0, 1.6, 0xf08c30, true)
+    }
+    c.stick(body, -20.0, -24.0, -31.0, -34.0, 7.0, 2.0, 0xf8c030)
+    c.oval(body, 0.0, -22.0, 25.0, 21.0, 0xffd84c)
+    c.stamp(INK)
+    let bow = std.f32.sin(me.peck * std.f32.PI)
+    let head = body.inner(8.0 + bow * 12.0, -48.0 + bow * 28.0, bow * 0.9 * me.look)
+    for i in 0..3 { c.stick(head, -2.0, -16.0, -8.0 + i.to_f32() * 6.0, -26.0 + (i % 2).to_f32() * -3.0, 2.4, 1.4, 0xf8c030, true) }
+    c.oval(head, 0.0, 0.0, 19.0, 18.0, 0xffd84c)
+    c.stick(head, 17.0, 1.0, 27.0, 3.0, 5.0, 1.0, 0xf08c30)
+    c.stamp(INK)
+    c.oval(head, 7.0, -3.0, 4.2, 5.2, INK, true)
+    c.oval(head, 8.6, -5.0, 1.6, 1.8, 0xffffff, true)
+    c.oval(head, 3.0, 6.0, 4.0, 2.6, 0xff9c80, true)
+    c.stamp_plain()
+    c.stick(body, -8.0, -24.0, -14.0 - hop * 6.0, -18.0 - hop * 14.0, 9.0, 4.0, 0xf8c030)
+    c.stamp(INK)
+}
+
+fn Chick.live(mut me: Chick, seconds: f32) {
+    for i in 0..me.seeds.len() {
+        me.seeds[i].fast += 400.0 * seconds
+        me.seeds[i].high = std.f32.max(me.seeds[i].high - me.seeds[i].fast * seconds, 0.0)
+    }
+    if me.peck > 0.0 { me.peck = std.f32.max(me.peck - seconds * 3.0, 0.0); me.hurry = 0.0; return }
+    if me.seeds.is_empty() { me.hurry = retro.ease(me.hurry, 0.0, 10.0, seconds); return }
+    let seed = me.seeds[0]
+    let reach = 34.0 * me.size
+    let (dx, dy) = (seed.x - me.x, seed.y - me.y)
+    me.look = retro.ease(me.look, if dx < 0.0 { -1.0 } else { 1.0 }, 14.0, seconds)
+    let (gap, far) = (dx - if dx < 0.0 { -reach } else { reach }, std.f32.hypot(dx - if dx < 0.0 { -reach } else { reach }, dy))
+    if far > 4.0 {
+        let step = std.f32.min(130.0 * seconds / far, 1.0)
+        me.x += gap * step
+        me.y += dy * step
+        me.walk += seconds * 11.0
+        me.hurry = 1.0
+        return
+    }
+    if seed.high > 0.0 { return }
+    me.seeds = me.seeds[1..].to_vec()
+    me.eaten += 1
+    me.peck = 1.0
+    me.size = std.f32.min(me.size + 0.05, 1.5)
+    let note = [72i32, 74, 76, 79, 81][(me.eaten % 5).to_u64()]
+    me.band.play(retro.PLUCK, retro.pitch(note), retro.pitch(note), 0.5, 0.3, 0.15)
+    me.band.play(retro.HISS, 3000.0, 800.0, 0.08, 0.2, 0.12)
+}
+
+impl bloodbit.Game for Chick {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Chick" } }
+
+    fn start(mut app: bloodbit.App) -> Chick { Chick { picture: pixel.screen(mut app, 320, 180) } }
+
+    fn turn(mut me: Chick, mut app: bloodbit.App) {
+        if me.canvas.fill(app) { paint_meadow(mut me.canvas) }
+        if app.input.clicked(.Left) {
+            let at = me.picture.mouse(app)
+            let (x, y) = me.canvas.under(at.x / me.canvas.width.to_f32(), at.y / me.canvas.height.to_f32())
+            me.seeds.push(Seed { x, y: geo.clamp(y, 185.0, 285.0) })
+            me.band.play(retro.ROUND, 700.0, 350.0, 0.15, 0.2)
+        }
+        me.live(app.seconds)
+        me.canvas.begin()
+        for seed in me.seeds {
+            me.canvas.shadow(seed.x, seed.y, 5.0, 2.0)
+            me.canvas.oval(retro.spot(seed.x, seed.y - 3.0 - seed.high, 1.0), 0.0, 0.0, 3.4, 4.4, 0xe8b070)
+            me.canvas.stamp(INK)
+        }
+        me.paint_chick(mut me.canvas)
+        let words = if me.eaten == 0 { "THROW A SEED" } else { "${me.eaten}" }
+        me.canvas.write(150.0 - retro.written_width(words, 0.42, 10.0) * 0.5, 8.0, 0.42, words, 10.0, 0xffffff)
+        me.canvas.stamp(INK)
+        me.canvas.show(mut me.picture)
+        me.picture.show(mut app)
+        let sound = Vec.filled(app.sounds.wanted(app.seconds), 0.0f32)
+        for i in 0..sound.len() { sound[i] = retro.soften(me.band.next(1.0 / 44100.0)) }
+        app.sounds.live(sound)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Chick>() } }

@@ -1,0 +1,79 @@
+namespace retro
+
+const DT: f32 = 1.0 / 48000.0
+
+test "a wave has its pitch" {
+    let w = Wave {}
+    let rises: u64 = 0
+    let last: f32 = 1.0
+    for _ in 0..48000 {
+        w.step(440.0, DT)
+        if last < 0.0 && w.square() > 0.0 { rises += 1 }
+        last = w.square()
+        assert std.f32.abs(w.saw()) <= 1.0 && std.f32.abs(w.sine()) <= 1.0
+    }
+    assert rises >= 438 && rises <= 441
+}
+
+test "noise stays in range, varies, and repeats on every run" {
+    let a = Noise {}
+    let b = Noise {}
+    let sum: f32 = 0.0
+    let changes: u64 = 0
+    let last: f32 = 0.0
+    for _ in 0..10000 {
+        let x = a.next()
+        assert x == b.next()
+        assert x >= -1.0 && x <= 1.0
+        if (x < 0.0) != (last < 0.0) { changes += 1 }
+        sum += x
+        last = x
+    }
+    assert std.f32.abs(sum / 10000.0) < 0.05
+    assert changes > 4000
+}
+
+test "a follower arrives without passing its target" {
+    let f = Follower {}
+    let last: f32 = 0.0
+    for _ in 0..4800 {
+        let now = f.follow(1.0, 100.0, DT)
+        assert now >= last && now <= 1.0
+        last = now
+    }
+    assert last > 0.99
+    // However few samples there are, it never overshoots.
+    let quick = Follower {}
+    assert quick.follow(1.0, 100000.0, 0.1) == 1.0
+}
+
+test "a beep sounds for its length, ends softly, and gives way to the next" {
+    let b = Beeper {}
+    assert b.next(DT) == 0.0
+    b.play(880.0, 0.1)
+    let loud: u64 = 0
+    let last: f32 = 0.0
+    for _ in 0..9600 {
+        let x = b.next(DT)
+        if x != 0.0 {
+            loud += 1
+            last = x
+        }
+    }
+    assert loud >= 4798 && loud <= 4802
+    assert std.f32.abs(last) < 0.01
+    b.play(440.0, 1.0)
+    assert std.f32.abs(b.next(DT)) == 1.0
+}
+
+test "a fade starts at one and dies away" {
+    assert fade(0.0, 0.1) == 1.0
+    assert fade(0.1, 0.1) < 0.4 && fade(0.1, 0.1) > 0.3
+    assert fade(-0.1, 0.1) == 0.0 && fade(1.0, 0.1) == 0.0
+}
+
+test "loud mixes are bent and quiet ones are kept" {
+    assert std.f32.abs(soften(0.01) - 0.01) < 0.001
+    assert soften(4.0) < 1.5 && soften(4.0) > soften(2.0)
+    assert soften(-1.0) == -soften(1.0)
+}

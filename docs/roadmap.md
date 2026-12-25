@@ -54,6 +54,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | Games of pixels: sprites and maps from text, words, light, dust, a picture that follows (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
+| The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
@@ -114,6 +115,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 - **Terrain**, and **ways to walk**: package `ways` is there (`docs/ways.md`), its example `town` is not finished.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
+- **In two dimensions** ([pixel.md](pixel.md)): walls that throw shadows in the light, sprites and maps from picture files, tiles that are slopes, paths over a map, water that carries, and a step on many threads.
 - **Voxels**: clear voxels, strain (a beam that breaks under its load), and a mesh with pictures turned into voxels.
 
 ## Large goals

@@ -1,0 +1,111 @@
+namespace retro
+
+fn painted(c: Canvas, color: u32) -> u64 {
+    let n: u64 = 0
+    for i in 0..(c.width * c.height).to_u64() {
+        if c.pixels[i] == stored(color) { n += 1 }
+    }
+    n
+}
+
+test "the middle square is always in view, however wide or tall the window" {
+    let c = [Canvas {}]
+    for size in [(640i32, 300i32), (300, 640), (330, 330), (900, 340)] {
+        c[0].fit(size.0, size.1)
+        assert c[0].left <= 0.01 && c[0].top <= 0.01
+        assert c[0].right() >= CORE - 0.01 && c[0].bottom() >= CORE - 0.01
+        let corner = c[0].under(0.0, 0.0)
+        assert std.f32.abs(corner.0 - c[0].left) < 0.01 && std.f32.abs(corner.1 - c[0].top) < 0.01
+    }
+}
+
+test "a picture never outgrows its room" {
+    let c = [Canvas {}]
+    c[0].fit(2000, 2000)
+    assert c[0].width * c[0].height <= ROOM
+}
+
+test "a stamp puts one line round overlapping shapes and leaves the layer clear" {
+    let c = [Canvas {}]
+    c[0].fit(300, 300)
+    let s = spot(150.0, 150.0, 1.0)
+    c[0].oval(s, -10.0, 0.0, 20.0, 20.0, 0xff0000, true)
+    c[0].oval(s, 10.0, 0.0, 20.0, 20.0, 0xff0000, true)
+    c[0].stamp(0x112233)
+    let red = painted(c[0], 0xff0000)
+    let line = painted(c[0], 0x112233)
+    assert red > 1900 && red < 2100
+    // About as long as the way round both, with nothing in between.
+    assert line > 120 && line < 180
+    for i in 0u64..90000 { assert c[0].layer[i] == 0 }
+}
+
+test "shapes past the edges are cut off, not wrapped round" {
+    let c = [Canvas {}]
+    c[0].fit(300, 300)
+    c[0].oval(spot(0.0, 150.0, 1.0), 0.0, 0.0, 30.0, 30.0, 0x00ff00, true)
+    c[0].stick(spot(300.0, 0.0, 1.0), -400.0, -50.0, 400.0, -50.0, 9.0, 9.0, 0x00ff00, true)
+    c[0].stamp_plain()
+    for y in 0u64..300 { assert c[0].pixels[y * 300 + 299] == 0 }
+    assert painted(c[0], 0x00ff00) > 1300
+}
+
+test "a turned spot carries its points with it" {
+    let s = Spot { x: 10.0, y: 20.0, wide: 2.0, tall: 1.0, turn: std.f32.HALF_PI }
+    let p = s.at(5.0, 0.0)
+    assert std.f32.abs(p.0 - 10.0) < 0.001 && std.f32.abs(p.1 - 30.0) < 0.001
+}
+
+test "a finger presses once and lifts once" {
+    let f = Finger {}
+    f.update(5.0, 5.0, true)
+    assert f.pressed && f.down && !f.lifted
+    f.update(9.0, 5.0, true)
+    assert !f.pressed && f.near(5.0, 5.0, 4.0) && !f.near(5.0, 5.0, 3.9)
+    f.update(9.0, 5.0, false)
+    assert f.lifted && !f.down
+}
+
+test "dice are fair enough and repeat themselves" {
+    let d = dice(0)
+    let e = dice(0)
+    let seen: [u64; 6] = [0; 6]
+    for _ in 0u32..6000 {
+        let n = d.roll(6)
+        assert n == e.roll(6)
+        seen[n] += 1
+    }
+    for n in seen { assert n > 850 && n < 1150 }
+}
+
+test "notes have their pitch, wait their turn and then end" {
+    assert std.f32.abs(pitch(69) - 440.0) < 0.01 && std.f32.abs(pitch(57) - 220.0) < 0.01
+    let b = Band {}
+    b.play(ROUND, 440.0, 440.0, 0.2, 0.5, 0.1)
+    let dt = 1.0 / 48000.0
+    for _ in 0u32..4700 { assert b.next(dt) == 0.0 }
+    let peak: f32 = 0.0
+    let last: f32 = 0.0
+    let crossings: u32 = 0
+    for _ in 0u32..9800 {
+        let x = b.next(dt)
+        peak = std.f32.max(peak, std.f32.abs(x))
+        if x * last < 0.0 { crossings += 1 }
+        last = x
+    }
+    // 440 waves a second for a fifth of one cross zero 176 times.
+    assert peak > 0.4 && peak <= 0.5 && crossings > 170 && crossings < 180
+    for _ in 0u32..1000 { assert b.next(dt) == 0.0 }
+}
+
+test "every digit can be written" {
+    let c = [Canvas {}]
+    c[0].fit(300, 300)
+    for text in ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] {
+        c[0].write(100.0, 100.0, 1.0, text, 8.0, 0x0000ff)
+        c[0].stamp_plain()
+        assert painted(c[0], 0x0000ff) > 700
+        for i in 0u64..90000 { c[0].pixels[i] = 0 }
+    }
+    assert written_width("10", 1.0, 8.0) > written_width("1", 1.0, 8.0)
+}

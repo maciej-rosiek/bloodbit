@@ -37,6 +37,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
 - `sh tools/web.sh NAMES`: the web page of a game in `dist/NAME-web`. Needs `wasm-ld` and Rust. One at a time in a checkout.
+  A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `python3 tools/compare.py FOLDER [NAMES]`: compares pictures with `docs/pictures`.
@@ -111,6 +112,7 @@ In two dimensions the same is a `flat.Space`, see below.
 
 [`docs/pixel.md`](docs/pixel.md) has all on one page: `pixel` paints a small picture with sprites, maps, words and light, `flat` is the physics and a character
 that runs and jumps. `examples/cave` is a platform game, `examples/pinball` and `examples/toys` show the physics. A sprite is text in the code, so there are no files.
+[`docs/retro.md`](docs/retro.md) is for the look of old computers: a road or a town in 256 colours (`examples/drive`), figures drawn with a dark line (`examples/chick`), tunes and motors.
 
 ## Run without a window
 
@@ -134,7 +136,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
 `web` (the page of a browser in place of the system), `assets` (models, clips and pictures in the form of the engine), `engine` (menus, text and pictures in the shape of Godot; `App.menu` is its short API), `host` (the main loop) and `hot` (new code in a running game).
 `voxel` is optional, and no other package names it: worlds of voxels that break, see [`docs/voxel.md`](docs/voxel.md).
-`pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](docs/pixel.md).
+`pixel` and `flat` are optional too: pictures of pixels and physics in two dimensions, see [`docs/pixel.md`](docs/pixel.md). `retro` too, see [`docs/retro.md`](docs/retro.md).
 For assets: `bring` is `tools/bit add`, and `look` paints its pictures. For agents: `bit` is the command `tools/bit`, and `agent` is its part in the game. Both work in `dist/live/GAME`: a copy of the sources, the
 library, the input so far (`tape`), the last pictures and the `log`.
 

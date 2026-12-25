@@ -1,0 +1,163 @@
+/// A road without an end, in the 256 colours of an old computer. A and D steer, coins give points, and grass is slow.
+namespace drive
+
+/// The colours come in ramps of four shades, and these are the lightest ones.
+const RAMPS: [u32; 9] = [0x74747e, 0x6cc04c, 0xf04a3c, 0x8cd0ff, 0xffffff, 0xb47840, 0xffd838, 0x38384a, 0x40944a]
+const ROAD: u8 = 0
+const GRASS: u8 = 1
+const RED: u8 = 2
+const SKY: u8 = 3
+const WHITE: u8 = 4
+const WOOD: u8 = 5
+const GOLD: u8 = 6
+const DARK: u8 = 7
+const LEAF: u8 = 8
+
+const PALM: [str; 12] = [
+    "..ggg..ggg..",
+    ".gGGGggGGGg.",
+    "gGg.gGGg.gGg",
+    "gg.gGbbGg.gg",
+    "g..gg.b.gg.g",
+    "...g..b..g..",
+    "......b.....",
+    ".....bb.....",
+    ".....b......",
+    ".....b......",
+    ".....b......",
+    "....bbb.....",
+]
+
+const COIN: [str; 7] = ["..yyy..", ".yYYYy.", "yYYyyYy", "yYyyyYy", "yYyyYYy", ".yYYYy.", "..yyy.."]
+
+/// Metres between two coins.
+const STEP: f32 = 45.0
+
+struct Drive {
+    screen: retro.Screen = retro.Screen {}
+    picture: pixel.Screen
+    colours: [u8; 768]
+    car: retro.Mesh
+    /// Metres along the road, and to the right of its middle.
+    far: f32 = 60.0
+    side: f32 = 1.5
+    speed: f32 = 0.0
+    lean: f32 = 0.0
+    passed: u64 = 1
+    points: i32 = 0
+    motor: retro.Wave = retro.Wave {}
+    bell: retro.Beeper = retro.Beeper {}
+}
+
+fn palette() -> [u8; 768] {
+    let out: [u8; 768] = [0; 768]
+    for ramp in 0u64..9 { for level in 0u64..4 { for part in 0u64..3 {
+        let full = (RAMPS[ramp] >> (16 - part.to_u32() * 8) & 255).to_f32()
+        out[(ramp * 4 + level) * 3 + part] = (full * (0.58 + level.to_f32() * 0.14)).to_u8()
+    } } }
+    out
+}
+
+fn build_car() -> retro.Mesh {
+    let car = retro.Mesh {}
+    for (x, z) in [(-1.2f32, -0.9f32), (-1.2, 0.9), (1.2, -0.9), (1.2, 0.9)] { car.box(geo.vec3(x, 0.35, z), geo.vec3(0.7, 0.7, 0.3), DARK) }
+    car.box(geo.vec3(0.0, 0.65, 0.0), geo.vec3(3.8, 0.5, 1.7), RED)
+    car.beam(retro.Section { x: -1.3, low: 0.9, high: 1.35, left: -0.7, right: 0.7 }, retro.Section { x: 0.8, low: 0.9, high: 1.0, left: -0.8, right: 0.8 }, DARK)
+    car.box(geo.vec3(-0.6, 1.4, 0.0), geo.vec3(1.2, 0.12, 1.3), RED)
+    for z in [-0.6f32, 0.6] { car.box(geo.vec3(-1.91, 0.75, z), geo.vec3(0.05, 0.2, 0.35), GOLD) }
+    car
+}
+
+/// Where the middle of the road is, and which way it goes there.
+fn middle(far: f32) -> f32 { 18.0 * std.f32.sin(far / 70.0) + 7.0 * std.f32.sin(far / 31.0) }
+fn way(far: f32) -> f32 { std.f32.atan2(middle(far + 1.0) - middle(far - 1.0), 2.0) }
+
+/// How far to the right of the middle a coin lies.
+fn coin_side(number: u64) -> f32 { retro.scatter(number) * 7.0 - 3.5 }
+
+fn Drive.steer(mut me: Drive, wish: f32, seconds: f32) {
+    me.speed = retro.ease(me.speed, if std.f32.abs(me.side) > 5.2 { 11.0 } else { 32.0 }, 1.2, seconds)
+    let bend = way(me.far + 4.0) - way(me.far)
+    me.lean = retro.ease(me.lean, wish * 0.22, 8.0, seconds)
+    me.far += me.speed * seconds
+    me.side = geo.clamp(me.side + (me.lean * 1.4 - bend * 0.8) * me.speed * seconds, -11.0, 11.0)
+    let now = (me.far / STEP).to_u64()
+    if now == me.passed { return }
+    me.passed = now
+    if std.f32.abs(me.side - coin_side(now)) < 1.7 { me.points += 1; me.bell.play(1200.0, 0.18) }
+}
+
+fn strip(from_: f32, to: f32, left: f32, right: f32) -> [geo.Vec3; 4] {
+    [geo.vec3(from_, 0.0, middle(from_) + left), geo.vec3(to, 0.0, middle(to) + left), geo.vec3(to, 0.0, middle(to) + right), geo.vec3(from_, 0.0, middle(from_) + right)]
+}
+
+fn ink(letter: u8) -> u8 { match letter { 'g' => retro.shade(LEAF, 1), 'G' => retro.shade(LEAF, 3), 'b' => retro.shade(WOOD, 2), 'y' => retro.shade(GOLD, 1), 'Y' => retro.shade(GOLD, 3), _ => 255 } }
+
+fn Drive.paint(mut me: Drive) {
+    let tall = me.screen.height.to_f32()
+    let back = me.far - 7.5
+    let eye = retro.Camera {
+        at: geo.vec3(back, 3.4, middle(back) + me.side * 0.8), heading: way(me.far + 8.0) * 0.9
+        focal: tall * 0.85, horizon: tall * 0.4, right: me.screen.width, bottom: me.screen.height
+    }
+    for level in 0i32..4 { me.screen.band(level * 24, 24, retro.shade(SKY, level.to_u8())) }
+    me.screen.disc(230 - (eye.heading * 160.0).to_i32(), 50, 15, retro.shade(GOLD, 3))
+    me.screen.band(96, 144, retro.shade(GRASS, 2))
+    me.screen.forget_depth(eye)
+    let first = (back / 6.0).to_i32()
+    for i in 0i32..34 {
+        let number = first + 33 - i
+        let (near, end) = (number.to_f32() * 6.0, number.to_f32() * 6.0 + 6.0)
+        let odd = (number % 2).to_u8()
+        me.screen.face(eye, strip(near, end, -150.0, 150.0), retro.shade(GRASS, 2 + odd), false)
+        me.screen.face(eye, strip(near, end, -5.6, 5.6), if odd == 1 { retro.shade(RED, 3) } else { retro.shade(WHITE, 3) }, false)
+        me.screen.face(eye, strip(near, end, -5.0, 5.0), retro.shade(ROAD, 2 + odd), false)
+        if odd == 1 { me.screen.face(eye, strip(near, end, -0.12, 0.12), retro.shade(WHITE, 3), false) }
+        if number % 3 == 0 {
+            let side = if number % 2 == 0 { 9.0f32 } else { -9.0 } * (1.0 + retro.scatter(number.to_u64()))
+            me.screen.sprite(eye, PALM, geo.vec3(near, 0.0, middle(near) + side), 6.5, ink)
+        }
+    }
+    for i in me.passed + 1..me.passed + 5 {
+        let far = i.to_f32() * STEP
+        me.screen.sprite(eye, COIN, geo.vec3(far, 0.4, middle(far) + coin_side(i)), 1.3, ink)
+    }
+    let place = middle(me.far) + me.side
+    me.screen.face(eye, [geo.vec3(me.far - 2.0, 0.0, place - 1.1), geo.vec3(me.far + 2.0, 0.0, place - 1.1), geo.vec3(me.far + 2.0, 0.0, place + 1.1), geo.vec3(me.far - 2.0, 0.0, place + 1.1)], retro.shade(ROAD, 0), false)
+    me.screen.model(eye, me.car, geo.vec3(me.far, 0.0, place), way(me.far) + me.lean)
+    me.screen.label(8 - me.screen.side, 8, "COINS ${me.points}", retro.shade(GOLD, 3), retro.shade(DARK, 0), 2)
+    me.screen.title(160, 224, "A D  STEER", retro.shade(WHITE, 3), retro.shade(DARK, 0))
+}
+
+fn Drive.sing(mut me: Drive, count: u64) -> Vec<f32> {
+    let out = Vec.filled(count, 0.0f32)
+    let each = 1.0 / 44100.0
+    for i in 0..count {
+        me.motor.step(38.0 + me.speed * 3.2, each)
+        out[i] = retro.soften(me.motor.saw() * 0.05 + me.bell.next(each) * 0.25)
+    }
+    out
+}
+
+impl bloodbit.Game for Drive {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Drive" } }
+
+    fn start(mut app: bloodbit.App) -> Drive {
+        app.touch([])
+        let me = Drive { picture: pixel.screen(mut app, 320, 240), colours: palette(), car: build_car() }
+        me.picture.whole = false
+        me
+    }
+
+    fn turn(mut me: Drive, mut app: bloodbit.App) {
+        me.steer(app.input.way().x, app.seconds)
+        let size = app.size()
+        me.screen.fit(size.x, size.y, 2)
+        me.paint()
+        me.screen.show(mut me.picture, me.colours)
+        me.picture.show(mut app)
+        app.sounds.live(me.sing(app.sounds.wanted(app.seconds)))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Drive>() } }

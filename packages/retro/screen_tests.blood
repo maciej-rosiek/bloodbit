@@ -1,0 +1,107 @@
+namespace retro
+
+fn near(a: f32, b: f32) -> bool {
+    std.f32.abs(a - b) < 0.001
+}
+
+fn color_at(s: Screen, x: i32, y: i32) -> u8 {
+    s.pixels[(y * WIDTH + x).to_u64()]
+}
+
+const EYE: Camera = Camera { at: geo.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, heading: 0.0 }
+
+/// A wall across the view, `far` metres ahead.
+fn wall(far: f32) -> [geo.Vec3; 4] {
+    [geo.vec3(far, 0.0, -2.0), geo.vec3(far, 2.0, -2.0), geo.vec3(far, 2.0, 2.0), geo.vec3(far, 0.0, 2.0)]
+}
+
+test "a wall lands where perspective puts it" {
+    let s = Screen {}
+    s.face(EYE, wall(10.0), 9, true)
+    // 2 metres at 10 metres is 40 pixels.
+    assert color_at(s, 160, 100) == 9
+    assert color_at(s, 121, 100) == 9 && color_at(s, 118, 100) == 0
+    assert color_at(s, 160, 81) == 9 && color_at(s, 160, 78) == 0
+}
+
+test "near things hide far ones, whichever is painted first" {
+    let s = Screen {}
+    s.face(EYE, wall(5.0), 7, true)
+    s.face(EYE, wall(10.0), 9, true)
+    assert color_at(s, 160, 100) == 7
+    s.face(EYE, wall(3.0), 8, true)
+    assert color_at(s, 160, 100) == 8
+}
+
+test "shapes behind the eye are cut off instead of turning inside out" {
+    let s = Screen {}
+    s.face(EYE, wall(-5.0), 9, true)
+    assert color_at(s, 160, 100) == 0
+    s.face(EYE, [geo.vec3(-5.0, 0.0, -1.0), geo.vec3(20.0, 0.0, -1.0), geo.vec3(20.0, 0.0, 1.0), geo.vec3(-5.0, 0.0, 1.0)], 4, false)
+    assert color_at(s, 160, 239) == 4
+    assert color_at(s, 160, 90) == 0
+}
+
+test "a mirror swaps left and right" {
+    let s = Screen {}
+    let right = [geo.vec3(10.0, 0.0, 3.0), geo.vec3(10.0, 2.0, 3.0), geo.vec3(10.0, 2.0, 5.0), geo.vec3(10.0, 0.0, 5.0)]
+    s.face(EYE, right, 9, true)
+    assert color_at(s, 240, 100) == 9
+    s.face(Camera { mirror: true, ..EYE }, right, 5, true)
+    assert color_at(s, 80, 100) == 5
+}
+
+test "painting past the edges is safe" {
+    let s = Screen {}
+    s.rect(-50, -50, 1000, 1000, 3)
+    s.line(-100.0, -100.0, 900.0, 900.0, 2)
+    s.disc(0, 239, 30, 1)
+    s.text(300, 235, "OUT", 4, 3)
+    assert color_at(s, 319, 0) == 3
+}
+
+test "text prints its letters" {
+    let s = Screen {}
+    s.text(0, 0, "I", 6)
+    assert color_at(s, 2, 3) == 6 && color_at(s, 0, 3) == 0
+    assert text_width("ABC", 2) == 34
+}
+
+test "pointing finds the same unit whatever size the readouts have" {
+    let s = Screen {}
+    assert s.under(0.5, 0.5).0 == 160 && s.under(0.5, 0.5).1 == 120
+    s.fit(1600.0, 800.0, 2)
+    assert s.under(0.5, 0.5).0 == 160 && s.under(0.0, 0.0).0 == -s.side
+    s.zoom(1)
+    assert s.under(0.5, 0.5).0 == 160
+}
+
+test "a picture on the window has the colours of the palette" {
+    let s = Screen {}
+    s.put(7, 5, 9)
+    let palette: [u8; 768] = [0; 768]
+    palette[27] = 200
+    palette[28] = 100
+    palette[29] = 50
+    let to = pixel.sheet(8, 8)
+    s.show(mut to, palette)
+    assert to.width == 320 && to.seen(geo.vec2(7.0, 5.0)) == 0xc86432 && to.seen(geo.vec2(8.0, 5.0)) == 0
+    let c = Canvas {}
+    c.fit(300, 300)
+    c.oval(spot(150.0, 150.0, 1.0), 0.0, 0.0, 20.0, 20.0, 0xc86432, true)
+    c.stamp_plain()
+    c.show(mut to)
+    assert to.width == 300 && to.seen(geo.vec2(150.0, 150.0)) == 0xc86432
+}
+
+test "scatter stays between 0 and 1 and varies" {
+    let low: f32 = 1.0
+    let high: f32 = 0.0
+    for i in 0u64..200 {
+        let v = scatter(i)
+        assert v >= 0.0 && v < 1.0
+        low = std.f32.min(low, v)
+        high = std.f32.max(high, v)
+    }
+    assert low < 0.1 && high > 0.9
+}

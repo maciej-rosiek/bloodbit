@@ -1,5 +1,6 @@
 #!/bin/sh
 # Makes games for web browsers: `sh tools/web.sh cube coins`, or in a game of your own `sh bloodbit/tools/web.sh game`. Each folder dist/NAME-web is a whole static site.
+# A folder `web` in the package goes there as well: icons and the like, and `head.html` with the title and what else belongs into the head of the page.
 # Beside the tools of setup.sh it needs Node 22, wasm-ld (Ubuntu: apt install lld, macOS: brew install lld) and Rust: the first run builds naga, which turns the shaders into those of browsers.
 set -e
 . "$(dirname "$0")/env.sh"
@@ -12,8 +13,11 @@ if [ -z "$BLOOD_WASM_LD" ]; then
     done
 fi
 
+# The folder of a package: `game` may also lie deeper, as `racer/game` with the name `racer`.
+folder_of() { grep -l "name: \"$1\"" "examples/$1/package.blood" "$1/package.blood" ./*/package.blood ./*/*/package.blood 2>/dev/null | head -1 | xargs dirname; }
+
 write_entry() {
-    lines=$(find "examples/$1" "$1" -name '*.blood' 2>/dev/null | xargs grep -hoE 'impl bloodbit\.(Game|Crowd<[A-Za-z0-9_.]*>) for [A-Za-z0-9_]*' | head -1)
+    lines=$(find "$(folder_of "$1")" -name '*.blood' 2>/dev/null | xargs grep -hoE 'impl bloodbit\.(Game|Crowd<[A-Za-z0-9_.]*>) for [A-Za-z0-9_]*' | head -1)
     game=$(echo "$lines" | sed -nE "s/.*Game for (.*)/$1.\\1/p; s/.*Crowd<(.*)> for (.*)/bloodbit.Herd<$1.\\1, $1.\\2>/p")
     [ -n "$game" ] || { echo "No 'impl bloodbit.Game for' in $1." >&2; exit 1; }
     mkdir -p "$bloodbit/packages/entry_$1"
@@ -48,6 +52,8 @@ build_site() {
     blood build "entry_$1" --target wasm32-unknown-unknown --emit cdylib --release -o "$to/game.wasm"
     sh "$bloodbit/tools/data.sh" "$1" "$to"
     cp "$bloodbit"/packages/web/page/* "$to/"
+    own="$(folder_of "$1")/web"
+    [ ! -d "$own" ] || cp "$own"/* "$to/"
     node "$bloodbit/tools/page.mjs" "$to"
     echo "The game is in $to. Try it: node $bloodbit/tools/browser.mjs $to --serve"
 }

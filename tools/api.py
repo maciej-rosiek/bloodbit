@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 HOME = Path(__file__).resolve().parent.parent
-PACKAGES = ["bloodbit", "ecs", "bump", "voxel", "geo", "flat", "pixel"]
+PACKAGES = ["bloodbit", "ecs", "bump", "voxel", "geo", "flat", "pixel", "retro"]
 DOCUMENTS = [HOME / "AGENTS.md", HOME / "README.md", *sorted((HOME / "docs").glob("*.md"))]
 BEGIN = re.compile(r"(?:@\w+(?:\([^)]*\))?\s*)*pub (fn|struct|enum|trait|const)\s+([\w.]+)")
 CALLS = {"scene": "Scene", "input": "Input", "sounds": "Sounds", "menu": "Menu", "app": "App"}

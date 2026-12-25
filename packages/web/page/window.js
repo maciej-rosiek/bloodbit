@@ -65,6 +65,9 @@ function padWatcher(waiting) {
     };
 }
 
+/// The buttons that pause or change the view are small and above, where no thumb lies.
+const CORNERS = { 4: "above", 6: "above first" };
+
 /// Sticks and buttons for fingers, which act as the gamepad of the first seat.
 function layGlass(waiting, stick, lines) {
     document.querySelectorAll(".glass").forEach((old) => old.remove());
@@ -94,14 +97,16 @@ function layGlass(waiting, stick, lines) {
             piece.style.setProperty(`--${name}`, `${(value / long) * half}px`);
         });
     });
-    lines.split("\n").filter(Boolean).forEach((line, row) => {
+    let row = 0;
+    lines.split("\n").filter(Boolean).forEach((line) => {
         const button = parseInt(line, 10);
         let was = false;
-        const piece = add("button", line.slice(line.indexOf(" ") + 1), (_, event) => {
+        const corner = CORNERS[button];
+        const piece = add(corner ? `button ${corner}` : "button", line.slice(line.indexOf(" ") + 1), (_, event) => {
             if (Boolean(event) !== was) waiting.push({ kind: PAD, key: 0, button, pressed: Number(!was) });
             was = Boolean(event);
         });
-        piece.style.setProperty("--row", row);
+        if (!corner) piece.style.setProperty("--row", row++);
     });
 }
 

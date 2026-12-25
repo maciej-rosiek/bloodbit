@@ -1,0 +1,82 @@
+/// Notes and noises, made one sample at a time.
+namespace retro
+
+/// What a note is made of.
+pub const ROUND: u32 = 0
+pub const PLUCK: u32 = 1
+pub const BUZZ: u32 = 2
+pub const HISS: u32 = 3
+const NOTES: u64 = 20
+
+/// One note of a `Band`.
+@derive(Copy) pub struct Note {
+    pub kind: u32 = 0
+    /// The pitch slides from one to the other, in cycles a second.
+    pub from: f32 = 0.0
+    pub to: f32 = 0.0
+    pub length: f32 = 0.0
+    pub loud: f32 = 0.0
+    /// Seconds since it began. Below 0 it is still to come.
+    pub since: f32 = 0.0
+    pub phase: f32 = 0.0
+    pub dull: f32 = 0.0
+}
+
+/// Plays many notes at once.
+pub struct Band {
+    pub notes: [Note; 20] = [Note {}; 20]
+    pub hiss: Dice = Dice {}
+}
+
+/// Starts a note `wait` seconds from now. When all are busy it takes the place of the oldest.
+pub fn Band.play(mut b: Band, kind: u32, from: f32, to: f32, length: f32, loud: f32, wait: f32 = 0.0) {
+    let best: u64 = 0
+    let most: f32 = -1000.0
+    for i in 0..NOTES {
+        let n = b.notes[i]
+        let left = n.since - n.length + if n.since >= n.length { 1000.0 } else { 0.0 }
+        if left > most {
+            most = left
+            best = i
+        }
+    }
+    b.notes[best] = Note { kind, from, to, length, loud, since: -wait }
+}
+
+pub fn Band.next(mut b: Band, dt: f32) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..NOTES {
+        if b.notes[i].since >= b.notes[i].length {
+            continue
+        }
+        b.notes[i].since += dt
+        let n = b.notes[i]
+        if n.since < 0.0 {
+            continue
+        }
+        let k = n.since / n.length
+        b.notes[i].phase = std.f32.fract(n.phase + std.f32.lerp(n.from, n.to, k) * dt)
+        let wave = std.f32.sin(n.phase * std.f32.TAU)
+        let shape: f32 = match n.kind {
+            // Rich when struck, then rounder.
+            1 => wave + std.f32.sin(n.phase * std.f32.TAU * 2.0) * 0.5 * (1.0 - k) + std.f32.sin(n.phase * std.f32.TAU * 3.0) * 0.25 * (1.0 - k) * (1.0 - k)
+            2 => {
+                let dull = n.dull + (n.phase * 2.0 - 1.0 - n.dull) * std.f32.min(9000.0 * dt, 1.0)
+                b.notes[i].dull = dull
+                dull
+            }
+            3 => {
+                let raw = b.hiss.roll(2001).to_f32() * 0.001 - 1.0
+                let dull = n.dull + (raw - n.dull) * std.f32.min(std.f32.lerp(n.from, n.to, k) * std.f32.TAU * dt, 1.0)
+                b.notes[i].dull = dull
+                dull * 1.6
+            }
+            _ => wave
+        }
+        // Rises in a moment and dies away, so nothing clicks.
+        let rise = std.f32.min(n.since * 220.0, 1.0)
+        let fall = if n.kind == PLUCK { (1.0 - k) * (1.0 - k) } else { std.f32.min((1.0 - k) * 2.5, 1.0) }
+        sum += shape * rise * fall * n.loud
+    }
+    sum
+}

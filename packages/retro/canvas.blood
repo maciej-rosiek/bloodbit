@@ -1,0 +1,372 @@
+/// A canvas of pixels, and shapes that turn into sprites.
+///
+/// Places are measured in units. A square of 300 by 300 units is always in view, and a wider or
+/// taller window shows more around it. Colours are written 0xRRGGBB.
+///
+/// Shapes go to a clear layer first. `stamp` puts what is there on the picture, with a dark line
+/// around it, so any pile of shapes ends up as one sprite.
+namespace retro
+
+/// The square that is always in view.
+pub const CORE: f32 = 300.0
+/// The most pixels a picture can have.
+pub const ROOM: i32 = 320000
+const SOLID: u32 = 0xff000000
+
+pub struct Canvas {
+    pub pixels: Vec<u32> = []
+    /// The scenery, painted once for each size of the window.
+    pub scenery: Vec<u32> = []
+    /// Where shapes wait to be stamped. 0 is clear.
+    pub layer: Vec<u32> = []
+    pub width: i32 = 0
+    pub height: i32 = 0
+    /// Pixels to a unit.
+    pub scale: f32 = 1.0
+    /// The unit at the left edge, and at the top.
+    pub left: f32 = 0.0
+    pub top: f32 = 0.0
+    /// The part of the layer in use, in pixels.
+    pub x0: i32 = 0
+    pub y0: i32 = 0
+    pub x1: i32 = 0
+    pub y1: i32 = 0
+}
+
+/// Where a drawing goes: moved, sized, squashed and turned.
+@derive(Copy) pub struct Spot {
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub wide: f32 = 1.0
+    pub tall: f32 = 1.0
+    /// In radians, clockwise.
+    pub turn: f32 = 0.0
+}
+
+pub fn spot(x: f32, y: f32, size: f32) -> Spot {
+    Spot { x, y, wide: size, tall: size }
+}
+
+/// Where a point of the drawing ends up.
+pub fn Spot.at(s: Spot, x: f32, y: f32) -> (f32, f32) {
+    let cos = std.f32.cos(s.turn)
+    let sin = std.f32.sin(s.turn)
+    let px = x * s.wide
+    let py = y * s.tall
+    (s.x + px * cos - py * sin, s.y + px * sin + py * cos)
+}
+
+/// A place inside this one, turned some more.
+pub fn Spot.inner(s: Spot, x: f32, y: f32, turn: f32) -> Spot {
+    let p = s.at(x, y)
+    Spot { x: p.0, y: p.1, wide: s.wide, tall: s.tall, turn: s.turn + turn }
+}
+
+/// Takes the shape of a picture of this many pixels, of which there must not be more than `ROOM`.
+pub fn Canvas.fit(mut c: Canvas, width: i32, height: i32) {
+    c.width = std.num.clamp(width, 60, 2000)
+    c.height = std.num.clamp(height, 60, ROOM / c.width)
+    let count = (c.width * c.height).to_u64()
+    c.pixels = Vec.filled(count, 0u32)
+    c.scenery = Vec.filled(count, 0u32)
+    c.layer = Vec.filled(count, 0u32)
+    c.scale = std.num.min(c.width, c.height).to_f32() / CORE
+    c.left = (CORE - c.width.to_f32() / c.scale) * 0.5
+    // On an upright phone most of the spare room goes above, so that hands reach the food.
+    c.top = (CORE - c.height.to_f32() / c.scale) * 0.6
+    c.clear_layer()
+}
+
+fn Canvas.clear_layer(mut c: Canvas) {
+    c.x0 = c.width
+    c.y0 = c.height
+    c.x1 = 0
+    c.y1 = 0
+}
+
+pub fn Canvas.right(c: Canvas) -> f32 {
+    c.left + c.width.to_f32() / c.scale
+}
+
+pub fn Canvas.bottom(c: Canvas) -> f32 {
+    c.top + c.height.to_f32() / c.scale
+}
+
+/// Where a pointer is, given how far across and down the picture it is from 0 to 1.
+pub fn Canvas.under(c: Canvas, across: f32, down: f32) -> (f32, f32) {
+    (c.left + across * c.width.to_f32() / c.scale, c.top + down * c.height.to_f32() / c.scale)
+}
+
+/// The spot moved onto whole pixels, so that a still sprite does not shimmer.
+pub fn Canvas.snap(c: Canvas, s: Spot) -> Spot {
+    let out = s
+    out.x = std.f32.round((s.x - c.left) * c.scale) / c.scale + c.left
+    out.y = std.f32.round((s.y - c.top) * c.scale) / c.scale + c.top
+    out
+}
+
+/// Takes the shape of the window, with pixels as large as whole pixels of the screen allow. True when it changed: then the scenery is empty.
+pub fn Canvas.fill(mut c: Canvas, app: bloodbit.App) -> bool {
+    let whole = app.menu.ui.screen.size
+    let block = std.f32.max(std.f32.round(std.f32.min(whole.x, whole.y) / 180.0), 1.0)
+    while whole.x / block > 2000.0 || std.f32.floor(whole.x / block) * std.f32.floor(whole.y / block) > ROOM.to_f32() { block += 1.0 }
+    let (wide, tall) = (std.f32.floor(whole.x / block).to_i32(), std.f32.floor(whole.y / block).to_i32())
+    if c.pixels.len() > 0 && std.num.max(wide, 60) == c.width && std.num.max(tall, 60) == c.height { return false }
+    c.fit(wide, tall)
+    true
+}
+
+/// Gives the picture to one that a window shows.
+pub fn Canvas.show(c: Canvas, mut to: pixel.Screen) {
+    let _ = to.resize(c.width.to_u32(), c.height.to_u32())
+    let bytes = Vec.zeroed_u8(c.pixels.len() * 4)
+    for i in 0..c.pixels.len() {
+        let colour = c.pixels[i]
+        bytes[i * 4] = (colour & 255).to_u8()
+        bytes[i * 4 + 1] = (colour >> 8 & 255).to_u8()
+        bytes[i * 4 + 2] = (colour >> 16 & 255).to_u8()
+        bytes[i * 4 + 3] = 255
+    }
+    let _ = to.take(move bytes)
+}
+
+/// Starts a new picture with the scenery.
+pub fn Canvas.begin(mut c: Canvas) {
+    for i in 0..(c.width * c.height).to_u64() { c.pixels[i] = c.scenery[i] }
+}
+
+/// The colour in the way the picture stores it.
+pub fn stored(color: u32) -> u32 {
+    SOLID | (color & 0xff) << 16 | color & 0xff00 | color >> 16
+}
+
+/// A lighter or darker colour. 1 changes nothing.
+pub fn tint(color: u32, by: f32) -> u32 {
+    // Shadows keep more of their red and blue, so that yellow turns to orange and not to olive.
+    let r = std.f32.min((color >> 16).to_f32() * (by * 0.5 + 0.5), 255.0).to_u32()
+    let g = std.f32.min((color >> 8 & 0xff).to_f32() * by, 255.0).to_u32()
+    let b = std.f32.min((color & 0xff).to_f32() * (by * 0.75 + 0.25), 255.0).to_u32()
+    r << 16 | g << 8 | b
+}
+
+/// The three tones of a shape: lit, plain and shaded. All the same for a flat one.
+@derive(Copy) struct Tones {
+    lit: u32
+    plain: u32
+    shaded: u32
+}
+
+fn tones(color: u32, flat: bool) -> Tones {
+    let plain = stored(color)
+    if flat { Tones { lit: plain, plain, shaded: plain } } else { Tones { lit: stored(tint(color, 1.16)), plain, shaded: stored(tint(color, 0.80)) } }
+}
+
+/// Picks the tone at a point of a ball, `u` across and `v` down from -1 to 1. Light comes from
+/// the top left. The edges between tones are hard, as on an old console.
+fn Tones.at(t: Tones, u: f32, v: f32) -> u32 {
+    let near = std.f32.sqrt(std.f32.max(1.0 - u * u - v * v, 0.0))
+    let light = near * 0.62 - u * 0.42 - v * 0.66
+    if light > 0.90 { t.lit } else if light < 0.06 { t.shaded } else { t.plain }
+}
+
+/// The pixels of the layer that a shape may touch, `rx` and `ry` pixels around a point.
+fn Canvas.reach(mut c: Canvas, x: f32, y: f32, rx: f32, ry: f32) -> (i32, i32, i32, i32) {
+    let x0 = std.num.max(std.f32.floor(x - rx).to_i32(), 0)
+    let y0 = std.num.max(std.f32.floor(y - ry).to_i32(), 0)
+    let x1 = std.num.min(std.f32.ceil(x + rx).to_i32() + 1, c.width)
+    let y1 = std.num.min(std.f32.ceil(y + ry).to_i32() + 1, c.height)
+    if x0 < x1 && y0 < y1 {
+        c.x0 = std.num.min(c.x0, x0)
+        c.y0 = std.num.min(c.y0, y0)
+        c.x1 = std.num.max(c.x1, x1)
+        c.y1 = std.num.max(c.y1, y1)
+    }
+    (x0, y0, x1, y1)
+}
+
+fn Canvas.pixel(c: Canvas, p: (f32, f32)) -> (f32, f32) {
+    ((p.0 - c.left) * c.scale, (p.1 - c.top) * c.scale)
+}
+
+/// An oval with radii `rx` and `ry`. `flat` ones have no light and shade.
+pub fn Canvas.oval(mut c: Canvas, s: Spot, x: f32, y: f32, rx: f32, ry: f32, color: u32, flat: bool = false) {
+    let m = c.pixel(s.at(x, y))
+    let a = std.f32.max(rx * std.f32.abs(s.wide) * c.scale, 0.6)
+    let b = std.f32.max(ry * std.f32.abs(s.tall) * c.scale, 0.6)
+    let cos = std.f32.cos(s.turn)
+    let sin = std.f32.sin(s.turn)
+    let area = c.reach(m.0, m.1, std.f32.hypot(a * cos, b * sin), std.f32.hypot(a * sin, b * cos))
+    let t = tones(color, flat)
+    for py in area.1..area.3 {
+        for px in area.0..area.2 {
+            let dx = px.to_f32() + 0.5 - m.0
+            let dy = py.to_f32() + 0.5 - m.1
+            let u = (dx * cos + dy * sin) / a
+            let v = (dy * cos - dx * sin) / b
+            if u * u + v * v <= 1.0 {
+                c.layer[(py * c.width + px).to_u64()] = t.at(u * cos - v * sin, u * sin + v * cos)
+            }
+        }
+    }
+}
+
+/// A round-ended stick from one point to another, `r0` thick at the start and `r1` at the end.
+pub fn Canvas.stick(mut c: Canvas, s: Spot, x0: f32, y0: f32, x1: f32, y1: f32, r0: f32, r1: f32, color: u32, flat: bool = false) {
+    let a = c.pixel(s.at(x0, y0))
+    let b = c.pixel(s.at(x1, y1))
+    let size = (std.f32.abs(s.wide) + std.f32.abs(s.tall)) * 0.5 * c.scale
+    let ra = std.f32.max(r0 * size, 0.6)
+    let rb = std.f32.max(r1 * size, 0.6)
+    let most = std.f32.max(ra, rb)
+    let area = c.reach((a.0 + b.0) * 0.5, (a.1 + b.1) * 0.5, std.f32.abs(a.0 - b.0) * 0.5 + most, std.f32.abs(a.1 - b.1) * 0.5 + most)
+    let along = (b.0 - a.0, b.1 - a.1)
+    let long = std.f32.max(along.0 * along.0 + along.1 * along.1, 0.0001)
+    let t = tones(color, flat)
+    for py in area.1..area.3 {
+        for px in area.0..area.2 {
+            let dx = px.to_f32() + 0.5 - a.0
+            let dy = py.to_f32() + 0.5 - a.1
+            let k = std.f32.clamp((dx * along.0 + dy * along.1) / long, 0.0, 1.0)
+            let r = std.f32.lerp(ra, rb, k)
+            let u = (dx - along.0 * k) / r
+            let v = (dy - along.1 * k) / r
+            if u * u + v * v <= 1.0 {
+                c.layer[(py * c.width + px).to_u64()] = t.at(u, v)
+            }
+        }
+    }
+}
+
+/// A line of even thickness that bends towards its middle point.
+pub fn Canvas.curve(mut c: Canvas, s: Spot, x0: f32, y0: f32, x1: f32, y1: f32, x2: f32, y2: f32, r: f32, color: u32, flat: bool = true) {
+    let from = (x0, y0)
+    for i in 1u32..11 {
+        let k = i.to_f32() * 0.1
+        let to = (
+            std.f32.lerp(std.f32.lerp(x0, x1, k), std.f32.lerp(x1, x2, k), k),
+            std.f32.lerp(std.f32.lerp(y0, y1, k), std.f32.lerp(y1, y2, k), k),
+        )
+        c.stick(s, from.0, from.1, to.0, to.1, r, r, color, flat)
+        from = to
+    }
+}
+
+/// A box with its middle at `x`, `y` and round corners.
+pub fn Canvas.box(mut c: Canvas, s: Spot, x: f32, y: f32, w: f32, h: f32, round: f32, color: u32) {
+    let m = c.pixel(s.at(x, y))
+    let a = w * 0.5 * std.f32.abs(s.wide) * c.scale
+    let b = h * 0.5 * std.f32.abs(s.tall) * c.scale
+    let r = std.f32.min(round * std.f32.abs(s.wide) * c.scale, std.f32.min(a, b))
+    let cos = std.f32.cos(s.turn)
+    let sin = std.f32.sin(s.turn)
+    let far = std.f32.hypot(a, b)
+    let area = c.reach(m.0, m.1, far, far)
+    let plain = stored(color)
+    let shaded = stored(tint(color, 0.84))
+    for py in area.1..area.3 {
+        for px in area.0..area.2 {
+            let dx = px.to_f32() + 0.5 - m.0
+            let dy = py.to_f32() + 0.5 - m.1
+            let u = std.f32.abs(dx * cos + dy * sin)
+            let v = dy * cos - dx * sin
+            let ox = std.f32.max(u - a + r, 0.0)
+            let oy = std.f32.max(std.f32.abs(v) - b + r, 0.0)
+            if u <= a && std.f32.abs(v) <= b && ox * ox + oy * oy <= r * r + 0.01 {
+                c.layer[(py * c.width + px).to_u64()] = if v > b * 0.6 { shaded } else { plain }
+            }
+        }
+    }
+}
+
+/// A hexagon that stands on a point, `wide` across its flat sides. It does not turn, but it can be squashed.
+pub fn Canvas.hexagon(mut c: Canvas, s: Spot, x: f32, y: f32, wide: f32, color: u32) {
+    let m = c.pixel(s.at(x, y))
+    let a = std.f32.max(wide * 0.5 * std.f32.abs(s.wide) * c.scale, 0.6)
+    // From the middle to a point, which is further than to a side.
+    let b = std.f32.max(wide * 0.57735 * std.f32.abs(s.tall) * c.scale, 0.6)
+    let area = c.reach(m.0, m.1, a, b)
+    let plain = stored(color)
+    for py in area.1..area.3 {
+        for px in area.0..area.2 {
+            let u = std.f32.abs(px.to_f32() + 0.5 - m.0) / a
+            let v = std.f32.abs(py.to_f32() + 0.5 - m.1) / b
+            if u <= 1.0 && v + u * 0.5 <= 1.0 { c.layer[(py * c.width + px).to_u64()] = plain }
+        }
+    }
+}
+
+/// The two front sides of a thick hexagon, which reach `deep` down from its lower edges. Light comes from the left.
+pub fn Canvas.prism(mut c: Canvas, s: Spot, x: f32, y: f32, wide: f32, deep: f32, color: u32) {
+    let m = c.pixel(s.at(x, y))
+    let a = std.f32.max(wide * 0.5 * std.f32.abs(s.wide) * c.scale, 0.6)
+    let b = std.f32.max(wide * 0.57735 * std.f32.abs(s.tall) * c.scale, 0.6)
+    let down = deep * c.scale
+    let area = c.reach(m.0, m.1 + down, a, b)
+    let lit = stored(color)
+    let shaded = stored(tint(color, 0.76))
+    for py in area.1..area.3 {
+        for px in area.0..area.2 {
+            let dx = px.to_f32() + 0.5 - m.0
+            let u = std.f32.abs(dx) / a
+            let edge = m.1 + (1.0 - u * 0.5) * b
+            let at = py.to_f32() + 0.5
+            if u <= 1.0 && at >= edge - 1.0 && at <= edge + down { c.layer[(py * c.width + px).to_u64()] = if dx < 0.0 { lit } else { shaded } }
+        }
+    }
+}
+
+/// Darkens an oval of the picture, for a shadow on whatever is there.
+pub fn Canvas.shadow(mut c: Canvas, x: f32, y: f32, rx: f32, ry: f32) {
+    let m = c.pixel((x, y))
+    let a = std.f32.max(rx * c.scale, 1.0)
+    let b = std.f32.max(ry * c.scale, 1.0)
+    for py in std.num.max((m.1 - b).to_i32(), 0)..std.num.min((m.1 + b).to_i32() + 1, c.height) {
+        for px in std.num.max((m.0 - a).to_i32(), 0)..std.num.min((m.0 + a).to_i32() + 1, c.width) {
+            let u = (px.to_f32() + 0.5 - m.0) / a
+            let v = (py.to_f32() + 0.5 - m.1) / b
+            if u * u + v * v <= 1.0 {
+                let at = (py * c.width + px).to_u64()
+                let old = c.pixels[at]
+                // Four fifths of each of the three colours.
+                let r = (old & 0xff) * 4 / 5
+                let g = (old >> 8 & 0xff) * 4 / 5
+                let b2 = (old >> 16 & 0xff) * 5 / 6
+                c.pixels[at] = SOLID | b2 << 16 | g << 8 | r
+            }
+        }
+    }
+}
+
+/// Puts the shapes drawn since the last stamp on the picture, with a line of colour `ink` around them.
+pub fn Canvas.stamp(mut c: Canvas, ink: u32) {
+    c.press(true, stored(ink))
+}
+
+/// Puts the shapes on the picture as they are.
+pub fn Canvas.stamp_plain(mut c: Canvas) {
+    c.press(false, 0)
+}
+
+fn Canvas.press(mut c: Canvas, outlined: bool, ink: u32) {
+    let w = c.width
+    for y in std.num.max(c.y0 - 1, 0)..std.num.min(c.y1 + 1, c.height) {
+        for x in std.num.max(c.x0 - 1, 0)..std.num.min(c.x1 + 1, w) {
+            let at = (y * w + x).to_u64()
+            let here = c.layer[at]
+            if here != 0 {
+                c.pixels[at] = here
+            } else if outlined && (
+                x > 0 && c.layer[at - 1] != 0 || x + 1 < w && c.layer[at + 1] != 0
+                || y > 0 && c.layer[at - w.to_u64()] != 0 || y + 1 < c.height && c.layer[at + w.to_u64()] != 0
+            ) {
+                c.pixels[at] = ink
+            }
+        }
+    }
+    for y in c.y0..c.y1 {
+        for x in c.x0..c.x1 {
+            c.layer[(y * w + x).to_u64()] = 0
+        }
+    }
+    c.clear_layer()
+}

@@ -11,6 +11,8 @@ pub struct Screen {
     pub look: geo.Vec2 = geo.Vec2.ZERO
     /// How long it is shown already, in seconds, for things that move by themselves.
     pub time: f32 = 0.0
+    /// Each pixel has the same whole size on the window, with a rim round the picture. False makes the picture as large as the window lets it.
+    pub whole: bool = true
     bytes: Vec<u8> = []
     light: Vec<f32> = []
     /// The corner in whole pixels, with the shaking.
@@ -21,6 +23,7 @@ pub struct Screen {
     material: bloodbit.Material = bloodbit.Material.NONE
     /// The size of the texture.
     shown: geo.Vec2i = geo.Vec2i.ZERO
+    shown_whole: bool = true
 }
 
 /// The picture on the window. Make it in `start`, so that a finished game has its shader.
@@ -64,9 +67,9 @@ pub fn Screen.clear(mut me: Screen, colour: u32) {
 }
 
 /// Takes a picture that something else painted, for a game with a renderer of its own: red, green, blue and alpha of each pixel, from the left upper corner. False when the size is another.
-pub fn Screen.take(mut me: Screen, picture: [u8]) -> bool {
+pub fn Screen.take(mut me: Screen, move picture: Vec<u8>) -> bool {
     if picture.len() != me.bytes.len() { return false }
-    me.bytes = picture.to_vec()
+    me.bytes = move picture
     true
 }
 
@@ -214,7 +217,7 @@ pub fn Screen.mouse(me: Screen, app: bloodbit.App) -> geo.Vec2 {
 fn Screen.fitted(me: Screen, whole: geo.Vec2) -> (f32, geo.Vec2) {
     let size = geo.vec2(me.width.to_f32(), me.height.to_f32())
     let by = std.f32.min(whole.x / size.x, whole.y / size.y)
-    if by >= 1.0 { by = std.f32.floor(by) }
+    if me.whole && by >= 1.0 { by = std.f32.floor(by) }
     (by, whole.sub(size.scale(by)).scale(0.5).floor())
 }
 
@@ -222,10 +225,11 @@ const LOOK: str = "shader_type spatial;
 render_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, depth_test_disabled, cull_disabled;
 uniform sampler2D picture : source_color, filter_nearest, repeat_disable;
 uniform vec2 size;
+uniform float whole;
 void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.5, 1.0); }
 void fragment() {
     float by = min(VIEWPORT_SIZE.x / size.x, VIEWPORT_SIZE.y / size.y);
-    if (by >= 1.0) by = floor(by);
+    if (whole > 0.5 && by >= 1.0) by = floor(by);
     vec2 at = (SCREEN_UV * VIEWPORT_SIZE - floor((VIEWPORT_SIZE - size * by) * 0.5)) / by / size;
     float inside = step(0.0, at.x) * step(0.0, at.y) * step(at.x, 1.0) * step(at.y, 1.0);
     ALBEDO = texture(picture, at).rgb * inside;
@@ -238,15 +242,17 @@ pub fn Screen.show(mut me: Screen, mut app: bloodbit.App) {
     me.time += app.seconds
     me.shaking = if me.shaking < 0.3 { 0.0 } else { me.shaking * std.f32.exp(-app.seconds * 9.0) }
     let size = geo.vec2i(me.width, me.height)
-    if me.shown == size { app.scene.repaint(me.texture, me.bytes.clone()); return }
+    if me.shown == size && me.shown_whole == me.whole { app.scene.repaint(me.texture, me.bytes.clone()); return }
     let first = me.shown == geo.Vec2i.ZERO
     let old = me.texture
     me.shown = size
+    me.shown_whole = me.whole
     me.texture = app.scene.texture(bloodbit.Pixels { width: me.width.to_u32(), height: me.height.to_u32(), bytes: me.bytes.clone(), single: true })
     if first { me.material = app.scene.shader(LOOK) }
     let look = me.material
     app.scene.give_texture(look, "picture", me.texture)
     app.scene.give(look, "size", [me.width.to_f32(), me.height.to_f32()])
+    app.scene.give(look, "whole", [if me.whole { 1.0f32 } else { 0.0 }])
     if !first { app.scene.free_texture(old); return }
     let mesh = bloodbit.quad(1.0, 1.0)
     mesh.low = geo.vec3(-1e6, -1e6, -1e6)
