@@ -8,7 +8,7 @@ NAGA=31.0.1
 naga="$bloodbit/.tools/naga/bin/naga"
 [ -x "$naga" ] || cargo install naga-cli --version $NAGA --locked --root "$bloodbit/.tools/naga"
 if [ -z "$BLOOD_WASM_LD" ]; then
-    for linker in "$HOME/.blood/lld/bin/wasm-ld" "$(command -v wasm-ld || true)" /opt/homebrew/opt/lld/bin/wasm-ld /usr/lib/llvm-*/bin/wasm-ld; do
+    for linker in "$HOME/.blood/lld/bin/wasm-ld" "$(command -v wasm-ld || true)" /opt/homebrew/opt/lld/bin/wasm-ld $(ls /usr/lib/llvm-*/bin/wasm-ld 2>/dev/null | sort -rV); do
         if [ -x "$linker" ]; then export BLOOD_WASM_LD="$linker"; break; fi
     done
 fi
