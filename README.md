@@ -9,7 +9,7 @@ It is young. It runs on Linux with Wayland; X11 needs one setting (see below). O
 
 ## Install
 
-1. Install [Blood](https://blood-lang.org) 0.0.22, `clang` and `glslang` (it compiles the shaders when the game starts).
+1. Install [Blood](https://blood-lang.org) 0.0.23, `clang` and `glslang` (it compiles the shaders when the game starts).
 2. For the two C libraries: `git`, `cmake`, `ninja`, a C++ compiler, `pkg-config` and the headers of Wayland, ALSA,
    PulseAudio and PipeWire. On Arch: `pacman -S clang glslang cmake ninja wayland wayland-protocols libxkbcommon alsa-lib libpulse pipewire`.
 3. Run:
