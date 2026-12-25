@@ -31,16 +31,23 @@ It works by itself, on Vulkan and in a browser. It needs nothing that MoltenVK d
 `app.menu.ui.screen.sieve = false` turns it off, to compare. The number of triangles in `tools/bit GAME report` comes back from the card two frames
 later. A browser does not give it back, so there the number is only that of the things drawn whole.
 
-## Next: what stands behind something
+## Now: what stands behind something
 
-Not measured yet: how much of the time in `forest` goes to trees that others hide. Measure that first (draw the depth, then count the copies
-that a pyramid of it would drop); when it is less than a third, leave this out. The way for it, in two parts of one frame:
+The camera first gets the copies that were seen in the last picture. Then the card looks how far away that is in each square of 8 x 8 pixels
+(`packages/render/shaders/hide.glsl`), and paints in the same frame what is not behind it. So a thing is never missing, also when a door opens:
+the pictures with and without this are the same to the last bit.
 
-1. Draw what was visible in the last frame.
-2. Make a pyramid of its depth (each level has the farthest depth of four pixels), test all others against it, and draw what is new.
+Measured in `forest`, 47,600 trees, only the camera (the shadows do not change):
 
-So nothing appears a frame late. The solid pass is then two passes with 4 samples, which costs time in every scene, so it must turn itself on
-by the number of triangles.
+| Where | Solid before | Solid now |
+| --- | --- | --- |
+| Between the trees, at the height of a person | 6.4 ms | 1.2 ms |
+| Over the trees, where one sees most of them | 8.3 ms | 7.3 ms |
+| 100,000 balls behind a wall (`paint_tests.blood`) | 16 million triangles | 12, those of the wall |
+
+The look costs 0.1 to 0.3 ms, so it turns itself on when about a million triangles are in the picture: it guesses that from 64 copies of each thing.
+It counts for the copies that the card picks (above). Things that are drawn whole hide others, but are never hidden themselves.
+`app.menu.ui.screen.hide = false` turns it off; the key 2 in `forest` does that.
 
 ## Later: clusters
 

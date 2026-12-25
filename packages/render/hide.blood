@@ -1,0 +1,64 @@
+/// What stands behind something is not painted. The camera first gets what was seen in the last picture. Then the card looks how far away
+/// that is in each square of the picture, and paints what is not behind it. So a thing is never missing, also when it comes from behind a wall.
+namespace render
+
+/// The numbers of `Hide` in `hide.glsl` and `sieve.glsl`.
+const HIDE: u64 = 24
+const SQUARE: u32 = 8
+
+/// How the camera sees, and the pixels of the picture.
+@derive(Copy) struct Hidden { seen: geo.Matrix, width: u32, height: u32 }
+
+/// Asks the depth of a picture for its squares. A picture of another size or another buffer of squares needs another one.
+struct Hider { layout: gpu.GroupLayout, close: gpu.Computer, wide: gpu.Computer, group: gpu.Group, view: u32 }
+
+fn squares(pixels: u32) -> u32 { (pixels + SQUARE - 1) / SQUARE }
+
+/// How many squares a picture has, small and wide ones.
+fn squares_of(width: u32, height: u32) -> u64 { (squares(width) * squares(height) + squares(squares(width)) * squares(squares(height))).to_u64() }
+
+fn hide_numbers(hide: Option<Hidden>, again: Option<u64>) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    let hide = hide ?? Hidden { seen: geo.Matrix {}, width: 1, height: 1 }
+    push_matrix(mut numbers, hide.seen)
+    for number in [squares(hide.width), squares(hide.height), hide.width, hide.height, (again ?? 0).to_u32(), 0, 0, 0] { numbers.push(std.f32.from_bits(number)) }
+    numbers
+}
+
+fn Renderer.hider(mut me: Renderer, view: View, sieve: Sieve) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    if me.hidden_by is .Some(old) { if old.view == me.view_version { return } }
+    if std.mem.take(mut me.hidden_by) is .Some(old) { me.device.free_group(old.group) }
+    let many = view.wish.samples > 1
+    let layout = me.device.group_layout([if many { .Many } else { .Exact }, .Uniform, .Written])?
+    let close = me.device.computer(layout, me.device.shader(me.texts.hide("CLOSE", many))?)?
+    let wide = me.device.computer(layout, me.device.shader(me.texts.hide("WIDE", many))?)?
+    if sieve.stores[7].buffer is .Some(numbers) && sieve.stores[8].buffer is .Some(kept) {
+        let group = me.device.group(layout, [.View(view.picture(.Depth).view), .Uniform(numbers, HIDE * 4), .Written(kept, sieve.stores[8].room * 4)])?
+        me.hidden_by = .Some(Hider { layout: move layout, close, wide, group, view: me.view_version })
+    }
+}
+
+/// Paints the solid things that were hidden in the last picture and are not in this one.
+fn Renderer.draw_again(mut me: Renderer, view: View, scene: stage.Stage, seen: Sight, detail: Detail) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let sieve = std.mem.take(mut me.sieve) ?? return
+    let again = sieve.again
+    if again is .Some(_) {
+        me.device.mark("hide")
+        me.hider(view, sieve)?
+        if me.hidden_by is .Some(hider) && sieve.group is .Some(group) && sieve.stores[5].buffer is .Some(written) {
+            let across = squares(squares(view.width))
+            let down = squares(squares(view.height))
+            me.device.compute(hider.close, hider.group, across, down)
+            me.device.compute(hider.wide, hider.group, squares(across), squares(down))
+            me.device.compute(sieve.late[0], group, sieve.chunks.to_u32(), 1)
+            me.device.compute(sieve.late[1], group, sieve.jobs.len().to_u32(), 1)
+            me.device.compute(sieve.late[2], group, sieve.chunks.to_u32(), 1)
+            me.device.ask(written, sieve.written)?
+        }
+    }
+    me.sieve = .Some(move sieve)
+    if again is .Some(_) {
+        me.device.mark("solid again")
+        me.draw_solid(view, scene, seen, detail, again)
+    }
+}

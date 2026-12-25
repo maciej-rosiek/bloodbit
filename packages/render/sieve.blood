@@ -14,6 +14,8 @@ const CHUNK: u64 = 64
 
 /// A thing with fewer triangles than this is drawn whole.
 const LEAST: u64 = 2048
+/// With fewer triangles than this in the picture, the look at what hides them costs more than it saves.
+const WORTH_HIDING: f32 = 1000000.0
 /// So many copies in all pictures together get a place; later pictures draw things whole.
 const MOST_KEPT: u64 = 16777216
 /// The most groups that a card runs in one go.
@@ -45,12 +47,18 @@ struct Sieve {
     see: gpu.Computer
     add: gpu.Computer
     keep: gpu.Computer
+    late: [gpu.Computer; 3]
     jobs: Vec<Job> = []
     /// For each thing its job and 1, or 0.
     of_thing: Vec<u32> = []
     /// So many pictures of this frame have lists.
     views: u64 = 0
-    stores: [Store; 6] = [Store {}; 6]
+    /// The list of what was hidden in the last picture and is not in this one.
+    again: Option<u64> = Option.None
+    chunks: u64 = 0
+    /// How many numbers the draws have.
+    written: u64 = 0
+    stores: [Store; 9] = [Store {}; 9]
     group: Option<gpu.Group> = Option.None
     counts: Vec<u64> = []
 }
@@ -64,20 +72,20 @@ fn Sieve.job(sieve: Sieve, thing: u64, view: Option<u64>) -> Option<Job> {
 }
 
 fn sieve_for(mut device: gpu.Device, texts: Texts) -> Sieve needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let layout = device.group_layout([.Rows, .Rows, .Rows, .Uniform, .Written, .Written, .Written])?
+    let layout = device.group_layout([.Rows, .Rows, .Rows, .Uniform, .Written, .Written, .Written, .Written, .Uniform, .Written])?
     let made: Vec<gpu.Computer> = []
-    for step in SIEVE_STEPS { made.push(device.computer(layout, device.shader(texts.sieve(step))?)?) }
-    Sieve { layout: move layout, see: made[0], add: made[1], keep: made[2] }
+    for late in [false, true] { for step in SIEVE_STEPS { made.push(device.computer(layout, device.shader(texts.sieve(step, late))?)?) } }
+    Sieve { layout: move layout, see: made[0], add: made[1], keep: made[2], late: [made[3], made[4], made[5]] }
 }
 
 /// Makes the buffers that are too small, and says whether there was one.
-fn Sieve.make_room(mut sieve: Sieve, mut device: gpu.Device, needed: [u64; 6]) -> bool needs { gpu.Nri } fails { gpu.Error } {
-    let usages: [u16; 6] = [gpu.ROWS, gpu.ROWS, gpu.UNIFORM, gpu.WRITTEN, gpu.WRITTEN | gpu.VERTICES, gpu.WRITTEN | gpu.DRAWS]
+fn Sieve.make_room(mut sieve: Sieve, mut device: gpu.Device, needed: [u64; 9]) -> bool needs { gpu.Nri } fails { gpu.Error } {
+    let usages: [u16; 9] = [gpu.ROWS, gpu.ROWS, gpu.UNIFORM, gpu.WRITTEN, gpu.WRITTEN | gpu.VERTICES, gpu.WRITTEN | gpu.DRAWS, gpu.WRITTEN, gpu.UNIFORM, gpu.WRITTEN]
     let changed = false
-    for i in 0..6 {
+    for i in 0..9 {
         if needed[i] <= sieve.stores[i].room { continue }
         if sieve.stores[i].buffer is .Some(old) { device.free_buffer(old) }
-        let room = if i == 2 { needed[i] } else { needed[i] + needed[i] / 2 }
+        let room = if i == 2 || i == 7 { needed[i] } else { needed[i] + needed[i] / 2 }
         sieve.stores[i] = Store { buffer: .Some(device.buffer(usages[i], room * 4)?), room }
         changed = true
     }
@@ -97,8 +105,34 @@ fn push_eye(mut to: Vec<f32>, sight: Sight, detail: Detail, coarse: f32) {
     push_quad(mut to, geo.vec4(sight.pixel, 0.0, 0.0, 0.0))
 }
 
+/// So many copies of a thing are looked at to guess how many of its triangles are in the picture.
+const LOOKED_AT: u64 = 64
+
+fn row_at(copies: [f32], at: u64, middle: geo.Vec3) -> f32 { copies[at] * middle.x + copies[at + 1] * middle.y + copies[at + 2] * middle.z + copies[at + 3] }
+
+fn in_picture(copies: [f32], mesh: stage.Mesh, sight: Sight, detail: Detail, coarse: f32) -> f32 {
+    let count = copies.len() / stage.INSTANCE
+    let tried = std.num.min(count, LOOKED_AT)
+    let middle = mesh.low.add(mesh.high).scale(0.5)
+    let wide = mesh.high.sub(mesh.low).length() * 0.5
+    let seen: f32 = 0.0
+    for i in 0..tried {
+        let at = i * count / tried * stage.INSTANCE
+        let place = geo.vec3(row_at(copies, at, middle), row_at(copies, at + 4, middle), row_at(copies, at + 8, middle))
+        let size = geo.vec3(copies[at], copies[at + 4], copies[at + 8]).length()
+        let inside = true
+        for side in sight.sides { let way = geo.vec3(side.x, side.y, side.z); if way.dot(place) + side.w > way.length() * wide * size { inside = false } }
+        if !inside { continue }
+        let far = if detail.eye is .Some(eye) { std.f32.max(place.sub(eye).length() - wide * size, 0.0) } else { 1.0f32 }
+        let triangles = mesh.full()
+        for level in mesh.levels { if level.0 * size <= detail.metres * coarse * far { triangles = level.2 } }
+        seen += triangles.to_f32() / 3.0
+    }
+    seen * count.to_f32() / tried.to_f32()
+}
+
 /// Lets the card pick for these pictures: first the camera, then the steps of the sun, then the lamps.
-fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: Detail) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: Detail, around: Option<Hidden>) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     let sieve = std.mem.take(mut me.sieve) ?? sieve_for(mut me.device, me.texts)?
     sieve.jobs.clear()
     sieve.of_thing = Vec.filled(scene.things.len(), 0)
@@ -106,6 +140,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     let chunks: u64 = 0
     let cells: u64 = 0
     let draws: u64 = 0
+    let guessed: f32 = 0.0
     let numbers: Vec<u32> = []
     for i in 0..scene.things.len() {
         let thing = scene.things[i]
@@ -120,6 +155,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             sieve.jobs.push(Job { thing: i.to_u32(), count, levels, kept: copies, draws })
             sieve.of_thing[i] = sieve.jobs.len().to_u32()
             copies += count * levels
+            if around is .Some(_) { guessed += in_picture(thing.instances, mesh, sights[0], detail, scene.coarse) }
             draws += levels
             for number in [me.row_of(held).to_u32(), count.to_u32(), cells.to_u32(), levels.to_u32(), 0, 0, if how == .Ball { 1 } else { 0 }, if held.changed == me.pictures_drawn { MOVED } else { 0 }] { numbers.push(number) }
             cells += chunks_of(count) * levels
@@ -130,7 +166,10 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             for level in 0..LEVELS { numbers.push((if level > 0 && level < levels { mesh.levels[level - 1].0 } else { 0.0f32 }).to_bits()) }
         }
     }
-    let views = views_for(copies, sights.len())
+    let hide: Option<Hidden> = if guessed >= WORTH_HIDING { around } else { .None }
+    let wanted = if hide is .Some(_) && sights.len() < VIEWS { sights.len() + 1 } else { sights.len() }
+    let views = views_for(copies, wanted)
+    sieve.again = if views > sights.len() { .Some(sights.len()) } else { .None }
     sieve.views = views
     if views == 0 { me.sieve = .Some(move sieve); return }
     let list: Vec<u32> = Vec.with_capacity(draws * views * DRAW)
@@ -155,7 +194,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             }
         }
     }
-    let grown = sieve.make_room(mut me.device, [numbers.len(), chunks * 2, VIEWS * EYE, cells * views * 3, copies * views, list.len()])?
+    let grown = sieve.make_room(mut me.device, [numbers.len(), chunks * 2, VIEWS * EYE, cells * views * 3, copies * views, list.len(), chunks * 4, HIDE, if hide is .Some(hide) { squares_of(hide.width, hide.height) } else { 1 }])?
     let counts: Vec<u64> = []
     for job in sieve.jobs { counts.push(job.count) }
     if grown || counts != sieve.counts {
@@ -165,24 +204,29 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
         sieve.counts = move counts
     }
     let eyes: Vec<f32> = []
-    for i in 0..views { push_eye(mut eyes, sights[i], detail, scene.coarse) }
+    for i in 0..std.num.min(views, sights.len()) { push_eye(mut eyes, sights[i], detail, scene.coarse) }
     if sieve.stores[0].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, numbers) }
     if sieve.stores[2].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, eyes) }
     if sieve.stores[5].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, list) }
+    if sieve.stores[7].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, hide_numbers(hide, sieve.again)) }
     if grown || me.rows_changed {
         if sieve.group is .Some(old) { me.device.free_group(old) }
         let bounds: Vec<gpu.Bound> = [.Rows(me.rows.buffer, me.rows.bytes())]
-        for i in 0..6 { if sieve.stores[i].buffer is .Some(buffer) { bounds.push(match i { 0 | 1 => .Rows(buffer, sieve.stores[i].room * 4), 2 => .Uniform(buffer, VIEWS * EYE * 4), _ => .Written(buffer, sieve.stores[i].room * 4) }) } }
+        for i in 0..9 { if sieve.stores[i].buffer is .Some(buffer) { bounds.push(match i { 0 | 1 => .Rows(buffer, sieve.stores[i].room * 4), 2 => .Uniform(buffer, VIEWS * EYE * 4), 7 => .Uniform(buffer, HIDE * 4), _ => .Written(buffer, sieve.stores[i].room * 4) }) } }
         sieve.group = .Some(me.device.group(sieve.layout, bounds)?)
         me.rows_changed = false
     }
+    sieve.chunks = chunks
+    sieve.written = list.len()
     if sieve.group is .Some(group) && sieve.stores[5].buffer is .Some(written) {
         me.device.mark("sieve")
-        me.device.compute(sieve.see, group, chunks.to_u32(), views.to_u32())
-        me.device.compute(sieve.add, group, sieve.jobs.len().to_u32(), views.to_u32())
-        me.device.compute(sieve.keep, group, chunks.to_u32(), views.to_u32())
-        me.device.ask(written, list.len())?
+        let now = views.to_u32() - (if sieve.again is .Some(_) { 1u32 } else { 0 })
+        me.device.compute(sieve.see, group, chunks.to_u32(), now)
+        me.device.compute(sieve.add, group, sieve.jobs.len().to_u32(), now)
+        me.device.compute(sieve.keep, group, chunks.to_u32(), now)
+        if sieve.again is .None { me.device.ask(written, sieve.written)? }
     }
+    if grown { if std.mem.take(mut me.hidden_by) is .Some(old) { me.device.free_group(old.group) } }
     me.sieve = .Some(move sieve)
 }
 

@@ -87,7 +87,48 @@ fn leaves_no_memory(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.
     assert renderer.device.filled <= filled
 }
 
-test "a renderer shows what is there, forgets what is gone, tells of a wrong shader and leaves no memory behind" {
+/// 100,000 balls in rows behind a wall.
+fn balls_and_wall(mut scene: stage.Stage, looks: str) -> u32 {
+    let look = scene.look(looks)
+    let grey = scene.material(look)
+    let balls = scene.still(stage.ball(0.3, 0.6, 24, 12), grey)
+    let places: Vec<f32> = []
+    for i in 0..100000u64 {
+        let place = geo.vec3((i % 100).to_f32() - 49.5, (i / 100 % 40).to_f32() - 19.5, -4.0 - (i / 4000).to_f32())
+        for number in [1.0f32, 0.0, 0.0, place.x, 0.0, 1.0, 0.0, place.y, 0.0, 0.0, 1.0, place.z, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0] { places.push(number) }
+    }
+    scene.set_instances(balls, move places)
+    scene.still(stage.box(geo.vec3(30.0, 30.0, 0.1)), grey)
+}
+
+const SHADED: str = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = NORMAL * 0.5 + 0.5; }\n"
+
+fn Renderer.pixels_of(mut me: Renderer, mut scene: stage.Stage) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    me.device.start()?
+    let picture = me.render(scene, 128, 72)?
+    me.device.send()?
+    me.device.read_back(picture)?
+}
+
+fn hides_what_is_behind(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.sun.shadow = false
+    let wall = balls_and_wall(mut scene, SHADED)
+    let all = renderer.quality
+    let before: Vec<u8> = []
+    for hide in [false, true] {
+        renderer.take_quality(Quality { hide, ..all })?
+        scene.show(wall, true)
+        for _ in 0..8 { let _ = renderer.pixels_of(mut scene)? }
+        let behind = renderer.drawn_triangles
+        if hide { assert behind == 12 } else { assert behind > 5000000 }
+        scene.show(wall, false)
+        let now = renderer.pixels_of(mut scene)?
+        if hide { assert now == before } else { before = move now }
+    }
+    renderer.take_quality(all)?
+}
+
+test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind and hides what is behind a wall" {
     provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Heap } {
         let renderer = a_renderer()?
         let scene = stage.Stage {}
@@ -103,5 +144,8 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         leaves_no_memory(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        hides_what_is_behind(mut renderer, mut scene)?
     }
 }

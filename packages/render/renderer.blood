@@ -54,6 +54,8 @@ struct Program {
     pub lamp_size: u32 = 4096
     /// The card draws only the copies that are in the picture, each as fine as its size there needs.
     pub sieve: bool = true
+    /// The card leaves out copies that stand behind something.
+    pub hide: bool = true
 }
 
 /// How a frame is seen: by the camera, or by the sun for the shadows.
@@ -106,6 +108,7 @@ pub struct Renderer {
     /// The bindings that name the rows are old.
     rows_changed: bool = true
     sieve: Option<Sieve> = Option.None
+    hidden_by: Option<Hider> = Option.None
     view: Option<View> = Option.None
     view_version: u32 = 0
     quality: Quality
@@ -594,7 +597,7 @@ fn Renderer.casters(me: Renderer, scene: stage.Stage, seen: Sight) -> Sight {
     Sight { sun: .Some(scene.sun.way.normalized()), ground: std.f32.max(ground, scene.lowest), ..seen }
 }
 
-fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight: Sight, detail: Detail, blended: bool, for_shadow: bool, view: Option<u64> = Option.None) needs { gpu.Native, std.Unsafe } {
+fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight: Sight, detail: Detail, blended: bool, for_shadow: bool, view: Option<u64> = Option.None, only_sifted: bool = false) needs { gpu.Native, std.Unsafe } {
     let order: Vec<u32> = []
     for i in 0..scene.things.len() {
         let thing = scene.things[i]
@@ -633,6 +636,7 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
                 }
                 continue
             } }
+            if only_sifted { continue }
             let part = chosen(scene.meshes[thing.mesh.to_u64()], detail.at(held.room), scene.coarse)
             let row = me.row_of(held) + (if held.changed == me.pictures_drawn { me.rows.every_moved() } else { 0 })
             pass.vertices(1, me.rows.every, row * 4)
@@ -666,7 +670,8 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     me.sync_around(scene)?
     me.sync_tint(scene)?
     me.sync_materials(scene)?
-    let seen = Sight { sides: sides_of(me.write_frame(scene, width, height)) }
+    let looks = me.write_frame(scene, width, height)
+    let seen = Sight { sides: sides_of(looks) }
     me.drawn_calls = 0
     me.drawn_triangles = 0
     me.tally.clear()
@@ -682,13 +687,13 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
         let casters = me.casters(scene, seen)
         for step in me.sun_steps { me.sights.push(Sight { step: if me.sun_steps.len() > 1 { .Some(sides_of(step.projection.mul(step.view))) } else { .None }, pixel: step.metres, ..casters }) }
         for one in me.lamps.views { me.sights.push(Sight { sides: sides_of(one.projection.mul(one.view)) }) }
-        me.sift(scene, me.sights, from_eye)?
+        me.sift(scene, me.sights, from_eye, if me.quality.hide { .Some(Hidden { seen: turned_over(looks), width, height }) } else { .None })?
         for i in 0..view.plan.parts.len() {
             me.device.mark(view.plan.parts[i].name)
             match view.plan.parts[i].work {
                 .SunShadow => me.draw_sun_shadow(scene, from_eye),
                 .LampShadows => me.draw_lamp_shadows(scene, from_eye),
-                .Solid => { me.paint_around(scene, view)?; me.device.mark("solid"); me.draw_solid(view, scene, seen, detail) }
+                .Solid => { me.paint_around(scene, view)?; me.device.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)? }
                 .Blended => me.draw_blended(view, scene, seen, detail),
                 .Whole => me.paint_whole(view, i),
             }
@@ -711,13 +716,17 @@ fn Renderer.draw_sun_shadow(mut me: Renderer, scene: stage.Stage, detail: Detail
     pass.end()
 }
 
-fn Renderer.draw_solid(mut me: Renderer, view: View, scene: stage.Stage, seen: Sight, detail: Detail) needs { gpu.Native, std.Unsafe } {
+/// `again`: a list of the sieve with things that go over what is there.
+fn Renderer.draw_solid(mut me: Renderer, view: View, scene: stage.Stage, seen: Sight, detail: Detail, again: Option<u64> = Option.None) needs { gpu.Native, std.Unsafe } {
     let sky = scene.background.to_linear()
-    let paints: Vec<gpu.Paint> = [gpu.Paint { view: view.picture(.Colour).view, clear: .Some([sky.r, sky.g, sky.b, 0.0]) }, gpu.Paint { view: view.picture(.Normal).view, clear: .Some([0.5, 0.5, 1.0, 0.0]) }]
-    if view.plan.has(.Motion) { paints.push(gpu.Paint { view: view.picture(.Motion).view, clear: .Some([0.0, 0.0, 0.0, 0.0]) }) }
-    let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: view.picture(.Depth).view, clear: true }))
+    let first = again is .None
+    let clears: Vec<(Image, [f32; 4])> = [(.Colour, [sky.r, sky.g, sky.b, 0.0]), (.Normal, [0.5, 0.5, 1.0, 0.0])]
+    if view.plan.has(.Motion) { clears.push((.Motion, [0.0, 0.0, 0.0, 0.0])) }
+    let paints: Vec<gpu.Paint> = []
+    for (image, clear) in clears { paints.push(gpu.Paint { view: view.picture(image).view, clear: if first { .Some(clear) } else { .None } }) }
+    let pass = me.device.pass(paints, .Some(gpu.DepthPaint { view: view.picture(.Depth).view, clear: first }))
     pass.group(0, me.camera.group)
-    me.draw(mut pass, scene, seen, detail, false, false, .Some(0))
+    me.draw(mut pass, scene, seen, detail, false, false, .Some(again ?? 0), !first)
     pass.end()
 }
 

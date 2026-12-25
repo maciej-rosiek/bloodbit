@@ -62,6 +62,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
+| What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
@@ -244,12 +245,10 @@ that here.
 
 ### Shapes without a limit
 
-1. **The card leaves out what stands behind something** ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)). It leaves out already what is outside of the picture.
-   - Gives: less work in cities and rooms, later for clusters of triangles. The base for 2. The plan is in [drawing.md](drawing.md).
-   - Small step: an example with 100,000 boxes behind a wall, with the number of drawn ones.
+1. What stands behind something is not drawn: done, see [drawing.md](drawing.md).
 2. **Virtual geometry**, like Nanite ([#17](https://github.com/maciej-rosiek/bloodbit/issues/17)).
    - Gives: models with millions of triangles at the cost of the pixels; each cluster has its own detail.
-   - First: 1, and a tool that cuts a mesh into clusters with levels.
+   - First: a tool that cuts a mesh into clusters with levels.
    - Platforms: mesh shaders where the card has them, else compute and indirect draws. The web gets the second way with limits for memory.
      A card that can do neither draws the normal levels of detail.
    - Small step: one dense model, clusters coloured by level.
