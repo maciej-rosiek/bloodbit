@@ -1,10 +1,11 @@
 // Opens a game that tools/web.sh made in a hidden Chrome and keeps its picture, without any package of npm:
 //   node tools/browser.mjs dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0] [--software]
 //   node tools/browser.mjs https://example.org/cube/ --picture dist/cube.png
+//   node tools/browser.mjs dist/site --page cube/ --picture dist/cube.png
 //   node tools/browser.mjs dist/cube-web --serve
 // BLOODBIT_BROWSER names the program. The command fails when the page writes an error.
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, rmSync } from "node:fs";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir, tmpdir } from "node:os";
@@ -18,7 +19,7 @@ const PATIENCE_MS = 120_000;
 
 const { values: wish, positionals: [folder] } = parseArgs({
     allowPositionals: true,
-    options: { picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
+    options: { page: { type: "string", default: "" }, picture: { type: "string" }, screen: { type: "string" }, hands: { type: "string" }, drag: { type: "string" }, frames: { type: "string" }, software: { type: "boolean" }, sound: { type: "boolean" }, serve: { type: "boolean" }, port: { type: "string", default: "0" } },
 });
 
 const server = createServer(async (request, answer) => {
@@ -34,7 +35,7 @@ const server = createServer(async (request, answer) => {
 });
 const isAddress = /^https?:/.test(folder);
 if (!isAddress) await new Promise((ready) => server.listen(Number(wish.port), "127.0.0.1", ready));
-const address = isAddress ? folder : `http://127.0.0.1:${server.address().port}/`;
+const address = isAddress ? folder : `http://127.0.0.1:${server.address().port}/${wish.page}`;
 
 async function findBrowser() {
     if (process.env.BLOODBIT_BROWSER) return process.env.BLOODBIT_BROWSER;
@@ -89,6 +90,15 @@ async function openBrowser(home) {
 async function look() {
     const home = await mkdtemp(join(tmpdir(), "bloodbit-browser-"));
     const { browser, send, listeners } = await openBrowser(home);
+    for (const stop of ["SIGINT", "SIGTERM"]) {
+        process.once(stop, () => {
+            browser.once("exit", () => {
+                rmSync(home, { recursive: true, force: true });
+                process.exit(1);
+            });
+            browser.kill();
+        });
+    }
     const errors = [];
     try {
         listeners["Runtime.consoleAPICalled"] = ({ type, args }) => {

@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes games for web browsers: `sh tools/web.sh cube coins`, or in a game of your own `sh bloodbit/tools/web.sh game`. Each folder dist/NAME-web is a whole static site.
-# Beside the tools of setup.sh it needs wasm-ld (Ubuntu: apt install lld, macOS: brew install lld) and Rust: the first run builds naga, which turns the shaders into those of browsers.
+# Beside the tools of setup.sh it needs Node 22, wasm-ld (Ubuntu: apt install lld, macOS: brew install lld) and Rust: the first run builds naga, which turns the shaders into those of browsers.
 set -e
 . "$(dirname "$0")/env.sh"
 [ $# -gt 0 ] || { echo "Give the name of the package with the game." >&2; exit 1; }
@@ -51,16 +51,7 @@ build_site() {
     done
     sh "$bloodbit/tools/data.sh" "$1" "$to"
     cp "$bloodbit"/packages/web/page/* "$to/"
-    (
-        cd "$to"
-        comma=""
-        printf '{'
-        for file in game.wasm $(find shaders engine examples assets -type f 2>/dev/null | sort); do
-            printf '%s"%s": %d' "$comma" "$file" "$(wc -c < "$file")"
-            comma=", "
-        done
-        printf '}\n'
-    ) > "$to/files.json"
+    node "$bloodbit/tools/page.mjs" "$to"
     echo "The game is in $to. Try it: node $bloodbit/tools/browser.mjs $to --serve"
 }
 

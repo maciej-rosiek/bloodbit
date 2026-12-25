@@ -84,7 +84,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
     const modules = new Map();
     let screenTexture = 0;
 
-    device.addEventListener("uncapturederror", ({ error }) => complain(`gpu: ${error.message}`));
+    device.addEventListener("uncapturederror", ({ error }) => complain(error instanceof GPUOutOfMemoryError ? "The graphics card has not enough free memory for this game. Close other games and pages, then load the page again." : `gpu: ${error.message}`), { once: true });
 
     const keep = (thing) => {
         const at = free.pop() ?? things.length;

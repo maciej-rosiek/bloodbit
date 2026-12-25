@@ -145,7 +145,7 @@ export function windowCalls({ memory, canvas }) {
         window_open(title, length, width, height, system) {
             document.title = memory.text(title, length);
             memory.put(system, "u32", WEB);
-            if (new URLSearchParams(location.search).has("BLOODBIT_PICTURE")) Object.assign(canvas.style, { width: `${width}px`, height: `${height}px` });
+            if (new URLSearchParams(location.search).has("BLOODBIT_PICTURE")) Object.assign(canvas.style, { flex: "none", width: `${width}px`, height: `${height}px` });
             fit();
             return 0;
         },

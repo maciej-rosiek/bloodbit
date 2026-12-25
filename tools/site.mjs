@@ -1,5 +1,5 @@
 // Makes the site with all examples that tools/web.sh built: `node tools/site.mjs cube coins`. It is in dist/site, and the CI keeps it as the artifact `site`.
-import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, rename, rm, writeFile } from "node:fs/promises";
 
 const SOURCE = "https://github.com/maciej-rosiek/bloodbit";
 const to = "dist/site";
@@ -11,11 +11,19 @@ async function card(name) {
     await cp(`dist/${name}-web`, `${to}/${name}`, { recursive: true });
     await cp(`docs/pictures/${name}.png`, `${to}/${name}.png`);
     const [, about = ""] = /^\/\/\/ (.*)$/m.exec(await readFile(`examples/${name}/${name}.blood`, "utf8")) ?? [];
-    return `<li><a href="${name}/"><img src="${name}.png" alt="" width="1280" height="720" loading="lazy"><b>${name}</b></a><p>${escaped(about)}</p><a href="${SOURCE}/blob/main/examples/${name}/${name}.blood">source</a></li>`;
+    const source = `<a href="${SOURCE}/blob/main/examples/${name}/${name}.blood">source</a>`;
+    let page = await readFile(`${to}/${name}/index.html`, "utf8");
+    for (const pack of (await readdir(`${to}/${name}`)).filter((file) => file.endsWith(".pack"))) {
+        await rename(`${to}/${name}/${pack}`, `${to}/packs/${pack}`);
+        page = page.replaceAll(`"${pack}"`, `"../packs/${pack}"`);
+    }
+    await writeFile(`${to}/${name}/index.html`, page.replace("<footer></footer>", () => `<footer>${escaped(about)} <a href="../">All examples</a>, ${source}</footer>`));
+    return `<li><a href="${name}/"><img src="${name}.png" alt="" width="1280" height="720" loading="lazy"><b>${name}</b></a><p>${escaped(about)}</p>${source}</li>`;
 }
 
 await rm(to, { recursive: true, force: true });
-await mkdir(to, { recursive: true });
+await mkdir(`${to}/packs`, { recursive: true });
+await writeFile(`${to}/_headers`, "/packs/*\n  Cache-Control: public, max-age=31536000, immutable\n");
 const cards = [];
 for (const name of names) cards.push(await card(name));
 await writeFile(`${to}/index.html`, `<!doctype html>
@@ -38,9 +46,11 @@ await writeFile(`${to}/index.html`, `<!doctype html>
 </style>
 <h1>bloodbit</h1>
 <p>A small 3D game engine in Blood. Click a picture to play that example here. <a href="${SOURCE}">Source and documents</a></p>
+<p id="old" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>
 <ul>
 ${cards.join("\n")}
 </ul>
+<script>document.querySelector("#old").hidden = "gpu" in navigator;</script>
 </html>
 `);
 console.log(`The site is in ${to}. Look at it: node tools/browser.mjs ${to} --serve`);

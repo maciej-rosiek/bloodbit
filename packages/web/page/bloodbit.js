@@ -5,6 +5,7 @@ import { windowCalls } from "./window.js";
 const canvas = document.querySelector("canvas");
 const message = document.querySelector("#message");
 const say = (state, text = "") => {
+    if (document.documentElement.dataset.state === "failed") return;
     document.documentElement.dataset.state = state;
     message.textContent = text;
 };
@@ -22,26 +23,39 @@ function told(error, memory) {
     return new Error(`The game broke (trap ${kind} at ${place}${nameLength ? ` in ${memory.text(name, nameLength)}` : ""})\n${error.stack}`);
 }
 
-async function readFiles(tell) {
-    const sizes = Object.entries(await (await fetch("files.json")).json());
-    const whole = sizes.reduce((sum, [, size]) => sum + size, 0);
-    let had = 0;
-    return new Map(await Promise.all(sizes.map(async ([name]) => {
-        const answer = await fetch(name);
-        if (!answer.ok) throw new Error(`The file ${name} did not come (${answer.status}). Load the page again.`);
-        const parts = [];
-        for await (const part of chunksOf(answer.body)) {
-            parts.push(part);
-            had += part.length;
-            tell(Math.min(Math.round((had / whole) * 100), 100));
-        }
-        return [name, new Uint8Array(await new Blob(parts).arrayBuffer())];
-    })));
+async function unpacked({ path }, tell) {
+    const answer = await fetch(path);
+    if (!answer.ok) throw new Error(`The file ${path} did not come (${answer.status}). Load the page again.`);
+    const counted = new TransformStream({
+        transform(part, out) {
+            tell(part.length);
+            out.enqueue(part);
+        },
+    });
+    return answer.body.pipeThrough(counted).pipeThrough(new DecompressionStream("gzip"));
 }
 
-async function* chunksOf(stream) {
-    const reader = stream.getReader();
-    for (let part = await reader.read(); !part.done; part = await reader.read()) yield part.value;
+async function readCode(code, tell) {
+    return WebAssembly.compileStreaming(new Response(await unpacked(code, tell), { headers: { "content-type": "application/wasm" } }));
+}
+
+async function readPack(pack, tell) {
+    const bytes = new Uint8Array(await new Response(await unpacked(pack, tell)).arrayBuffer());
+    const start = 4 + new DataView(bytes.buffer).getUint32(0, true);
+    let at = start;
+    return JSON.parse(new TextDecoder().decode(bytes.subarray(4, start))).map(([name, size]) => [name, bytes.subarray(at, (at += size))]);
+}
+
+async function readGame() {
+    const { code, packs } = JSON.parse(document.querySelector("#files").textContent);
+    const whole = [code, ...packs].reduce((sum, { size }) => sum + size, 0);
+    let had = 0;
+    const tell = (size) => {
+        had += size;
+        say("loading", `Loading ${Math.round((had / whole) * 100)} %`);
+    };
+    const [module, ...files] = await Promise.all([readCode(code, tell), ...packs.map((pack) => readPack(pack, tell))]);
+    return { module, files: new Map(files.flat()) };
 }
 
 function pageCalls(memory, files) {
@@ -64,11 +78,9 @@ const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTim
 
 async function play() {
     say("loading", "Loading");
-    const card = await openCard();
-    const files = await readFiles((percent) => say("loading", `Loading ${percent} %`));
+    const [card, { module, files }] = await Promise.all([openCard(), readGame()]);
     say("starting", "Starting");
     await nextFrame();
-    const module = await WebAssembly.compile(files.get("game.wasm"));
     const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
