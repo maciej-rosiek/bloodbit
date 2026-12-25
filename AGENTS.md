@@ -13,13 +13,19 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
+- On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
+- `sh tools/web.sh NAMES`: the web page of a game in `dist/NAME-web`. Needs `wasm-ld` and Rust. One at a time in a checkout.
+- `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
+  draws without a card, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+- `python3 tools/compare.py FOLDER [NAMES]`: compares pictures with `docs/pictures`.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.
 
 ## Make a game
 
 - `sh tools/new.sh ../my-game` copies `template` and adds bloodbit as a Git submodule. The game needs the package `bloodbit` in its
   `package.blood`, and `geo` and `stage` when its own functions name a `geo.Vec3` or a `stage.Mesh`.
-- `sh tools/pack.sh NAME` makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
+- `sh tools/pack.sh NAME` (Windows: `tools\bloodbit.ps1 pack NAME`) makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
+- In a game of your own, call the tools from its folder: `sh bloodbit/tools/web.sh game`, `bloodbit\tools\bloodbit.ps1 run game`.
 - `BLOODBIT_HOME` names the folder of bloodbit when a game does not find it.
 - One unit is one metre, `y` is up, and a camera or a light looks along its own `-z`. Angles are in radians, but the angle of
   a `Lens` is in degrees.
@@ -31,6 +37,16 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   sun has its own. A light that comes too late has no shadow.
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
   picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
+
+## Four systems
+
+A change must work on Linux, Windows, macOS and the web; the CI proves it. A new example comes into the CI by itself.
+
+- A new C function needs a twin in `packages/web/page`, or the page says which one is missing. A changed struct in `packages/gpu/nri.blood`
+  changes the same struct in `gpu.js`.
+- Name a `Slot` for each texture of a shader (`Plain`, `Array`, `Compared`, `Exact` ...): Vulkan does not care, WebGPU does.
+- WebGPU has 1 or 4 samples for a pixel, no bias for mip levels, and no way to wait for the card.
+- In a browser there are no threads, no processes and no files to write. `std.os.target() is .Wasm` tells it.
 
 ## Run without a window
 
@@ -50,7 +66,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 
 `bloodbit` is the one that games use. Below it: `geo` (vectors, turns, rays, colours), `stage` (what is drawn, as plain data;
 meshes and shapes), `render` (the renderer), `gpu` (Vulkan through NRI), `window` (SDL), `sound` (mixer, Ogg Vorbis, WAV),
-`engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
+`web` (the page of a browser in place of the system), `engine` (menus, text, pictures and 3D things in the shape of Godot), `host` (the main loop) and `hot` (new code in a running game).
 
 ## Rules
 

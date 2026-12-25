@@ -1,6 +1,11 @@
 # My game
 
-Once: `sh bloodbit/tools/setup.sh`. Then: `sh run.sh`.
+| | Linux, macOS | Windows |
+| --- | --- | --- |
+| Once | `sh bloodbit/tools/setup.sh` | `bloodbit\tools\bloodbit.ps1 setup` |
+| Play | `sh run.sh` | `bloodbit\tools\bloodbit.ps1 run game` |
+| Finished game | `sh bloodbit/tools/pack.sh game` | `bloodbit\tools\bloodbit.ps1 pack game` |
+| Web page | `sh bloodbit/tools/web.sh game` | |
 
 The game is in `game/game.blood`. The engine is in `bloodbit` (a Git submodule).
 The game can have any licence that you want. The engine and its parts keep theirs: give `bloodbit/LICENSE` and
