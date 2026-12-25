@@ -1,0 +1,344 @@
+/// The floors that a person can walk on, as small squares that are joined to large plates.
+namespace ways
+
+const NOTHING: u32 = 0xFFFF_FFFF
+/// The squares of one side of a chunk. A change makes only the chunks new that it touches.
+const SIDE: i32 = 32
+const GROUP: i32 = 4
+const FLOORS: i32 = 16
+
+/// Who walks. The map has only the places where it fits.
+@derive(Copy, std.Show) pub struct Person {
+    pub radius: f32 = 0.3
+    pub height: f32 = 1.8
+    pub step: f32 = 0.35
+    pub steepest: f32 = 0.85
+    /// The side of a square, in metres. Half of the radius to the radius is good.
+    pub cell: f32 = 0.25
+    pub layers: u32 = bump.ALL
+}
+
+/// A square of floor. `sides` are the squares to the right, below, to the left and above on the map, in x and z.
+@derive(Copy, Eq) struct Cell { x: i32, z: i32, y: f32, cost: u32 = 1, plate: u32 = NOTHING, sides: [u32; 4] = [NOTHING; 4] }
+
+/// A rectangle of squares without a wall in it, from the first to the last one. `first` and `end` are its doors.
+@derive(Copy, Eq) struct Plate { x: i32, z: i32, end_x: i32, end_z: i32, cost: u32, first: u32 = 0, end: u32 = 0 }
+
+/// The squares through which one goes from one plate to the next: the ends of the border, as one sees them who goes through.
+@derive(Copy, Eq) struct Door { to: u32, right: geo.Vec2, left: geo.Vec2 }
+
+struct Chunk { columns: Vec<u32> = [], cells: Vec<Cell> = [], plates: Vec<Plate> = [], doors: Vec<Door> = [] }
+
+pub struct Map { person: Person, at: geo.Vec3, size: geo.Vec3, wide: i32, deep: i32, chunks: Vec<Chunk> }
+
+const STEP_X: [i32; 4] = [1, 0, -1, 0]
+const STEP_Z: [i32; 4] = [0, 1, 0, -1]
+
+fn blank(person: Person, area: geo.Aabb) -> Map {
+    let wide = std.num.max((std.f32.ceil(area.size.x / person.cell)).to_i32(), 1)
+    let deep = std.num.max((std.f32.ceil(area.size.z / person.cell)).to_i32(), 1)
+    let map = Map { person, at: area.at, size: area.size, wide, deep, chunks: [] }
+    for _ in 0..map.across() * ((deep + SIDE - 1) / SIDE) { map.chunks.push(Chunk {}) }
+    map
+}
+
+/// Finds all floors in this part of the space, also those above one another.
+pub fn Map.of(space: bump.Space, area: geo.Aabb, person: Person = Person {}) -> Map {
+    let map = blank(person, area)
+    for i in 0..map.chunks.len() { map.chunks[i] = map.look(space, i) }
+    map.join(space, Vec.filled(map.chunks.len(), true))
+    map
+}
+
+/// A flat map from numbers, row by row: 0 is a wall, 1 a good floor, more is slower.
+pub fn Map.flat(costs: [u8], wide: i32, cell: f32 = 1.0) -> Map {
+    let deep = costs.len().to_i32() / wide
+    let map = blank(Person { cell }, geo.Aabb { at: geo.Vec3.ZERO, size: geo.vec3(wide.to_f32() * cell, 1.0, deep.to_f32() * cell) })
+    for i in 0..map.chunks.len() {
+        let chunk = Chunk {}
+        for (x, z) in map.squares(i) {
+            chunk.columns.push(chunk.cells.len().to_u32())
+            if x >= wide || z >= deep { continue }
+            let cost = costs[(z * wide + x).to_u64()].to_u32()
+            if cost > 0 { chunk.cells.push(Cell { x, z, y: 0.0, cost }) }
+        }
+        chunk.columns.push(chunk.cells.len().to_u32())
+        map.chunks[i] = move chunk
+    }
+    map.join(bump.Space {}, Vec.filled(map.chunks.len(), true))
+    map
+}
+
+/// Looks again at this part of the space after something changed there.
+pub fn Map.refresh(mut map: Map, space: bump.Space, room: geo.Aabb) {
+    let wide = room.grow(map.person.radius + map.person.cell * 4.0)
+    let (low_x, low_z) = map.square(wide.at)
+    let (high_x, high_z) = map.square(wide.end())
+    let changed: Vec<bool> = Vec.filled(map.chunks.len(), false)
+    for i in 0..map.chunks.len() {
+        let (x, z) = map.corner(i)
+        if x > high_x || z > high_z || x + SIDE <= low_x || z + SIDE <= low_z { continue }
+        map.chunks[i] = map.look(space, i)
+        changed[i] = true
+        if x > 0 { changed[i - 1] = true }
+        if z > 0 { changed[i - map.across().to_u64()] = true }
+        if x + SIDE < map.wide { changed[i + 1] = true }
+        if z + SIDE < map.deep { changed[i + map.across().to_u64()] = true }
+    }
+    map.join(space, changed)
+}
+
+fn Map.across(map: Map) -> i32 { (map.wide + SIDE - 1) / SIDE }
+fn Map.corner(map: Map, chunk: u64) -> (i32, i32) { (chunk.to_i32() % map.across() * SIDE, chunk.to_i32() / map.across() * SIDE) }
+fn Map.square(map: Map, at: geo.Vec3) -> (i32, i32) { (geo.floor_whole((at.x - map.at.x) / map.person.cell), geo.floor_whole((at.z - map.at.z) / map.person.cell)) }
+
+fn Map.squares(map: Map, chunk: u64) -> Vec<(i32, i32)> {
+    let (left, top) = map.corner(chunk)
+    let squares: Vec<(i32, i32)> = Vec.with_capacity(1024)
+    for z in 0..SIDE { for x in 0..SIDE { squares.push((left + x, top + z)) } }
+    squares
+}
+
+fn Map.middle(map: Map, x: i32, z: i32) -> geo.Vec2 { geo.vec2(map.at.x + (x.to_f32() + 0.5) * map.person.cell, map.at.z + (z.to_f32() + 0.5) * map.person.cell) }
+
+/// Whether nothing at all is above this floor in the whole group of squares, so that no square of it needs its own look.
+fn Map.group_free(map: Map, space: bump.Space, mut known: Vec<(f32, bool)>, x: i32, z: i32, y: f32) -> bool {
+    for (at, free) in known { if std.f32.abs(at - y) < 0.005 { return free } }
+    if known.len() >= 4 { return false }
+    let person = map.person
+    let first = map.middle(x / GROUP * GROUP, z / GROUP * GROUP)
+    let half = person.cell * (GROUP - 1).to_f32() * 0.5
+    let wide = half * 2.0 + person.radius * 2.0 + person.cell
+    let high = person.height - person.step
+    let free = true
+    space.touches(bump.Shape.Box { size: geo.vec3(wide, high, wide) }, geo.vec3(first.x + half, y + person.step + high * 0.5 + 0.01, first.y + half), { _ => free = false }, layers: person.layers)
+    known.push((y, free))
+    free
+}
+
+/// The floors in the columns of a chunk, from the top down.
+fn Map.look(map: Map, space: bump.Space, index: u64) -> Chunk {
+    let person = map.person
+    let body = bump.Shape.Capsule { radius: person.radius + person.cell * 0.5, height: person.height - person.step }
+    let knees = bump.Shape.Box { size: geo.vec3(person.radius * 1.3, 0.2, person.radius * 1.3) }
+    let top = map.at.y + map.size.y
+    let easy = geo.cos(person.steepest)
+    let chunk = Chunk {}
+    let groups: Vec<Vec<(f32, bool)>> = Vec.filled(((SIDE / GROUP) * (SIDE / GROUP)).to_u64(), [])
+    for (x, z) in map.squares(index) {
+        chunk.columns.push(chunk.cells.len().to_u32())
+        if x >= map.wide || z >= map.deep { continue }
+        let place = map.middle(x, z)
+        let y = top
+        for _ in 0..FLOORS {
+            if y <= map.at.y { break }
+            let hit = space.ray(geo.vec3(place.x, y, place.y), geo.vec3(0.0, map.at.y - y, 0.0), layers: person.layers) ?? break
+            y = hit.at.y
+            if hit.distance > 0.001 && hit.normal.y >= easy {
+                let touched = false
+                let group = ((z % SIDE) / GROUP * (SIDE / GROUP) + (x % SIDE) / GROUP).to_u64()
+                if !map.group_free(space, mut groups[group], x, z, y) {
+                    space.touches(body, geo.vec3(place.x, y + person.step + (person.height - person.step) * 0.5 + 0.01, place.y), { _ => touched = true }, layers: person.layers)
+                    if !touched { space.touches(knees, geo.vec3(place.x, y + person.step + 0.11, place.y), { _ => touched = true }, layers: person.layers) }
+                }
+                if !touched { chunk.cells.push(Cell { x, z, y }) }
+            }
+            y -= person.height * 0.9
+        }
+    }
+    chunk.columns.push(chunk.cells.len().to_u32())
+    chunk
+}
+
+fn Map.cell(map: Map, id: u32) -> Cell { map.chunks[(id >> 16).to_u64()].cells[(id & 0xFFFF).to_u64()] }
+fn Map.plate(map: Map, id: u32) -> Plate { map.chunks[(id >> 16).to_u64()].plates[(id & 0xFFFF).to_u64()] }
+
+/// The square of this column whose floor is nearest to the height, if it is not farther than `most`.
+fn Map.find(map: Map, x: i32, z: i32, y: f32, most: f32) -> u32 {
+    if x < 0 || z < 0 || x >= map.wide || z >= map.deep { return NOTHING }
+    let chunk = (z / SIDE * map.across() + x / SIDE).to_u64()
+    let column = (z % SIDE * SIDE + x % SIDE).to_u64()
+    let best = NOTHING
+    let least = most
+    let here = map.chunks[chunk]
+    if here.columns.is_empty() { return NOTHING }
+    for i in here.columns[column]..here.columns[column + 1] {
+        let far = std.f32.abs(here.cells[i.to_u64()].y - y)
+        if far <= least { least = far; best = (chunk.to_u32() << 16) | i }
+    }
+    best
+}
+
+/// Links the squares, joins them to plates and finds the doors, for these chunks.
+fn Map.join(mut map: Map, space: bump.Space, chosen: Vec<bool>) {
+    let person = map.person
+    let climb = std.f32.max(person.step, person.cell * geo.sin(person.steepest) / geo.cos(person.steepest))
+    for i in 0..chosen.len() { if chosen[i] { for k in 0..map.chunks[i].cells.len() { map.chunks[i].cells[k].sides = [NOTHING; 4]; map.chunks[i].cells[k].plate = NOTHING } } }
+    for i in 0..chosen.len() {
+        if !chosen[i] { continue }
+        for k in 0..map.chunks[i].cells.len() {
+            let cell = map.chunks[i].cells[k]
+            let id = (i.to_u32() << 16) | k.to_u32()
+            for side in 0u64..4 {
+                let next = map.find(cell.x + STEP_X[side], cell.z + STEP_Z[side], cell.y, climb)
+                if next == NOTHING { continue }
+                let chunk = (next >> 16).to_u64()
+                let known = chosen[chunk]
+                if (side >= 2 && known) || map.find(cell.x, cell.z, map.cell(next).y, climb) != id || !map.joined(space, cell, map.cell(next)) { continue }
+                map.chunks[i].cells[k].sides[side] = next
+                if known { map.chunks[chunk].cells[(next & 0xFFFF).to_u64()].sides[(side + 2) % 4] = id }
+            }
+        }
+    }
+    for i in 0..chosen.len() { if chosen[i] { map.merge(i) } }
+    for i in 0..chosen.len() { if chosen[i] { map.open(i) } }
+}
+
+/// Whether a walker really comes from the lower one of two squares to the higher one. A slope needs no trial.
+fn Map.joined(map: Map, space: bump.Space, one: Cell, two: Cell) -> bool {
+    if std.f32.abs(one.y - two.y) < 0.05 { return true }
+    let (low, high) = if one.y < two.y { (one, two) } else { (two, one) }
+    let from_ = map.middle(low.x, low.z)
+    let to = map.middle(high.x, high.z)
+    let half = from_.lerp(to, 0.5)
+    if space.ray(geo.vec3(half.x, high.y + 0.05, half.y), geo.vec3(0.0, low.y - high.y - 0.1, 0.0), layers: map.person.layers) is .Some(hit) {
+        if std.f32.abs(hit.at.y - (low.y + high.y) * 0.5) < 0.02 { return true }
+    }
+    let aside = to.sub(from_).scale(0.49)
+    map.trial(space, low, high, geo.vec2(aside.y, -aside.x)) && map.trial(space, low, high, geo.vec2(-aside.y, aside.x))
+}
+
+/// A way may go along both borders of a square, so the walker tries there.
+fn Map.trial(map: Map, space: bump.Space, low: Cell, high: Cell, aside: geo.Vec2) -> bool {
+    let person = map.person
+    let from_ = map.middle(low.x, low.z).add(aside)
+    let to = map.middle(high.x, high.z).add(aside)
+    let walker = bump.Walker { at: geo.vec3(from_.x, low.y, from_.y), radius: person.radius, height: person.height, step: person.step, steepest: person.steepest, layers: person.layers }
+    let wish = to.sub(from_).over(person.cell).scale(4.0)
+    let long = person.cell * 4.0
+    for _ in 0..8 {
+        walker.walk(space, geo.vec3(wish.x, 0.0, wish.y), long / 16.0)
+        if walker.at.flat().sub(from_).dot(wish) >= long && walker.at.y > high.y - 0.1 { return true }
+    }
+    false
+}
+
+/// Makes plates, each as wide and then as deep as it can be.
+fn Map.merge(mut map: Map, index: u64) {
+    map.chunks[index].plates.clear()
+    let here = index.to_u32() << 16
+    let row: Vec<u64> = []
+    for i in 0..map.chunks[index].cells.len() {
+        let start = map.chunks[index].cells[i]
+        if start.plate != NOTHING { continue }
+        let plate = map.chunks[index].plates.len().to_u32()
+        let id = here | plate
+        row.clear()
+        row.push(i)
+        map.chunks[index].cells[i].plate = id
+        while true {
+            let next = map.chunks[index].cells[row[row.len() - 1]].sides[0]
+            if !map.joins(index, next, start.cost) { break }
+            let at = (next & 0xFFFF).to_u64()
+            map.chunks[index].cells[at].plate = id
+            row.push(at)
+        }
+        let deep: i32 = 0
+        while map.next_row(index, row, start.cost) {
+            deep += 1
+            for k in 0..row.len() { row[k] = (map.chunks[index].cells[row[k]].sides[1] & 0xFFFF).to_u64(); map.chunks[index].cells[row[k]].plate = id }
+        }
+        map.chunks[index].plates.push(Plate { x: start.x, z: start.z, end_x: start.x + row.len().to_i32() - 1, end_z: start.z + deep, cost: start.cost })
+    }
+}
+
+fn Map.joins(map: Map, index: u64, id: u32, cost: u32) -> bool {
+    if id == NOTHING || (id >> 16).to_u64() != index { return false }
+    let cell = map.cell(id)
+    cell.plate == NOTHING && cell.cost == cost
+}
+
+fn Map.next_row(map: Map, index: u64, row: Vec<u64>, cost: u32) -> bool {
+    let before = NOTHING
+    for at in row {
+        let below = map.chunks[index].cells[at].sides[1]
+        if !map.joins(index, below, cost) { return false }
+        if before != NOTHING && map.cell(before).sides[0] != below { return false }
+        before = below
+    }
+    true
+}
+
+fn Map.open(mut map: Map, index: u64) {
+    let doors: Vec<Door> = []
+    for i in 0..map.chunks[index].plates.len() {
+        let plate = map.chunks[index].plates[i]
+        let id = (index.to_u32() << 16) | i.to_u32()
+        plate.first = doors.len().to_u32()
+        for side in 0u64..4 {
+            let along_z = side == 0 || side == 2
+            let last = if along_z { plate.end_z - plate.z } else { plate.end_x - plate.x }
+            let before = NOTHING
+            for k in 0..=last {
+                let x = if side == 0 { plate.end_x } else if side == 2 { plate.x } else { plate.x + k }
+                let z = if side == 1 { plate.end_z } else if side == 3 { plate.z } else { plate.z + k }
+                let at = map.on_plate(index, id, x, z)
+                let beyond = if at == NOTHING { NOTHING } else { map.cell(at).sides[side] }
+                let to = if beyond == NOTHING { NOTHING } else { map.cell(beyond).plate }
+                if to != NOTHING {
+                    let middle = map.middle(x, z).add(geo.vec2(STEP_X[side].to_f32(), STEP_Z[side].to_f32()).scale(map.person.cell * 0.5))
+                    if to != before { doors.push(Door { to, right: middle, left: middle }) } else if side == 0 || side == 3 { doors[doors.len() - 1].left = middle } else { doors[doors.len() - 1].right = middle }
+                }
+                before = to
+            }
+        }
+        plate.end = doors.len().to_u32()
+        map.chunks[index].plates[i] = plate
+    }
+    map.chunks[index].doors = move doors
+}
+
+fn Map.on_plate(map: Map, chunk: u64, plate: u32, x: i32, z: i32) -> u32 {
+    let column = (z % SIDE * SIDE + x % SIDE).to_u64()
+    for i in map.chunks[chunk].columns[column]..map.chunks[chunk].columns[column + 1] { if map.chunks[chunk].cells[i.to_u64()].plate == plate { return (chunk.to_u32() << 16) | i } }
+    NOTHING
+}
+
+/// The square below or beside a place, up to two metres away.
+fn Map.under(map: Map, at: geo.Vec3) -> u32 {
+    let (x, z) = map.square(at)
+    let most = std.f32.max(map.person.height, 1.0)
+    let here = map.find(x, z, at.y, most)
+    if here != NOTHING { return here }
+    let best = NOTHING
+    let least = std.f32.INFINITY
+    for ring in 1..=geo.ceil_whole(2.0 / map.person.cell) {
+        for k in -ring..ring {
+            for (dx, dz) in [(k, -ring), (ring, k), (-k, ring), (-ring, -k)] {
+                let id = map.find(x + dx, z + dz, at.y, most)
+                if id == NOTHING { continue }
+                let far = map.place(id).distance_squared_to(at)
+                if far < least { least = far; best = id }
+            }
+        }
+        if best != NOTHING { return best }
+    }
+    NOTHING
+}
+
+fn Map.place(map: Map, id: u32) -> geo.Vec3 {
+    let cell = map.cell(id)
+    let middle = map.middle(cell.x, cell.z)
+    geo.vec3(middle.x, cell.y, middle.y)
+}
+
+/// The nearest place to walk on, up to two metres away.
+pub fn Map.near(map: Map, at: geo.Vec3) -> Option<geo.Vec3> { let id = map.under(at); if id == NOTHING { .None } else { .Some(map.place(id)) } }
+
+/// How many squares and how many plates the map has.
+pub fn Map.count(map: Map) -> (u64, u64) {
+    let cells: u64 = 0
+    let plates: u64 = 0
+    for chunk in map.chunks { cells += chunk.cells.len(); plates += chunk.plates.len() }
+    (cells, plates)
+}

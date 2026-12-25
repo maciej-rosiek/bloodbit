@@ -1,0 +1,165 @@
+/// The shortest way over the plates of a map, and round their corners.
+namespace ways
+
+/// A plate that the search came to: from which one, through which door and where.
+@derive(Copy) struct Visit { plate: u32, from_: u32, right: geo.Vec2, left: geo.Vec2, at: geo.Vec2, cost: f32, done: bool = false }
+
+/// The largest is the next to look at: the one with the least cost.
+@derive(Copy, Eq, Ord) struct Next { saved: u32, visit: u32 }
+
+/// A search that can stop and go on, so that a long way does not hold a frame.
+pub struct Search {
+    start: geo.Vec3
+    goal: geo.Vec3
+    first: u32 = NOTHING
+    last: u32 = NOTHING
+    visits: Vec<Visit> = []
+    seen: std.Map<u32, u32> = std.Map.new<u32, u32>()
+    heap: std.BinaryHeap<Next> = std.BinaryHeap.new<Next>()
+    ended: bool = false
+    found: u32 = NOTHING
+}
+
+pub fn Map.search(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Search {
+    let first = map.under(from_)
+    let last = map.under(to)
+    let search = Search { start: from_, goal: to, first, last }
+    if first == NOTHING || last == NOTHING { search.ended = true; return search }
+    let goal = map.place(last)
+    if last != map.find_exact(to) { search.goal = goal }
+    let at = from_.flat()
+    search.visits.push(Visit { plate: map.cell(first).plate, from_: NOTHING, right: at, left: at, at, cost: 0.0 })
+    search.seen.insert(map.cell(first).plate, 0)
+    search.heap.push(Next { saved: std.u32.MAX, visit: 0 })
+    search
+}
+
+fn Map.find_exact(map: Map, at: geo.Vec3) -> u32 { let (x, z) = map.square(at); map.find(x, z, at.y, std.f32.max(map.person.height, 1.0)) }
+
+/// Looks at up to `most` plates more, and says whether the search has ended. After a change of the map start a new search.
+pub fn Search.work(mut search: Search, map: Map, most: i32) -> bool {
+    let goal = search.goal.flat()
+    let last = if search.last == NOTHING { NOTHING } else { map.cell(search.last).plate }
+    for _ in 0..most {
+        if search.ended { return true }
+        let next = search.heap.pop() ?? { search.ended = true; return true }
+        let index = next.visit.to_u64()
+        let visit = search.visits[index]
+        if visit.done { continue }
+        search.visits[index].done = true
+        if visit.plate == last { search.found = next.visit; search.ended = true; return true }
+        let plate = map.plate(visit.plate)
+        let chunk = (visit.plate >> 16).to_u64()
+        for i in plate.first..plate.end {
+            let door = map.chunks[chunk].doors[i.to_u64()]
+            let at = through(visit.at, goal, door)
+            let cost = visit.cost + visit.at.distance_to(at) * plate.cost.to_f32()
+            let old = search.seen.get(door.to) ?? NOTHING
+            if old != NOTHING {
+                if search.visits[old.to_u64()].done || search.visits[old.to_u64()].cost <= cost { continue }
+                search.visits[old.to_u64()] = Visit { plate: door.to, from_: next.visit, right: door.right, left: door.left, at, cost }
+                search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: old })
+            } else {
+                let new = search.visits.len().to_u32()
+                search.visits.push(Visit { plate: door.to, from_: next.visit, right: door.right, left: door.left, at, cost })
+                search.seen.insert(door.to, new)
+                search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: new })
+            }
+        }
+    }
+    search.ended
+}
+
+/// Costs in millimetres, so that they compare the same on each system.
+fn rank(cost: f32) -> u32 { (std.f32.min(cost, 4000000.0) * 1000.0).to_u32() }
+
+/// Where the straight line to the goal goes through the door, or the end of the door that is nearest to it.
+fn through(from_: geo.Vec2, goal: geo.Vec2, door: Door) -> geo.Vec2 {
+    let way = goal.sub(from_)
+    if door.right.x == door.left.x {
+        let y = if way.x != 0.0 && (door.right.x - from_.x) / way.x >= 0.0 && (door.right.x - from_.x) / way.x <= 1.0 { from_.y + way.y * (door.right.x - from_.x) / way.x } else { goal.y }
+        return geo.vec2(door.right.x, geo.clamp(y, std.f32.min(door.right.y, door.left.y), std.f32.max(door.right.y, door.left.y)))
+    }
+    let x = if way.y != 0.0 && (door.right.y - from_.y) / way.y >= 0.0 && (door.right.y - from_.y) / way.y <= 1.0 { from_.x + way.x * (door.right.y - from_.y) / way.y } else { goal.x }
+    geo.vec2(geo.clamp(x, std.f32.min(door.right.x, door.left.x), std.f32.max(door.right.x, door.left.x)), door.right.y)
+}
+
+/// The corners of the way, the goal last. Empty when there is no way, or when the search has not ended.
+pub fn Search.path(search: Search, map: Map) -> Vec<geo.Vec3> {
+    if search.found == NOTHING { return [] }
+    let doors: Vec<Visit> = []
+    let at = search.found
+    while at != NOTHING { let visit = search.visits[at.to_u64()]; if visit.from_ != NOTHING { doors.push(visit) }; at = visit.from_ }
+    doors.reverse()
+    pull(map, search.start, search.goal, doors)
+}
+
+/// The corners of the shortest way, the goal last. Empty when there is none.
+pub fn Map.path(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Vec<geo.Vec3> {
+    let search = map.search(from_, to)
+    while !search.work(map, 100000) {}
+    search.path(map)
+}
+
+fn side_of(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> f32 { b.sub(a).cross(c.sub(a)) }
+
+/// Pulls the way tight like a rope through all doors.
+fn pull(map: Map, start: geo.Vec3, goal: geo.Vec3, doors: Vec<Visit>) -> Vec<geo.Vec3> {
+    let path: Vec<geo.Vec3> = []
+    let gates: Vec<(geo.Vec2, geo.Vec2)> = Vec.with_capacity(doors.len() + 1)
+    for door in doors { gates.push((door.right, door.left)) }
+    gates.push((goal.flat(), goal.flat()))
+    let tip = start.flat()
+    let (right, left) = (tip, tip)
+    let right_at: u64 = 0
+    let left_at: u64 = 0
+    let i: u64 = 0
+    while i < gates.len() {
+        let (new_right, new_left) = gates[i]
+        if side_of(tip, right, new_right) >= 0.0 {
+            if tip == right || side_of(tip, left, new_right) < 0.0 { right = new_right; right_at = i } else {
+                if left_at == doors.len() { break }
+                path.push(corner(map, left, doors, left_at))
+                tip = left
+                right = tip
+                right_at = left_at
+                i = left_at + 1
+                continue
+            }
+        }
+        if side_of(tip, left, new_left) <= 0.0 {
+            if tip == left || side_of(tip, right, new_left) > 0.0 { left = new_left; left_at = i } else {
+                if right_at == doors.len() { break }
+                path.push(corner(map, right, doors, right_at))
+                tip = right
+                left = tip
+                left_at = right_at
+                i = right_at + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    path.push(goal)
+    path
+}
+
+fn corner(map: Map, at: geo.Vec2, doors: Vec<Visit>, i: u64) -> geo.Vec3 {
+    let plate = map.plate(doors[i].plate)
+    let (x, z) = map.square(geo.vec3(at.x, 0.0, at.y))
+    let id = map.on_plate((doors[i].plate >> 16).to_u64(), doors[i].plate, geo.clamp_whole(x, plate.x, plate.end_x), geo.clamp_whole(z, plate.z, plate.end_z))
+    geo.vec3(at.x, if id == NOTHING { 0.0 } else { map.cell(id).y }, at.y)
+}
+
+/// Somebody who goes along a path, corner by corner.
+pub struct Route { pub path: Vec<geo.Vec3> = [], pub next: u64 = 0 }
+
+/// The direction to go from here, one metre long. Zero when the last corner is nearer than `close`.
+pub fn Route.way(mut route: Route, at: geo.Vec3, close: f32 = 0.15) -> geo.Vec3 {
+    while route.next < route.path.len() {
+        let way = route.path[route.next].sub(at).flat()
+        if way.length() > close { let line = way.normalized(); return geo.vec3(line.x, 0.0, line.y) }
+        route.next += 1
+    }
+    geo.Vec3.ZERO
+}

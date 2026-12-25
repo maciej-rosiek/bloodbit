@@ -1,0 +1,174 @@
+namespace ways
+
+fn long(path: Vec<geo.Vec3>, from_: geo.Vec3) -> f32 { let sum: f32 = 0.0; let at = from_; for corner in path { sum += at.distance_to(corner); at = corner }; sum }
+
+fn free(costs: Vec<u8>, wide: i32, at: geo.Vec3) -> bool { costs[(geo.floor_whole(at.z) * wide + geo.floor_whole(at.x)).to_u64()] > 0 }
+
+/// A way may go along the border of a wall, so a place on a border counts as free when a square beside it is.
+fn free_beside(costs: Vec<u8>, wide: i32, at: geo.Vec3) -> bool {
+    for x in [-0.001f32, 0.001] { for z in [-0.001f32, 0.001] { if free(costs, wide, at.add(geo.vec3(x, 0.0, z))) { return true } } }
+    false
+}
+
+fn stays_free(costs: Vec<u8>, wide: i32, from_: geo.Vec3, path: Vec<geo.Vec3>) -> bool {
+    let at = from_
+    for corner in path {
+        for i in 0..=200 { if !free_beside(costs, wide, at.lerp(corner, i.to_f32() / 200.0)) { return false } }
+        at = corner
+    }
+    true
+}
+
+test "a path goes round walls, is short, and is found when there is one" {
+    let chance = geo.Chance.new(21)
+    let found: i32 = 0
+    let none: i32 = 0
+    let ratio: f32 = 0.0
+    for round in 0i32..60 {
+        let wide: i32 = 70
+        let costs: Vec<u8> = Vec.filled(4900, 1)
+        for _ in 0..(20 + round * 6) {
+            let (x, z) = (chance.below(64), chance.below(64))
+            let along = chance.below(2) == 0
+            for k in 0i32..6 { costs[((if along { z } else { z + k }) * wide + (if along { x + k } else { x })).to_u64()] = 0 }
+        }
+        let map = Map.flat(costs, wide)
+        for _ in 0..24 {
+            let start = geo.vec3(chance.below(70).to_f32() + 0.5, 0.0, chance.below(70).to_f32() + 0.5)
+            let goal = geo.vec3(chance.below(70).to_f32() + 0.5, 0.0, chance.below(70).to_f32() + 0.5)
+            if !free(costs, wide, start) || !free(costs, wide, goal) { continue }
+            let path = map.path(start, goal)
+            let metres = map.flow([goal]).metres(map, start)
+            assert path.is_empty() == (metres == std.f32.INFINITY)
+            if path.is_empty() { none += 1; continue }
+            assert path[path.len() - 1] == goal && stays_free(costs, wide, start, path)
+            if metres > 5.0 { found += 1; ratio += long(path, start) / metres }
+        }
+    }
+    assert found > 300 && none > 5
+    assert ratio / found.to_f32() < 1.02
+}
+
+test "a search in small parts finds the same path" {
+    let costs: Vec<u8> = Vec.filled(10000, 1)
+    for i in 0..90u64 { costs[30 * 100 + i] = 0; costs[60 * 100 + 10 + i] = 0 }
+    let map = Map.flat(costs, 100)
+    let (start, goal) = (geo.vec3(5.5, 0.0, 5.5), geo.vec3(50.5, 0.0, 95.5))
+    let whole = map.path(start, goal)
+    let search = map.search(start, goal)
+    let turns: i32 = 0
+    while !search.work(map, 1) { turns += 1; assert search.path(map).is_empty() }
+    assert turns > 3 && search.path(map) == whole && whole.len() == 5
+    let flow = map.flow_start([goal])
+    while !flow.work(map, 500) {}
+    assert flow.far == map.flow([goal]).far
+}
+
+test "a slow floor is left when the way round is faster" {
+    let costs: Vec<u8> = Vec.filled(900, 1)
+    for z in 5..25u64 { for x in 10..20u64 { costs[z * 30 + x] = 8 } }
+    let map = Map.flat(costs, 30)
+    let path = map.path(geo.vec3(5.5, 0.0, 15.5), geo.vec3(25.5, 0.0, 15.5))
+    assert path.len() == 3 && std.f32.abs(path[0].z - 15.0) > 9.0
+}
+
+/// A floor, a storey above a part of it, and stairs.
+fn house() -> bump.Space {
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(20.0, 1.0, 20.0) }, geo.vec3(0.0, -0.5, 0.0))
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(8.0, 0.2, 8.0) }, geo.vec3(-4.0, 2.9, 0.0))
+    for i in 0..10 { let _ = space.add(bump.Shape.Box { size: geo.vec3(0.4, 0.3, 2.0) }, geo.vec3(3.8 - i.to_f32() * 0.4, 0.15 + i.to_f32() * 0.3, 0.0)) }
+    space
+}
+
+test "a path climbs stairs to the floor above, and a walker follows it" {
+    let space = house()
+    let map = Map.of(space, geo.Aabb { at: geo.vec3(-10.0, -1.0, -10.0), size: geo.vec3(20.0, 6.0, 20.0) })
+    let below = geo.vec3(-4.0, 0.0, 0.0)
+    let above = geo.vec3(-4.0, 3.0, 0.0)
+    let path = map.path(below, above)
+    assert path.len() >= 2 && long(path, below) > 14.0 && long(path, below) < 24.0
+    let flow = map.flow([above])
+    for by_flow in [false, true] {
+        let walker = bump.Walker { at: below }
+        let route = Route { path: path.clone() }
+        for _ in 0..600 { walker.walk(space, (if by_flow { flow.way(map, walker.at) } else { route.way(walker.at) }).scale(4.0), 0.016) }
+        assert walker.at.distance_to(above) < 0.5
+    }
+}
+
+test "a walker reaches every goal that a path leads to, over blocks of all heights" {
+    let chance = geo.Chance.new(77)
+    let walks: i32 = 0
+    let lost: i32 = 0
+    for _ in 0..24 {
+        let space = bump.Space {}
+        let _ = space.add(bump.Shape.Box { size: geo.vec3(16.0, 1.0, 16.0) }, geo.vec3(0.0, -0.5, 0.0))
+        for _ in 0..45 {
+            let high = 0.1 + chance.single() * chance.single() * 1.6
+            let at = geo.vec3(chance.single() * 16.0 - 8.0, high * 0.5, chance.single() * 16.0 - 8.0)
+            let _ = space.add(bump.Shape.Box { size: geo.vec3(0.3 + chance.single() * 3.0, high, 0.3 + chance.single() * 3.0) }, at, turn: geo.Quat.turned(geo.Vec3.UP, chance.single() * 6.0))
+        }
+        let map = Map.of(space, geo.Aabb { at: geo.vec3(-8.0, -0.5, -8.0), size: geo.vec3(16.0, 5.0, 16.0) })
+        for _ in 0..24 {
+            let start = map.near(geo.vec3(chance.single() * 15.0 - 7.5, 0.5, chance.single() * 15.0 - 7.5)) ?? continue
+            let goal = map.near(geo.vec3(chance.single() * 15.0 - 7.5, 0.5, chance.single() * 15.0 - 7.5)) ?? continue
+            let path = map.path(start, goal)
+            if path.is_empty() { continue }
+            walks += 1
+            let far = long(path, start)
+            let walker = bump.Walker { at: start }
+            let route = Route { path }
+            for _ in 0..(far * 40.0).to_i32() + 60 { walker.walk(space, route.way(walker.at).scale(4.0), 0.016) }
+            if walker.at.distance_to(goal) > 0.4 { lost += 1 }
+        }
+    }
+    assert walks > 200 && lost == 0
+}
+
+test "a new wall closes a way and an open door gives it back" {
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(40.0, 1.0, 40.0) }, geo.vec3(0.0, -0.5, 0.0))
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(1.0, 3.0, 18.0) }, geo.vec3(0.0, 1.5, -11.0))
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(1.0, 3.0, 18.0) }, geo.vec3(0.0, 1.5, 11.0))
+    let map = Map.of(space, geo.Aabb { at: geo.vec3(-20.0, -1.0, -20.0), size: geo.vec3(40.0, 5.0, 40.0) })
+    let (start, goal) = (geo.vec3(-10.0, 0.0, 0.0), geo.vec3(10.0, 0.0, 0.0))
+    assert std.f32.abs(long(map.path(start, goal), start) - 20.0) < 0.1
+    let door = space.add(bump.Shape.Box { size: geo.vec3(0.4, 3.0, 4.0) }, geo.vec3(0.0, 1.5, 0.0))
+    let room = geo.Aabb { at: geo.vec3(-0.2, 0.0, -2.0), size: geo.vec3(0.4, 3.0, 4.0) }
+    map.refresh(space, room)
+    assert map.path(start, goal).is_empty()
+    space.remove(door)
+    map.refresh(space, room)
+    assert std.f32.abs(long(map.path(start, goal), start) - 20.0) < 0.1
+}
+
+test "a crowd knows who is near as a plain list does" {
+    let chance = geo.Chance.new(4)
+    let places: Vec<geo.Vec3> = []
+    for _ in 0..500 { places.push(geo.vec3(chance.single() * 20.0 - 10.0, 0.0, chance.single() * 20.0 - 10.0)) }
+    let crowd = Crowd.of(places.clone(), 0.8)
+    for i in 0..places.len() {
+        let sum: u64 = 0
+        crowd.near(places[i], { who, _ => sum += who.to_u64() + 1 })
+        let plain: u64 = 0
+        for k in 0..places.len() { if places[i].flat().sub(places[k].flat()).length_squared() < 0.64 { plain += k + 1 } }
+        assert sum == plain
+    }
+}
+
+test "a map with refreshed parts is the same as a new map" {
+    let chance = geo.Chance.new(31)
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(40.0, 1.0, 40.0) }, geo.vec3(0.0, -0.5, 0.0))
+    let area = geo.Aabb { at: geo.vec3(-20.0, -0.5, -20.0), size: geo.vec3(40.0, 5.0, 40.0) }
+    let map = Map.of(space, area)
+    for _ in 0..8 {
+        let size = geo.vec3(0.3 + chance.single() * 6.0, 0.2 + chance.single(), 0.3 + chance.single() * 6.0)
+        let at = geo.vec3(chance.single() * 36.0 - 18.0, size.y * 0.5, chance.single() * 36.0 - 18.0)
+        let _ = space.add(bump.Shape.Box { size }, at)
+        map.refresh(space, geo.Aabb { at: at.sub(size.scale(0.5)), size })
+        let new = Map.of(space, area)
+        for i in 0..map.chunks.len() { assert map.chunks[i].cells == new.chunks[i].cells && map.chunks[i].plates == new.chunks[i].plates && map.chunks[i].doors == new.chunks[i].doors }
+    }
+}

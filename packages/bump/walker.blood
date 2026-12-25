@@ -100,14 +100,16 @@ fn Walker.slide(me: Walker, space: Space, from_: geo.Vec3, way: geo.Vec3) -> geo
     place
 }
 
-/// Tries the same way from a step higher, and gives the better place.
+/// Tries the same way from a step higher, and gives the better place. A lower try goes over a low step beside a block that is too high.
 fn Walker.climb(me: Walker, space: Space, start: geo.Vec3, flat: geo.Vec3, low: geo.Vec3) -> geo.Vec3 {
-    let (raised, _) = me.go(space, start, geo.vec3(0.0, me.step, 0.0))
-    let over = me.slide(space, raised, flat)
-    if over.sub(start).dot(flat) <= low.sub(start).dot(flat) + 0.00001 { return low }
-    let (down, met) = me.go(space, over, geo.vec3(0.0, start.y - raised.y - SKIN, 0.0))
-    let hit = met ?? return low
-    if me.carries(space, hit, start) { down } else { low }
+    for share in [1.0f32, 0.6, 0.3] {
+        let (raised, _) = me.go(space, start, geo.vec3(0.0, me.step * share, 0.0))
+        let over = me.slide(space, raised, flat)
+        if over.sub(start).dot(flat) <= low.sub(start).dot(flat) + 0.00001 { continue }
+        let (down, met) = me.go(space, over, geo.vec3(0.0, start.y - raised.y - SKIN, 0.0))
+        if met is .Some(hit) { if me.carries(space, hit, start) { return down } }
+    }
+    low
 }
 
 /// `from_` is where the walker was: a ground more than a step above it does not count.
@@ -127,17 +129,18 @@ fn Walker.settle(mut me: Walker, space: Space, mut place: geo.Vec3, stood: bool,
     let (down, met) = me.go(space, place, geo.vec3(0.0, way, 0.0))
     let hit = if met is .Some(hit) { hit } else { if !stood { place = down }; return }
     if way > 0.0 { place = down; me.speed.y = 0.0; return }
-    if me.carries(space, hit, down) {
-        place = down
-        me.speed.y = 0.0
-        me.ground = hit.body
-        me.slope = if me.easy(hit.normal) { hit.normal } else { geo.Vec3.UP }
-        return
-    }
+    if me.carries(space, hit, down) { place = down; me.stand_on(hit); return }
     let fall = if stood { -me.gravity * seconds * seconds } else { way }
     let rest = geo.vec3(0.0, fall - (if stood { 0.0 } else { down.y - place.y }), 0.0)
     if !stood { place = down }
     let along = rest.sub(hit.normal.scale(rest.dot(hit.normal)))
-    let (slid, _) = me.go(space, place, along)
+    let (slid, under) = me.go(space, place, along)
     place = slid
+    if under is .Some(floor) { if me.carries(space, floor, slid) { me.stand_on(floor) } }
+}
+
+fn Walker.stand_on(mut me: Walker, hit: Hit) {
+    me.speed.y = 0.0
+    me.ground = hit.body
+    me.slope = if me.easy(hit.normal) { hit.normal } else { geo.Vec3.UP }
 }

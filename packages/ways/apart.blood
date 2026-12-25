@@ -1,0 +1,58 @@
+/// Who is near whom in a crowd, so that they keep apart.
+namespace ways
+
+pub struct Crowd { places: Vec<geo.Vec3>, first: Vec<u32>, order: Vec<u32>, reach: f32, mask: u32 }
+
+fn spread(x: i32) -> u32 { (x.to_i64() & 0xFFFF_FFFF).to_u32() }
+fn slot(x: i32, z: i32, mask: u32) -> u32 { (spread(x).wrapping_mul(0x9E3779B1) ^ spread(z).wrapping_mul(0x85EBCA77)) >> 7 & mask }
+
+fn square(at: geo.Vec3, reach: f32) -> (i32, i32) { (geo.floor_whole(at.x / reach), geo.floor_whole(at.z / reach)) }
+
+/// Sorts the places into squares as wide as `reach`, the farthest distance that counts.
+pub fn Crowd.of(move places: Vec<geo.Vec3>, reach: f32) -> Crowd {
+    let size: u64 = 16
+    while size < places.len() { size *= 2 }
+    let mask = size.to_u32() - 1
+    let slots: Vec<u32> = Vec.with_capacity(places.len())
+    let first: Vec<u32> = Vec.filled(size + 1, 0)
+    for at in places { let (x, z) = square(at, reach); let to = slot(x, z, mask); slots.push(to); first[to.to_u64() + 1] += 1 }
+    for i in 0..size { first[i + 1] += first[i] }
+    let next = first.clone()
+    let order: Vec<u32> = Vec.filled(places.len(), 0)
+    for i in 0..slots.len() { let to = slots[i].to_u64(); order[next[to].to_u64()] = i.to_u32(); next[to] += 1 }
+    Crowd { places, first, order, reach, mask }
+}
+
+/// Calls `see` with the number and the place of each one that is nearer than `reach`, in all directions but not on another floor.
+pub fn Crowd.near(crowd: Crowd, at: geo.Vec3, see: |u32, geo.Vec3|) {
+    let (x, z) = square(at, crowd.reach)
+    let seen: [u32; 9] = [NOTHING; 9]
+    for k in 0i32..9 {
+        let to = slot(x + k % 3 - 1, z + k / 3 - 1, crowd.mask)
+        let again = false
+        for old in 0..k.to_u64() { if seen[old] == to { again = true } }
+        if again { continue }
+        seen[k.to_u64()] = to
+        for i in crowd.first[to.to_u64()]..crowd.first[to.to_u64() + 1] {
+            let who = crowd.order[i.to_u64()]
+            let place = crowd.places[who.to_u64()]
+            let way = at.sub(place)
+            if way.x * way.x + way.z * way.z < crowd.reach * crowd.reach && std.f32.abs(way.y) < 1.5 { see(who, place) }
+        }
+    }
+}
+
+/// Away from all who are too near: 0 when nobody is, about 1 when somebody is in the same place. `who` is the number of the one who asks.
+pub fn Crowd.apart(crowd: Crowd, who: u32) -> geo.Vec3 {
+    let at = crowd.places[who.to_u64()]
+    let sum = geo.Vec2.ZERO
+    crowd.near(at, { other, place =>
+        if other != who {
+            let way = at.sub(place).flat()
+            let long = way.length()
+            let out = if long > 0.0001 { way.over(long) } else if other < who { geo.vec2(1.0, 0.0) } else { geo.vec2(-1.0, 0.0) }
+            sum = sum.add(out.scale(1.0 - long / crowd.reach))
+        }
+    })
+    geo.vec3(sum.x, 0.0, sum.y)
+}

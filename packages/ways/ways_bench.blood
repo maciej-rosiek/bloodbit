@@ -1,0 +1,78 @@
+namespace ways
+
+const CORNER: geo.Vec3 = geo.Vec3 { x: -24.0, y: 0.0, z: -20.0 }
+
+fn town(wide: f32) -> bump.Space {
+    let chance = geo.Chance.new(5)
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: geo.vec3(wide, 1.0, wide) }, geo.vec3(0.0, -0.5, 0.0))
+    for _ in 0..(wide * wide / 60.0).to_i32() {
+        let size = geo.vec3(1.0 + chance.single() * 5.0, 3.0, 1.0 + chance.single() * 5.0)
+        let _ = space.add(bump.Shape.Box { size }, geo.vec3((chance.single() - 0.5) * wide, 1.5, (chance.single() - 0.5) * wide))
+    }
+    space
+}
+
+fn town_map(space: bump.Space, wide: f32) -> Map { Map.of(space, geo.Aabb { at: geo.vec3(-wide * 0.5, -0.5, -wide * 0.5), size: geo.vec3(wide, 4.0, wide) }) }
+
+pub fn bench_look(mut b: std.perf.Bencher) -> u64 {
+    let space = town(64.0)
+    let map = town_map(space, 64.0)
+    let sum: u64 = 0
+    while b.step() { for i in 0..map.chunks.len() { sum += map.look(space, i).cells.len() } }
+    dbg((map.count(), map.path(CORNER, geo.vec3(20.0, 0.0, 24.0)).len()))
+    sum
+}
+
+pub fn bench_join(mut b: std.perf.Bencher) -> u64 {
+    let space = town(64.0)
+    let map = town_map(space, 64.0)
+    while b.step() { map.join(space, Vec.filled(map.chunks.len(), true)) }
+    map.count().1
+}
+
+pub fn bench_map(mut b: std.perf.Bencher) -> u64 {
+    let space = town(64.0)
+    let sum: u64 = 0
+    while b.step() { sum += town_map(space, 64.0).count().1 }
+    sum
+}
+
+pub fn bench_refresh(mut b: std.perf.Bencher) -> u64 {
+    let space = town(64.0)
+    let map = town_map(space, 64.0)
+    while b.step() { map.refresh(space, geo.Aabb { at: geo.vec3(1.0, 0.0, 1.0), size: geo.vec3(2.0, 2.0, 2.0) }) }
+    map.count().1
+}
+
+pub fn bench_path(mut b: std.perf.Bencher) -> u64 {
+    let map = town_map(town(64.0), 64.0)
+    let sum: u64 = 0
+    while b.step() { sum += map.path(CORNER, geo.vec3(20.0, 0.0, 24.0)).len() }
+    sum
+}
+
+pub fn bench_flow(mut b: std.perf.Bencher) -> u64 {
+    let map = town_map(town(64.0), 64.0)
+    let sum: u64 = 0
+    while b.step() { if map.flow([geo.vec3(20.0, 0.0, 24.0)]).metres(map, CORNER) < 200.0 { sum += 1 } }
+    sum
+}
+
+pub fn bench_way(mut b: std.perf.Bencher) -> u64 {
+    let map = town_map(town(64.0), 64.0)
+    let flow = map.flow([geo.vec3(31.0, 0.0, 31.0)])
+    let x: f32 = -31.0
+    let sum: f32 = 0.0
+    while b.step() { x += 0.37; if x > 31.0 { x = -31.0 }; sum += flow.way(map, geo.vec3(x, 0.0, -x * 0.7)).x }
+    std.f32.abs(sum).to_u64()
+}
+
+pub fn bench_crowd_10000(mut b: std.perf.Bencher) -> u64 {
+    let chance = geo.Chance.new(5)
+    let places: Vec<geo.Vec3> = []
+    for _ in 0..10000 { places.push(geo.vec3(chance.single() * 100.0, 0.0, chance.single() * 100.0)) }
+    let sum: f32 = 0.0
+    while b.step() { let crowd = Crowd.of(places.clone(), 0.8); for i in 0u32..10000 { sum += crowd.apart(i).x } }
+    std.f32.abs(sum).to_u64()
+}

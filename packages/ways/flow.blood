@@ -1,0 +1,89 @@
+/// One map of directions for all who go to the same places, however many they are.
+namespace ways
+
+/// The way along a side costs 10 and across a corner 14.
+@derive(Copy, Eq, Ord) struct Wave { saved: u32, cell: u32 }
+
+pub struct Flow { far: Vec<Vec<u32>>, heap: std.BinaryHeap<Wave> = std.BinaryHeap.new<Wave>() }
+
+/// The directions to the nearest of these places. After a change of the map make a new one.
+pub fn Map.flow(map: Map, goals: [geo.Vec3]) -> Flow {
+    let flow = map.flow_start(goals)
+    while !flow.work(map, 1000000) {}
+    flow
+}
+
+/// Begins a flow that `Flow.work` ends, over some frames if the map is large.
+pub fn Map.flow_start(map: Map, goals: [geo.Vec3]) -> Flow {
+    let flow = Flow { far: Vec.with_capacity(map.chunks.len()) }
+    for chunk in map.chunks { flow.far.push(Vec.filled(chunk.cells.len(), NOTHING)) }
+    for goal in goals { let id = map.under(goal); if id != NOTHING { flow.reach(id, 0) } }
+    flow
+}
+
+fn Flow.far(flow: Flow, id: u32) -> u32 { if id == NOTHING { NOTHING } else { flow.far[(id >> 16).to_u64()][(id & 0xFFFF).to_u64()] } }
+
+fn Flow.reach(mut flow: Flow, id: u32, cost: u32) {
+    if flow.far(id) <= cost { return }
+    flow.far[(id >> 16).to_u64()][(id & 0xFFFF).to_u64()] = cost
+    flow.heap.push(Wave { saved: std.u32.MAX - cost, cell: id })
+}
+
+/// The square across the corner between this side and the next, when both ways round the corner are free.
+fn Map.across_corner(map: Map, cell: Cell, side: u64) -> u32 {
+    let next = (side + 1) % 4
+    if cell.sides[side] == NOTHING || cell.sides[next] == NOTHING { return NOTHING }
+    let one = map.cell(cell.sides[side]).sides[next]
+    if one == map.cell(cell.sides[next]).sides[side] { one } else { NOTHING }
+}
+
+/// Goes on for up to `most` squares, and says whether all are done.
+pub fn Flow.work(mut flow: Flow, map: Map, most: i32) -> bool {
+    for _ in 0..most {
+        let wave = flow.heap.pop() ?? return true
+        let cost = std.u32.MAX - wave.saved
+        if flow.far(wave.cell) < cost { continue }
+        let cell = map.cell(wave.cell)
+        for side in 0u64..4 {
+            if cell.sides[side] != NOTHING { flow.reach(cell.sides[side], cost + 10 * cell.cost) }
+            let corner = map.across_corner(cell, side)
+            if corner != NOTHING { flow.reach(corner, cost + 14 * cell.cost) }
+        }
+    }
+    flow.heap.is_empty()
+}
+
+/// The direction to go from here, one metre long. Zero at the goal, and where no way leads to it.
+pub fn Flow.way(flow: Flow, map: Map, at: geo.Vec3) -> geo.Vec3 {
+    let id = map.under(at)
+    let here = flow.far(id)
+    if here == NOTHING { return geo.Vec3.ZERO }
+    let cell = map.cell(id)
+    let place = map.place(id)
+    let (x, z) = map.square(at)
+    if x != cell.x || z != cell.z { return geo.vec3(place.x - at.x, 0.0, place.z - at.z).normalized() }
+    if here == 0 { return geo.Vec3.ZERO }
+    let way = geo.Vec2.ZERO
+    let best = geo.Vec2.ZERO
+    let least = here
+    for side in 0u64..4 {
+        let next = (side + 1) % 4
+        let straight = geo.vec2(STEP_X[side].to_f32(), STEP_Z[side].to_f32())
+        let across = straight.add(geo.vec2(STEP_X[next].to_f32(), STEP_Z[next].to_f32())).scale(0.70710678)
+        for (to, step, long) in [(cell.sides[side], straight, 10.0f32), (map.across_corner(cell, side), across, 14.0)] {
+            let far = flow.far(to)
+            if far >= here { continue }
+            way = way.add(step.scale((here - far).to_f32() / long))
+            if far < least { least = far; best = step }
+        }
+    }
+    let smooth = way.normalized()
+    if smooth.dot(best) < 0.5 { smooth = best }
+    geo.vec3(smooth.x, 0.0, smooth.y)
+}
+
+/// How many metres it is from here on the way, or infinity.
+pub fn Flow.metres(flow: Flow, map: Map, at: geo.Vec3) -> f32 {
+    let far = flow.far(map.under(at))
+    if far == NOTHING { std.f32.INFINITY } else { far.to_f32() * 0.1 * map.person.cell }
+}
