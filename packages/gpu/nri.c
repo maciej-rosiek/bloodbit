@@ -69,6 +69,7 @@ int32_t gpu_texture_view(const NriTextureViewDesc* desc, NriDescriptor** view) {
 int32_t gpu_sampler(NriDevice* device, const NriSamplerDesc* desc, NriDescriptor** sampler) { return core.CreateSampler(device, desc, sampler); }
 int32_t gpu_layout(NriDevice* device, const NriPipelineLayoutDesc* desc, NriPipelineLayout** layout) { return core.CreatePipelineLayout(device, desc, layout); }
 int32_t gpu_graphics(NriDevice* device, const NriGraphicsPipelineDesc* desc, NriPipeline** pipeline) { return core.CreateGraphicsPipeline(device, desc, pipeline); }
+int32_t gpu_compute(NriDevice* device, const NriComputePipelineDesc* desc, NriPipeline** pipeline) { return core.CreateComputePipeline(device, desc, pipeline); }
 int32_t gpu_pool(NriDevice* device, const NriDescriptorPoolDesc* desc, NriDescriptorPool** pool) { return core.CreateDescriptorPool(device, desc, pool); }
 int32_t gpu_set(NriDescriptorPool* pool, const NriPipelineLayout* layout, NriDescriptorSet** set) { return core.AllocateDescriptorSets(pool, layout, 0, set, 1, 0); }
 void gpu_fill_set(const NriUpdateDescriptorRangeDesc* ranges, uint32_t count) { core.UpdateDescriptorRanges(ranges, count); }
@@ -131,6 +132,18 @@ void gpu_draw_indexed(NriCommandBuffer* commands, uint32_t indices, uint32_t ins
     NriDrawIndexedDesc desc = {indices, instances, first, base, first_instance};
     core.CmdDrawIndexed(commands, &desc);
 }
+void gpu_draw_indirect(NriCommandBuffer* commands, const NriBuffer* buffer, uint64_t offset) {
+    core.CmdDrawIndexedIndirect(commands, buffer, offset, 1, sizeof(NriDrawIndexedDesc), NULL, 0);
+}
+void gpu_dispatch(NriCommandBuffer* commands, const NriPipelineLayout* layout, const NriDescriptorSet* set, const NriPipeline* pipeline, uint32_t across, uint32_t down) {
+    NriSetDescriptorSetDesc group = {0, set, NriBindPoint_COMPUTE};
+    NriDispatchDesc size = {across, down, 1};
+    core.CmdSetPipelineLayout(commands, NriBindPoint_COMPUTE, layout);
+    core.CmdSetDescriptorSet(commands, &group);
+    core.CmdSetPipeline(commands, pipeline);
+    core.CmdDispatch(commands, &size);
+}
+void gpu_copy_buffer(NriCommandBuffer* commands, NriBuffer* to, const NriBuffer* from, uint64_t size) { core.CmdCopyBuffer(commands, to, 0, from, 0, size); }
 void gpu_copy_out(NriCommandBuffer* commands, NriBuffer* to, uint32_t row_bytes, uint32_t bytes, const NriTexture* from) {
     NriTextureDataLayoutDesc layout = {0, row_bytes, bytes};
     NriTextureRegionDesc region;

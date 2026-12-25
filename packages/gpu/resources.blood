@@ -3,11 +3,18 @@ namespace gpu
 pub const VERTICES: u16 = 4
 pub const INDICES: u16 = 8
 pub const UNIFORM: u16 = 16
+/// Numbers that shaders read, that `Device.compute` writes, and that tell how much to draw.
+pub const ROWS: u16 = 1
+pub const WRITTEN: u16 = 2
+pub const DRAWS: u16 = 32
 
 const ON_CARD: u32 = 0
 const READ_BACK: u32 = 3
 
 const SHADER_READS: u32 = 0x8000
+const SHADER_WRITES: u32 = 0x10000
+/// All that reads buffers: indices, corners, uniforms, how much to draw, and shaders.
+const READS: u32 = 0x800f
 const COPY_READS: u32 = 0x40000
 const COPY_WRITES: u32 = 0x80000
 const COPYING: u32 = 0x400000
@@ -81,7 +88,7 @@ fn View.rest(view: View) -> Use {
 pub fn Device.buffer(mut device: Device, usage: u16, size: u64) -> Buffer needs { Nri } fails { Error } {
     let raw: u64 = 0
     let whole = std.num.max((size + 15) / 16 * 16, 16)
-    check(Nri.buffer(device.raw, ON_CARD, BufferDesc { usage, size: whole }, mut raw), "a buffer of $size bytes")?
+    check(Nri.buffer(device.raw, ON_CARD, BufferDesc { usage, size: whole, stride: if usage & (ROWS | WRITTEN) != 0 { 4 } else { 0 } }, mut raw), "a buffer of $size bytes")?
     device.takes(raw, whole)
     Buffer { raw }
 }
@@ -181,7 +188,8 @@ pub fn Device.sampler(device: Device, shape: SamplerShape) -> Sampler needs { Nr
 
 /// What a shader finds at one binding. A browser wants to know more of a texture than Vulkan: `Plain` ones go through a sampler,
 /// `Compared` ones through a comparing sampler, `Exact` ones are read pixel by pixel, and `Many` have more than one sample for each pixel.
-@derive(Copy, Eq) pub enum Slot { Uniform, Plain, Array, Volume, Compared, Exact, Many, Sampler, Comparer }
+/// `Rows` is a buffer of any size, and `Written` one that `Device.compute` writes.
+@derive(Copy, Eq) pub enum Slot { Uniform, Rows, Written, Plain, Array, Volume, Compared, Exact, Many, Sampler, Comparer }
 
 fn Slot.number(slot: Slot) -> u8 {
     let web = std.os.target() is .Wasm
@@ -189,6 +197,8 @@ fn Slot.number(slot: Slot) -> u8 {
         .Sampler => 0,
         .Comparer => if web { 32 } else { 0 },
         .Uniform => 7,
+        .Rows => 8,
+        .Written => 9,
         .Plain => 2,
         .Array => if web { 33 } else { 2 },
         .Volume => if web { 34 } else { 2 },
@@ -205,7 +215,10 @@ pub struct GroupLayout { slots: Vec<Slot>, alone: u64 }
 
 @derive(Copy, Eq) pub struct Layout { raw: u64, groups: u64 = 0 }
 
-fn Device.layout_of(device: Device, groups: [[Slot]]) -> u64 needs { Native, std.Unsafe } fails { Error } {
+const DRAWING: u32 = 0x82
+const COMPUTING: u32 = 0x800
+
+fn Device.layout_of(device: Device, groups: [[Slot]], stages: u32) -> u64 needs { Native, std.Unsafe } fails { Error } {
     let loan = Loan {}
     defer loan.give_back()
     let sets: Vec<SetDesc> = []
@@ -215,21 +228,21 @@ fn Device.layout_of(device: Device, groups: [[Slot]]) -> u64 needs { Native, std
         sets.push(SetDesc { space: i.to_u32(), ranges: loan.put_all(ranges), count: ranges.len().to_u32() })
     }
     let raw: u64 = 0
-    check(Nri.layout(device.raw, LayoutDesc { space: groups.len().to_u32(), sets: loan.put_all(sets), set_count: sets.len().to_u32() }, mut raw), "a layout")?
+    check(Nri.layout(device.raw, LayoutDesc { space: groups.len().to_u32(), sets: loan.put_all(sets), set_count: sets.len().to_u32(), stages }, mut raw), "a layout")?
     raw
 }
 
 pub fn Device.group_layout(device: Device, move slots: Vec<Slot>) -> GroupLayout needs { Native, std.Unsafe } fails { Error } {
-    let alone = device.layout_of([slots.view_of()])?
+    let alone = device.layout_of([slots.view_of()], if slots.contains(.Written) { COMPUTING } else { DRAWING })?
     GroupLayout { slots: move slots, alone }
 }
 
-pub fn Device.layout(device: Device, groups: [[Slot]]) -> Layout needs { Native, std.Unsafe } fails { Error } { Layout { raw: device.layout_of(groups)?, groups: groups.len() } }
+pub fn Device.layout(device: Device, groups: [[Slot]]) -> Layout needs { Native, std.Unsafe } fails { Error } { Layout { raw: device.layout_of(groups, DRAWING)?, groups: groups.len() } }
 
 pub fn GroupLayout.slots(layout: GroupLayout) -> [Slot] { layout.slots.view_of() }
 
 /// What is bound to a slot.
-@derive(Copy) pub enum Bound { Uniform(Buffer, u64), View(View), Light(View), Sampler(Sampler) }
+@derive(Copy) pub enum Bound { Uniform(Buffer, u64), Rows(Buffer, u64), Written(Buffer, u64), View(View), Light(View), Sampler(Sampler) }
 
 const POOL_SETS: u32 = 256
 
@@ -239,7 +252,7 @@ fn Device.set_for(mut device: Device, layout: u64) -> u64 needs { Nri } fails { 
     }
     if device.pools.len() == 0 || device.pools[device.pools.len() - 1].left == 0 {
         let raw: u64 = 0
-        check(Nri.pool(device.raw, PoolDesc { sets: POOL_SETS, samplers: POOL_SETS * 16, uniforms: POOL_SETS * 2, textures: POOL_SETS * 16 }, mut raw), "a pool for bindings")?
+        check(Nri.pool(device.raw, PoolDesc { sets: POOL_SETS, samplers: POOL_SETS * 16, uniforms: POOL_SETS * 2, structured: POOL_SETS * 2, storage_structured: POOL_SETS, textures: POOL_SETS * 16 }, mut raw), "a pool for bindings")?
         device.pools.push(Pool { raw, left: POOL_SETS })
     }
     let last = device.pools.len() - 1
@@ -261,6 +274,14 @@ pub fn Device.group(mut device: Device, layout: GroupLayout, bounds: [Bound]) ->
                 check(Nri.buffer_view(BufferViewDesc { buffer: buffer.raw, size }, mut raw), "a view of a buffer")?
                 device.dig(.View(raw))
             }
+            .Rows(buffer, size) => {
+                check(Nri.buffer_view(BufferViewDesc { buffer: buffer.raw, kind: 1, size, stride: 4 }, mut raw), "a view of a buffer")?
+                device.dig(.View(raw))
+            }
+            .Written(buffer, size) => {
+                check(Nri.buffer_view(BufferViewDesc { buffer: buffer.raw, kind: 4, size, stride: 4 }, mut raw), "a view of a buffer")?
+                device.dig(.View(raw))
+            }
             .View(view) => { raw = view.seen }
             .Light(view) => { raw = if view.light == 0 { view.seen } else { view.light } }
             .Sampler(sampler) => { raw = sampler.raw }
@@ -273,7 +294,7 @@ pub fn Device.group(mut device: Device, layout: GroupLayout, bounds: [Bound]) ->
 
 pub fn Device.free_group(mut device: Device, group: Group) { device.dig(.Set(group.layout, group.set)) }
 
-@derive(Copy) pub enum Field { Number, Pair, Triple, Quad, Bytes, Signed }
+@derive(Copy) pub enum Field { Number, Pair, Triple, Quad, Bytes, Signed, Count }
 
 fn Field.number(field: Field) -> u8 {
     match field {
@@ -283,12 +304,13 @@ fn Field.number(field: Field) -> u8 {
         .Quad => 42,
         .Bytes => 11,
         .Signed => 32,
+        .Count => 31,
     }
 }
 
 fn Field.size(field: Field) -> u32 {
     match field {
-        .Number | .Bytes | .Signed => 4,
+        .Number | .Bytes | .Signed | .Count => 4,
         .Pair => 8,
         .Triple => 12,
         .Quad => 16,
@@ -385,4 +407,13 @@ pub fn Device.pipeline(device: Device, shape: PipelineShape) -> Pipeline needs {
     let raw: u64 = 0
     check(Nri.graphics(device.raw, desc, mut raw), "a pipeline")?
     Pipeline { raw, layout: shape.layout, strides }
+}
+
+/// Work of the card that draws nothing: a shader with the bindings of one group.
+@derive(Copy) pub struct Computer { raw: u64, layout: u64 }
+
+pub fn Device.computer(device: Device, layout: GroupLayout, shader: Shader) -> Computer needs { Nri } fails { Error } {
+    let raw: u64 = 0
+    check(Nri.compute(device.raw, ComputeDesc { layout: layout.alone, stage: StageDesc { stage: COMPUTING, code: shader.at, size: shader.size } }, mut raw), "a computer")?
+    Computer { raw, layout: layout.alone }
 }

@@ -39,6 +39,7 @@ pub fn Device.start(mut device: Device) needs { Nri } fails { Error } {
     Nri.restart(turn.allocator)
     check(Nri.begin(turn.draws), "the start of a frame")?
     device.restart_clock()
+    device.hear()
 }
 
 fn Device.turn(device: Device) -> Turn { device.turns[device.frame % FRAMES] }
@@ -126,6 +127,12 @@ pub fn Pass.draw_indexed(mut pass: Pass, indices: u32, instances: u32, first_ind
     Nri.draw_indexed(pass.commands, indices, instances, first_index, 0, 0)
 }
 
+/// Draws what `Device.compute` wrote into a buffer with `DRAWS`: indices, instances, first index, 0, 0.
+pub fn Pass.draw_written(mut pass: Pass, buffer: Buffer, offset: u64) needs { Nri } {
+    pass.ready()
+    Nri.draw_indirect(pass.commands, buffer.raw, offset)
+}
+
 /// Only the pixels in this rectangle are painted from now on.
 pub fn Pass.clip(pass: Pass, x: u32, y: u32, width: u32, height: u32) needs { Nri } {
     let left = std.num.min(x, pass.width)
@@ -144,6 +151,39 @@ pub fn Pass.end(pass: Pass) needs { Native, std.Unsafe } {
     sync(pass.commands, pass.after, [])
 }
 
+/// Between two passes: runs a shader in so many groups. What comes later sees all that it wrote.
+pub fn Device.compute(mut device: Device, computer: Computer, group: Group, across: u32, down: u32) needs { Native, std.Unsafe } {
+    let commands = device.turn().draws
+    sync(commands, [], [Sync { access_before: READS | SHADER_WRITES, stages_before: EVERYTHING, access_after: SHADER_READS | SHADER_WRITES, stages_after: COMPUTING }])
+    Nri.dispatch(commands, computer.layout, group.set, computer.raw, across, down)
+    sync(commands, [], [Sync { access_before: SHADER_WRITES, stages_before: COMPUTING, access_after: READS | SHADER_WRITES, stages_after: EVERYTHING }])
+}
+
+/// Copies numbers that the card wrote, so that `told` has them when this frame is done.
+pub fn Device.ask(mut device: Device, buffer: Buffer, numbers: u64) needs { Native, std.Unsafe } fails { Error } {
+    let at = device.frame % FRAMES
+    while device.asked.len() < FRAMES { device.asked.push(Asked {}) }
+    if device.asked[at].room < numbers {
+        if device.asked[at].raw != 0 { device.dig(.Buffer(device.asked[at].raw)) }
+        let raw: u64 = 0
+        check(Nri.buffer(device.raw, READ_BACK, BufferDesc { usage: 0, size: numbers * 4 }, mut raw), "a buffer to read back")?
+        device.asked[at] = Asked { raw, room: numbers }
+    }
+    let commands = device.turn().draws
+    sync(commands, [], [Sync { access_before: READS | SHADER_WRITES, stages_before: EVERYTHING, access_after: COPY_READS, stages_after: COPYING }])
+    Nri.copy_buffer(commands, device.asked[at].raw, buffer.raw, numbers * 4)
+    device.asked[at].numbers = numbers
+}
+
+fn Device.hear(mut device: Device) needs { Nri } {
+    let at = device.frame % FRAMES
+    if at >= device.asked.len() || device.asked[at].numbers == 0 || std.os.target() is .Wasm { return }
+    let bytes = (device.asked[at].numbers * 4).to_u32()
+    device.told = Vec.filled(device.asked[at].numbers, 0u32)
+    Nri.read_numbers(device.asked[at].raw, mut device.told, bytes, bytes, 1)
+    device.asked[at].numbers = 0
+}
+
 /// Records the copies of everything that was written since the last frame.
 fn Device.record_writes(mut device: Device, commands: u64) needs { Native, std.Unsafe } {
     let born: Vec<TextureSync> = []
@@ -159,8 +199,8 @@ fn Device.record_writes(mut device: Device, commands: u64) needs { Native, std.U
             before.push(TextureSync { texture, before: reading, after: writing })
             after.push(TextureSync { texture, before: writing, after: reading })
         }
-        let reads: u32 = 0x7
-        sync(commands, before, [Sync { access_before: reads | COPY_WRITES, stages_before: EVERYTHING, access_after: COPY_WRITES, stages_after: COPYING }])
+        let reads: u32 = READS
+        sync(commands, before, [Sync { access_before: reads | SHADER_WRITES | COPY_WRITES, stages_before: EVERYTHING, access_after: COPY_WRITES, stages_after: COPYING }])
         Nri.copy_batch(commands, device.streamer, device.batches[i].id)
         sync(commands, after, [Sync { access_before: COPY_WRITES, stages_before: COPYING, access_after: reads, stages_after: EVERYTHING }])
     }

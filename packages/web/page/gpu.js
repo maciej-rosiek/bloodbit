@@ -15,6 +15,7 @@ const INPUT = struct({ attributes: "pointer", attributeCount: "u8", streams: "po
 const SAMPLES = struct({ mask: "u32", count: "u8", alpha: "u8", places: "u8" });
 const COLOUR = struct({ format: "u8", source: "u8", target: "u8", op: "u8", alphaSource: "u8", alphaTarget: "u8", alphaOp: "u8", mask: "u8", blend: "u8" });
 const STAGE = struct({ stage: "u32", code: "u64", size: "u64", name: "u64", groups: ["u16", 3] });
+const COMPUTE = struct({ layout: "u64", stage: STAGE, flags: "u8", robust: "u8", cache: "u64" });
 const GRAPHICS = struct({
     layout: "u64", input: "u64", topology: "u8", patch: "u8", restart: "u8", bias: "f32", biasMost: "f32", biasSlope: "f32", fill: "u8", cull: "u8", frontLeft: "u8",
     clamp: "u8", smooth: "u8", conservative: "u8", rate: "u8", samples: "pointer", colours: "u64", colourCount: "u32", depthCompare: "u8", depthWrite: "u8", depthBounds: "u8",
@@ -31,7 +32,7 @@ const FORMATS = {
 };
 const PIXEL_BYTES = { r8unorm: 1, rg8unorm: 2, rgba8unorm: 4, "rgba8unorm-srgb": 4, r16unorm: 2, rgba16float: 8, r32float: 4, rgba32float: 16 };
 const LIGHT_VIEWS = { rgba8unorm: "rgba8unorm-srgb", "bc3-rgba-unorm": "bc3-rgba-unorm-srgb" };
-const ATTRIBUTES = { 11: "unorm8x4", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
+const ATTRIBUTES = { 11: "unorm8x4", 31: "uint32", 32: "sint32", 33: "float32", 36: "float32x2", 39: "float32x3", 42: "float32x4" };
 const COMPARES = { 1: "always", 2: "never", 3: "equal", 4: "not-equal", 5: "less", 6: "less-equal", 7: "greater", 8: "greater-equal" };
 const FACTORS = ["zero", "one", "src", "one-minus-src", "dst", "one-minus-dst", "src-alpha", "one-minus-src-alpha", "dst-alpha", "one-minus-dst-alpha"];
 const EDGES = ["repeat", "mirror-repeat", "clamp-to-edge"];
@@ -40,6 +41,8 @@ const SLOTS = {
     0: { sampler: { type: "filtering" } },
     2: { texture: { sampleType: "float" } },
     7: { buffer: { type: "uniform" } },
+    8: { buffer: { type: "read-only-storage" } },
+    9: { buffer: { type: "storage" } },
     32: { sampler: { type: "comparison" } },
     33: { texture: { sampleType: "float", viewDimension: "2d-array" } },
     34: { texture: { sampleType: "float", viewDimension: "3d" } },
@@ -52,12 +55,15 @@ const WISHES = ["float32-filterable", "texture-compression-bc"];
 const VERTEX_BUFFER = 4;
 const INDEX_BUFFER = 8;
 const UNIFORM_BUFFER = 16;
+const STORAGE_BUFFER = 1 | 2;
+const INDIRECT_BUFFER = 32;
 const COLOUR_VIEW = 7;
 const DEPTH_VIEW = 8;
 const LOAD_CLEAR = 1;
 const STORE_DISCARD = 1;
 const STORE_NOTHING = 2;
 const VERTEX_STAGE = 2;
+const COMPUTE_STAGE = 0x800;
 
 const UNPACKED = { "bc3-rgba-unorm": "rgba8unorm", "bc3-rgba-unorm-srgb": "rgba8unorm-srgb" };
 
@@ -105,10 +111,10 @@ export async function openCard() {
     if (!isSecureContext) throw new Error("A browser lets a page draw only when its address starts with https:// or with http://localhost.");
     const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error(`This browser ${navigator.gpu ? "gives this page no graphics card" : "has no WebGPU"}, and the game needs it to draw. ${HELP}`);
-    const { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables } = adapter.limits;
+    const { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables, maxStorageBufferBindingSize } = adapter.limits;
     const device = await adapter.requestDevice({
         requiredFeatures: WISHES.filter((wish) => adapter.features.has(wish)),
-        requiredLimits: { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables },
+        requiredLimits: { maxTextureDimension2D, maxBufferSize, maxSampledTexturesPerShaderStage, maxSamplersPerShaderStage, maxInterStageShaderVariables, maxStorageBufferBindingSize },
     });
     const { vendor, architecture, description } = adapter.info;
     // Phones have no BC pictures, and SwiftShader forgets the conversion when it reads a plain one as sRGB.
@@ -208,7 +214,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_buffer(_, place, desc, to) {
             const { size, usage } = memory.read(desc, BUFFER);
             const has = (bit, use) => (usage & bit ? use : 0);
-            return give(to, device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | has(VERTEX_BUFFER, GPUBufferUsage.VERTEX) | has(INDEX_BUFFER, GPUBufferUsage.INDEX) | has(UNIFORM_BUFFER, GPUBufferUsage.UNIFORM) }));
+            return give(to, device.createBuffer({ size, usage: GPUBufferUsage.COPY_DST | has(VERTEX_BUFFER, GPUBufferUsage.VERTEX) | has(INDEX_BUFFER, GPUBufferUsage.INDEX) | has(UNIFORM_BUFFER, GPUBufferUsage.UNIFORM) | has(STORAGE_BUFFER, GPUBufferUsage.STORAGE) | has(INDIRECT_BUFFER, GPUBufferUsage.INDIRECT) }));
         },
         gpu_write(_, batch, to, offset, data, size) { queue.writeBuffer(thing(to), Number(offset), memory.bytes(data, Number(size))); },
         gpu_free_buffer(handle) { drop(handle)?.destroy(); },
@@ -271,11 +277,10 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         },
 
         gpu_layout(_, desc, to) {
-            const { sets, setCount } = memory.read(desc, LAYOUT);
+            const { sets, setCount, stages } = memory.read(desc, LAYOUT);
+            const visibility = stages === COMPUTE_STAGE ? GPUShaderStage.COMPUTE : GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT;
             const groups = memory.readAll(sets, setCount, SET).map(({ ranges, count }) =>
-                device.createBindGroupLayout({
-                    entries: memory.readAll(ranges, count, RANGE).map(({ register, kind }) => ({ binding: register, visibility: GPUShaderStage.VERTEX | GPUShaderStage.FRAGMENT, ...SLOTS[kind] })),
-                }),
+                device.createBindGroupLayout({ entries: memory.readAll(ranges, count, RANGE).map(({ register, kind }) => ({ binding: register, visibility, ...SLOTS[kind] })) }),
             );
             return give(to, { groups, whole: device.createPipelineLayout({ bindGroupLayouts: groups }) });
         },
@@ -328,6 +333,11 @@ export function gpuCalls({ memory, card, canvas, complain }) {
             }));
         },
 
+        gpu_compute(_, desc, to) {
+            const wish = memory.read(desc, COMPUTE);
+            return give(to, device.createComputePipeline({ layout: thing(wish.layout).whole, compute: { module: moduleOf(wish.stage) } }));
+        },
+
         gpu_begin(commands) {
             thing(commands).encoder = device.createCommandEncoder();
             return 0;
@@ -367,6 +377,15 @@ export function gpuCalls({ memory, card, canvas, complain }) {
         gpu_set_clip(commands, x, y, width, height) { thing(commands).pass.setScissorRect(x, y, width, height); },
         gpu_draw(commands, vertices, instances, first, firstInstance) { thing(commands).pass.draw(vertices, instances, first, firstInstance); },
         gpu_draw_indexed(commands, indices, instances, first, base, firstInstance) { thing(commands).pass.drawIndexed(indices, instances, first, base, firstInstance); },
+        gpu_draw_indirect(commands, buffer, offset) { thing(commands).pass.drawIndexedIndirect(thing(buffer), Number(offset)); },
+        gpu_dispatch(commands, layout, set, pipeline, across, down) {
+            const pass = thing(commands).encoder.beginComputePass();
+            pass.setPipeline(thing(pipeline));
+            pass.setBindGroup(0, thing(set).group);
+            pass.dispatchWorkgroups(across, down);
+            pass.end();
+        },
+        gpu_copy_buffer: nothing,
         gpu_submit(_, desc) {
             const { commands, commandCount } = memory.read(desc, SUBMIT);
             queue.submit(Array.from({ length: commandCount }, (_, i) => thing(memory.view.getBigUint64(commands + i * 8, true)).made));
