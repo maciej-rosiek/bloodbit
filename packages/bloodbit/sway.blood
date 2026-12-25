@@ -1,0 +1,87 @@
+/// Parts that hang on a character and swing behind it: a cape, hair, a tail, a chain.
+namespace bloodbit
+
+/// How a part swings. More `stiff` holds it nearer to its clip, more `drag` calms it.
+pub struct Sway {
+    /// How many times it swings in a second when nothing weighs it down. With 0 it only hangs.
+    pub stiff: f32 = 0.9
+    /// The part of its speed that it loses in a second, from 0.
+    pub drag: f32 = 3.0
+    /// How much of the weight pulls at it: 0 for hair that keeps its form, 1 for a chain.
+    pub heavy: f32 = 0.7
+    /// How far each limb swings away from its clip, in radians, so that a cape does not go through the neck.
+    pub widest: f32 = 1.0
+    /// A wind in metres a second for each second.
+    pub wind: geo.Vec3 = geo.Vec3.ZERO
+    /// Limbs that it stays out of, as balls with these radii in metres: `clear: [("chest", 0.3), ("hips", 0.25)]`.
+    pub clear: Vec<(str, f32)> = []
+}
+
+const BEAT: f32 = 1.0 / 120.0
+
+/// One limb that swings: `tip` is its end seen from itself, `now` where that end is in the world, `speed` how fast it goes there.
+@derive(Copy) struct Strand { limb: Node, base: geo.Quat, set: geo.Quat, tip: geo.Vec3, now: geo.Vec3, speed: geo.Vec3, place: geo.Vec3 }
+
+/// Lets a limb and all that hangs on it swing: `scene.sway(hero, "cape1", heavy: 0.8)`. Call it in each turn, after `play`, `stride` and `reach`.
+/// `tools/bit add hero.glb --loose Cape` gives a cape or a scarf without bones a row of them.
+pub fn Scene.sway(mut me: Scene, node: Node, limb: str, how: Sway = Sway {}) {
+    let puppet = me.puppet_of(node) ?? return
+    let first = me.find(node, limb) ?? { me.trouble("no limb \"$limb\" to swing"); return }
+    let balls: Vec<(geo.Vec3, f32)> = []
+    for (name, radius) in how.clear { if me.find(node, name) is .Some(one) { balls.push((me.world_position(one), radius)) } else { me.trouble("no limb \"$name\" to stay out of") } }
+    let row: Vec<Node> = [first]
+    let at: u64 = 0
+    while at < row.len() {
+        let one = row[at]
+        at += 1
+        let next: Vec<Node> = []
+        for child in me.children(one) { if me.puppets[puppet].limbs.contains(child) { next.push(child); row.push(child) } }
+        me.swing_one(puppet, one, next, how, balls)
+    }
+}
+
+fn Scene.swing_one(mut me: Scene, puppet: u64, limb: Node, next: [Node], how: Sway, balls: [(geo.Vec3, f32)]) {
+    let index = me.puppets[puppet].strands.len()
+    for i in 0..index { if me.puppets[puppet].strands[i].limb == limb { index = i } }
+    let own = me.turn(limb)
+    let place = me.world_position(limb)
+    let new = index == me.puppets[puppet].strands.len()
+    let strand = if new { Strand { limb, base: own, set: own, tip: me.tip_of(limb, next), now: place, speed: geo.Vec3.ZERO, place } } else { me.puppets[puppet].strands[index] }
+    if own != strand.set { strand.base = own }
+    me.set_turn(limb, strand.base)
+    let to = me.world(limb)
+    let goal = to.apply(strand.tip)
+    let long = goal.distance_to(place)
+    if new || place.distance_to(strand.place) > long * 6.0 + 1.0 { strand.now = goal; strand.speed = geo.Vec3.ZERO; strand.place = place }
+    let count = std.f32.ceil(std.f32.min(me.lap, 0.1) / BEAT).to_u32()
+    let step = std.f32.min(me.lap, 0.1) / std.f32.max(count.to_f32(), 1.0)
+    let pull = (how.stiff * TAU) * (how.stiff * TAU)
+    let weight = geo.vec3(0.0, -9.81 * how.heavy, 0.0).add(how.wind)
+    let from_ = strand.place
+    for k in 0..count {
+        let share = (k + 1).to_f32() / count.to_f32()
+        let root = from_.lerp(place, share)
+        let old = strand.now
+        strand.speed = strand.speed.add(goal.sub(place).add(root).sub(old).scale(pull).add(weight).scale(step)).scale(std.f32.exp(-how.drag * step))
+        let new = old.add(strand.speed.scale(step))
+        for (ball, radius) in balls { let away = new.sub(ball); if away.length() < radius { new = ball.add(away.normalized().scale(radius)) } }
+        let (rest, way) = (goal.sub(place).normalized(), new.sub(root).normalized())
+        let angle = rest.angle_to(way)
+        if angle > how.widest { way = geo.Quat.IDENTITY.slerp(from_to(rest, way), how.widest / angle).apply(rest) }
+        strand.now = root.add(way.scale(long))
+        if step > 0.0 { strand.speed = strand.now.sub(old).over(step) }
+    }
+    strand.place = place
+    if long > 0.0001 { me.swing(limb, from_to(goal.sub(place), strand.now.sub(place))) }
+    strand.set = me.turn(limb)
+    if new { me.puppets[puppet].strands.push(strand) } else { me.puppets[puppet].strands[index] = strand }
+}
+
+/// The end of a limb is the middle of the limbs that hang on it, else it goes on as the limb above did.
+fn Scene.tip_of(me: Scene, limb: Node, next: [Node]) -> geo.Vec3 {
+    let sum = geo.Vec3.ZERO
+    for one in next { sum = sum.add(me.position(one)) }
+    if next.len > 0 && sum.length() > 0.0001 { return sum.over(next.len.to_f32()) }
+    let way = me.position(limb)
+    if way.length() > 0.0001 { me.turn(limb).inverse().apply(way) } else { geo.vec3(0.0, -0.1, 0.0) }
+}

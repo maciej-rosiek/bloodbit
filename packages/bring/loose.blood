@@ -1,0 +1,110 @@
+/// A row of bones for a part that should swing: a cape, a scarf, hair.
+namespace bring
+
+const LINKS: u64 = 4
+
+/// The limb that carries a part at its upper end. `corners` are where they stand when nothing moves the model.
+fn held_by(model: assets.Model, limb: u64, corners: [geo.Vec3], body: assets.Body) -> u32 {
+    let skeleton = model.limbs[limb].skeleton ?? return model.limbs[limb].parent ?? 0
+    let bones = model.skeletons[skeleton.to_u64()].bones.clone()
+    let sums: Vec<f32> = Vec.filled(bones.len(), 0.0)
+    let top: f32 = -1.0e9
+    for corner in corners { top = std.f32.max(top, corner.y) }
+    let tall: f32 = 0.0
+    for corner in corners { tall = std.f32.max(tall, top - corner.y) }
+    for c in 0..corners.len {
+        if corners[c].y < top - tall * 0.2 { continue }
+        let (a, share) = (body.mesh.numbers[c * stage.CORNER + 11].to_u32() % 1024, body.mesh.numbers[c * stage.CORNER + 13].to_u32() % 256)
+        if a.to_u64() < sums.len() { sums[a.to_u64()] += share.to_f32() }
+    }
+    let best: u64 = 0
+    for i in 0..sums.len() { if sums[i] > sums[best] { best = i } }
+    bones[best]
+}
+
+fn ends_of(corners: [geo.Vec3], root: geo.Vec3) -> (geo.Vec3, geo.Vec3) {
+    let ends = [root, root]
+    for k in 0..2u64 {
+        let from_ = if k == 0 { root } else { ends[0] }
+        let fars: Vec<f32> = []
+        for corner in corners { fars.push(corner.distance_to(from_)) }
+        let (low, high): (f32, f32) = (1.0e9, 0.0)
+        for far in fars { low = std.f32.min(low, far); high = std.f32.max(high, far) }
+        let picked: Vec<geo.Vec3> = []
+        for i in 0..corners.len { let part = (fars[i] - low) / std.f32.max(high - low, 0.000001); if k == 0 && part < 0.12 || k == 1 && part > 0.9 { picked.push(corners[i]) } }
+        ends[k] = mean(picked)
+    }
+    (ends[0], ends[1])
+}
+
+/// Gives the limbs with this name a row of bones, `NAME1` to `NAME4`, from where they hang to their end.
+fn loosen(mut model: assets.Model, word: str) -> Vec<str> fails { Trouble } {
+    let made: Vec<str> = []
+    for limb in 1..model.limbs.len() {
+        if model.limbs[limb].bodies.len() == 0 || !model.limbs[limb].name.lower().contains(word.lower()) { continue }
+        let places = model.places(model.rests())
+        let bodies = model.limbs[limb].bodies.clone()
+        let all: Vec<geo.Vec3> = []
+        let over: u32 = 0
+        for k in 0..bodies.len() {
+            let body = model.bodies[bodies[k].to_u64()].clone()
+            let corners: Vec<geo.Vec3> = []
+            for c in 0..body.mesh.corners().to_u64() {
+                let at = c * stage.CORNER
+                let n = body.mesh.numbers
+                let to = if model.limbs[limb].skeleton is .Some(skeleton) { bent(model.skeletons[skeleton.to_u64()], places, geo.vec4(n[at + 11], n[at + 12], n[at + 13], n[at + 14])) } else { places[limb] }
+                corners.push(to.apply(body.mesh.place(c.to_u32())))
+                let normal = turned_round(to.basis.inverse()).apply(geo.vec3(n[at + 3], n[at + 4], n[at + 5])).normalized()
+                for (i, value) in [(3u64, normal.x), (4, normal.y), (5, normal.z)] { body.mesh.numbers[at + i] = value }
+            }
+            if k == 0 { over = held_by(model, limb, corners, body) }
+            for corner in corners { all.push(corner) }
+            for c in 0..corners.len() { for (i, value) in [(0u64, corners[c].x), (1, corners[c].y), (2, corners[c].z)] { body.mesh.numbers[c * stage.CORNER + i] = value } }
+            model.limbs[limb].bodies[k] = model.bodies.len().to_u32()
+            model.bodies.push(move body)
+        }
+        let root = if over == 0 { let top = geo.Vec3.LOWEST; for corner in all { top = top.max(corner) }; mean(all).with_y(top.y) } else { places[over.to_u64()].origin }
+        let (top, end) = ends_of(all, root)
+        let way = end.sub(top)
+        if way.length() < 0.0001 { fail Trouble { message: "\"${model.limbs[limb].name}\" is too small to swing" } }
+        for number in model.limbs[limb].bodies {
+            let mesh = std.mem.replace(mut model.bodies[number.to_u64()].mesh, stage.Mesh {})
+            for c in 0..mesh.corners() {
+                let part = geo.clamp(mesh.place(c).sub(top).dot(way) / way.length_squared(), 0.0, 1.0) * LINKS.to_f32() - 0.5
+                let first = std.f32.max(std.f32.floor(part), 0.0)
+                let next = std.f32.min(first + 1.0, LINKS.to_f32() - 1.0)
+                let share = geo.clamp(part - first, 0.0, 1.0)
+                let packed = assets.pack_bones([first.to_u32(), next.to_u32(), 0, 0], [1.0 - share, share, 0.0, 0.0])
+                for (i, value) in [(11u64, packed.x), (12, packed.y), (13, packed.z), (14, packed.w)] { mesh.numbers[c.to_u64() * stage.CORNER + i] = value }
+            }
+            model.bodies[number.to_u64()].mesh = move mesh
+        }
+        let skeleton = assets.Skeleton {}
+        let turn = turn_of(places[over.to_u64()])
+        let size = places[over.to_u64()].basis.x.length()
+        for i in 0..LINKS {
+            let name = "${model.limbs[limb].name}${i + 1}"
+            let at = top.add(way.scale(i.to_f32() / LINKS.to_f32()))
+            let parent = if i == 0 { over } else { (model.limbs.len() - 1).to_u32() }
+            let inner = if i == 0 { places[over.to_u64()].inverse().apply(at) } else { turn.inverse().apply(way.scale(1.0 / LINKS.to_f32())).over(size) }
+            skeleton.bones.push(model.limbs.len().to_u32())
+            skeleton.rest.push(geo.placed(at, turn, geo.Vec3.ONE.scale(size)).inverse())
+            if i == 0 { made.push(name.clone()) }
+            model.limbs.push(assets.Limb { name, parent: .Some(parent), at: inner })
+        }
+        model.limbs[limb].skeleton = .Some(model.skeletons.len().to_u32())
+        model.skeletons.push(move skeleton)
+    }
+    if made.len() == 0 { fail Trouble { message: "no limb with a shape has \"$word\" in its name" } }
+    tidy(mut model)
+    made
+}
+
+/// Takes out the bodies that no limb shows any more.
+fn tidy(mut model: assets.Model) {
+    let used: Vec<Option<u32>> = Vec.filled(model.bodies.len(), .None)
+    let kept: Vec<assets.Body> = []
+    for limb in model.limbs { for body in limb.bodies { if used[body.to_u64()] is .None { used[body.to_u64()] = .Some(kept.len().to_u32()); kept.push(model.bodies[body.to_u64()].clone()) } } }
+    for i in 0..model.limbs.len() { for k in 0..model.limbs[i].bodies.len() { model.limbs[i].bodies[k] = used[model.limbs[i].bodies[k].to_u64()] ?? 0 } }
+    model.bodies = move kept
+}

@@ -70,6 +70,10 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - What a clip does: `scene.play(hero, "Dodge", once: true, travels: true)` keeps the figure over its node, and `scene.moved(hero)` is the way that the clip went in this turn, for
   `scene.move_by` or a walker (it turns nothing). `scene.stepped(hero)` is true when a foot comes to the ground. `scene.mark(hero, "Slice", "hit", 0.4)` in `start` names a moment, and
   `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.
+- Loose parts: `scene.sway(hero, "Cape1", clear: [("chest", 0.2)])` lets a limb and all that hangs on it swing, in each turn after the lines above. A `Sway` has `stiff`, `drag`, `heavy`,
+  `widest`, `wind`. A cape without bones gets them with `tools/bit add hero.glb --loose Cape`.
+- A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`.
+  `space.push(doll.part(app.scene, "head"), hard, at)` hits a limb. `me.walker.at = scene.rise(doll, mut me.space)` ends it, and the next clip takes over softly.
 - Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
 - Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
   `Lines`. `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.

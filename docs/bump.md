@@ -34,6 +34,7 @@ space.carry(lift, at, turn, seconds)                                            
 for knock in space.knocks { knock.one; knock.other; knock.at; knock.hard; knock.speed }     // the new hits of the last step, for sounds and damage
 
 let door = space.hinge(panel, wall, at, axis, low: 0.0, high: 1.5, speed: 2.0, force: 50.0) // also pin, weld, rope; `Body.NONE` is the world
+let neck = space.pin(head, chest, at, high: 0.6)                                             // bends to each side, but not farther than so many radians
 space.hold(door, strong: 4000.0)                                                            // other ends, another motor, and the newtons that break it
 space.holds(door); space.cut(door)
 space.forget(table_shape)                                                                   // the memory of a group or of triangles comes back

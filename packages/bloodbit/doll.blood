@@ -1,0 +1,209 @@
+/// A character that loses its hold: its limbs become bodies with weight on joints, and fall together.
+namespace bloodbit
+
+/// How a character falls.
+pub struct Fall {
+    /// Its weight in kilograms.
+    pub heavy: f32 = 70.0
+    /// How fast it goes when it begins to fall, for example `me.walker.speed`.
+    pub speed: geo.Vec3 = geo.Vec3.ZERO
+    /// The layer of its bodies, and the layers that stop them. Its own limbs do not meet each other.
+    pub layer: u32 = 128
+    pub meets: u32 = 127
+}
+
+/// One body, and how its limb stands seen from it. `first`: no limb above it has a body.
+@derive(Copy) struct Part { limb: Node, body: bump.Body, at: geo.Vec3, turn: geo.Quat, first: bool }
+
+/// The bodies of a character that falls, from `Scene.fall`.
+pub struct Doll { node: Node, parts: Vec<Part> = [], root: u64 = 0, hang: geo.Vec3 = geo.Vec3.ZERO, meets: u32 = 127 }
+
+const LEAST_PART: f32 = 0.08
+
+/// The corners that a limb moves more than others do, seen from it, and the limbs above.
+struct Bulk { points: Vec<geo.Vec3> = [] }
+
+fn Scene.bulks(me: Scene, model: assets.Model, shapes: [Geometry]) -> Vec<Bulk> {
+    let made: Vec<Bulk> = []
+    for _ in 0..model.limbs.len() { made.push(Bulk {}) }
+    for i in 0..model.limbs.len() {
+        for number in model.limbs[i].bodies {
+            let mesh = me.geometries[shapes[number.to_u64()].index.to_u64()]
+            if model.limbs[i].skeleton is .None { if model.skeletons.len() == 0 { for c in 0..mesh.corners() { made[i].points.push(mesh.place(c)) } }; continue }
+            let skeleton = model.skeletons[(model.limbs[i].skeleton ?? 0).to_u64()]
+            for c in 0..mesh.corners() {
+                let at = c.to_u64() * stage.CORNER + 11
+                let (bones, shares) = ([mesh.numbers[at].to_u32() % 1024, mesh.numbers[at].to_u32() / 1024, mesh.numbers[at + 1].to_u32() % 1024, mesh.numbers[at + 1].to_u32() / 1024], [mesh.numbers[at + 2].to_u32() % 256, mesh.numbers[at + 2].to_u32() / 256, mesh.numbers[at + 3].to_u32() % 256, mesh.numbers[at + 3].to_u32() / 256])
+                let most: u64 = 0
+                for k in 1..4u64 { if shares[k] > shares[most] { most = k } }
+                let bone = bones[most].to_u64()
+                if bone < skeleton.bones.len() { made[skeleton.bones[bone].to_u64()].points.push(skeleton.rest[bone].apply(mesh.place(c))) }
+            }
+        }
+    }
+    made
+}
+
+fn spread(points: [geo.Vec3]) -> f32 {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for point in points { low = low.min(point); high = high.max(point) }
+    if points.len == 0 { 0.0 } else { high.sub(low).length() }
+}
+
+/// The shape round most of the points, its middle and its turn, with its long side along `way`.
+fn shape_of(points: [geo.Vec3], way: geo.Vec3, size: f32) -> (bump.Shape, geo.Vec3, geo.Quat) {
+    let turn = from_to(geo.Vec3.UP, way.normalized())
+    let (low, high) = (geo.Vec3.ZERO, geo.Vec3.ZERO)
+    for k in 0..3i32 {
+        let row: Vec<f32> = []
+        for point in points { row.push(turn.inverse().apply(point).part(k)) }
+        row.sort_by({ (a: f32, b: f32) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
+        let (first, last) = (row[row.len() / 12], row[row.len() - 1 - row.len() / 12])
+        if k == 0 { low.x = first; high.x = last } else if k == 1 { low.y = first; high.y = last } else { low.z = first; high.z = last }
+    }
+    let room = high.sub(low).scale(size)
+    let middle = turn.apply(low.add(high).scale(0.5))
+    let radius = (room.x + room.z) * 0.25
+    let slim = std.f32.min(room.x, room.z) > std.f32.max(room.x, room.z) * 0.6
+    if slim && room.y > radius * 2.4 { return (bump.Shape.Capsule { radius: radius * 0.95, height: room.y }, middle, turn) }
+    let least = size * 0.02
+    (bump.Shape.Box { size: geo.vec3(std.f32.max(room.x, least), std.f32.max(room.y, least), std.f32.max(room.z, least)) }, middle, turn)
+}
+
+fn bare_name(name: str) -> str { name.lower().replace("_", "").replace(".", "").replace("-", "").replace(" ", "") }
+
+fn one_of(name: str, words: [str]) -> bool { for word in words { if name.contains(word) { return true } }; false }
+
+/// How far a joint bends in any way, by the name of the limb below it.
+fn bend_of(name: str) -> f32 {
+    if one_of(name, ["neck", "head"]) { 0.6 } else if one_of(name, ["spine", "chest", "torso", "hips", "pelvis"]) { 0.35 } else if one_of(name, ["foot", "hand", "toe", "ankle", "wrist"]) { 0.5 } else if name.contains("arm") { 1.3 } else { 0.9 }
+}
+
+/// Lets a character fall together: `me.doll = .Some(scene.fall(hero, mut me.space, speed: me.walker.speed))`. The clips stop. From then on, in each turn after
+/// `space.step`: `scene.limp(doll, mut me.space)`. `scene.rise` ends it.
+pub fn Scene.fall(mut me: Scene, node: Node, mut space: bump.Space, how: Fall = Fall {}) -> Doll {
+    let doll = Doll { node, meets: how.meets }
+    let puppet = me.puppet_of(node) ?? return doll
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let model = std.mem.replace(mut me.kits[kit].model, assets.Model {})
+    let rests = model.places(model.rests())
+    let bulks = me.bulks(model, me.kits[kit].geometries)
+    let all: Vec<geo.Vec3> = []
+    for i in 0..bulks.len() { if bulks[i].points.len() > 0 { for point in bulks[i].points { all.push(rests[i].apply(point)) } } }
+    let tall = spread(all)
+    let kept: Vec<Option<u64>> = Vec.filled(bulks.len(), .None)
+    let picked: Vec<u64> = []
+    for i in 0..bulks.len() {
+        if bulks[i].points.len() < 6 || !me.alive(me.puppets[puppet].limbs[i]) || me.swings(puppet, me.puppets[puppet].limbs[i]) { continue }
+        let points: Vec<geo.Vec3> = []
+        for point in bulks[i].points { points.push(rests[i].apply(point)) }
+        if spread(points) > tall * LEAST_PART { kept[i] = .Some(picked.len()); picked.push(i) }
+    }
+    let first: Option<u64> = .None
+    let volumes: Vec<f32> = []
+    let whole: f32 = 0.0
+    let shapes: Vec<(bump.Shape, geo.Vec3, geo.Quat)> = []
+    let overs: Vec<Option<u64>> = []
+    for i in picked {
+        let over: Option<u64> = .None
+        let up = model.limbs[i].parent
+        while up is .Some(at) { if over is .None { over = kept[at.to_u64()] }; up = model.limbs[at.to_u64()].parent }
+        overs.push(over)
+        let way = geo.Vec3.ZERO
+        for k in picked { if k != i && model.limbs[k].parent is .Some(parent) { if parent.to_u64() == i && way == geo.Vec3.ZERO { way = model.limbs[k].at } } }
+        if way.length() < 0.0001 { for point in bulks[i].points { way = way.add(point) } }
+        let limb = me.puppets[puppet].limbs[i]
+        let (shape, middle, turn) = shape_of(bulks[i].points, if way.length() < 0.0001 { geo.Vec3.UP } else { way }, me.world(limb).basis.x.length())
+        let volume = match shape { .Box { size } => size.x * size.y * size.z, .Capsule { radius, height } => PI * radius * radius * height, _ => 0.0 }
+        volumes.push(volume)
+        whole += volume
+        shapes.push((shape, middle, turn))
+    }
+    for k in 0..picked.len() { if overs[k] is .None { if first is .Some(old) { if volumes[k] <= volumes[old] { continue } }; first = .Some(k) } }
+    for k in 0..picked.len() {
+        let limb = me.puppets[puppet].limbs[picked[k]]
+        let (shape, middle, turn) = shapes[k]
+        let own = me.world_turn(limb)
+        let (at, turn) = (me.world(limb).apply(middle), own.mul(turn))
+        let body = space.add(shape, at, turn: turn, layer: how.layer, meets: how.meets, heavy: how.heavy * std.f32.max(volumes[k] / whole, 0.02), grip: 0.8, speed: how.speed, tag: node.tag())
+        doll.parts.push(Part { limb, body, at: turn.inverse().apply(me.world_position(limb).sub(at)), turn: turn.inverse().mul(own), first: overs[k] is .None })
+    }
+    for k in 0..picked.len() {
+        let over = overs[k] ?? { if first == .Some(k) { continue }; first ?? 0 }
+        me.join(mut space, doll.parts[k], doll.parts[over], bare_name(model.limbs[picked[k]].name), me.world_turn(node).mul(turn_part(rests[picked[over]])))
+    }
+    if first is .Some(first) {
+        doll.root = first
+        doll.hang = me.world_position(doll.parts[first].limb).sub(me.world_position(node))
+    }
+    me.kits[kit].model = move model
+    me.puppets[puppet].players.clear()
+    me.puppets[puppet].paces = .None
+    me.puppets[puppet].footing = .None
+    doll
+}
+
+fn Scene.swings(me: Scene, puppet: u64, limb: Node) -> bool { for strand in me.puppets[puppet].strands { if strand.limb == limb { return true } }; false }
+
+fn turn_part(place: geo.Transform) -> geo.Quat { geo.Quat.of_basis(geo.Basis { x: place.basis.x.normalized(), y: place.basis.y.normalized(), z: place.basis.z.normalized() }) }
+
+/// A knee bends back and an elbow to the front, each round one axis. All other joints bend to all sides. `stood` is how the limb above stands when nothing moves it.
+fn Scene.join(me: Scene, mut space: bump.Space, part: Part, over: Part, name: str, stood: geo.Quat) {
+    let at = me.world_position(part.limb)
+    let knee = one_of(name, ["lowerleg", "calf", "shin", "knee"])
+    if !knee && !one_of(name, ["lowerarm", "forearm", "elbow"]) { let _ = space.pin(part.body, over.body, at, high: bend_of(name)); return }
+    let upper = at.sub(me.world_position(over.limb)).normalized()
+    let lower = space.at(part.body).sub(at).normalized()
+    let ahead = me.world_turn(over.limb).mul(stood.inverse()).mul(me.world_turn(node_of(me, part.limb))).apply(if knee { geo.Vec3.BACK } else { geo.Vec3.FORWARD })
+    let axis = upper.cross(ahead).normalized()
+    if axis == geo.Vec3.ZERO { let _ = space.pin(part.body, over.body, at, high: 1.0); return }
+    let bent = std.f32.atan2(upper.cross(lower).dot(axis), upper.dot(lower))
+    let _ = space.hinge(part.body, over.body, at, axis, low: std.f32.min(-bent, 0.0), high: std.f32.max(2.4 - bent, 0.1))
+}
+
+/// The body of a limb, to push it: `space.push(doll.part(scene, "head"), hard, at)`. A limb without a body of its own gives that of the next one above.
+pub fn Doll.part(doll: Doll, scene: Scene, limb: str) -> bump.Body {
+    let at = scene.find(doll.node, limb) ?? return bump.Body.NONE
+    while scene.alive(at) { for part in doll.parts { if part.limb == at { return part.body } }; at = scene.parent(at) }
+    bump.Body.NONE
+}
+
+/// Brings the limbs to their bodies. The node goes along, so that a camera can follow it.
+pub fn Scene.limp(mut me: Scene, doll: Doll, mut space: bump.Space) {
+    if doll.parts.len() == 0 || !me.alive(doll.node) || !space.alive(doll.parts[doll.root].body) { return }
+    let root = doll.parts[doll.root]
+    let at = space.at(root.body).add(space.turn(root.body).apply(root.at)).sub(doll.hang)
+    let above = me.parent(doll.node)
+    me.move_to(doll.node, if me.alive(above) { me.world(above).inverse().apply(at) } else { at })
+    let calm = std.f32.exp(-me.lap * 2.0)
+    for i in 0..doll.parts.len() {
+        let part = doll.parts[i]
+        if !me.alive(part.limb) { continue }
+        if !space.asleep(part.body) { space.set_speed(part.body, space.speed(part.body), space.spin(part.body).scale(calm)) }
+        let turn = space.turn(part.body)
+        if part.first { me.move_to(part.limb, me.world(me.parent(part.limb)).inverse().apply(space.at(part.body).add(turn.apply(part.at)))) }
+        me.set_turn(part.limb, me.world_turn(me.parent(part.limb)).inverse().mul(turn).mul(part.turn).normalized())
+    }
+}
+
+/// Ends a fall: the bodies go away, and the next clip takes over softly in so many seconds. It puts the node on the ground where the character lies, and gives
+/// this place: `me.walker.at = scene.rise(doll, mut me.space)`.
+pub fn Scene.rise(mut me: Scene, doll: Doll, mut space: bump.Space, seconds: f32 = 0.6) -> geo.Vec3 {
+    let place = me.world_position(doll.node)
+    for part in doll.parts { space.remove(part.body) }
+    let puppet = me.puppet_of(doll.node) ?? return place
+    if doll.parts.len() == 0 { return place }
+    let root = doll.parts[doll.root].limb
+    let lies = me.world_position(root)
+    place = if space.ray(lies.add(.{ y: 0.3 }), geo.vec3(0.0, -5.0, 0.0), layers: doll.meets) is .Some(hit) { hit.at } else { lies }
+    let above = me.parent(doll.node)
+    me.move_to(doll.node, if me.alive(above) { me.world(above).inverse().apply(place) } else { place })
+    me.move_to(root, me.world(me.parent(root)).inverse().apply(lies))
+    let stands: Vec<assets.Stand> = []
+    for limb in me.puppets[puppet].limbs { stands.push(if me.alive(limb) { let one = me.entries[limb.index.to_u64()]; assets.Stand { at: one.at, turn: one.turn, size: one.stretch } } else { assets.Stand {} }) }
+    me.puppets[puppet].rises = .Some(Rises { stands, left: 1.0, seconds: std.f32.max(seconds, 0.001) })
+    place
+}
+
+/// How a character lay, while it comes back to its clips.
+struct Rises { stands: Vec<assets.Stand>, left: f32, seconds: f32 }

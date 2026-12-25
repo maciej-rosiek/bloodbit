@@ -13,6 +13,7 @@ pub const Link.NONE: Link = Link { index: NOTHING, age: 0 }
     /// Breaks when it must hold more than this, in newtons.
     pub strong: f32 = std.f32.INFINITY
     pub low: f32 = std.f32.NEG_INFINITY
+    /// Of a pin it is how far the bodies turn against each other in any way, for example 0.8 for a neck.
     pub high: f32 = std.f32.INFINITY
     /// A hinge turns by itself, in radians a second, with at most this force, in newton metres.
     pub speed: f32 = 0.0
@@ -152,6 +153,7 @@ fn Joint.solve(mut joint: Joint, movers: Vec<Mover>, mut motions: Vec<Motion>, s
     let share = if pushes { soft.share } else { 1.0 }
     let yields = if pushes { soft.yields } else { 0.0 }
     if joint.tie == .Hinge || joint.tie == .Weld { joint.solve_turn(mut pair, h, rate, share, yields) }
+    if joint.tie == .Pin && joint.hold.high < std.f32.INFINITY { joint.solve_cone(mut pair, h, rate, share, yields) }
     let at_one = pair.one.turn.apply(joint.inner_one)
     let at_other = pair.other.turn.apply(joint.inner_other)
     let away = movers[joint.one.to_u64()].middle.add(pair.one.way).add(at_one).sub(movers[joint.other.to_u64()].middle.add(pair.other.way).add(at_other))
@@ -214,6 +216,24 @@ fn Joint.solve_turn(mut joint: Joint, mut pair: Pair, h: f32, rate: f32, share: 
     let stop = std.f32.max(next, 0.0) * side
     pair.twist(axis.scale(stop - joint.stop))
     joint.stop = stop
+}
+
+/// Ends the turn of a pin that went as far as it may, whatever way it went.
+fn Joint.solve_cone(mut joint: Joint, mut pair: Pair, h: f32, rate: f32, share: f32, yields: f32) {
+    let by = pair.one.turn.mul(joint.seen).mul(pair.other.turn.inverse())
+    let way = geo.vec3(by.x, by.y, by.z).scale(if by.w < 0.0 { -1.0 } else { 1.0 })
+    let long = way.length()
+    if long < 0.0001 { joint.stop = 0.0; return }
+    let axis = way.scale(1.0 / long)
+    let gap = joint.hold.high - 2.0 * turn_angle(long, std.f32.abs(by.w))
+    let weight = pair.twist_weight(axis)
+    let speed = pair.other.spin.sub(pair.one.spin).dot(axis)
+    let now = std.f32.max(-joint.stop, 0.0)
+    let next = if gap > 0.0 { now - weight * (speed + gap / h) } else { now - weight * share * (speed + rate * gap) - yields * now }
+    let stop = -std.f32.max(next, 0.0)
+    pair.twist(axis.scale(stop - joint.stop))
+    joint.stop = stop
+    joint.axis_one = pair.one.turn.inverse().apply(axis)
 }
 
 /// The angle whose sine and cosine go like these two, from minus to plus a quarter turn. Own arithmetic, so it is the same on each system.

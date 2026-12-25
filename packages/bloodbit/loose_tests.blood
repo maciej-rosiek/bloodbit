@@ -1,0 +1,76 @@
+namespace bloodbit
+
+/// Two legs and a trunk with a head, each of them a box round its own bone, and a tail of two bones without corners.
+fn a_puppet() -> assets.Model {
+    let mesh = stage.Mesh {}
+    let model = assets.Model { surfaces: [assets.Surface {}], limbs: [assets.Limb { name: "model" }] }
+    let skeleton = assets.Skeleton {}
+    let bones = [("Hips", 0u32, vec3(0.0, 0.9, 0.0), 0.3f32), ("Head", 1, vec3(0.0, 0.6, 0.0), 0.3), ("LeftUpLeg", 1, vec3(-0.12, -0.05, 0.0), -0.4), ("LeftKnee", 3, vec3(0.0, -0.42, 0.0), -0.38), ("RightUpLeg", 1, vec3(0.12, -0.05, 0.0), -0.4), ("RightKnee", 5, vec3(0.0, -0.42, 0.0), -0.38), ("Tail1", 1, vec3(0.0, 0.0, 0.15), 0.0), ("Tail2", 7, vec3(0.0, 0.0, 0.3), 0.0)]
+    let places: Vec<geo.Vec3> = [ZERO]
+    for (name, over, at, long) in bones {
+        let place = places[over.to_u64()].add(at)
+        let bone = skeleton.bones.len().to_u32()
+        places.push(place)
+        model.limbs.push(assets.Limb { name: name.clone(), parent: .Some(over), at })
+        skeleton.bones.push(bone + 1)
+        skeleton.rest.push(geo.transform(geo.Basis {}, place.neg()))
+        if long == 0.0 { continue }
+        let one = box(0.16, std.f32.abs(long), 0.16)
+        for i in 0..one.corners().to_u64() {
+            let packed = assets.pack_bones([bone, 0, 0, 0], [1.0, 0.0, 0.0, 0.0])
+            for (k, value) in [(11u64, packed.x), (12, packed.y), (13, packed.z), (14, packed.w)] { one.numbers[i * stage.CORNER + k] = value }
+        }
+        mesh.join(one, geo.transform(geo.Basis {}, place.add(.{ y: long * 0.5 })))
+    }
+    model.limbs.push(assets.Limb { name: "skin", parent: .Some(0), bodies: [0], skeleton: .Some(0) })
+    model.bodies.push(assets.Body { name: "skin", mesh, surface: 0 })
+    model.skeletons.push(skeleton)
+    model.clips.push(assets.Clip { name: "Stand", length: 1.0 })
+    model
+}
+
+test "a tail stays behind, hangs down and comes to rest, the same at each frame rate" {
+    let ends: Vec<geo.Vec3> = []
+    for rate in [30.0f32, 144.0] {
+        let scene = Scene {}
+        let one = scene.model(scene.keep_model(a_puppet()))
+        let tail = scene.find(one, "Tail2") ?? one
+        let before = scene.world_position(tail)
+        scene.sway(one, "Tail1")
+        for _ in 0..rate.to_u32() { scene.advance(1.0 / rate); scene.move_by(one, vec3(-2.0 / rate, 0.0, 0.0)); scene.sway(one, "Tail1") }
+        let end = scene.world_position(tail).sub(scene.position(one))
+        assert end.x > 0.08 && end.y < before.y - 0.02 && std.f32.abs(end.distance_to(vec3(0.0, 0.9, 0.15)) - 0.3) < 0.001
+        ends.push(end)
+        for _ in 0..rate.to_u32() * 4 { scene.advance(1.0 / rate); scene.sway(one, "Tail1") }
+        assert std.f32.abs(scene.world_position(tail).x - scene.position(one).x) < 0.01
+    }
+    assert ends[0].distance_to(ends[1]) < 0.03
+}
+
+test "a character falls together on the ground, its knees bend back, and it stands up there" {
+    let scene = Scene {}
+    let space = bump.Space {}
+    let _ = space.add(bump.Shape.Box { size: vec3(20.0, 1.0, 20.0) }, vec3(0.0, -0.5, 0.0))
+    let one = scene.model(scene.keep_model(a_puppet()), Stand { at: vec3(1.0, 0.0, 2.0) })
+    scene.play(one, "Stand", fade: 0.0)
+    scene.advance(0.1)
+    let doll = scene.fall(one, mut space, speed: vec3(0.0, 0.0, -1.5))
+    assert doll.parts.len() == 6 && doll.part(scene, "Tail2") == doll.part(scene, "Hips")
+    let (head, knee) = (scene.find(one, "Head") ?? one, scene.find(one, "LeftKnee") ?? one)
+    for _ in 0..240 {
+        space.step(1.0 / 60.0)
+        scene.advance(1.0 / 60.0)
+        scene.limp(doll, mut space)
+        let upper = scene.world_position(knee).sub(scene.world_position(scene.parent(knee)))
+        let lower = scene.world_turn(knee).apply(vec3(0.0, -1.0, 0.0))
+        let ahead = scene.world_turn(scene.parent(knee)).apply(geo.Vec3.FORWARD)
+        assert lower.dot(ahead) < 0.25 && std.f32.abs(upper.length() - 0.42) < 0.01
+    }
+    assert scene.world_position(head).y < 0.6 && scene.world_position(head).y > 0.0
+    let lies = scene.world_position(head)
+    let place = scene.rise(doll, mut space)
+    assert space.count() == 1 && std.f32.abs(place.y) < 0.01 && scene.position(one) == place && scene.world_position(head).distance_to(lies) < 0.01
+    scene.play(one, "Stand", fade: 0.0)
+    for _ in 0..50 { scene.advance(1.0 / 60.0) }
+    assert scene.world_position(head).distance_to(place.add(.{ y: 1.5 })) < 0.01
+}
