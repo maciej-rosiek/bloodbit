@@ -1,7 +1,7 @@
 # How long a game is
 
 Characters of each example here and in three.js, without comments and without the spaces before a line. `tools/check.sh` fails when an example is
-longer than its twin, or more than 10 % longer than in this table. `python3 tools/sizes.py --write` writes the table again.
+longer than its twin, or more than 10 % longer than in this table. `tools/bit sizes write` writes the table again.
 
 The twins are in `compare/three`, written for three.js 0.187.0. All ran in a browser and show the same scene. `hero` needs `Knight.glb` beside it, from
 https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0 (CC0); it is not in this repository, because the engine reads its own form.

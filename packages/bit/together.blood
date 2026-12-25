@@ -1,0 +1,54 @@
+/// `tools/bit together`: the package `entry_all`, one program with all examples, so that Blood checks the engine once and not for each of them.
+namespace bit
+
+const ALL: str = "packages/entry_all"
+
+/// What the `main` of an example calls, with the types as another package names them.
+fn played(name: str, code: str) -> Option<str> {
+    let at: u64 = 0
+    while true {
+        let start = code.find_from("bloodbit.play", at) ?? break
+        at = start + 9
+        let call = word_at(code, at)
+        let open = at + call.len()
+        if open >= code.len() || code.byte(open) != '<' { continue }
+        let end = code.find_from(">", open) ?? break
+        if !code[end..code.len()].starts_with(">()") { continue }
+        return .Some("bloodbit.$call<${full_names(name, code[open + 1..end])}>()")
+    }
+    .None
+}
+
+/// The two files of the package: its `package.blood` and its code.
+fn entry_of(names: [str], plays: [str]) -> (str, str) {
+    let deps = "        Dep { name: \"bloodbit\", allow_ffi: true }\n"
+    let lines = ""
+    for i in 0..names.len() {
+        deps.push("        Dep { name: \"${names[i]}\", allow_ffi: true }\n")
+        lines.push("            \"${names[i]}\" => ${plays[i]}\n")
+    }
+    ("Package {\n    name: \"entry_all\"\n    deps: [\n$deps    ]\n    ffi: Ffi { symbols: [] }\n}\n",
+        "namespace entry_all\n\npub fn main() -> u8 needs { std.sys.Host } {\n    let name = std.sys.Env.var(\"BLOODBIT_EXAMPLE\") ?? \"\"\n    provide { std.Unsafe, bloodbit.Machine } {\n        match name {\n$lines            _ => { std.sys.Stdio.eprintln(\"BLOODBIT_EXAMPLE names no example\"); 2 }\n        }\n    }\n}\n")
+}
+
+fn together(words: [str]) -> u8 needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if words.len() > 1 || words.len() == 1 && words[0] != "remove" { fail Trouble { message: "tools/bit together | together remove" } }
+    if words.len() == 1 {
+        if std.sys.Fs.exists(ALL)? { std.sys.Fs.remove_tree(ALL)? }
+        return 0
+    }
+    let names: Vec<str> = []
+    let plays: Vec<str> = []
+    for name in names_in("examples", "")? {
+        if !std.sys.Fs.exists("examples/$name/package.blood")? { continue }
+        let call: Option<str> = .None
+        for file in names_in("examples/$name", ".blood")? { if call is .None { call = played(name, text_of("examples/$name/$file")?) } }
+        plays.push(call ?? fail Trouble { message: "examples/$name: no `bloodbit.play<...>()`" })
+        names.push(name.clone())
+    }
+    let (package, code) = entry_of(names, plays)
+    std.sys.Fs.make_dir_all(ALL)?
+    std.sys.write_text("$ALL/package.blood", package)?
+    std.sys.write_text("$ALL/entry.blood", code)?
+    0
+}

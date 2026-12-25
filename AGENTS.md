@@ -30,7 +30,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
-- `python3 tools/sizes.py --check`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](docs/sizes.md)). `tools/check.sh` runs it.
+- `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](docs/sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
@@ -39,8 +39,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - The CI tests each push on Linux, Windows and macOS (`check.yml`), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
-- `python3 tools/together.py`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
-  with it, `python3 tools/together.py --remove` takes its package away. The CI does this.
+- `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints
+  with it, `tools/bit together remove` takes its package away. The CI does this.
 - `sh tools/pictures.sh [NAMES]`: paints `docs/pictures` again from the built examples.
 - `sh tools/hidden.sh dist/NAME`: a real window that nobody sees (needs `weston`). Use it with `BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=100`.
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
@@ -151,6 +151,12 @@ library, the input so far (`tape`), the last pictures and the `log`.
 
 ## Rules
 
+- **Blood first.** New code is Blood: the engine, games, tests, and the tools of this repository (as commands in `packages/bit`). Look for a Blood package before you write
+  your own or take a C library. If a part ever needs a server, it uses [Bloodline](https://github.com/gothammm/bloodline). No new Python, Node or C++.
+  - Another language is only for what Blood cannot do yet: shaders, the page of a browser, calls to C libraries, scripts that run before Blood is there, and a script
+    inside another program (Blender). Keep it as small as possible, and say in the commit why it is not Blood.
+  - When you change an old tool in another language, move it to Blood if the step is small. First run both on the same input, also on broken input, and compare the answers.
+    The old one goes in the same commit, with all places that call it. What is left stands in `docs/roadmap.md` under "More of it in Blood".
 - A game names only what differs: good first values everywhere, and code that repeats in the examples moves into the engine. Short is not cryptic: full words, and one way to do each thing.
 - A feature is done when agents can find it: a line in `docs/api.md`, or a page of its own in `docs` that this file links. `tools/check.sh` fails for a public name
   that nothing explains, and for a call in the documents that is not in the code.

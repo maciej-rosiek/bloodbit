@@ -1,0 +1,226 @@
+/// `tools/bit api`: what a game can call, straight from the code, so it is never old.
+namespace bit
+
+const PACKAGES: [str; 8] = ["bloodbit", "ecs", "bump", "voxel", "geo", "flat", "pixel", "retro"]
+const CALLS: [(str, str); 5] = [("scene", "Scene"), ("input", "Input"), ("sounds", "Sounds"), ("menu", "Menu"), ("app", "App")]
+
+/// One public thing: the `///` lines above it, its first line, and the lines inside.
+struct Thing { file: str, kind: str, name: str, words: Vec<str>, first: str, inside: Vec<str> = [] }
+
+/// Where a line goes on behind `@derive(...)` and the like.
+fn behind_marks(line: str) -> u64 {
+    let at: u64 = 0
+    while at < line.len() && line.byte(at) == '@' {
+        let end = at + 1 + word_at(line, at + 1).len()
+        if end == at + 1 { return at }
+        if end < line.len() && line.byte(end) == '(' { end = (line.find_from(")", end) ?? return at) + 1 }
+        while end < line.len() && (line.byte(end) == ' ' || line.byte(end) == 9) { end += 1 }
+        at = end
+    }
+    at
+}
+
+fn is_block(kind: str) -> bool { kind == "struct" || kind == "trait" || kind == "enum" }
+
+/// The kind and the name of the public thing that a line begins.
+fn begun(line: str) -> Option<(str, str)> {
+    let at = behind_marks(line)
+    if !line[at..line.len()].starts_with("pub ") { return .None }
+    let kind = word_at(line, at + 4)
+    if !(kind == "fn" || kind == "const" || is_block(kind)) { return .None }
+    let start = at + 4 + kind.len()
+    let from_ = start
+    while from_ < line.len() && line.byte(from_) == ' ' { from_ += 1 }
+    let end = from_
+    while end < line.len() && (in_word(line.byte(end)) || line.byte(end) == '.') { end += 1 }
+    if from_ == start || end == from_ { return .None }
+    .Some((kind, line[from_..end].clone()))
+}
+
+/// The types of a package that only a `@deriver` names: no game writes them.
+fn only_derived(text: str, package: str) -> Set<str> {
+    let names: Set<str> = Set.new()
+    let at: u64 = 0
+    while true {
+        let start = text.find_from("@deriver(", at) ?? break
+        at = text.find_from("\n)", start) ?? break
+        for name in words_behind(text[start..at], "$package.") { names.insert(name.clone()) }
+    }
+    names
+}
+
+fn things_of(package: str, file: str, text: str) -> Vec<Thing> {
+    let hidden = only_derived(text, package)
+    let lines = text.lines()
+    let found: Vec<Thing> = []
+    for i in 0..lines.len() {
+        let (kind, name) = begun(lines[i]) ?? continue
+        if hidden.contains(name) { continue }
+        let above = i
+        while above > 0 && lines[above - 1].starts_with("///") { above -= 1 }
+        let one = Thing { file: "$package/$file", kind: kind.clone(), name, words: lines[above..i].to_vec(), first: lines[i].clone() }
+        if is_block(kind) && lines[i].trim().ends_with("{") {
+            let end = i + 1
+            while end < lines.len() && lines[end] != "}" { one.inside.push(lines[end].clone()); end += 1 }
+        }
+        found.push(one)
+    }
+    found
+}
+
+fn things_in(package: str) -> Vec<Thing> needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let all: Vec<Thing> = []
+    for file in names_in("packages/$package", ".blood")? {
+        if file == "package.blood" || file.ends_with("_tests.blood") { continue }
+        for one in things_of(package, file, text_of("packages/$package/$file")?) { all.push(one.clone()) }
+    }
+    all
+}
+
+fn Thing.last_name(me: Thing) -> str { let parts = me.name.split("."); parts[parts.len() - 1].clone() }
+fn Thing.fields(me: Thing) -> Vec<str> {
+    let all = fields_in(me.first)
+    for line in me.inside { for one in fields_in(line) { all.push(one.clone()) } }
+    all
+}
+
+/// The names before a colon behind `pub`.
+fn fields_in(line: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let start = line.find_from("pub ", at) ?? break
+        at = start + 4
+        let name = word_at(line, at)
+        if name != "" && line[at + name.len()..line.len()].starts_with(":") { found.push(name) }
+    }
+    found
+}
+
+/// Without `me: Type`: the caller writes that before the point.
+fn without_me(line: str) -> str {
+    let made = ""
+    let at: u64 = 0
+    while at < line.len() {
+        let rest: view str = line[at..line.len()]
+        let begin: u64 = if rest.starts_with("mut me: ") { 8 } else if rest.starts_with("me: ") { 4 } else { 0 }
+        if begin > 0 && (at == 0 || !in_word(line.byte(at - 1))) {
+            let kind = word_at(line, at + begin)
+            if kind != "" {
+                at += begin + kind.len()
+                if line[at..line.len()].starts_with(", ") { at += 2 }
+                continue
+            }
+        }
+        let next = at + 1
+        while next < line.len() && !line.is_char_boundary(next) { next += 1 }
+        made.push(line[at..next])
+        at = next
+    }
+    made
+}
+
+/// The head of a function, without its needs and its body.
+fn head_of(line: str) -> str {
+    let end = line.find(" needs ") ?? line.len()
+    for i in 0..line.len() { if i >= end { break }; if line.byte(i) == ' ' && line[i + 1..line.len()].starts_with("{") && (i + 2 == line.len() || line.byte(i + 2) == ' ') { end = i; break } }
+    line[0..end].clone()
+}
+
+fn Thing.short(me: Thing) -> str {
+    let first = if me.kind == "fn" { head_of(without_me(me.first)) } else { me.first.clone() }
+    let start = behind_marks(first)
+    let shown = me.words.clone()
+    shown.push(if first[start..first.len()].starts_with("pub ") { first[start + 4..first.len()].clone() } else { first })
+    let waiting: Vec<str> = []
+    for line in me.inside {
+        let bare = line.trim()
+        if bare.starts_with("///") { waiting.push(line.clone()); continue }
+        if bare.starts_with("pub ") || bare.starts_with("fn ") || me.kind == "enum" {
+            waiting.push(line.clone())
+            for one in waiting { let at = one.find("pub ") ?? one.len(); shown.push(if at < one.len() { "${one[0..at]}${one[at + 4..one.len()]}" } else { one.clone() }) }
+        }
+        waiting = []
+    }
+    std.text.join(shown, "\n")
+}
+
+/// All that a search looks through.
+fn Thing.about(me: Thing) -> str { lower("${me.file} ${me.name} ${std.text.join(me.words, " ")} ${std.text.join(me.fields(), " ")}") }
+
+fn lower(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() { if bytes[i] >= 65 && bytes[i] <= 90 { bytes[i] += 32 } }
+    std.text.from_utf8(bytes) ?? text.clone()
+}
+
+fn api(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    if words.len() == 1 && words[0] == "--check" { return api_check()? }
+    let lines: Vec<str> = []
+    let last = ""
+    for package in PACKAGES {
+        for one in things_in(package)? {
+            if words.len() == 0 {
+                if one.file != last { lines.push("${one.file}:"); last = one.file.clone() }
+                let end = lines.len() - 1
+                if !" ${lines[end]} ".contains(" ${one.last_name()} ") { lines[end].push(" ${one.last_name()}") }
+                continue
+            }
+            let about = one.about()
+            let hit = true
+            for word in words { hit = hit && about.contains(lower(word)) }
+            if !hit { continue }
+            if one.file != last { lines.push("# ${one.file}"); last = one.file.clone() }
+            lines.push(one.short())
+        }
+    }
+    if lines.len() == 0 { fail Trouble { message: "Nothing public has ${std.text.join(words.to_vec(), " and ")} in its name or its words. `tools/bit api` lists all." } }
+    say(std.text.join(lines, "\n"))
+    0
+}
+
+/// The calls such as `scene.box(` in a document.
+fn calls_in(text: str, owner: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let start = text.find_from("$owner.", at) ?? break
+        at = start + owner.len() + 1
+        if start > 0 && in_word(text.byte(start - 1)) { continue }
+        let name = word_at(text, at)
+        if name != "" && text[at + name.len()..text.len()].starts_with("(") { found.push(name) }
+    }
+    found
+}
+
+/// The faults: a public name that no document explains and that has no line above it, an example in no group, and a call in the documents that is not in the code.
+fn faults_of(things: [Thing], documents: [(str, str)], examples: [str]) -> Vec<str> {
+    let faults: Vec<str> = []
+    let known: Set<str> = Set.new()
+    for (_, text) in documents { add_words(text, mut known) }
+    let names: Set<str> = Set.new()
+    for one in things {
+        names.insert(one.name.clone())
+        for field in one.fields() { names.insert("${one.name}.$field") }
+        if one.words.len() == 0 && !known.contains(one.last_name()) { faults.push("packages/${one.file}: nothing explains ${one.name}. Write it into docs/api.md, or a /// line above it.") }
+    }
+    for (path, text) in documents { if path == "README.md" { for name in examples { if !text.contains("**[$name](") { faults.push("README.md: the example $name is in no group.") } } } }
+    for (path, text) in documents { for (owner, kind) in CALLS { for name in calls_in(text, owner) {
+        let fault = "$path: $owner.$name(...) is not in the code."
+        if !names.contains("$kind.$name") && !faults.contains(fault) { faults.push(fault) }
+    } } }
+    faults
+}
+
+fn api_check() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let things: Vec<Thing> = []
+    for package in PACKAGES { if package != "geo" { for one in things_in(package)? { things.push(one.clone()) } } }
+    let documents: Vec<(str, str)> = [("AGENTS.md", text_of("AGENTS.md")?), ("README.md", text_of("README.md")?)]
+    for file in names_in("docs", ".md")? { documents.push(("docs/$file", text_of("docs/$file")?)) }
+    let examples: Vec<str> = []
+    for one in names_in("examples", "")? { if is_folder("examples/$one") { examples.push(one.clone()) } }
+    let faults = faults_of(things, documents, examples)
+    if faults.len() > 0 { fail Trouble { message: std.text.join(faults, "\n") } }
+    say("ok: every public name is explained")
+    0
+}

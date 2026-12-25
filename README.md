@@ -1,6 +1,6 @@
 # bloodbit
 
-A small game engine in [Blood](https://blood-lang.org), for 3D and for [2D games of pixels](docs/pixel.md), made for agents: no editor, only code, text and pictures.
+A small game engine in [Blood](https://blood-lang.org), for 3D and for [2D games of pixels](docs/pixel.md), made for agents: no editor, only code, text and pictures. New parts are written in Blood first: [the rule](AGENTS.md#rules).
 A game is one struct with two functions. `start` builds the scene, and `turn` comes before each frame.
 
 ![Spheres, bricks and glass](docs/pictures/materials.png)
@@ -18,7 +18,7 @@ sh tools/run.sh cube   # builds an example and opens it
 **On a Mac** you need macOS 15 or newer on Apple silicon, and [Homebrew](https://brew.sh). Do this first, then the three lines above:
 
 ```sh
-xcode-select --install     # the C++ compiler, git and Python of Apple
+xcode-select --install     # the C++ compiler and git of Apple
 brew install cmake ninja   # for web pages also: brew install lld rust node
 ```
 

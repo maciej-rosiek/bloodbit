@@ -102,15 +102,16 @@ function Build-Program {
     blood build "$Name.main" $speed -o "dist\$Name.exe"; Stop-OnFailure "building $Name"
 }
 
-function Start-Bit {
+function Start-Bit([string[]]$words) {
     $bit = "$tools\bit.exe"
     $newest = Get-ChildItem -Recurse -File "$root\packages\bit" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not (Test-Path -LiteralPath $bit) -or $newest.LastWriteTime -gt (Get-Item -LiteralPath $bit).LastWriteTime) {
         Push-Location $root
         try { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } finally { Pop-Location }
     }
-    $words = @(@($Name) + $Steps | Where-Object { $_ -ne "" })
-    & $bit @words
+    $inside = $words.Count -gt 0 -and $words[0] -in "api", "sizes", "together"
+    if ($inside) { Push-Location $root }
+    try { & $bit @words } finally { if ($inside) { Pop-Location } }
 }
 
 function Copy-CRuntime([string]$to) {
@@ -150,9 +151,11 @@ try {
         "setup" { Install-All }
         "build" { Build-Program }
         "run" { Build-Program; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
-        "bit" { Start-Bit; exit $LASTEXITCODE }
+        "bit" { Start-Bit @(@($Name) + $Steps | Where-Object { $_ -ne "" }); exit $LASTEXITCODE }
         "pack" { Build-Finished }
         "check" {
+            Start-Bit "api", "--check"; Stop-OnFailure "tools/bit api --check"
+            Start-Bit "sizes"; Stop-OnFailure "tools/bit sizes"
             blood check; Stop-OnFailure "blood check"
             blood test; Stop-OnFailure "blood test"
             blood lint; Stop-OnFailure "blood lint"

@@ -32,7 +32,7 @@ A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds 
 compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
 
 **macOS.** macOS 15 on Apple silicon. First `xcode-select --install` and `brew install cmake ninja`, then `sh tools/setup.sh`. `tools/env.sh` takes the
-SDK of the chosen Xcode; for another one set `SDKROOT`. The Python of Apple (3.9) is enough. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
+SDK of the chosen Xcode; for another one set `SDKROOT`. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
 with MoltenVK inside. It is not signed, so macOS asks the player before the first start. Khronos
 [does not develop MoltenVK any more](https://github.com/KhronosGroup/MoltenVK) and recommends KosmicKrisp for Apple silicon. It is a
 Vulkan driver too, so a change later touches only the setup.

@@ -30,7 +30,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 
 ## Ready to rely on
 - [ ] Names of the public API are fixed, versions follow semantic versioning, and a list of changes exists.
-- [x] Each public function has a line that says what it does (`tools/api.py --check`). [ ] Each package has a page of at most one screen.
+- [x] Each public function has a line that says what it does (`tools/bit api --check`). [ ] Each package has a page of at most one screen.
 - [ ] Exact versions of all libraries and of Blood, their licences, and a script that finds new versions.
 - [ ] The lower packages contain only what bloodbit uses, with names of their own.
 - [ ] A release on GitHub with ready C libraries, so that setup needs no C compiler.

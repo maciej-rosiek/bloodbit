@@ -1,0 +1,59 @@
+/// `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`).
+namespace bit
+
+const TABLE: str = "docs/sizes.md"
+const TABLE_HEAD: str = "| --- | ---: | ---: | ---: |\n"
+
+@derive(Copy) struct Size { ours: u64 = 0, theirs: u64 = 0 }
+
+/// The letters of a program without comments and without the spaces round a line.
+fn length_of(code: str) -> u64 {
+    let length: u64 = 0
+    for line in code.lines() {
+        let line = line.trim()
+        if line == "" || line.starts_with("//") { continue }
+        for _ in line.chars() { length += 1 }
+        length += 1
+    }
+    length
+}
+
+fn size_row(name: str, size: Size) -> str { "| $name | ${size.ours} | ${size.theirs} | ${size.ours * 100 / size.theirs} % |\n" }
+
+/// What the table says about an example.
+fn known_size(table: str, name: str) -> u64 {
+    for line in table.lines() { if line.starts_with("| $name | ") { return std.num.parse_u64(word_at(line, name.len() + 5)) ?? 0 } }
+    0
+}
+
+fn size_fault(name: str, size: Size, known: u64) -> Vec<str> {
+    let faults: Vec<str> = []
+    if size.ours > size.theirs { faults.push("$name: ${size.ours} characters, but ${size.theirs} in three.js") }
+    if size.ours * 10 > known * 11 { faults.push("$name: ${size.ours} characters, it was $known. Make it shorter, or run `tools/bit sizes write` and say in the commit why.") }
+    faults
+}
+
+fn sizes(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    if words.len() > 1 || words.len() == 1 && words[0] != "write" { fail Trouble { message: "tools/bit sizes | sizes write" } }
+    let all: Vec<(str, Size)> = []
+    let sum = Size {}
+    for file in names_in("compare/three", ".js")? {
+        let name = file[0..file.len() - 3].clone()
+        let size = Size { ours: length_of(text_of("examples/$name/$name.blood")?), theirs: length_of(text_of("compare/three/$file")?) }
+        sum.ours += size.ours
+        sum.theirs += size.theirs
+        all.push((name, size))
+    }
+    let table = text_of(TABLE)?
+    if words.len() == 1 {
+        let start = (table.find(TABLE_HEAD) ?? fail Trouble { message: "$TABLE has no table" }) + TABLE_HEAD.len()
+        table = table[0..start].clone()
+        for (name, size) in all { table.push(size_row(name, size)) }
+        table.push(size_row("**all**", sum))
+        std.sys.write_text(TABLE, table)?
+    }
+    let faults: Vec<str> = []
+    for (name, size) in all { for fault in size_fault(name, size, known_size(table, name)) { faults.push(fault.clone()) } }
+    say(if faults.len() == 0 { "ok: no example is longer than in three.js" } else { std.text.join(faults, "\n") })
+    if faults.len() == 0 { 0 } else { 1 }
+}
