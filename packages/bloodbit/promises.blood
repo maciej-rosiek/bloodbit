@@ -1,0 +1,70 @@
+/// What must always hold in a game. `tools/bit` and `bloodbit.trial` ask the game after each turn; a program that `bloodbit.play` runs never does, and contains nothing of it.
+namespace bloodbit
+
+/// A rule that a game broke: the words of the rule, the values, and when.
+pub struct Broken { pub rule: str, pub values: str, pub turn: u64, pub seconds: f32 }
+
+struct Past { rule: str, value: f32, round: f32 }
+
+/// Takes the rules of the game in `Game.promises`. A rule that breaks is told once.
+pub struct Promises { turn: u64 = 0, seconds: f32 = 0.0, past: Vec<Past> = [], pub broken: Vec<Broken> = [] }
+
+fn is_number(value: f32) -> bool { value - value == 0.0 }
+
+/// `told.holds("the ball is on the field", inside, [at.x, at.z])`. The numbers at the end are for the message.
+pub fn Promises.holds(mut me: Promises, rule: str, yes: bool, values: [f32] = []) {
+    if yes { return }
+    let texts: Vec<str> = []
+    for value in values { texts.push("$value") }
+    me.tell(rule, if texts.len() == 0 { "it does not hold" } else { std.text.join(texts, ", ") })
+}
+
+/// `told.between("the ball is between the walls", at.x, -7.5, 7.5)`. A value that is no number breaks it.
+pub fn Promises.between(mut me: Promises, rule: str, value: f32, low: f32, high: f32) {
+    if value >= low && value <= high { return }
+    me.tell(rule, "$value is not in $low to $high")
+}
+
+/// The value never falls: `told.rises("coins found", me.found.to_f32(), me.began)`. Another `round` is a new game, which may begin lower.
+pub fn Promises.rises(mut me: Promises, rule: str, value: f32, round: f32 = 0.0) {
+    let old = me.before(rule, value, round)
+    if value < old || !is_number(value) { me.tell(rule, "it fell from $old to $value") }
+}
+
+/// The value never rises, such as the time that is left.
+pub fn Promises.falls(mut me: Promises, rule: str, value: f32, round: f32 = 0.0) {
+    let old = me.before(rule, value, round)
+    if value > old || !is_number(value) { me.tell(rule, "it rose from $old to $value") }
+}
+
+fn Promises.before(mut me: Promises, rule: str, value: f32, round: f32) -> f32 {
+    for past in mut me.past {
+        if past.rule != rule { continue }
+        let old = if past.round == round { past.value } else { value }
+        past.value = value
+        past.round = round
+        return old
+    }
+    me.past.push(Past { rule: rule.clone(), value, round })
+    value
+}
+
+fn Promises.tell(mut me: Promises, rule: str, values: str) {
+    for one in me.broken { if one.rule == rule { return } }
+    me.broken.push(Broken { rule: rule.clone(), values: values.clone(), turn: me.turn, seconds: me.seconds })
+}
+
+/// Asks the game after a turn. Gives the rules that broke in this turn, as text.
+fn Promises.ask<G: Game>(mut me: Promises, game: G, app: App, turn: u64) -> str {
+    if turn <= me.turn { me = Promises {} }
+    me.turn = turn
+    me.seconds = app.time
+    let known = me.broken.len()
+    G.promises(game, app, mut me)
+    let texts: Vec<str> = []
+    for one in me.broken[known..me.broken.len()] { texts.push("broken promise in turn ${one.turn} (${std.f32.round(one.seconds * 1000.0) / 1000.0} s): ${one.rule}: ${one.values}") }
+    std.text.join(texts, "\n")
+}
+
+/// Asks a running game what does not hold after this turn. `tools/bit` calls it; the text is empty when all is good.
+pub fn Play.promised<G: Game>(play: Play<G>, mut promises: Promises) -> str { promises.ask<G>(play.game, play.app, play.app.menu.ui.screen.frames) }

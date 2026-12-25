@@ -166,6 +166,22 @@ the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). For pictures, the state as text and the time of a frame use `tools/bit`, and
 `tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, and late frames.
 
+**Promises** are rules that hold after each turn. The game says them once, and `tools/bit`, tapes and `trial` ask for them after each turn:
+
+```blood
+fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
+    told.between("the ball stays between the walls", app.scene.position(me.ball).x, -7.5, 7.5)
+    told.rises("coins found in one round", me.found.to_f32(), me.began)
+    told.holds("a coin is on the ground or gone", me.height >= 0.0, [me.height])
+}
+```
+
+- `rises` and `falls` compare with the turn before. The last number names the round: when it changes, the value may begin again.
+- `tools/bit` stops in the turn that breaks one: `broken promise in turn 64 (1.067 s): the ball stays between the walls: 7.5776386 is not in 0.0 to 7.5`. The game stands there, so `look`
+  shows it, and the next call goes on. This also happens when changed code plays the old input again. Each rule is told once until the game starts again.
+- A `Trial` ends the test. With `trial.forgiving = true` it goes on, and `trial.promises.broken` has the rules that broke. To try a state, write it into the fields first: `trial.game.found = 11`.
+- The program that a player gets never asks, and the rules are not in it.
+
 ## Before an expensive demo
 
 `app.menu.native_warning(words)` returns a panel and a start button in a native window. Wait for the click and remove the panel before doing the work.

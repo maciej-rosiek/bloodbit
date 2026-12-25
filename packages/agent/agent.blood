@@ -37,6 +37,9 @@ struct Run<G> {
     measurement: Option<Measured> = Option.None
     /// What the last `check` found, for `expect check.flicker = 0`.
     faults: Option<Vec<Fault>> = Option.None
+    promises: bloodbit.Promises = bloodbit.Promises {}
+    /// What the last turn broke. The game stands there, and the steps after it do not come.
+    broken: str = ""
     /// `check` wants to see how the game ends: it closes after this answer.
     ending: bool = false
 }
@@ -107,7 +110,8 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
         if text.starts_with("renew") { run.leave_notes(); answer = host.RENEW; break }
         if text.starts_with("quit") { break }
         run.said = ""
-        try { run.steps(text, lines, watch)? } catch {
+        let old = std.mem.replace(mut run.broken, "")
+        try { if old == "" { run.steps(text, lines, watch)? } else { fail Trouble { message: old } } } catch {
             Trouble { message } => run.say("error: $message")
             gpu.Error { message } => fail gpu.Error { message }
         }
@@ -146,7 +150,7 @@ fn Run.turn<G>(me: Run<G>) -> u64 { me.play.app.menu.ui.screen.frames }
 
 /// Plays so many turns, without pictures. The file `playing` has the input first, and `beat` gets a point for each turn, so a crash can be played again.
 fn Run.turns<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
-    if count == 0 { return }
+    if count == 0 || me.broken != "" { return }
     let start = me.turn()
     std.sys.Fs.write_atomic("${me.folder}/playing", std.bytes.of_str(me.tape.up_to(start + count))) ?? {}
     std.sys.Fs.write_atomic("${me.folder}/beat", std.bytes.of_str("$start\n")) ?? {}
@@ -155,7 +159,7 @@ fn Run.turns<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, wa
     for _ in 0..count {
         try { me.one_turn(lines, watch)? } catch { gpu.Error { message } => { trouble = .Some(gpu.Error { message }); break } }
         std.sys.Fs.write_all(beat, [46u8]) ?? {}
-        if me.play.app.menu.ui.closing is .Some(_) { break }
+        if me.play.app.menu.ui.closing is .Some(_) || me.broken != "" { break }
     }
     std.sys.Fs.close(move beat) ?? {}
     if trouble is .Some(gpu.Error { message }) { fail gpu.Error { message: message.clone() } }
@@ -173,6 +177,7 @@ fn Run.one_turn<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watc
     me.play.machine.tidy(mut me.play.app.menu.ui)
     me.follows = !me.stale
     me.stale = true
+    me.broken = me.play.promised(mut me.promises)
 }
 
 fn Run.resize<G>(mut me: Run<G>, size: geo.Vec2) {

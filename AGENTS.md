@@ -18,6 +18,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   things have gives their places, and a wrong name the near ones. No answer of `tools/bit` is longer than 4,000 characters: `tools/bit more 2` is its next page.
 - A file with steps and `expect PATH = 3` is a test of a game: `tools/bit coins examples/coins/test.txt`. Rules alone are faster to test in Blood, without a
   graphics card: `bloodbit.trial<Coins>()` in `examples/coins/coins_tests.blood`, run by `blood test coins`.
+- What must always hold is said once in `fn promises` of the game ("the ball stays between the walls"). `tools/bit` stops in the turn that breaks it and names the values
+  ([docs/api.md](docs/api.md#tests-of-the-rules)). A finished game contains nothing of it.
 - **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
   jump or vanish when the camera moves, actions that nothing on the window explains, menus that are cut or covered in the windows of a computer, a wide screen and a phone, late frames, and a game that
   does not close or start again. It looks at the present moment and 1.5 s later, so bring the game first to the place in question:

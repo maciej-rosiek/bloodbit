@@ -30,7 +30,7 @@ Ideas from December 2026. 1 to 8 are now in [roadmap.md](roadmap.md), which coun
 | | Idea | Gives | Base that exists | Size |
 | --- | --- | --- | --- | --- |
 | 1 | Bots that play | proof that a game can be won, and how hard it is | `trial`, tapes, `same` | middle |
-| 2 | Promises | rules that hold in every session | `expect` | small |
+| 2 | Promises (done, [api.md](api.md#tests-of-the-rules)) | rules that hold in every session | `expect` | small |
 | 3 | Places in words | things stand where they belong | `see`, `why`, `bump` | middle |
 | 4 | Feel in numbers | controls and camera that feel good | `follow`, tapes | small |
 | 5 | Ears | sound that an agent can judge | `BLOODBIT_SOUND` | small |
