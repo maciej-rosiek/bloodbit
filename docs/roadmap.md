@@ -85,6 +85,8 @@ These parts work in `engine`, `render` or `host`. They have no short API and no 
    the CI runs. One way to do each thing, with the names of three.js where they fit.
 9. **Everything as text files**: scenes, materials, settings. No binary project files.
 10. **Limits in the CI**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
+11. **A check that looks for faults** ([#27](https://github.com/maciej-rosiek/bloodbit/issues/27)): `tools/bit GAME check` finds flicker, stutter, broken menus and crashes.
+12. **Short reading of code** ([#28](https://github.com/maciej-rosiek/bloodbit/issues/28)): `tools/bit code NAME` prints one function with its callers, and no command prints pages of text.
 
 ### The short API comes first
 
@@ -125,7 +127,8 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 ## Missing, by value for a small game
 
 0. **Characters** ([#22](https://github.com/maciej-rosiek/bloodbit/issues/22)): one line for stand, walk, run and jump, limbs that reach a place, clips on any skeleton, automatic rigging, loose parts.
-0. **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu.
+0. **Menus** ([#25](https://github.com/maciej-rosiek/bloodbit/issues/25)): own style, lists that scroll, signs over things, movement, icons and more languages, ready parts such as a pause menu, and actions that get their key, gamepad button, touch button and hint in one line.
+0. **Content files** ([#26](https://github.com/maciej-rosiek/bloodbit/issues/26)): text into a struct, errors with file and line, new values in an open game.
 1. **Shape keys** (morph targets) of models: faces that speak. Models, clips and skins work, see [`docs/assets.md`](assets.md).
 10. **A time for each part of a frame**, on the processor and on the graphics card (part of "What is slow").
 12. **Loading while the game runs**: a new model is read between two frames today, and a large one stops the game for a moment.
