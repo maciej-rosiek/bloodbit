@@ -1,4 +1,4 @@
-/// The threads beside the game: one mixes the sound, some make the levels of detail of meshes.
+/// The threads beside the game: one mixes the sound, some make the levels of detail of meshes, and some read files.
 namespace host
 
 /// What goes to these threads and comes back.
@@ -10,10 +10,15 @@ pub struct Lines {
     mixed: std.sync.Atomic<u64>
     jobs: std.sync.Channel<stage.LevelJob>
     levels: std.sync.Channel<stage.LevelsDone>
+    errands: std.sync.Channel<Errand>
+    parcels: std.sync.Channel<Parcel>
+    sent: std.sync.Atomic<u64>
+    warm_jobs: std.sync.Channel<render.WarmJob>
+    warmed: std.sync.Channel<render.Warmed>
 }
 
 pub fn Lines.new() -> Lines {
-    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0) }
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0) }
 }
 
 /// The mixer that `speak` takes.
@@ -29,16 +34,54 @@ pub fn Lines.speak(lines: Lines) -> sound.Mixer needs { window.Sdl, std.sys.Cloc
 /// The work of the thread of the meshes, until `hang_up`.
 pub fn Lines.shape(lines: Lines) needs { std.tasks.Tasks } { stage.work_on_levels(lines.jobs, lines.levels) }
 
+/// The work of a thread that reads files, until `hang_up`.
+pub fn Lines.fetch(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs } {
+    while true {
+        let errand = try { lines.errands.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.errands.is_closed() { return }
+        let _ = lines.parcels.try_send(errand.done(grow))
+    }
+}
+
+/// Reads what waits now, without a thread.
+pub fn Lines.fetch_waiting(lines: Lines, grow: |u64| -> stage.Mesh) needs { std.sys.Fs } { while lines.errands.try_recv() is .Ok(errand) { let _ = lines.parcels.try_send(errand.done(grow)) } }
+
+/// The work of the thread that gets shaders ready, until `hang_up`.
+pub fn Lines.warm(lines: Lines) needs { gpu.Making, std.Unsafe } {
+    while true {
+        let job = try { lines.warm_jobs.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.warm_jobs.is_closed() { return }
+        let _ = lines.warmed.try_send(job.done())
+    }
+}
+
+/// Sends for a file. The number is on the parcel that comes back.
+pub fn Lines.send(lines: Lines, move errand: Errand) -> u64 {
+    errand.number = lines.sent.fetch_add(1, .Relaxed) + 1
+    let number = errand.number
+    let _ = lines.errands.try_send(move errand)
+    number
+}
+
+/// A parcel that came, if there is one.
+pub fn Lines.parcel(lines: Lines) -> Option<Parcel> { if lines.parcels.try_recv() is .Ok(parcel) { .Some(move parcel) } else { .None } }
+
 pub fn Lines.hang_up(lines: Lines) {
     lines.orders.close()
     lines.jobs.close()
+    lines.errands.close()
+    lines.warm_jobs.close()
 }
 
 pub fn Lines.release(move lines: Lines) {
-    let Lines { mixers, orders, ended, mixed, jobs, levels } = move lines
+    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed } = move lines
     std.sync.Channel.release(move mixers)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move ended)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move levels)
+    std.sync.Channel.release(move errands)
+    std.sync.Channel.release(move parcels)
+    std.sync.Channel.release(move warm_jobs)
+    std.sync.Channel.release(move warmed)
 }

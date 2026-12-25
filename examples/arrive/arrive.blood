@@ -1,0 +1,95 @@
+/// A knight walks on while large things come: a mountain that another thread makes, a statue and a floor from files. The line at the top names the slowest frame meanwhile. Key 4 makes the mountain in the turn itself, and everything stands still.
+namespace arrive
+
+const CELLS: u32 = 800
+const WIDE: f32 = 90.0
+
+struct Arrive { knight: bloodbit.Node, rock: bloodbit.Material, floor: bloodbit.Node, mountain: Option<bloodbit.Node> = .None, statue: Option<bloodbit.Node> = .None, words: bloodbit.Control, bar: bloodbit.Control, slowest: f32 = 0.0, quiet: u32 = 100, what: str = "" }
+
+fn height(x: f32, z: f32) -> f32 {
+    let high: f32 = 0.0
+    let (size, much) = (0.045f32, 9.0f32)
+    for i in 0..7 {
+        let turn = i.to_f32() * 1.3
+        let (u, v) = (x * bloodbit.cos(turn) - z * bloodbit.sin(turn), x * bloodbit.sin(turn) + z * bloodbit.cos(turn))
+        high += (1.0 - std.f32.abs(bloodbit.sin(u * size + turn * 5.0) * bloodbit.cos(v * size * 1.2 + turn))) * much
+        size *= 2.03
+        much *= 0.47
+    }
+    let ring = bloodbit.clamp((std.f32.sqrt(x * x + z * z) - 13.0) / 26.0, 0.0, 1.0)
+    (high - 5.0) * ring * ring * (3.0 - 2.0 * ring)
+}
+
+/// More than a million triangles round the place where the knight walks.
+fn mountains() -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let step = WIDE * 2.0 / CELLS.to_f32()
+    for i in 0..CELLS + 1 { for k in 0..CELLS + 1 {
+        let (x, z) = (k.to_f32() * step - WIDE, i.to_f32() * step - WIDE)
+        let high = height(x, z)
+        let normal = bloodbit.vec3(height(x - 0.1, z) - height(x + 0.1, z), 0.2, height(x, z - 0.1) - height(x, z + 0.1)).normalized()
+        let snow = bloodbit.clamp((high - 6.5) * 0.6, 0.0, 1.0) * bloodbit.clamp((normal.y - 0.55) * 5.0, 0.0, 1.0)
+        let grass = bloodbit.clamp((normal.y - 0.72) * 6.0, 0.0, 1.0) * bloodbit.clamp((6.0 - high) * 0.5, 0.0, 1.0)
+        let colour = geo.hex(0x6d665f).lerp(geo.hex(0x5d7a3c), grass).lerp(geo.hex(0xf2f6fa), snow)
+        let _ = mesh.corner(stage.Corner { place: bloodbit.vec3(x, high - 0.06, z), normal, colour })
+    } }
+    for i in 0..CELLS { for k in 0..CELLS {
+        let a = i * (CELLS + 1) + k
+        mesh.triangle(a, a + 1, a + CELLS + 2)
+        mesh.triangle(a, a + CELLS + 2, a + CELLS + 1)
+    } }
+    mesh
+}
+
+fn Arrive.expect(mut me: Arrive, what: str) { me.what = what.clone(); me.slowest = 0.0; me.quiet = 0 }
+
+fn Arrive.clear(mut me: Arrive, mut app: bloodbit.App) { if std.mem.take(mut me.mountain) is .Some(old) { app.scene.remove(old) } }
+
+fn Arrive.measure(mut me: Arrive, mut app: bloodbit.App) {
+    let loading = app.loading()
+    app.menu.set(me.bar, loading.share)
+    if loading.left > 0 { me.quiet = 0 } else { me.quiet += 1 }
+    if me.quiet < 30 { me.slowest = std.f32.max(me.slowest, app.seconds) }
+    let how = if me.what == "" { "Press 1, 2 or 3" } else if loading.left > 0 { "${me.what} comes" } else { "${me.what} is there" }
+    app.say(me.words, "$how. Slowest frame meanwhile: ${std.f32.round(me.slowest * 10000.0) / 10.0} ms")
+}
+
+impl bloodbit.Game for Arrive {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Arrive" } }
+
+    fn grow(number: u64) -> stage.Mesh { mountains() }
+
+    fn start(mut app: bloodbit.App) -> Arrive {
+        for (name, words, key) in [("mountain", "Mountains", bloodbit.Key.One), ("statue", "Statue", .Two), ("floor", "Floor", .Three), ("at_once", "Mountains at once", .Four)] { app.action(name, words, keys: [key]) }
+        app.orbit(distance: 13.0, target: .{ y: 1.6 }, turn: 0.5, lift: 0.16)
+        app.scene.sun(at: .{ x: 8.0, y: 7.0, z: 5.0 }, colour: 0xffe8c8, energy: 2.6, reach: 60.0)
+        app.scene.fog = .Some(.{ density: 0.006, colour: 0xbfd2e2 })
+        let floor = app.scene.cylinder(7.5, 0.1, at: .{ y: -0.05 }, colour: 0x8d8a80, roughness: 0.95)
+        let knight = app.model("examples/arrive/knight.model")
+        for name in ["1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield"] { if app.scene.find(knight, name) is .Some(part) { app.scene.show(part, false) } }
+        app.scene.play(knight, "Walking_A")
+        let panel = app.menu.panel(.Top)
+        let words = app.menu.label(panel, "")
+        Arrive { knight, floor, rock: app.scene.material(roughness: 0.95), words, bar: app.menu.bar(panel, 0.0) }
+    }
+
+    fn turn(mut me: Arrive, mut app: bloodbit.App) {
+        let way = app.time * 0.32
+        app.scene.move_to(me.knight, bloodbit.around(-way, 4.4))
+        app.scene.turn_to(me.knight, y: way)
+        if app.input.did("mountain") { me.clear(mut app); me.mountain = .Some(app.grow(1, me.rock)); me.expect("The mountain with ${CELLS * CELLS * 2} triangles") }
+        if app.input.did("at_once") { me.clear(mut app); me.mountain = .Some(app.scene.add(mountains(), material: me.rock)); me.expect("The mountain, made at once,") }
+        if app.input.did("statue") {
+            if me.statue is .Some(old) { app.scene.remove(old) }
+            let statue = app.model("examples/arrive/golem.model", at: .{ y: 0.05 })
+            app.scene.size_to(statue, 1.8)
+            app.scene.play(statue, "Idle")
+            me.statue = .Some(statue)
+            me.expect("The statue")
+        }
+        if app.input.did("floor") { app.scene.set_material(me.floor, app.material("examples/arrive/bricks.material", 5.0)); me.expect("The floor") }
+        me.measure(mut app)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Arrive>() } }

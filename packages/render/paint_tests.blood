@@ -61,6 +61,36 @@ fn keeps_corners_on_the_card(mut renderer: Renderer, mut scene: stage.Stage) nee
     assert renderer.look_at_two(mut scene)?.1 == [0u8, 255, 0]
 }
 
+/// A mesh and a picture that come in small parts are not seen before they are whole, and then they are the same as at once.
+fn brings_small_parts(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D sheet : filter_nearest;\nvoid fragment() { ALBEDO = textureLod(sheet, vec2(0.5, 0.999), 0.0).rgb; }\n")
+    let material = scene.material(look)
+    let bytes: Vec<u8> = []
+    for y in 0..64u32 { for _ in 0..64 { for one in (if y == 63 { [0u8, 255, 0, 255] } else { [255u8, 0, 0, 255] }) { bytes.push(one) } } }
+    let picture = scene.picture(stage.Picture { width: 64, height: 64, mips: true, ready: [stage.sheets(bytes, 4, 64, 64, stage.copies(64, 64, true), false)] })
+    scene.set_picture(material, "sheet", .Some(picture))
+    let box = scene.still(stage.box(geo.Vec3.ONE), material)
+    let mesh = scene.things[box.to_u64()].mesh
+    scene.coming = [.Picture(picture), .Mesh(mesh)]
+    scene.flow = 3000
+    let frames: u64 = 0
+    while scene.coming.len() > 0 && frames < 100 {
+        let seen = renderer.look_at_two(mut scene)?.0
+        scene.came(renderer.arrived)
+        renderer.arrived.clear()
+        assert seen == [0u8, 0, 255] || scene.coming.is_empty()
+        frames += 1
+    }
+    assert frames >= 8 && frames < 20
+    assert renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0]
+    assert scene.meshes[mesh.to_u64()].unloaded()
+    scene.take_levels(stage.LevelsDone { mesh, version: scene.meshes[mesh.to_u64()].version, levels: [(1000.0, [0, 1, 2])] })
+    assert scene.coming == [stage.Coming.Triangles(mesh)]
+    scene.flow = 40
+    for _ in 0..3 { assert renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0] }
+    scene.drop_picture(picture)
+}
+
 /// A shader that shows the light of the corners, both uvs and the custom numbers gives the same picture for each form, also when one look has all of them.
 fn paints_each_form(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nvarying vec4 all;\nvoid vertex() { all = vec4(UV.x + UV2.y, CUSTOM0.g + CUSTOM0.a, NORMAL.z, COLOR.r); }\nvoid fragment() { ALBEDO = all.rgb * all.a; }\n")
@@ -508,7 +538,7 @@ fn grows_as_it_should(mut renderer: Renderer, mut scene: stage.Stage) needs { gp
 }
 
 test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind, hides what is behind a wall, cuts fine meshes and makes a small picture large" {
-    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Heap } {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
         let renderer = a_renderer()?
         let scene = stage.Stage {}
         renderer.forget()
@@ -517,6 +547,9 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         renderer.forget()
         scene = a_stage(mut scene)
         keeps_corners_on_the_card(mut renderer, mut scene)?
+        renderer.forget()
+        scene = a_stage(mut scene)
+        brings_small_parts(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)
         paints_each_form(mut renderer, mut scene)?

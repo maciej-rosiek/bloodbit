@@ -1,0 +1,269 @@
+/// Files that come while the game runs: threads read them, the card gets them in small parts, and the game goes on meanwhile.
+namespace bloodbit
+
+/// Something that the game asked for and that is not whole yet.
+struct Arrival {
+    number: u64 = 0
+    kind: host.Kind
+    path: str = ""
+    /// Who waits for it.
+    nodes: Vec<Node> = []
+    texture: Option<Texture> = Option.None
+    material: Option<Material> = Option.None
+    repeat: f32 = 1.0
+    grown: u64 = 0
+    /// What came, and what the card must have before it is shown.
+    open: bool = false
+    model: Option<Model> = Option.None
+    surface: Option<Standard> = Option.None
+    textures: Vec<Texture> = []
+    geometries: Vec<Geometry> = []
+    skins: Vec<Material> = []
+}
+
+/// How far the files are that the game asked for.
+@derive(Copy, std.Show) pub struct Loading {
+    /// How many are not there yet.
+    pub left: u32
+    /// How much is there of all since the game last waited for nothing: 0 to 1, and 1 when nothing is missing.
+    pub share: f32
+}
+
+/// How far the models, materials, pictures and shapes are that the game asked for in `turn`, for a bar or a text.
+pub fn App.loading(app: App) -> Loading {
+    let left = app.files.arrivals.len().to_u32()
+    if left == 0 { return Loading { left, share: 1.0 } }
+    let done: f32 = (app.files.total - std.num.min(app.files.total, left)).to_f32()
+    for one in app.files.arrivals { if one.open { done += 0.5 } }
+    Loading { left, share: done / std.num.max(app.files.total, 1).to_f32() }
+}
+
+/// Whether the model or the shape of a node is there.
+pub fn App.ready(app: App, node: Node) -> bool { !app.scene.waiting(node) }
+
+/// A node with a shape that takes long to make: for `app.grow(7, material)` another thread calls `Game.grow(7)`, and the node shows the mesh when it is whole.
+pub fn App.grow(mut app: App, number: u64, material: Material, stand: Stand = Stand {}) -> Node {
+    let node = app.scene.group(stand)
+    app.scene.entries[node.index.to_u64()].waits = true
+    app.files.shapes.push((node, material, number))
+    node
+}
+
+const MADE: str = "a file that `sh tools/assets.sh` made"
+
+/// Reads something at once.
+fn App.fetch(app: App, kind: host.Kind, path: str) -> host.Parcel needs { std.sys.Fs, std.sys.Stdio } {
+    let parcel = app.errand(kind, path, 0).done { _ => stage.Mesh {} }
+    app.complain(parcel, kind, path)
+    parcel
+}
+
+fn App.errand(app: App, kind: host.Kind, path: str, grown: u64) -> host.Errand {
+    let known: Vec<str> = []
+    for (name, texture) in app.scene.shared_textures.entries() { if app.scene.texture_places.has(texture.index, texture.age) { known.push(name.clone()) } }
+    host.Errand { kind, path: app.place.file(path), known: move known, grown }
+}
+
+fn App.complain(app: App, parcel: host.Parcel, kind: host.Kind, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    for fault in parcel.faults {
+        if fault.what != "" { std.sys.Stdio.eprintln("${fault.path} cannot be read: ${fault.what}"); continue }
+        if kind is .Bytes { std.sys.Stdio.eprintln("no file $path"); continue }
+        let picture = kind is .Picture && !path.ends_with(".picture")
+        std.sys.Stdio.eprintln("${app.place.missing(fault.path, if picture { "$PICTURES, or a Radiance picture (.hdr)" } else { MADE })}${if kind is .Picture { " Its place is magenta and black." } else { "" }}")
+    }
+}
+
+fn App.know_model(mut app: App, path: str) needs { std.sys.Fs, std.sys.Stdio } {
+    if app.files.known.contains(path) { return }
+    let parcel = app.fetch(.Model, path)
+    app.files.known.insert(path.clone(), app.scene.keep_model(std.mem.take(mut parcel.model) ?? missing_model()))
+}
+
+/// What the game asked for since the last frame, as arrivals that did not begin.
+fn App.asked(mut app: App) -> Vec<Arrival> {
+    let asked: Vec<Arrival> = []
+    for (node, path) in std.mem.take(mut app.files.models) {
+        if app.files.known.lookup(path) is .Some(model) { app.seat(node, model); continue }
+        let there = false
+        for i in 0..app.files.arrivals.len() { if app.files.arrivals[i].kind is .Model && app.files.arrivals[i].path == path { app.files.arrivals[i].nodes.push(node); there = true } }
+        for i in 0..asked.len() { if asked[i].kind is .Model && asked[i].path == path { asked[i].nodes.push(node); there = true } }
+        if !there { asked.push(Arrival { kind: .Model, path: path.clone(), nodes: [node] }) }
+    }
+    for (material, path, repeat) in std.mem.take(mut app.files.materials) { asked.push(Arrival { kind: .Model, path: path.clone(), material: .Some(material), repeat }) }
+    for (texture, path) in std.mem.take(mut app.files.pictures) { asked.push(Arrival { kind: .Picture, path: path.clone(), texture: .Some(texture) }) }
+    for (node, material, grown) in std.mem.take(mut app.files.shapes) { asked.push(Arrival { kind: .Shape, nodes: [node], material: .Some(material), grown }) }
+    for path in std.mem.take(mut app.files.asked) {
+        let comes = false
+        for one in app.files.arrivals { if one.kind == .Bytes && one.path == path { comes = true } }
+        if comes { continue }
+        asked.push(Arrival { kind: .Bytes, path: path.clone() })
+    }
+    asked
+}
+
+fn App.seat(mut app: App, node: Node, model: Model) {
+    if !app.scene.alive(node) { return }
+    app.scene.entries[node.index.to_u64()].waits = false
+    app.scene.dress(node, model)
+}
+
+/// Puts what came into the scene, where nobody sees it before `finish`. `slow`: the card gets it in small parts.
+fn App.unpack(mut app: App, mut one: Arrival, move parcel: host.Parcel, slow: bool) {
+    one.open = true
+    match one.kind {
+        .Model => if one.material is .Some(_) { app.unpack_material(mut one, std.mem.take(mut parcel.model), slow) } else {
+            let model = app.scene.keep_model(std.mem.take(mut parcel.model) ?? missing_model())
+            let kit = app.scene.kits[model.index.to_u64()]
+            one.textures = kit.textures.clone()
+            one.geometries = kit.geometries.clone()
+            one.skins = kit.materials.clone()
+            for skin in kit.skinned { if skin is .Some(material) { one.skins.push(material) } }
+            one.model = .Some(model)
+        },
+        .Picture => {
+            let pixels = if std.mem.take(mut parcel.picture) is .Some(sheet) { Pixels { width: sheet.width, height: sheet.height, copies: move sheet.copies, packed: sheet.packed, wide: parcel.wide } } else { no_picture() }
+            one.textures = [app.scene.texture(move pixels)]
+        }
+        .Shape => { one.geometries = [app.scene.geometry(std.mem.take(mut parcel.shape) ?? stage.Mesh {})]; if one.material is .Some(material) { one.skins = [material] } }
+        .Bytes => app.files.bytes.insert(one.path.clone(), std.mem.take(mut parcel.bytes)),
+    }
+    if !slow { return }
+    for texture in one.textures { app.scene.slow_textures.push(texture.index) }
+    let forms: u32 = 0
+    for i in 0..one.geometries.len() {
+        let at = one.geometries[i].index
+        app.scene.slow_geometries.push(at)
+        forms |= render.form_bit(app.scene.geometries[at.to_u64()].form)
+        if i < parcel.spares.len() { app.scene.spares.insert(at, std.mem.take(mut parcel.spares[i])) }
+    }
+    if one.geometries.is_empty() { forms = render.form_bit(.Plain) }
+    for skin in one.skins { app.scene.slow_skins.push((skin.index, forms)) }
+}
+
+fn App.unpack_material(mut app: App, mut one: Arrival, move read: Option<assets.Model>, slow: bool) {
+    let model = read ?? return
+    if model.surfaces.len() == 0 { return }
+    for i in 0..model.sheets.len() { one.textures.push(app.scene.texture_of(mut model.sheets[i])) }
+    let standard = standard_of(model.surfaces[0], one.textures)
+    standard.repeat = geo.vec2(one.repeat, one.repeat)
+    one.surface = .Some(standard)
+    if slow { one.skins = [app.scene.material(standard)] }
+}
+
+/// Whether the card has all of it.
+fn App.landed(app: App, one: Arrival) -> bool {
+    if !one.open { return false }
+    for texture in one.textures {
+        let at = texture.index.to_u64()
+        if !app.scene.texture_places.has(texture.index, texture.age) { continue }
+        if at >= app.shown.pictures.len() { return false }
+        let (made, age) = app.shown.pictures[at]
+        if age != texture.age || app.menu.ui.stage.coming.contains(.Picture(made)) { return false }
+    }
+    for geometry in one.geometries {
+        let at = geometry.index.to_u64()
+        if at >= app.shown.meshes.len() { return false }
+        let (made, age) = app.shown.meshes[at]
+        if age != geometry.age || app.menu.ui.stage.coming.contains(.Mesh(made)) { return false }
+    }
+    for skin in one.skins {
+        let at = skin.index.to_u64()
+        if !app.scene.skin_places.has(skin.index, skin.age) { continue }
+        if at >= app.shown.materials.len() { return false }
+        if app.shown.materials[at].age != skin.age { return false }
+        let look = app.menu.ui.stage.materials[app.shown.materials[at].made.to_u64()].look
+        for coming in app.menu.ui.stage.coming { if coming is .Look { look: other, .. } && other == look { return false } }
+    }
+    true
+}
+
+/// Shows it to the game.
+fn App.finish(mut app: App, one: Arrival) {
+    if one.model is .Some(model) {
+        app.files.known.insert(one.path.clone(), model)
+        for node in one.nodes { app.seat(node, model) }
+    }
+    if one.surface is .Some(standard) && one.material is .Some(material) {
+        app.scene.change(material, standard)
+        for skin in one.skins { app.scene.free_material(skin) }
+    }
+    if one.texture is .Some(texture) { app.scene.trade_textures(texture, one.textures[0], mut app.shown); app.scene.free_texture(one.textures[0]) }
+    if one.kind is .Shape && one.material is .Some(material) { for node in one.nodes {
+        if !app.scene.alive(node) { app.scene.free_geometry(one.geometries[0]); continue }
+        app.scene.entries[node.index.to_u64()].waits = false
+        let _ = app.scene.mesh(one.geometries[0], parent: node, material: material)
+    } }
+}
+
+/// Two textures get each the picture of the other.
+fn Scene.trade_textures(mut me: Scene, a: Texture, b: Texture, mut shown: Shown) {
+    if !me.texture_places.has(a.index, a.age) || !me.texture_places.has(b.index, b.age) { return }
+    let (i, k) = (a.index.to_u64(), b.index.to_u64())
+    let kept = std.mem.replace(mut me.textures[i], Pixels { width: 1, height: 1 })
+    me.textures[i] = std.mem.replace(mut me.textures[k], move kept)
+    let both = i < shown.pictures.len() && k < shown.pictures.len() && shown.pictures[i].1 == a.age && shown.pictures[k].1 == b.age
+    if both {
+        let made = shown.pictures[i].0
+        shown.pictures[i].0 = shown.pictures[k].0
+        shown.pictures[k].0 = made
+    }
+    for skin in 0..me.skins.len() { for picture in me.skins[skin].pictures { if picture.1 == a { me.skins[skin].version += 1 } } }
+}
+
+/// Clips and faces that waited for their model.
+fn App.start_clips(mut app: App) {
+    for (node, clip, act) in std.mem.take(mut app.scene.asked) { if app.scene.alive(node) { app.scene.play(node, clip, act) } }
+    for (node, shape, share) in std.mem.take(mut app.scene.asked_faces) { if app.scene.alive(node) { app.scene.face(node, shape, share, 0.0) } }
+}
+
+/// Reads all that the game asked for since the last frame, before the next picture.
+fn App.read_files<G: Game>(mut app: App) needs { engine.Os } {
+    for one in app.asked() {
+        let arrival = one.clone()
+        let parcel = app.errand(arrival.kind, arrival.path, arrival.grown).done { number => G.grow(number) }
+        app.complain(parcel, arrival.kind, arrival.path)
+        app.unpack(mut arrival, move parcel, false)
+        app.finish(arrival)
+    }
+    app.start_clips()
+    app.read_rest()
+}
+
+/// The same while the game runs: threads read, and the card gets small parts. Before the first picture, and for a picture that nobody waits for, all is read at once.
+fn App.read_beside<G: Game>(mut app: App, lines: host.Lines, hidden: bool, alone: bool) needs { engine.Os } {
+    if hidden || !app.files.whole { app.files.whole = true; app.read_files<G>(); return }
+    if app.files.arrivals.is_empty() { app.files.total = 0 }
+    for one in app.asked() {
+        let arrival = one.clone()
+        app.files.total += 1
+        let errand = app.errand(arrival.kind, arrival.path, arrival.grown)
+        if alone {
+            let parcel = errand.done { number => G.grow(number) }
+            app.complain(parcel, arrival.kind, arrival.path)
+            app.unpack(mut arrival, move parcel, true)
+        } else { arrival.number = lines.send(move errand) }
+        app.files.arrivals.push(move arrival)
+    }
+    while lines.parcel() is .Some(parcel) {
+        for i in 0..app.files.arrivals.len() {
+            if app.files.arrivals[i].number != parcel.number { continue }
+            let one = std.mem.replace(mut app.files.arrivals[i], Arrival { kind: .Bytes })
+            app.complain(parcel, one.kind, one.path)
+            app.unpack(mut one, move parcel, true)
+            app.files.arrivals[i] = move one
+            break
+        }
+    }
+    let waiting: Vec<Arrival> = []
+    for one in std.mem.take(mut app.files.arrivals) { if app.landed(one) { app.finish(one) } else { waiting.push(one.clone()) } }
+    app.files.arrivals = move waiting
+    app.start_clips()
+    app.read_rest()
+}
+
+fn App.read_rest(mut app: App) needs { engine.Os } {
+    for (table, path) in std.mem.take(mut app.files.tables) { app.read_table(table, path) }
+    if std.mem.take(mut app.files.letters) is .Some(path) { if !app.menu.read_font(app.place.file(path)) { std.sys.Stdio.eprintln("no font $path") } }
+    app.watch()
+    app.tell_troubles()
+}

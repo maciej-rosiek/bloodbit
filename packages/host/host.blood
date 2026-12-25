@@ -198,6 +198,8 @@ pub fn give_event(event: window.Event, mut e: engine.Engine) -> bool {
 pub fn Host.forget(mut host: Host, lines: Lines) needs { gpu.Native, std.Unsafe } {
     let old: Vec<stage.LevelJob> = []
     let _ = lines.jobs.drain(mut old)
+    host.renderer.warm_jobs.clear()
+    while host.renderer.warming > 0 { host.renderer.take_warmed(lines.warmed.recv() ?? break) }
     host.renderer.forget()
 }
 
@@ -206,6 +208,10 @@ pub fn Host.exchange(mut host: Host, lines: Lines, mut e: engine.Engine) {
     let shapes = std.mem.take(mut e.stage.level_jobs)
     for job in move shapes { let _ = lines.jobs.try_send(move job) }
     if host.alone || host.hidden { stage.work_off_levels(lines.jobs, lines.levels) }
+    host.renderer.helped = !host.alone && !host.hidden
+    let cold = std.mem.take(mut host.renderer.warm_jobs)
+    for job in move cold { host.renderer.warming += 1; let _ = lines.warm_jobs.try_send(move job) }
+    while lines.warmed.try_recv() is .Ok(warmed) { host.renderer.take_warmed(move warmed) }
     while lines.levels.try_recv() is .Ok(done) { e.stage.take_levels(move done) }
 }
 
@@ -252,10 +258,13 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
     host.renderer.device.start()?
     host.held_up = std.sys.Clock.now() - asked
     host.renderer.take_quality(quality_of(e.screen))?
+    if host.hidden { e.stage.flow = std.u64.MAX }
     let picture = host.renderer.render(e.stage, e.screen.size.x.to_u32(), e.screen.size.y.to_u32())?
     host.renderer.print(e.stage, paper, picture)?
     for words in host.renderer.new_complaints() { std.sys.Stdio.eprintln("A shader of the game is wrong. Its things are drawn in magenta.\n$words") }
     let loaded = std.mem.take(mut host.renderer.loaded)
+    e.stage.came(host.renderer.arrived)
+    host.renderer.arrived.clear()
     if host.heap.wants_trim(e.stage.unload(loaded)) { let _ = std.mem.trim_heap() }
     host.finished = .Some(picture)
     if host.screens.len() > 0 {

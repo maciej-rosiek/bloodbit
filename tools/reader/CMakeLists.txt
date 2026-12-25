@@ -31,7 +31,7 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/made/draco/draco_features.h" "#pragma on
 
 file(GLOB WEBP "${LIBS}/libwebp/src/dec/*.c" "${LIBS}/libwebp/src/dsp/*.c" "${LIBS}/libwebp/src/utils/*.c")
 file(GLOB VORBIS "${LIBS}/vorbis/lib/*.c")
-list(FILTER VORBIS EXCLUDE REGEX "(psytune|tone|barkmel|vorbisfile)\\.c$")
+list(FILTER VORBIS EXCLUDE REGEX "(misc|psytune|tone|barkmel|vorbisfile)\\.c$")
 file(GLOB EXR "${LIBS}/tinyexr/src/*.c")
 list(FILTER EXR EXCLUDE REGEX "(cuda|_vk).*\\.c$")
 if(MSVC) # it knows no blocks that have a value

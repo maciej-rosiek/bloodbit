@@ -86,6 +86,17 @@ pub struct Renderer {
     pub device: gpu.Device
     /// The meshes whose corners went to the card since somebody took this list, for `Stage.unload`.
     pub loaded: Vec<u32> = []
+    /// What came to the card whole since somebody took this list, for `Stage.came`.
+    pub arrived: Vec<stage.Coming> = []
+    arriving: Option<Arriving> = Option.None
+    /// Whether a thread does `warm_jobs`; it puts what it made into `warmed`.
+    pub helped: bool = false
+    pub warm_jobs: Vec<WarmJob> = []
+    pub warming: u32 = 0
+    warm_looks: Vec<(u32, u32)> = []
+    cut_warm: bool = false
+    /// Looks with a fault: the renderer makes them itself, to say what is wrong.
+    cold: Vec<u32> = []
     texts: Texts
     frame_layout: gpu.GroupLayout
     globals: gpu.Buffer
@@ -282,52 +293,9 @@ fn Renderer.sync_forms(mut me: Renderer, scene: stage.Stage) needs { gpu.Native,
         if me.made[look][place_of(form)] is .Some(_) { continue }
         if me.programs[look] is .Some(program) {
             let corners = if scene.looks[look].canvas { program.solid.records } else { records(form) }
-            let made = Made { solid: me.device.pipeline_with(program.solid, corners)? }
-            if program.shadow is .Some(shadow) { made.shadow = .Some(me.device.pipeline_with(shadow, corners)?) }
-            me.made[look][place_of(form)] = .Some(made)
+            me.made[look][place_of(form)] = .Some(program.made(me.device, corners)?)
         }
     }
-}
-
-fn Renderer.program(me: Renderer, look: stage.Look, globals: stage.Block, moving: bool, sampled: bool) -> Program needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let slots: Vec<gpu.Slot> = [.Uniform]
-    for slot in look.textures {
-        slots.push(if slot.flat == .Array { .Array } else { .Plain })
-        slots.push(.Sampler)
-    }
-    let blended = look.blend != .Solid
-    let layout = me.device.group_layout(move slots)?
-    let whole = me.device.layout([me.frame_layout.slots(), layout.slots()])?
-    let code = me.texts.look(look, globals)
-    let vertex = me.device.shader(code.corners())?
-    let (solid_vertex, fragment) = if moving { (me.device.shader(code.moving().corners())?, me.device.shader(if sampled { code.moving().sampled().pixels() } else { code.moving().pixels() })?) } else { (vertex, me.device.shader(code.pixels())?) }
-    if look.canvas {
-        let flat = me.device.layout([me.frame_layout.slots(), layout.slots(), me.printer.layout.slots()])?
-        return Program { layout: move layout, moving, sampled, sifted: sifted(look), solid: flat_shape(flat, vertex, fragment) }
-    }
-    let blend = match look.blend {
-        .Solid => gpu.Blend.None,
-        .Over => gpu.Blend.Over,
-        .Add => gpu.Blend.Add,
-        .Multiply => gpu.Blend.Multiply,
-    }
-    let solid = gpu.PipelineShape {
-        layout: whole
-        vertex: solid_vertex
-        fragment: .Some(fragment)
-        targets: if blended { [gpu.Format.Rgba16] } else if sampled { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf, gpu.Format.Rgba8] } else if moving { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf] } else { [gpu.Format.Rgba16, gpu.Format.Rgba8] }
-        blend
-        depth: if look.through && blended { .Ignore } else if look.through { .WriteAlways } else if blended || !look.depth_kept { .Test } else { .Write }
-        samples: me.quality.samples
-        sides: if look.both_sides { .Both } else { .Front }
-    }
-    let shadow: Option<gpu.PipelineShape> = Option.None
-    if !blended && look.shadow {
-        let holes: Option<gpu.Shader> = Option.None
-        if code.holes() is .Some(source) { holes = .Some(me.device.shader(source)?) }
-        shadow = .Some(gpu.PipelineShape { layout: whole, vertex, fragment: holes, depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })
-    }
-    Program { layout: move layout, moving, sampled, sifted: sifted(look), solid: move solid, shadow: move shadow }
 }
 
 fn Renderer.sampler_of(mut me: Renderer, slot: stage.TextureSlot) -> gpu.Sampler needs { gpu.Nri } fails { gpu.Error } {
@@ -340,6 +308,17 @@ fn Renderer.sampler_of(mut me: Renderer, slot: stage.TextureSlot) -> gpu.Sampler
 
 fn Renderer.fill_layer(mut me: Renderer, shown: gpu.Picture, layer: u64, sheets: [Vec<u8>]) needs { gpu.Native, std.Unsafe } {
     for mip in 0..sheets.len() { me.device.fill(shown, layer.to_u32(), mip.to_u32(), sheets[mip]) }
+}
+
+fn shape_of(picture: stage.Picture) -> gpu.TextureShape {
+    gpu.TextureShape {
+        width: picture.width
+        height: picture.height
+        layers: std.num.max(picture.layers.len().to_u32(), 1)
+        mips: stage.copies(picture.width, picture.height, picture.mips)
+        format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if picture.packed { .Packed } else { .Rgba8 }, .Rgba16 => .Rgba16, .Rgba32 => .Rgba32 }
+        flat: flat_of(picture.flat)
+    }
 }
 
 /// So many layers of a picture are made ready beside each other.
@@ -361,15 +340,9 @@ fn Renderer.sync_pictures(mut me: Renderer, scene: stage.Stage) needs { gpu.Nati
             me.pictures[i] = .Some(Shown { picture: shown, version: picture.version, made: picture.made })
             continue
         }
+        if scene.coming.contains(.Picture(i.to_u32())) && !me.arrived.contains(.Picture(i.to_u32())) { continue }
         let mips = stage.copies(picture.width, picture.height, picture.mips)
-        let shown = me.device.picture(gpu.TextureShape {
-            width: picture.width
-            height: picture.height
-            layers: std.num.max(picture.layers.len().to_u32(), 1)
-            mips
-            format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if picture.packed { .Packed } else { .Rgba8 }, .Rgba16 => .Rgba16, .Rgba32 => .Rgba32 }
-            flat: flat_of(picture.flat)
-        })?
+        let shown = me.device.picture(shape_of(picture))?
         for i in 0..picture.ready.len() { me.fill_layer(shown, i, picture.ready[i]); me.device.unload()? }
         let layer = picture.ready.len()
         while layer < picture.layers.len() {
@@ -396,6 +369,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         if i >= me.skins.len() { me.skins.push(.None) }
         let index = material.look.to_u64()
         let look = scene.looks[index]
+        if me.programs[index] is .None && me.still_cold(material.look, scene) || me.waits_for_pictures(material, scene) { continue }
         let moving = me.view is .Some(view) && view.plan.has(.Motion) && !look.canvas && look.blend == .Solid
         let sampled = moving && me.view is .Some(view) && view.plan.has(.Albedo)
         if me.programs[index] is .Some(old) && (old.moving != moving || old.sampled != sampled) {
@@ -405,12 +379,12 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
         if me.programs[index] is .None {
             let program = try {
                 if look.faults.len() > 0 { fail gpu.Error { message: std.text.join(look.faults, "\n") } }
-                me.program(look, scene.globals, moving, sampled)?
+                me.recipe(look, scene.globals, moving, sampled).program(me.device)?
             } catch {
                 gpu.Error { message } => {
                     let words = explained(look, message)
                     if !me.complaints.contains(words) { me.complaints.push(words) }
-                    me.program(look.loud(), scene.globals, moving, sampled)?
+                    me.recipe(look.loud(), scene.globals, moving, sampled).program(me.device)?
                 }
             }
             if look.canvas { me.made[index][place_of(.Full)] = .Some(Made { solid: me.device.pipeline(program.solid)? }) }
@@ -460,9 +434,10 @@ fn Renderer.drop_skin(mut me: Renderer, at: u64) {
 fn Renderer.sync_shape(mut me: Renderer, scene: stage.Stage, at: u64) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
     while me.shapes.len() < scene.meshes.len() { me.shapes.push(.None) }
     let mesh = scene.meshes[at]
+    if scene.coming.len() > 0 && scene.coming.contains(.Mesh(at.to_u32())) && !me.arrived.contains(.Mesh(at.to_u32())) { return }
     let kept: Option<gpu.Buffer> = .None
     if me.shapes[at] is .Some(old) {
-        if old.version == mesh.version { return }
+        if old.version == mesh.version || mesh.unloaded() && scene.coming.contains(.Triangles(at.to_u32())) { return }
         if mesh.unloaded() { kept = .Some(old.corners) } else { me.device.free_buffer(old.corners) }
         me.device.free_buffer(old.indices)
         me.shapes[at] = .None
@@ -491,6 +466,8 @@ fn Renderer.sweep(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.
 
 /// Frees what the card holds of a stage, before another stage with the same looks takes its place.
 pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
+    me.drop_arriving()
+    me.arrived.clear()
     me.history = 0
     if me.view is .Some(view) && view.wish.rays.copies > 0 { me.drop_view() }
     for shape in std.mem.take(mut me.shapes) { if shape is .Some(shape) { me.device.free_buffer(shape.corners); me.device.free_buffer(shape.indices) } }
@@ -505,8 +482,10 @@ pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
 }
 
 /// Which triangles of a mesh are good enough when a pixel is this many metres wide: the first index and the count.
-fn chosen(mesh: stage.Mesh, metres: f32, pixels: f32) -> (u32, u32) {
+fn Renderer.chosen(me: Renderer, scene: stage.Stage, index: u32, metres: f32, pixels: f32) -> (u32, u32) {
+    let mesh = scene.meshes[index.to_u64()]
     let best = (0u32, mesh.full())
+    if me.shapes[index.to_u64()] is .Some(shape) && shape.version != mesh.version { return best }
     for level in mesh.levels {
         if level.0 > metres * pixels { break }
         best = (level.1, level.2)
@@ -740,7 +719,7 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
                 continue
             } }
             if only_sifted { continue }
-            let part = chosen(scene.meshes[thing.mesh.to_u64()], detail.at(held.room), scene.coarse)
+            let part = me.chosen(scene, thing.mesh, detail.at(held.room), scene.coarse)
             let row = me.row_of(held) + (if held.changed == me.pictures_drawn { me.rows.every_moved() } else { 0 })
             pass.vertices(1, me.rows.every, row * 4)
             pass.draw_indexed(part.1, held.instance_count, part.0)
@@ -774,6 +753,7 @@ pub fn Renderer.render(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     me.ensure_view(wish, across, down)?
     let (width, height, moving) = if me.view is .Some(view) { (view.width, view.height, view.plan.has(.Motion)) } else { (1u32, 1u32, false) }
     me.sweep(scene)
+    me.sync_coming(scene, wish.rays.copies > 0)?
     if wish.rays.copies == 0 { me.sync_things(scene, moving)? }
     me.sync_pictures(scene)?
     if wish.rays.copies == 0 { me.sync_lamps(scene)? }

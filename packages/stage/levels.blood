@@ -92,7 +92,7 @@ fn levels_of(mesh: Mesh, merge_degrees: f32) -> Vec<(f32, Vec<i32>)> {
 /// A mesh that wants lists of fewer triangles, and what somebody made for it. The game goes on while other threads do the work.
 pub struct LevelJob { mesh: u32, version: u32, shape: Mesh }
 /// The simpler shapes that a `LevelJob` found.
-pub struct LevelsDone { mesh: u32, version: u32, levels: Vec<(f32, Vec<i32>)>, clusters: Clusters = Clusters {} }
+pub struct LevelsDone { mesh: u32, version: u32, levels: Vec<(f32, Vec<i32>)>, clusters: Clusters = Clusters {}, steps: Vec<(f32, u32, u32)> = [], indices: Vec<u32> = [] }
 
 /// The angle between two corners at one place, in degrees, up to which they count as one.
 const MERGE_DEGREES: f32 = 60.0
@@ -100,23 +100,41 @@ const MERGE_DEGREES: f32 = 60.0
 /// Wants fewer triangles for a mesh when it is small in the picture.
 pub fn Stage.want_levels(mut me: Stage, mesh: u32) { me.level_jobs.push(LevelJob { mesh, version: me.meshes[mesh.to_u64()].version, shape: me.meshes[mesh.to_u64()].clone() }) }
 
+/// The same with a copy that somebody made before.
+pub fn Stage.want_levels_of(mut me: Stage, mesh: u32, move shape: Mesh) { me.level_jobs.push(LevelJob { mesh, version: me.meshes[mesh.to_u64()].version, shape: move shape }) }
+
 /// Gives a mesh its levels, when it is still the same mesh.
 pub fn Stage.take_levels(mut me: Stage, move done: LevelsDone) {
     let at = done.mesh.to_u64()
-    if at >= me.meshes.len() || me.meshes[at].version != done.version || done.levels.len() == 0 { return }
+    if at >= me.meshes.len() || me.meshes[at].version != done.version || done.levels.len() == 0 && done.steps.len() == 0 { return }
+    if me.meshes[at].levels.is_empty() && done.steps.len() > 0 { me.meshes[at].levels = std.mem.take(mut done.steps); me.meshes[at].indices = std.mem.take(mut done.indices) }
     if me.meshes[at].levels.is_empty() { for one in done.levels { me.meshes[at].level(one.0, one.1) } }
     me.meshes[at].clusters = move done.clusters
     me.made_meshes += 1
     me.meshes[at].version = me.made_meshes
+    if me.meshes[at].unloaded() && !me.coming.contains(.Triangles(done.mesh)) { me.coming.push(.Triangles(done.mesh)) }
+}
+
+/// The indices as the mesh will have them, so that the game itself has nothing to add up.
+fn LevelsDone.with_indices(move done: LevelsDone, job: LevelJob) -> LevelsDone {
+    let whole = Mesh { indices: job.shape.indices.clone() }
+    for one in done.levels { whole.level(one.0, one.1) }
+    LevelsDone { steps: whole.levels.clone(), indices: std.mem.take(mut whole.indices), ..move done }
 }
 
 fn LevelsDone.of(job: LevelJob) -> LevelsDone {
     if job.shape.full() >= CLUSTERED {
         let (clusters, levels) = clustered(job.shape, MERGE_DEGREES)
-        return LevelsDone { mesh: job.mesh, version: job.version, levels: move levels, clusters: move clusters }
+        return LevelsDone { mesh: job.mesh, version: job.version, levels: move levels, clusters: move clusters }.with_indices(job)
     }
-    LevelsDone { mesh: job.mesh, version: job.version, levels: levels_of(job.shape, MERGE_DEGREES) }
+    LevelsDone { mesh: job.mesh, version: job.version, levels: levels_of(job.shape, MERGE_DEGREES) }.with_indices(job)
 }
+
+/// A geometry with so many indices gets levels with fewer triangles.
+pub const MANY_INDICES: u32 = 3000
+
+/// Whether a mesh needs lists of fewer triangles and has none.
+pub fn Mesh.wants_levels(mesh: Mesh) -> bool { mesh.full() >= MANY_INDICES && mesh.levels.len() == 0 || mesh.full() >= CLUSTERED && mesh.clusters.list.is_empty() }
 
 /// Does the work that waits, without a thread.
 pub fn work_off_levels(jobs: std.sync.Channel<LevelJob>, done: std.sync.Channel<LevelsDone>) {

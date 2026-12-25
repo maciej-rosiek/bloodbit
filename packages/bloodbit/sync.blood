@@ -34,8 +34,6 @@ struct Shown {
 @derive(Copy, std.Show) struct GivenSkin { made: u32, version: u32, age: u32 }
 
 const GONE: u32 = 1
-/// A geometry with so many indices gets levels with fewer triangles.
-const MANY_INDICES: u32 = 3000
 const NONE: u32 = 4294967295
 
 /// The nodes that show this geometry or this material get new things on the stage.
@@ -80,9 +78,12 @@ fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let copies = std.mem.take(mut me.textures[i].copies)
         let pixels = me.textures[i]
         let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: !pixels.wide && !pixels.single, packed: pixels.packed, pixels: if pixels.wide { .Rgba16 } else { .Rgba8 } }
+        let slow = copies.len() > 0 && age % 2 == 0 && me.slow_textures.contains(i.to_u32())
         if copies.len() > 0 { picture.ready = [move copies] } else { picture.layers = [move bytes] }
         shown.pictures[i] = (if age % 2 == 0 { to.picture(move picture) } else { 0 }, age)
+        if slow { to.coming.push(.Picture(shown.pictures[i].0)) }
     }
+    me.slow_textures.clear()
     for i in std.mem.take(mut me.repainted) {
         let bytes = std.mem.take(mut me.textures[i.to_u64()].bytes)
         if bytes.len() > 0 && me.texture_places.ages[i.to_u64()] % 2 == 0 { to.repaint(shown.pictures[i.to_u64()].0, 0, move bytes) }
@@ -110,8 +111,17 @@ fn Scene.give_bones(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     shown.bone_numbers = move numbers
 }
 
+fn Scene.spare(mut me: Scene, geometry: u64) -> Option<stage.Mesh> {
+    if me.spares.len() == 0 { return .None }
+    let copies = me.spares.remove(geometry.to_u32()) ?? return .None
+    let one = copies.pop() ?? return .None
+    me.spares.insert(geometry.to_u32(), move copies)
+    .Some(move one)
+}
+
 /// A copy for the stage, which soon forgets it. The scene keeps the one that is as small as its corners.
 fn Scene.lend(mut me: Scene, geometry: u64) -> stage.Mesh {
+    if me.spare(geometry) is .Some(spare) { return spare }
     let small = me.geometries[geometry].clone()
     std.mem.replace(mut me.geometries[geometry], move small)
 }
@@ -127,8 +137,11 @@ fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
             to.drop_mesh(made)
         }
         shown.meshes[i] = (if age % 2 == 0 { to.mesh(me.lend(i)) } else { 0 }, age)
-        if age % 2 == 0 && (me.geometries[i].full() >= MANY_INDICES && me.geometries[i].levels.len() == 0 || me.geometries[i].full() >= stage.CLUSTERED) { to.want_levels(shown.meshes[i].0) }
+        if age % 2 == 0 && me.slow_geometries.contains(i.to_u32()) { to.coming.push(.Mesh(shown.meshes[i].0)) }
+        if age % 2 == 0 && me.geometries[i].wants_levels() { if me.spare(i) is .Some(spare) { to.want_levels_of(shown.meshes[i].0, move spare) } else { to.want_levels(shown.meshes[i].0) } }
     }
+    me.slow_geometries.clear()
+    if me.spares.len() > 0 { me.spares = std.Map.new() }
     for i in std.mem.take(mut me.reshaped) {
         let (made, age) = shown.meshes[i.to_u64()]
         if age % 2 == 1 { continue }
@@ -146,7 +159,7 @@ fn Scene.give_corners(me: Scene, shown: Shown, mut to: stage.Stage) {
     if shown.dot is .Some(dot) && to.meshes[dot.to_u64()].unloaded() { to.meshes[dot.to_u64()].numbers = stage.quad(1.0, 1.0).numbers }
 }
 
-fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+fn Scene.give_materials(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for i in 0..me.skins.len() {
         let skin = me.skins[i]
         let age = me.skin_places.ages[i]
@@ -162,6 +175,10 @@ fn Scene.give_materials(me: Scene, mut shown: Shown, mut to: stage.Stage) {
         for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
         if skin.bones { to.set_picture(made, "bones", shown.bones) }
         shown.materials[i] = GivenSkin { made, version: skin.version, age }
+    }
+    for (skin, forms) in std.mem.take(mut me.slow_skins) {
+        let one = stage.Coming.Look { look: to.materials[shown.materials[skin.to_u64()].made.to_u64()].look, forms }
+        if !to.coming.contains(one) { to.coming.push(one) }
     }
 }
 

@@ -1,0 +1,80 @@
+/// Files and shapes that come while the game runs.
+namespace bloodbit
+
+struct Hill {}
+
+impl Game for Hill {
+    fn start(mut app: App) -> Hill { Hill {} }
+    fn grow(number: u64) -> stage.Mesh { stage.box(geo.vec3(number.to_f32(), 1.0, 1.0)) }
+}
+
+fn App.pass(mut app: App, lines: host.Lines) needs { engine.Os } {
+    app.read_beside<Hill>(lines, false, false)
+    app.scene.set_stage(mut app.shown, mut app.menu.ui.stage)
+}
+
+/// What the reading thread does, here at once.
+fn work(lines: host.Lines) needs { std.sys.Fs } { lines.fetch_waiting { number => Hill.grow(number) } }
+
+test "a shape comes from another thread, and is shown when the card has it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.pass(lines)
+        assert app.loading().left == 0 && app.loading().share == 1.0
+        let node = app.grow(3, app.scene.material(), at: .{ y: 2.0 })
+        app.pass(lines)
+        app.pass(lines)
+        assert !app.ready(node) && app.loading().left == 1 && app.loading().share == 0.0
+        work(lines)
+        app.pass(lines)
+        assert !app.ready(node) && app.loading().share == 0.5 && app.menu.ui.stage.coming.len() == 2
+        app.menu.ui.stage.coming.clear()
+        app.pass(lines)
+        assert app.ready(node) && app.loading().left == 0 && app.scene.children(node).len() == 1
+        host.Lines.release(move lines)
+    }
+}
+
+test "a model that comes later plays its clip, and all who wait for it get the same one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.pass(lines)
+        let first = app.model("examples/arrive/knight.model")
+        app.scene.play(first, "Idle")
+        app.pass(lines)
+        let second = app.model("examples/arrive/knight.model")
+        let gone = app.model("examples/arrive/knight.model")
+        app.scene.remove(gone)
+        app.pass(lines)
+        assert app.loading().left == 1
+        work(lines)
+        app.pass(lines)
+        app.menu.ui.stage.coming.clear()
+        app.pass(lines)
+        assert app.ready(first) && app.ready(second) && app.scene.kits.len() == 1
+        assert app.scene.playing(first) == "Idle"
+        assert app.ready(app.model("examples/arrive/knight.model"))
+        host.Lines.release(move lines)
+    }
+}
+
+test "a picture and a file that are not there end the waiting too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lines = host.Lines.new()
+        let app = new_app(Window {}, Place {})
+        app.pass(lines)
+        let picture = app.texture("examples/arrive/nothing.png")
+        assert app.bytes("examples/arrive/nothing.map") is .None
+        app.pass(lines)
+        assert app.bytes("examples/arrive/nothing.map") is .None
+        work(lines)
+        app.pass(lines)
+        app.pass(lines)
+        assert app.loading().left == 0
+        assert app.bytes("examples/arrive/nothing.map") == .Some([])
+        assert app.scene.textures[picture.index.to_u64()].width == 8
+        host.Lines.release(move lines)
+    }
+}

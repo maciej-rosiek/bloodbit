@@ -1,0 +1,70 @@
+/// Files that somebody reads and unpacks, on another thread or at once.
+namespace host
+
+/// What a file is for the game. `Shape` is no file: the game itself makes it from a number.
+@derive(Copy, Eq) pub enum Kind { Model, Picture, Bytes, Shape }
+
+/// What to read. `known` names the shared pictures that the game has already.
+pub struct Errand { pub kind: Kind, pub path: str = "", pub known: Vec<str> = [], pub grown: u64 = 0, number: u64 = 0 }
+
+/// Why something is not whole: the file, and what is wrong with it. An empty text says that it cannot be opened.
+pub struct Fault { pub path: str, pub what: str = "" }
+
+pub struct Parcel { pub number: u64, pub model: Option<assets.Model> = Option.None, pub picture: Option<assets.Sheet> = Option.None, pub wide: bool = false, pub bytes: Vec<u8> = [], pub shape: Option<stage.Mesh> = Option.None, pub spares: Vec<Vec<stage.Mesh>> = [], pub faults: Vec<Fault> = [] }
+
+/// Does it. `grow` makes the shape for a number.
+pub fn Errand.done(errand: Errand, grow: |u64| -> stage.Mesh) -> Parcel needs { std.sys.Fs } {
+    let parcel = Parcel { number: errand.number }
+    if errand.kind == .Shape { 
+        let shape = grow(errand.grown)
+        shape.squeeze()
+        parcel.spares.push(spares_of(shape))
+        parcel.shape = .Some(move shape)
+        return parcel
+    }
+    let bytes = std.sys.Fs.read(errand.path) ?? { parcel.faults.push(Fault { path: errand.path.clone() }); return parcel }
+    match errand.kind {
+        .Model => parcel.open_model(errand, move bytes),
+        .Picture => parcel.open_picture(errand.path, move bytes),
+        _ => { parcel.bytes = move bytes }
+    }
+    parcel
+}
+
+/// Copies of a large mesh for the card and for the levels, so that the game itself has none to make.
+fn spares_of(mesh: stage.Mesh) -> Vec<stage.Mesh> { if mesh.full() < stage.MANY_INDICES { [] } else if mesh.wants_levels() { [mesh.clone(), mesh.clone()] } else { [mesh.clone()] } }
+
+fn Parcel.fault(mut parcel: Parcel, path: str, what: str) { parcel.faults.push(Fault { path: path.clone(), what: what.clone() }) }
+
+fn Parcel.open_model(mut parcel: Parcel, errand: Errand, move bytes: Vec<u8>) needs { std.sys.Fs } {
+    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { parcel.fault(errand.path, what); return } }
+    let folder = try { errand.path[0..errand.path.rfind("/")? + 1].clone() } catch { std.NotFound { .. } => "" }
+    for i in 0..model.sheets.len() {
+        if model.sheets[i].shared == "" || errand.known.contains(model.sheets[i].shared) { continue }
+        let file = "${folder}shared/${model.sheets[i].shared}.picture"
+        let shared = std.sys.Fs.read(file) ?? { parcel.fault(file, ""); continue }
+        let picture = try { assets.Model.read(move shared)? } catch { assets.Broken { what } => { parcel.fault(file, what); continue } }
+        if !model.sheets[i].fill(move picture) { parcel.fault(file, "it has another picture than ${errand.path} needs; add the model again") }
+    }
+    for i in 0..model.bodies.len() {
+        if model.bodies[i].moves.names.is_empty() { model.bodies[i].mesh.squeeze(); parcel.spares.push(spares_of(model.bodies[i].mesh)) } else { parcel.spares.push([]) }
+    }
+    parcel.model = .Some(move model)
+}
+
+fn Parcel.open_picture(mut parcel: Parcel, path: str, move bytes: Vec<u8>) needs { std.sys.Fs } {
+    if path.ends_with(".picture") {
+        let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { parcel.fault(path, what); return } }
+        if model.sheets.len() == 0 { parcel.fault(path, "it has no picture"); return }
+        parcel.picture = .Some(std.mem.replace(mut model.sheets[0], assets.Sheet { name: "", width: 0, height: 0, packed: false, copies: [] }))
+        return
+    }
+    if path.ends_with(".hdr") {
+        parcel.wide = true
+        parcel.picture = assets.read_light(bytes)
+        if parcel.picture is .None { parcel.fault(path, "it is not a Radiance picture that starts at the top left") }
+        return
+    }
+    let (width, height, pixels) = engine.pixels_in(path, bytes) ?? { parcel.fault(path, "it is no whole PNG, JPEG, WebP or SVG"); return }
+    parcel.picture = .Some(assets.Sheet { name: "", width, height, packed: false, copies: stage.sheets(pixels, 4, width, height, stage.copies(width, height, true), false) })
+}

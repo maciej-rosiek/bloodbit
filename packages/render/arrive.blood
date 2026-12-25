@@ -1,0 +1,143 @@
+/// What comes while the game runs goes to the card in small parts, so that no frame has to wait for a large mesh or picture.
+namespace render
+
+/// One thing on its way: how many bytes the card has, or for a picture which sheet comes next and at which row.
+struct Arriving { what: stage.Coming, version: u32, corners: Option<gpu.Buffer> = Option.None, indices: Option<gpu.Buffer> = Option.None, picture: Option<gpu.Picture> = Option.None, sheet: u64 = 0, done: u64 = 0 }
+
+/// The rows of a picture go in groups that a packed one can have.
+const ROWS_AT_ONCE: u64 = 4
+
+fn version_of(what: stage.Coming, scene: stage.Stage) -> u32 {
+    match what {
+        .Mesh(at) => scene.meshes[at.to_u64()].version,
+        .Triangles(at) => scene.meshes[at.to_u64()].version,
+        .Picture(at) => scene.pictures[at.to_u64()].made,
+        .Look { .. } => 0,
+    }
+}
+
+fn Renderer.drop_arriving(mut me: Renderer) {
+    if std.mem.take(mut me.arriving) is .Some(old) {
+        if old.corners is .Some(buffer) { me.device.free_buffer(buffer) }
+        if old.indices is .Some(buffer) { me.device.free_buffer(buffer) }
+        if old.picture is .Some(picture) { me.device.free_picture(picture) }
+    }
+}
+
+/// Writes as much of what comes as one frame may have. The rays bring their meshes themselves.
+fn Renderer.sync_coming(mut me: Renderer, scene: stage.Stage, rays: bool) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let left = scene.flow
+    for what in scene.coming {
+        if left == 0 { return }
+        if rays && what is .Mesh(_) || rays && what is .Triangles(_) { me.arrived.push(what); continue }
+        if what is .Look { look, forms } { if me.look_is_warm(look, forms, scene) { me.arrived.push(what) }; continue }
+        if what is .Triangles(at) && !scene.meshes[at.to_u64()].clusters.list.is_empty() && !me.cut_is_warm(scene) { continue }
+        let version = version_of(what, scene)
+        if me.arriving is .Some(old) && (old.what != what || old.version != version) { me.drop_arriving() }
+        let one = std.mem.take(mut me.arriving) ?? me.arrival_of(what, version, scene)?
+        let (some, ready) = me.bring(mut one, scene, left)
+        left = left.saturating_sub(some)
+        if !ready { me.arriving = .Some(move one); return }
+        me.settle(one, scene)
+        me.arrived.push(what)
+    }
+}
+
+fn Renderer.arrival_of(mut me: Renderer, what: stage.Coming, version: u32, scene: stage.Stage) -> Arriving needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    match what {
+        .Mesh(at) => {
+            let mesh = scene.meshes[at.to_u64()]
+            if mesh.empty() { return Arriving { what, version } }
+            Arriving { what, version, corners: .Some(me.device.buffer(gpu.VERTICES, mesh.numbers.len() * 4)?), indices: .Some(me.device.buffer(gpu.INDICES, mesh.indices.len() * 4)?) }
+        }
+        .Triangles(at) => {
+            let mesh = scene.meshes[at.to_u64()]
+            if mesh.unloaded() { Arriving { what, version, indices: .Some(me.device.buffer(gpu.INDICES, mesh.indices.len() * 4)?) } } else { Arriving { what, version } }
+        }
+        .Picture(at) => {
+            let picture = scene.pictures[at.to_u64()]
+            if picture.ready.is_empty() { return Arriving { what, version } }
+            Arriving { what, version, picture: .Some(me.device.picture(shape_of(picture))?) }
+        }
+        .Look { .. } => Arriving { what, version }
+    }
+}
+
+/// Writes the next part, and tells how many bytes it had and whether all is there.
+fn Renderer.bring(mut me: Renderer, mut one: Arriving, scene: stage.Stage, most: u64) -> (u64, bool) needs { gpu.Native, std.Unsafe } {
+    match one.what {
+        .Mesh(at) => me.bring_mesh(mut one, scene.meshes[at.to_u64()], most),
+        .Triangles(at) => me.bring_mesh(mut one, scene.meshes[at.to_u64()], most),
+        .Picture(at) => me.bring_picture(mut one, scene.pictures[at.to_u64()], most),
+        .Look { .. } => (0, true),
+    }
+}
+
+fn Renderer.bring_mesh(mut me: Renderer, mut one: Arriving, mesh: stage.Mesh, most: u64) -> (u64, bool) needs { gpu.Native, std.Unsafe } {
+    let first = if one.corners is .Some(_) { mesh.numbers.len() } else { 0 }
+    let whole = first + mesh.indices.len()
+    let from_ = one.done
+    let left = std.num.max(most / 4, 1)
+    if one.corners is .Some(buffer) && one.done < first {
+        let end = std.num.min(one.done + left, first)
+        me.device.write_floats(buffer, one.done * 4, mesh.numbers[one.done..end])
+        left -= end - one.done
+        one.done = end
+    }
+    if one.indices is .Some(buffer) && one.done >= first && left > 0 {
+        let end = std.num.min(one.done + left, whole)
+        if end > one.done { me.device.write_numbers(buffer, (one.done - first) * 4, mesh.indices[one.done - first..end - first]) }
+        one.done = end
+    }
+    ((one.done - from_) * 4, one.done == whole || one.indices is .None)
+}
+
+fn Renderer.bring_picture(mut me: Renderer, mut one: Arriving, picture: stage.Picture, most: u64) -> (u64, bool) needs { gpu.Native, std.Unsafe } {
+    let shown = one.picture ?? return (0, true)
+    let mips = shown.shape.mips.to_u64()
+    let sum: u64 = 0
+    while one.sheet < picture.ready.len() * mips {
+        let (layer, mip) = (one.sheet / mips, one.sheet % mips)
+        let bytes = picture.ready[layer][mip].view_of()
+        let high = std.num.max(picture.height.to_u64() >> mip, 1)
+        let groups = (high + ROWS_AT_ONCE - 1) / ROWS_AT_ONCE
+        let group = if picture.packed || high % ROWS_AT_ONCE == 0 { bytes.len() / groups } else { bytes.len() / high * ROWS_AT_ONCE }
+        while one.done < groups {
+            if sum >= most { return (sum, false) }
+            let some = std.num.min(std.num.max((most - sum) / std.num.max(group, 1), 1), groups - one.done)
+            let start = one.done * group
+            let end = std.num.min(start + some * group, bytes.len())
+            let top = one.done * ROWS_AT_ONCE
+            me.device.fill_part(shown, layer.to_u32(), mip.to_u32(), 0, top.to_u32(), std.num.max(picture.width >> mip.to_u32(), 1), std.num.min(some * ROWS_AT_ONCE, high - top).to_u32(), bytes[start..end])
+            one.done += some
+            sum += end - start
+        }
+        one.sheet += 1
+        one.done = 0
+    }
+    (sum, true)
+}
+
+/// From now on the things are drawn with what came.
+fn Renderer.settle(mut me: Renderer, one: Arriving, scene: stage.Stage) {
+    match one.what {
+        .Mesh(at) => me.settle_mesh(one, at, scene),
+        .Triangles(at) => me.settle_mesh(one, at, scene),
+        .Picture(at) => {
+            while me.pictures.len() <= at.to_u64() { me.pictures.push(.None) }
+            if one.picture is .Some(picture) { me.pictures[at.to_u64()] = .Some(Shown { picture, version: scene.pictures[at.to_u64()].version, made: one.version }) }
+        }
+        .Look { .. } => {}
+    }
+}
+
+fn Renderer.settle_mesh(mut me: Renderer, one: Arriving, mesh: u32, scene: stage.Stage) {
+    let at = mesh.to_u64()
+    while me.shapes.len() < scene.meshes.len() { me.shapes.push(.None) }
+    let indices = one.indices ?? return
+    let old = me.shapes[at]
+    if old is .Some(old) { me.device.free_buffer(old.indices) }
+    let corners = one.corners ?? (if old is .Some(old) { old.corners } else { return })
+    if one.corners is .Some(_) { if old is .Some(old) { me.device.free_buffer(old.corners) }; me.loaded.push(mesh) }
+    me.shapes[at] = .Some(Shape { form: scene.meshes[at].form, corners, indices, version: one.version })
+}

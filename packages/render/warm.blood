@@ -1,0 +1,162 @@
+/// Shaders that another thread gets ready while the game runs: the driver of the card needs tenths of a second for a new one.
+namespace render
+
+/// All that a look needs to become a `Program`, without the renderer.
+struct Recipe {
+    code: LookText
+    frame: Vec<gpu.Slot>
+    slots: Vec<gpu.Slot>
+    ink: Vec<gpu.Slot> = []
+    canvas: bool
+    moving: bool
+    sampled: bool
+    sifted: Sifted
+    blend: stage.Blend
+    through: bool
+    depth_kept: bool
+    both_sides: bool
+    shadow: bool
+    samples: u32
+}
+
+/// Work for the thread: a look with the forms of the corners that will come, or the steps that pick clusters.
+pub struct WarmJob { device: gpu.Device, look: u32 = 0, recipe: Option<Recipe> = Option.None, forms: u32 = 0, computers: Vec<(Vec<gpu.Slot>, Vec<gpu.Source>)> = [] }
+
+/// What the thread made. Without a program there was a fault, and the renderer tries it again and says why.
+pub struct Warmed { look: u32, program: Option<Program> = Option.None, made: [Option<Made>; 3] = [Option.None, Option.None, Option.None], samples: u32 = 0, computers: bool = false }
+
+fn blend_of(blend: stage.Blend) -> gpu.Blend { match blend { .Solid => .None, .Over => .Over, .Add => .Add, .Multiply => .Multiply } }
+
+fn Renderer.recipe(me: Renderer, look: stage.Look, globals: stage.Block, moving: bool, sampled: bool) -> Recipe {
+    let slots: Vec<gpu.Slot> = [.Uniform]
+    for slot in look.textures {
+        slots.push(if slot.flat == .Array { .Array } else { .Plain })
+        slots.push(.Sampler)
+    }
+    Recipe {
+        code: me.texts.look(look, globals), frame: me.frame_layout.slots().to_vec(), slots: move slots, ink: if look.canvas { me.printer.layout.slots().to_vec() } else { [] }
+        canvas: look.canvas, moving, sampled, sifted: sifted(look), blend: look.blend, through: look.through, depth_kept: look.depth_kept, both_sides: look.both_sides, shadow: look.shadow, samples: me.quality.samples
+    }
+}
+
+fn Recipe.program(recipe: Recipe, device: gpu.Device) -> Program needs { gpu.Making, std.Unsafe } fails { gpu.Error } {
+    let code = recipe.code
+    let blended = recipe.blend != .Solid
+    let layout = device.group_layout(recipe.slots.clone())?
+    let whole = device.layout([recipe.frame.view_of(), layout.slots()])?
+    let vertex = device.shader(code.corners())?
+    let (solid_vertex, fragment) = if recipe.moving { (device.shader(code.moving().corners())?, device.shader(if recipe.sampled { code.moving().sampled().pixels() } else { code.moving().pixels() })?) } else { (vertex, device.shader(code.pixels())?) }
+    if recipe.canvas {
+        let flat = device.layout([recipe.frame.view_of(), layout.slots(), recipe.ink.view_of()])?
+        return Program { layout: move layout, moving: recipe.moving, sampled: recipe.sampled, sifted: recipe.sifted, solid: flat_shape(flat, vertex, fragment) }
+    }
+    let solid = gpu.PipelineShape {
+        layout: whole
+        vertex: solid_vertex
+        fragment: .Some(fragment)
+        targets: if blended { [gpu.Format.Rgba16] } else if recipe.sampled { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf, gpu.Format.Rgba8] } else if recipe.moving { [gpu.Format.Rgba16, gpu.Format.Rgba8, gpu.Format.RgHalf] } else { [gpu.Format.Rgba16, gpu.Format.Rgba8] }
+        blend: blend_of(recipe.blend)
+        depth: if recipe.through && blended { .Ignore } else if recipe.through { .WriteAlways } else if blended || !recipe.depth_kept { .Test } else { .Write }
+        samples: recipe.samples
+        sides: if recipe.both_sides { .Both } else { .Front }
+    }
+    let shadow: Option<gpu.PipelineShape> = Option.None
+    if !blended && recipe.shadow {
+        let holes: Option<gpu.Shader> = Option.None
+        if code.holes() is .Some(source) { holes = .Some(device.shader(source)?) }
+        shadow = .Some(gpu.PipelineShape { layout: whole, vertex, fragment: holes, depth: .Write, sides: .Both, bias: -2.0, bias_slope: -1.5 })
+    }
+    Program { layout: move layout, moving: recipe.moving, sampled: recipe.sampled, sifted: recipe.sifted, solid: move solid, shadow: move shadow }
+}
+
+/// The pipelines for one form of the corners.
+fn Program.made(program: Program, device: gpu.Device, corners: [gpu.Record]) -> Made needs { gpu.Making, std.Unsafe } fails { gpu.Error } {
+    let made = Made { solid: device.pipeline_with(program.solid, corners)? }
+    if program.shadow is .Some(shadow) { made.shadow = .Some(device.pipeline_with(shadow, corners)?) }
+    made
+}
+
+const FORMS: [stage.Form; 3] = [.Full, .Plain, .Half]
+
+/// The number for `stage.Coming.Look` that has this form.
+pub fn form_bit(form: stage.Form) -> u32 { 1 << place_of(form).to_u32() }
+
+pub fn WarmJob.done(job: WarmJob) -> Warmed needs { gpu.Making, std.Unsafe } {
+    let warmed = Warmed { look: job.look, computers: job.computers.len() > 0 }
+    try {
+        for (slots, sources) in job.computers {
+            let layout = job.device.group_layout(slots.clone())?
+            for source in sources { let _ = job.device.computer(layout, job.device.shader(source)?)? }
+        }
+        if job.recipe is .Some(recipe) {
+            let program = recipe.program(job.device)?
+            for i in 0..3u64 { if job.forms >> i.to_u32() & 1 == 1 { warmed.made[i] = .Some(program.made(job.device, records(FORMS[i]))?) } }
+            warmed.samples = recipe.samples
+            warmed.program = .Some(move program)
+        }
+    } catch { gpu.Error { .. } => {} }
+    warmed
+}
+
+fn Renderer.still_cold(me: Renderer, look: u32, scene: stage.Stage) -> bool {
+    for one in scene.coming { if one is .Look { look: other, .. } && other == look && !me.arrived.contains(one) { return true } }
+    false
+}
+
+fn Renderer.waits_for_pictures(me: Renderer, material: stage.Material, scene: stage.Stage) -> bool {
+    if scene.coming.len() == 0 { return false }
+    for one in material.pictures { if one is .Some(picture) && scene.coming.contains(.Picture(picture)) && !me.arrived.contains(.Picture(picture)) { return true } }
+    false
+}
+
+fn Renderer.has_forms(me: Renderer, look: u32, forms: u32) -> bool {
+    if me.programs[look.to_u64()] is .None { return false }
+    for i in 0..3u64 { if forms >> i.to_u32() & 1 == 1 && me.made[look.to_u64()][i] is .None { return false } }
+    true
+}
+
+/// Whether the shaders of a look are there. The first question sends for them.
+fn Renderer.look_is_warm(mut me: Renderer, look: u32, forms: u32, scene: stage.Stage) -> bool {
+    while me.programs.len() < scene.looks.len() { me.programs.push(.None); me.made.push([.None, .None, .None]) }
+    let whole = scene.looks[look.to_u64()]
+    if !me.helped || me.cold.contains(look) || whole.canvas || whole.faults.len() > 0 || me.has_forms(look, forms) { return true }
+    if me.warm_looks.contains((look, forms)) { return false }
+    let moving = me.view is .Some(view) && view.plan.has(.Motion) && whole.blend == .Solid
+    let sampled = moving && me.view is .Some(view) && view.plan.has(.Albedo)
+    me.warm_looks.push((look, forms))
+    me.warm_jobs.push(WarmJob { device: me.device.twin(), look, forms, recipe: .Some(me.recipe(whole, scene.globals, moving, sampled)) })
+    false
+}
+
+/// Whether the steps that pick clusters are there.
+fn Renderer.cut_is_warm(mut me: Renderer, scene: stage.Stage) -> bool {
+    if !me.helped || me.cutter is .Some(_) || !me.quality.sieve { return true }
+    if me.cut_warm { return !me.warm_looks.contains((NO_LOOK, 0)) }
+    me.cut_warm = true
+    me.warm_looks.push((NO_LOOK, 0))
+    let cuts: Vec<gpu.Source> = []
+    for late in [false, true] { for step in CUT_STEPS { cuts.push(me.texts.sieve("cut", step, late)) } }
+    let many = me.quality.samples > 1
+    me.warm_jobs.push(WarmJob { device: me.device.twin(), look: NO_LOOK, computers: [(cut_slots(), move cuts), (hide_slots(many), [me.texts.hide("CLOSE", many), me.texts.hide("WIDE", many)])] })
+    false
+}
+
+const NO_LOOK: u32 = 4294967295
+
+/// Takes what the thread made.
+pub fn Renderer.take_warmed(mut me: Renderer, move warmed: Warmed) {
+    me.warming -= 1
+    me.warm_looks = [one for one in me.warm_looks if one.0 != warmed.look]
+    let program = std.mem.take(mut warmed.program) ?? { if !warmed.computers { me.cold.push(warmed.look) }; return }
+    let at = warmed.look.to_u64()
+    if warmed.samples != me.quality.samples { me.drop_made(warmed); return }
+    if me.programs[at] is .None { me.programs[at] = .Some(move program) } else if me.programs[at] is .Some(old) && (old.moving != program.moving || old.sampled != program.sampled) { me.drop_made(warmed); return }
+    for i in 0..3u64 { if warmed.made[i] is .Some(made) { if me.made[at][i] is .None { me.made[at][i] = .Some(made) } else { me.drop_one(made) } } }
+}
+
+fn Renderer.drop_made(mut me: Renderer, warmed: Warmed) { for one in warmed.made { if one is .Some(made) { me.drop_one(made) } } }
+
+fn Renderer.drop_one(mut me: Renderer, made: Made) {
+    me.device.free_pipeline(made.solid)
+    if made.shadow is .Some(shadow) { me.device.free_pipeline(shadow) }
+}

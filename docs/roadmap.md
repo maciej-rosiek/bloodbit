@@ -87,6 +87,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Files of a game's own | `FileLoader` | `App.bytes` |
+| Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
@@ -186,7 +187,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Loading while the game runs** ([#30](https://github.com/maciej-rosiek/bloodbit/issues/30)): a new model is read between two frames today, and a large one stops the game for a moment.
 - **Save and load** ([#31](https://github.com/maciej-rosiek/bloodbit/issues/31)) of a whole scene as data. `app.save` keeps values and structs, and an `ecs.World` as its bytes.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
@@ -278,7 +278,7 @@ that here.
 2. Virtual geometry: done, see [drawing.md](drawing.md). Open: parts of a mesh that load while the game runs, and more than 16 copies.
 3. **Pictures and shadows without a limit** ([#40](https://github.com/maciej-rosiek/bloodbit/issues/40)) (virtual textures, virtual shadow maps).
    - Gives: only the parts of a texture that the picture shows lie on the card, and one very large shadow picture is painted only where somebody sees it.
-   - First: 1, loading while the game runs. Shadows as fine as the triangles of 2 need it.
+   - First: 1. Loading while the game runs is there. Shadows as fine as the triangles of 2 need it.
    - Small step: the sun shadow of `city` in pages, beside the four steps of today.
 
 ### Light as in nature
@@ -320,7 +320,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
 12. **Large worlds that load in parts.** ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41))
     - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-    - First: "Loading while the game runs" from the list above, a land that comes in parts from the disk, and places that stay exact far from the middle of the world.
+    - First: a land that comes in parts from the disk, and places that stay exact far from the middle of the world.
     - Platforms: all; the web has one thread and less memory, so it sees less far.
     - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
 13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.

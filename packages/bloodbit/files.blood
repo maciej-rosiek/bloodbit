@@ -2,10 +2,10 @@
 namespace bloodbit
 
 /// What the loop still has to read, and the models that it read.
-struct Files { tables: Vec<(Table, str)> = [], pictures: Vec<(Texture, str)> = [], models: Vec<(Node, str)> = [], materials: Vec<(Material, str, f32)> = [], known: std.Map<str, Model> = std.Map.new(), asked: Vec<str> = [], bytes: std.Map<str, Vec<u8>> = std.Map.new(), letters: Option<str> = .None, library: Library = Library {} }
+struct Files { tables: Vec<(Table, str)> = [], pictures: Vec<(Texture, str)> = [], models: Vec<(Node, str)> = [], materials: Vec<(Material, str, f32)> = [], known: std.Map<str, Model> = std.Map.new(), asked: Vec<str> = [], bytes: std.Map<str, Vec<u8>> = std.Map.new(), letters: Option<str> = .None, shapes: Vec<(Node, Material, u64)> = [], arrivals: Vec<Arrival> = [], total: u32 = 0, whole: bool = false, library: Library = Library {} }
 
 /// A node with the model of a file: `app.model("fox")` shows `assets/fox.model`.
-/// In `start` the model is whole. In `turn` it is there from the next frame on, and clips can be asked for at once.
+/// In `start` the model is whole. In `turn` other threads read it, and it is seen when it is whole (`app.ready(node)`, `app.loading()`); clips can be asked for at once.
 pub fn App.model(mut app: App, name: str, stand: Stand = Stand {}) -> Node {
     let path = asset(name, "model")
     if app.files.known.lookup(path) is .Some(model) { return app.scene.model(model, stand) }
@@ -22,7 +22,7 @@ pub fn App.material(mut app: App, name: str, repeat: f32 = 1.0) -> Material {
     material
 }
 
-/// The picture of a file (PNG, JPEG, WebP or SVG), read before the next frame. A file that is not there gives a white one.
+/// The picture of a file (PNG, JPEG, WebP or SVG). What `start` asks for is there in the first frame; in `turn` it comes when it is read, and is white before. A file that is not there gives a white one.
 /// A name without an ending is one that `bloodbit add` made: `assets/NAME.picture`.
 pub fn App.texture(mut app: App, path: str) -> Texture {
     let texture = app.scene.texture(Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 255] })
@@ -31,17 +31,13 @@ pub fn App.texture(mut app: App, path: str) -> Texture {
 }
 
 /// The bytes of a file of your own: a map, a table, a saved game. `.None` until the engine has read it, so ask again.
-/// `start` runs once more with the bytes, and there they are at once. In `turn` they come with the next frame. A file that is not there is empty.
+/// `start` runs once more with the bytes, and there they are at once. In `turn` they come some frames later. A file that is not there is empty.
 pub fn App.bytes(mut app: App, path: str) -> Option<Vec<u8>> { app.files.give(path) }
 
 fn Files.give(mut files: Files, path: str) -> Option<Vec<u8>> {
     if files.bytes.remove(path) is .Some(bytes) { return .Some(bytes) }
     if !files.asked.contains(path) { files.asked.push(path.clone()) }
     .None
-}
-
-fn App.read_bytes(app: App, path: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Stdio } {
-    std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln("no file $path"); [] }
 }
 
 /// All words on the window in the letters of a font: `app.font("pacifico")` reads `assets/pacifico.ttf`. Letters that it does not have come from the usual font.
@@ -57,23 +53,6 @@ fn Menu.read_font(mut me: Menu, path: str) -> bool needs { engine.Os } {
 /// A name without an ending is a file in the folder `assets`.
 fn asset(name: str, kind: str) -> str { if name.contains(".") { name.clone() } else { "assets/$name.$kind" } }
 
-fn App.read_model(app: App, path: str) -> Option<assets.Model> needs { std.sys.Fs, std.sys.Stdio } {
-    let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln(app.place.missing(path, "a file that `sh tools/assets.sh` made")); return .None }
-    let model = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$path cannot be read: $what"); return .None } }
-    for i in 0..model.sheets.len() { if model.sheets[i].shared != "" { app.read_shared(mut model.sheets[i], path) } }
-    .Some(model)
-}
-
-/// Gets the copies of a picture that lies in the folder `shared` beside the file, if the scene does not have it.
-fn App.read_shared(app: App, mut sheet: assets.Sheet, path: str) needs { std.sys.Fs, std.sys.Stdio } {
-    if app.scene.shared_textures.lookup(sheet.shared) is .Some(texture) { if app.scene.texture_places.has(texture.index, texture.age) { return } }
-    let folder = folder_of(path)
-    let file = "${if folder == "" { "" } else { "$folder/" }}shared/${sheet.shared}.picture"
-    let bytes = std.sys.Fs.read(app.place.file(file)) ?? { std.sys.Stdio.eprintln(app.place.missing(file, "the picture `${sheet.name}` of $path that `tools/bit add` made")); return }
-    let picture = try { assets.Model.read(move bytes)? } catch { assets.Broken { what } => { std.sys.Stdio.eprintln("$file cannot be read: $what"); return } }
-    if !sheet.fill(move picture) { std.sys.Stdio.eprintln("$file has another picture than $path needs; add the model again") }
-}
-
 /// What stands where a model is missing: a pink box that nobody overlooks.
 fn missing_model() -> assets.Model {
     let pink = geo.rgb(1.0, 0.0, 0.8)
@@ -84,73 +63,13 @@ fn missing_model() -> assets.Model {
     }
 }
 
-fn App.know_model(mut app: App, path: str) -> Model needs { std.sys.Fs, std.sys.Stdio } {
-    if app.files.known.lookup(path) is .Some(model) { return model }
-    let model = app.scene.keep_model(app.read_model(path) ?? missing_model())
-    app.files.known.insert(path.clone(), model)
-    model
-}
-
-/// Reads all that the game asked for since the last frame.
-fn App.read_files(mut app: App) needs { engine.Os } {
-    for (node, path) in std.mem.take(mut app.files.models) {
-        let model = app.know_model(path)
-        if !app.scene.alive(node) { continue }
-        app.scene.dress(node, model)
-        app.scene.entries[node.index.to_u64()].waits = false
-    }
-    for (node, clip, act) in std.mem.take(mut app.scene.asked) { if app.scene.alive(node) { app.scene.play(node, clip, act) } }
-    for (node, shape, share) in std.mem.take(mut app.scene.asked_faces) { if app.scene.alive(node) { app.scene.face(node, shape, share, 0.0) } }
-    for (material, path, repeat) in std.mem.take(mut app.files.materials) {
-        let model = app.read_model(path) ?? continue
-        if model.surfaces.len() == 0 { continue }
-        let textures: Vec<Texture> = []
-        for i in 0..model.sheets.len() { textures.push(app.scene.texture_of(mut model.sheets[i])) }
-        let standard = standard_of(model.surfaces[0], textures)
-        standard.repeat = geo.vec2(repeat, repeat)
-        app.scene.change(material, standard)
-    }
-    for (texture, path) in std.mem.take(mut app.files.pictures) { if path.ends_with(".picture") { app.read_picture(texture, path) } else if path.ends_with(".hdr") { app.load_light(texture, path) } else { app.load_picture(texture, path) } }
-    for (table, path) in std.mem.take(mut app.files.tables) { app.read_table(table, path) }
-    for path in std.mem.take(mut app.files.asked) { let bytes = app.read_bytes(path); app.files.bytes.insert(path.clone(), move bytes) }
-    if std.mem.take(mut app.files.letters) is .Some(path) { if !app.menu.read_font(app.place.file(path)) { std.sys.Stdio.eprintln("no font $path") } }
-    app.watch()
-    app.tell_troubles()
-}
-
 fn App.tell_troubles(mut app: App) needs { std.sys.Stdio } { app.gather_troubles(); for words in std.mem.take(mut app.scene.troubles) { std.sys.Stdio.eprintln(words) } }
-
-fn App.read_picture(mut app: App, texture: Texture, path: str) needs { std.sys.Fs, std.sys.Stdio } {
-    let model = app.read_model(path) ?? assets.Model {}
-    if model.sheets.len() == 0 { app.scene.textures[texture.index.to_u64()] = no_picture(); return }
-    let copies = std.mem.take(mut model.sheets[0].copies)
-    app.scene.textures[texture.index.to_u64()] = Pixels { width: model.sheets[0].width, height: model.sheets[0].height, copies: move copies, packed: model.sheets[0].packed }
-}
-
-const PICTURES: str = "PNG, JPEG, WebP or SVG"
 
 /// What stands in for a picture that is not there: nobody takes it for a real one.
 fn no_picture() -> Pixels {
     let bytes: Vec<u8> = []
     for y in 0..8u64 { for x in 0..8u64 { for one in (if (x + y) % 2 == 0 { [255u8, 0, 255, 255] } else { [0u8, 0, 0, 255] }) { bytes.push(one) } } }
     Pixels { width: 8, height: 8, bytes: move bytes }
-}
-
-fn App.load_light(mut app: App, texture: Texture, path: str) needs { std.sys.Fs, std.sys.Stdio } {
-    let bytes = std.sys.Fs.read(app.place.file(path)) ?? { std.sys.Stdio.eprintln(app.place.missing(path, "a Radiance picture (.hdr)")); app.scene.textures[texture.index.to_u64()] = no_picture(); return }
-    app.scene.textures[texture.index.to_u64()] = read_light(bytes) ?? { std.sys.Stdio.eprintln("$path is not a Radiance picture that starts at the top left"); no_picture() }
-}
-
-fn App.load_picture(mut app: App, texture: Texture, path: str) needs { engine.Os } {
-    let image = app.menu.ui.image_load_from_file(app.place.file(path))
-    if image == 0 {
-        std.sys.Stdio.eprintln("${app.place.missing(path, PICTURES)} Its place is magenta and black.")
-        app.scene.textures[texture.index.to_u64()] = no_picture()
-        return
-    }
-    app.menu.ui.image_convert(image, engine.RGBA8)
-    app.scene.textures[texture.index.to_u64()] = Pixels { width: app.menu.ui.image_get_width(image).to_u32(), height: app.menu.ui.image_get_height(image).to_u32(), bytes: app.menu.ui.image_get_data(image) }
-    app.menu.ui.godot_object_dispose(image)
 }
 
 /// Runs `start`. It cannot read files, so when it asks for models or bytes it runs once more with them, on a new and empty game.
@@ -162,7 +81,7 @@ fn begin_game<G: Game>(mut app: App, wish: Window) -> G needs { engine.Os, std.s
     let game = G.start(mut app)
     while true {
         let count = paths.len() + bytes.len()
-        for path in std.mem.take(mut app.files.asked) { if !bytes.contains(path) { bytes.insert(path.clone(), app.read_bytes(path)) } }
+        for path in std.mem.take(mut app.files.asked) { if !bytes.contains(path) { let parcel = app.fetch(.Bytes, path); bytes.insert(path.clone(), std.mem.take(mut parcel.bytes)) } }
         for (_, path) in app.files.models { if !paths.contains(path) { paths.push(path.clone()) } }
         if paths.len() + bytes.len() == count || count > 1000 {
             app.files.bytes = std.Map.new()
@@ -176,7 +95,7 @@ fn begin_game<G: Game>(mut app: App, wish: Window) -> G needs { engine.Os, std.s
         fresh.menu.ui.stage.go_on(mut app.menu.ui.stage)
         fresh.menu.ui.resized()
         fresh.chance = chance.clone()
-        for path in paths { let _ = fresh.know_model(path) }
+        for path in paths { fresh.know_model(path) }
         fresh.files.bytes = bytes.clone()
         fresh.saves = saves.clone()
         app = move fresh
