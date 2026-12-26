@@ -104,6 +104,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
 | Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
+| Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -199,7 +200,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - ways over a flat map: `ways.Map.flat` counts in x and z, and a changed square needs a whole new map;
   - pictures from a rule in place of a text, sprites and maps from picture files, and tiles that are slopes;
   - a step on many threads.
-- **Noise** ([#38](https://github.com/maciej-rosiek/bloodbit/issues/38)) in `geo`: `tarn` and `underbough` each have their own soft clouds for hills and caves.
 - **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Games for all people** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.

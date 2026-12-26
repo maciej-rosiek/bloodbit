@@ -1,0 +1,76 @@
+/// Soft noise for hills, caves, clouds and worn paint: the same numbers for the same seed on every system.
+namespace geo
+
+/// A number from 0 up to 1 that belongs to a whole place, such as a square of a land. Another seed gives other numbers.
+@overflow(wrap)
+pub fn chance_at(x: i32, y: i32, z: i32, seed: u32) -> f32 {
+    let h = x.to_u32() * 374761393 + y.to_u32() * 668265263 + z.to_u32() * 3266489917 + seed * 2246822519
+    h = (h ^ h >> 13) * 1274126177
+    ((h ^ h >> 16) & 65535).to_f32() / 65536.0
+}
+
+/// Values from 0 to 1 that change softly over the distance `wide`. Each further layer is half as wide and counts half as much, and has the next seed.
+@derive(Copy) pub struct Noise { pub seed: u32 = 1, pub wide: f32 = 1.0, pub layers: u32 = 1 }
+
+fn eased(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
+
+/// Between the four corners of a square.
+fn plate(x: i32, y: i32, z: i32, across: f32, along: f32, seed: u32) -> f32 {
+    mix(mix(chance_at(x, y, z, seed), chance_at(x + 1, y, z, seed), across), mix(chance_at(x, y + 1, z, seed), chance_at(x + 1, y + 1, z, seed), across), along)
+}
+
+/// The square of a place, and how far the place is in it.
+fn part_of(value: f32, wide: f32) -> (i32, f32) {
+    let whole = floor_whole(value / wide)
+    (whole, eased(value / wide - whole.to_f32()))
+}
+
+fn block_part(value: i32, wide: i32) -> (i32, f32) {
+    let rest = wrap_whole(value, wide)
+    ((value - rest) / wide, eased(rest.to_f32() / wide.to_f32()))
+}
+
+fn Noise.sum(me: Noise, layer: |u32, f32| -> f32) -> f32 {
+    let (sum, much, all, wide) = (0.0f32, 1.0f32, 0.0f32, me.wide)
+    for i in 0..std.num.max(me.layers, 1) {
+        sum += layer(i, wide) * much
+        all += much
+        much *= 0.5
+        wide *= 0.5
+    }
+    sum / all
+}
+
+/// On a plane: `geo.Noise { seed, wide: 40.0, layers: 4 }.flat(x, z)`.
+pub fn Noise.flat(me: Noise, x: f32, y: f32) -> f32 {
+    me.sum() { i, wide =>
+        let ((cx, across), (cy, along)) = (part_of(x, wide), part_of(y, wide))
+        plate(cx, cy, 0, across, along, me.seed + i)
+    }
+}
+
+/// In space.
+pub fn Noise.deep(me: Noise, at: Vec3) -> f32 {
+    me.sum() { i, wide =>
+        let ((cx, across), (cy, along), (cz, up)) = (part_of(at.x, wide), part_of(at.y, wide), part_of(at.z, wide))
+        mix(plate(cx, cy, cz, across, along, me.seed + i), plate(cx, cy, cz + 1, across, along, me.seed + i), up)
+    }
+}
+
+/// On a plane of blocks: exact also far from the middle, where parts of a metre get lost. `wide` counts as a whole number of blocks.
+pub fn Noise.flat_block(me: Noise, x: i32, y: i32) -> f32 {
+    me.sum() { i, wide =>
+        let whole = std.num.max(wide.to_i32(), 1)
+        let ((cx, across), (cy, along)) = (block_part(x, whole), block_part(y, whole))
+        plate(cx, cy, 0, across, along, me.seed + i)
+    }
+}
+
+/// In a space of blocks.
+pub fn Noise.deep_block(me: Noise, x: i32, y: i32, z: i32) -> f32 {
+    me.sum() { i, wide =>
+        let whole = std.num.max(wide.to_i32(), 1)
+        let ((cx, across), (cy, along), (cz, up)) = (block_part(x, whole), block_part(y, whole), block_part(z, whole))
+        mix(plate(cx, cy, cz, across, along, me.seed + i), plate(cx, cy, cz + 1, across, along, me.seed + i), up)
+    }
+}

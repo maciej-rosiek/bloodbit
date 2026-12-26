@@ -159,6 +159,14 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.
 
+## Chance and noise
+
+- `app.chance.single()` is a number from 0 up to 1, `app.chance.within(1, 7)` a whole one from 1 to 6. `tools/bit` and tests give the same numbers each time.
+- `(geo.Noise { seed, wide: 40.0, layers: 4 }).flat(x, z)` is soft noise from 0 to 1 for hills, `.deep(place)` for caves and clouds. `wide` is the distance over which it changes; each further
+  layer is half as wide and counts half. For lands of blocks take `.flat_block(x, y)` and `.deep_block(x, y, z)`: they count in whole numbers and stay exact far from the middle.
+- `geo.chance_at(x, y, z, seed)` is a number that belongs to a square or a block, for trees and stones. All of them give the same numbers on all systems, so a saved game needs only the seed and what
+  the player changed. See [`examples/tarn/land.blood`](../examples/tarn/land.blood).
+
 ## Tests of the rules
 
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has

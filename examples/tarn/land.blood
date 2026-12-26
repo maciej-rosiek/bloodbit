@@ -13,44 +13,16 @@ pub const REGION: i32 = 32
 /// `tops`: how high the ground was before anybody dug.
 struct Region { tops: Vec<u8>, lamps: Vec<voxel.Spot> = [], lake: Option<bloodbit.Node> = Option.None }
 
-@overflow(wrap)
-fn chance_at(x: i32, y: i32, z: i32, seed: u32) -> f32 {
-    let h = x.to_u32() * 374761393 + z.to_u32() * 668265263 + y.to_u32() * 3266489917 + seed * 2246822519
-    h = (h ^ h >> 13) * 1274126177
-    ((h ^ h >> 16) & 65535).to_f32() / 65536.0
-}
-
-fn soft(t: f32) -> f32 { t * t * (3.0 - 2.0 * t) }
-
 /// Soft hills of so many blocks, between 0 and 1.
-fn hills(x: i32, z: i32, wide: i32, seed: u32) -> f32 {
-    let (cx, cz) = (x / wide, z / wide)
-    let across = soft((x % wide).to_f32() / wide.to_f32())
-    let along = soft((z % wide).to_f32() / wide.to_f32())
-    bloodbit.mix(bloodbit.mix(chance_at(cx, 0, cz, seed), chance_at(cx + 1, 0, cz, seed), across), bloodbit.mix(chance_at(cx, 0, cz + 1, seed), chance_at(cx + 1, 0, cz + 1, seed), across), along)
-}
-
-/// The same in three dimensions.
-fn clouds(x: i32, y: i32, z: i32, wide: i32, seed: u32) -> f32 {
-    let (cx, cy, cz) = (x / wide, y / wide, z / wide)
-    let across = soft((x % wide).to_f32() / wide.to_f32())
-    let up = soft((y % wide).to_f32() / wide.to_f32())
-    let along = soft((z % wide).to_f32() / wide.to_f32())
-    let layer = [0.0f32, 0.0]
-    for i in 0..2u64 {
-        let y = cy + i.to_i32()
-        layer[i] = bloodbit.mix(bloodbit.mix(chance_at(cx, y, cz, seed), chance_at(cx + 1, y, cz, seed), across), bloodbit.mix(chance_at(cx, y, cz + 1, seed), chance_at(cx + 1, y, cz + 1, seed), across), along)
-    }
-    bloodbit.mix(layer[0], layer[1], up)
-}
+fn hills(x: i32, z: i32, wide: f32, seed: u32) -> f32 { (geo.Noise { seed, wide }).flat_block(x, z) }
 
 /// The highest block of the ground.
 pub fn height(x: i32, z: i32, seed: u32) -> i32 {
-    let broad = hills(x, z, 170, seed + 1)
-    let ridge = bloodbit.clamp((hills(x, z, 210, seed + 2) - 0.56) / 0.44, 0.0, 1.0)
-    let rough = hills(x, z, 46, seed + 3)
+    let broad = hills(x, z, 170.0, seed + 1)
+    let ridge = bloodbit.clamp((hills(x, z, 210.0, seed + 2) - 0.56) / 0.44, 0.0, 1.0)
+    let rough = hills(x, z, 46.0, seed + 3)
     let rim = bloodbit.clamp(std.num.min(std.num.min(x, z), std.num.min(WIDE - 1 - x, WIDE - 1 - z)).to_f32() / 160.0, 0.0, 1.0)
-    let high = 9.0 + 34.0 * broad + 9.0 * rough + 3.0 * hills(x, z, 15, seed + 4) + ridge * (34.0 + 34.0 * rough)
+    let high = 9.0 + 34.0 * broad + 9.0 * rough + 3.0 * hills(x, z, 15.0, seed + 4) + ridge * (34.0 + 34.0 * rough)
     (10.0 + (std.f32.min(high, 82.0) - 10.0) * rim).to_i32()
 }
 
@@ -61,9 +33,11 @@ const LEVELS: i32 = 20
 
 fn Caves.new(corner: voxel.Spot, seed: u32) -> Caves {
     let numbers: Vec<geo.Vec2> = []
+    let one = geo.Noise { seed: seed + 10, wide: 22.0 }
+    let other = geo.Noise { seed: seed + 11, wide: 22.0 }
     for x in 0..9i32 { for z in 0..9i32 { for y in 0..LEVELS {
         let at = corner.add(voxel.spot(x * LATTICE, y * LATTICE, z * LATTICE))
-        numbers.push(geo.vec2(clouds(at.x, at.y * 3 / 2, at.z, 22, seed + 10), clouds(at.x, at.y * 3 / 2, at.z, 22, seed + 11)))
+        numbers.push(geo.vec2(one.deep_block(at.x, at.z, at.y * 3 / 2), other.deep_block(at.x, at.z, at.y * 3 / 2)))
     } } }
     Caves { numbers }
 }
@@ -111,13 +85,13 @@ fn raise(mut land: voxel.Grid, rx: i32, rz: i32, seed: u32) -> Vec<u8> {
 
 fn veins(mut land: voxel.Grid, corner: voxel.Spot, rx: i32, rz: i32, seed: u32) {
     for i in 0..26i32 {
-        let roll = [{ chance_at(rx * 31 + i, n.to_i32(), rz, seed + 30) } for n in 0..3u64]
+        let roll = [{ geo.chance_at(rx * 31 + i, rz, n.to_i32(), seed + 30) } for n in 0..3u64]
         let y = 3 + (roll[1] * roll[1] * 60.0).to_i32()
         let block = if y < 17 && i % 4 == 0 { CRYSTAL } else if y < 36 && i % 4 == 1 { COPPER } else { EMBER }
         let at = corner.add(voxel.spot(3 + (roll[0] * 26.0).to_i32(), y, 3 + (roll[2] * 26.0).to_i32()))
         for n in 0..6i32 {
             if land.get(at) == SLATE { land.set(at, block) }
-            let step = (chance_at(at.x + n, at.y, at.z, seed + 31) * 6.0).to_i32()
+            let step = (geo.chance_at(at.x + n, at.z, at.y, seed + 31) * 6.0).to_i32()
             at = at.add(match step { 0 => voxel.spot(1, 0, 0), 1 => voxel.spot(-1, 0, 0), 2 => voxel.spot(0, 1, 0), 3 => voxel.spot(0, -1, 0), 4 => voxel.spot(0, 0, 1), _ => voxel.spot(0, 0, -1) })
         }
     }
@@ -125,15 +99,15 @@ fn veins(mut land: voxel.Grid, corner: voxel.Spot, rx: i32, rz: i32, seed: u32) 
 
 fn grow(mut land: voxel.Grid, corner: voxel.Spot, tops: [u8], rx: i32, rz: i32, seed: u32) {
     for i in 0..9i32 {
-        let (u, v) = (chance_at(rx * 17 + i, 1, rz, seed + 40), chance_at(rx * 17 + i, 2, rz, seed + 40))
+        let (u, v) = (geo.chance_at(rx * 17 + i, rz, 1, seed + 40), geo.chance_at(rx * 17 + i, rz, 2, seed + 40))
         let (x, z) = (4 + (u * 24.0).to_i32(), 4 + (v * 24.0).to_i32())
         let at = corner.add(voxel.spot(x, tops[(x * REGION + z).to_u64()].to_i32(), z))
         if land.get(at) != TURF || land.get(at.add(voxel.spot(0, 1, 0))) != 0 { continue }
-        let wood = hills(at.x, at.z, 80, seed + 41)
+        let wood = hills(at.x, at.z, 80.0, seed + 41)
         if i >= 7 { land.set(at.add(voxel.spot(0, 1, 0)), BUSH); continue }
-        if chance_at(at.x, 3, at.z, seed + 42) > wood * 1.3 { continue }
-        let hue = hills(at.x, at.z, 60, seed + 43) + 0.25 * (chance_at(at.x, 4, at.z, seed) - 0.5)
-        plant(mut land, at.add(voxel.spot(0, 1, 0)), 6 + (chance_at(at.x, 5, at.z, seed) * 5.0).to_i32(), if hue < 0.42 { CORAL } else if hue < 0.62 { AMBER } else { VIOLET })
+        if geo.chance_at(at.x, at.z, 3, seed + 42) > wood * 1.3 { continue }
+        let hue = hills(at.x, at.z, 60.0, seed + 43) + 0.25 * (geo.chance_at(at.x, at.z, 4, seed) - 0.5)
+        plant(mut land, at.add(voxel.spot(0, 1, 0)), 6 + (geo.chance_at(at.x, at.z, 5, seed) * 5.0).to_i32(), if hue < 0.42 { CORAL } else if hue < 0.62 { AMBER } else { VIOLET })
     }
 }
 

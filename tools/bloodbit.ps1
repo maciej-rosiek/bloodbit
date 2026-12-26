@@ -19,6 +19,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $root = Split-Path -Parent $PSScriptRoot
+$from = $PWD
 $tools = Join-Path $root ".tools"
 $bloodVersion = "0.0.23"
 $glslangVersion = "16.7.0"
@@ -128,7 +129,8 @@ function Start-Assets([string[]]$words) {
     $env:BLOODBIT_HOME = $root
     $env:BLOODBIT_READER = $reader
     $env:BLOODBIT_LOOK = "$root\dist\look.exe"
-    & "$root\dist\bring.exe" @words
+    Push-Location $from
+    try { & "$root\dist\bring.exe" @words } finally { Pop-Location }
 }
 
 function Start-Bit([string[]]$words) {
