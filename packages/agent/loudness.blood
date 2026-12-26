@@ -1,0 +1,100 @@
+/// What the numbers of a sound say to ears: how loud each turn is, high and low, and whether something else covers it.
+namespace agent
+
+/// The numbers for each loudspeaker in one turn of 1/60 s.
+const TURN_NUMBERS: u64 = 735
+const EAR_RATE: f32 = 44100.0
+/// The middles of the bands in which ears tell sounds apart.
+const BANDS: [f32; 7] = [90.0, 200.0, 450.0, 1000.0, 2200.0, 4800.0, 10000.0]
+/// Ears still hear a sound that has this part of the power of the others in the same band: 10 decibels less.
+const HEARD_BESIDE: f32 = 0.1
+/// Power below this is silence: 60 decibels under the loudest.
+const NO_POWER: f32 = 0.000001
+
+/// One sound, turn by turn. `peak` can be more than 1, which a loudspeaker cannot play.
+struct Strip { peaks: Vec<f32> = [], power: Vec<[f32; 7]> = [] }
+
+/// Lets only one band through (a resonance of the second order).
+@derive(Copy) struct Sieve { near: f32, back1: f32, back2: f32, in1: f32 = 0.0, in2: f32 = 0.0, out1: f32 = 0.0, out2: f32 = 0.0 }
+
+fn sieve(middle: f32) -> Sieve {
+    let turn = 6.2831855 * middle / EAR_RATE
+    let wide = std.f32.sin(turn) * 0.5
+    Sieve { near: wide / (1.0 + wide), back1: 2.0 * std.f32.cos(turn) / (1.0 + wide), back2: (wide - 1.0) / (1.0 + wide) }
+}
+
+fn Sieve.next(mut me: Sieve, value: f32) -> f32 {
+    let out = me.near * (value - me.in2) + me.back1 * me.out1 + me.back2 * me.out2
+    me.in2 = me.in1
+    me.in1 = value
+    me.out2 = me.out1
+    me.out1 = out
+    out
+}
+
+/// `numbers` has left and right in turns.
+fn strip_of(numbers: [f32]) -> Strip {
+    let strip = Strip {}
+    let sieves = [sieve(one) for one in BANDS]
+    for turn in 0..numbers.len() / (TURN_NUMBERS * 2) {
+        let peak: f32 = 0.0
+        let power: [f32; 7] = [0.0; 7]
+        let start = turn * TURN_NUMBERS * 2
+        for i in start..start + TURN_NUMBERS * 2 { peak = std.f32.max(peak, std.f32.abs(numbers[i])) }
+        let calm = peak == 0.0 && (strip.peaks.len() == 0 || strip.peaks[strip.peaks.len() - 1] == 0.0)
+        if !calm {
+            for k in 0..BANDS.len() {
+                let sum: f32 = 0.0
+                for i in 0..TURN_NUMBERS { let one = sieves[k].next((numbers[start + i * 2] + numbers[start + i * 2 + 1]) * 0.5); sum += one * one }
+                power[k] = sum / TURN_NUMBERS.to_f32()
+            }
+        }
+        strip.peaks.push(peak)
+        strip.power.push(power)
+    }
+    strip
+}
+
+fn sum_of(power: [f32; 7]) -> f32 { let sum: f32 = 0.0; for one in power { sum += one }; sum }
+
+/// Whether ears hear `one` in this turn beside all others: in one of the bands that make up most of it.
+fn heard_beside(one: [f32; 7], others: [f32; 7]) -> bool {
+    let whole = sum_of(one)
+    if whole < NO_POWER { return false }
+    for k in 0..7u64 { if one[k] > whole * 0.15 && one[k] > others[k] * HEARD_BESIDE { return true } }
+    false
+}
+
+/// The turns from `begin` in which a sound is loud, measured on itself: at least a tenth of its own loudest power.
+fn loud_turns(strip: Strip, begin: u64, end: u64) -> Vec<u64> {
+    let most: f32 = 0.0
+    for i in begin..std.num.min(end, strip.power.len()) { most = std.f32.max(most, sum_of(strip.power[i])) }
+    if most < NO_POWER { return [] }
+    [i for i in begin..std.num.min(end, strip.power.len()) if sum_of(strip.power[i]) > most * 0.1]
+}
+
+/// The strip that has the most power in these turns, without `own`.
+fn loudest_of(strips: [Strip], own: u64, turns: [u64]) -> Option<u64> {
+    let (best, most): (Option<u64>, f32) = (.None, 0.0)
+    for i in 0..strips.len() {
+        if i == own { continue }
+        let sum: f32 = 0.0
+        for turn in turns { if turn < strips[i].power.len() { sum += sum_of(strips[i].power[turn]) } }
+        if sum > most { most = sum; best = .Some(i) }
+    }
+    best
+}
+
+/// In how large a part of these turns the sound is heard beside the others.
+fn heard_share(strips: [Strip], own: u64, turns: [u64]) -> f64 {
+    let heard: u64 = 0
+    for turn in turns {
+        let others: [f32; 7] = [0.0; 7]
+        for i in 0..strips.len() { if i != own && turn < strips[i].power.len() { for k in 0..7u64 { others[k] += strips[i].power[turn][k] } } }
+        if heard_beside(strips[own].power[turn], others) { heard += 1 }
+    }
+    heard.to_f64() / std.num.max(turns.len(), 1).to_f64()
+}
+
+/// Decibels under the loudest that a loudspeaker can play, of a power.
+fn decibels_of(power: f32) -> f64 { if power < 0.0000000001 { -100.0 } else { std.f64.ln(power.to_f64()) * 4.342944819 } }

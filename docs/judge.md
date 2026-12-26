@@ -53,3 +53,34 @@ $ tools/bit coins hold Right 1.2 wait 1 feel hit found
 
 A jolt is a sudden movement of the camera or of a thing. A flash is a change of the window that is much larger than in the turns before. `feel.hits` counts the changes;
 `feel.hits.silent`, `still` and `plain` count those without a sound, a jolt and a flash: `expect feel.hits.silent = 0`.
+
+## Ears: what a player heard
+
+`tools/bit GAME hear` lists what sounds now. `tools/bit GAME hear all` listens to all from the start to the present moment, mixes it again for each sound alone, and compares:
+
+```
+$ tools/bit platformer hold Right 2 do jump wait 1 hear all
+all: the peak is 0.49 (more than 1 clips), -17 dB in the mean while something sounds
+sounds.coin (sound 1): 1 times, up to -6 dB
+sounds.hurt (sound 2): 1 times, up to -12 dB
+sounds.jump (sound 0): 1 times, up to -12 dB
+changed without a sound: round.hero.landed at 2.33 s
+picture dist/live/platformer/1.png 732x130, loudness from 0 to 3.05 s, red where it clips, a white line where a sound begins. From the top: all, sounds.coin (sound 1), ...
+actions without a sound, pressed now for 0.5 s: again
+```
+
+- **It clips**: the sum of all sounds is more than a loudspeaker can play, and it crackles. The line names the sounds of that moment.
+- **Covered by**: in most of its loud moments a sound is more than 10 dB below another one of the same height, so nobody hears it.
+- **Loud only 0.12 s after it was asked for**: the file begins with silence. Cut it. When the game itself asks too late, `feel hit PATH` tells the turns between the change and its sound.
+- **Never heard**: too far from the ears, volume 0, or an empty file.
+- **Changed without a sound**: values that change less than once in a second, such as a score or a life, with nothing that began within 0.2 s. Not each of them needs a sound.
+- **Actions without a sound** are pressed at the present moment. A jump in the air makes none, so stand where it counts.
+
+| Value | What it is |
+| --- | --- |
+| `hear.peak`, `hear.clipped` | the highest number (1 is full), and the turns above it |
+| `hear.loudness` | decibels in the mean while something sounds |
+| `hear.sounds`, `hear.covered`, `hear.late` | different sounds, times that one was covered, sounds that begin late |
+| `hear.unsaid`, `hear.quiet` | changes without a sound, actions without a sound |
+
+[The test of coins](../examples/coins/test.txt) has `expect hear.peak < 1` and `expect hear.unsaid = 0`.

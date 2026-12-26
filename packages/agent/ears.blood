@@ -1,0 +1,285 @@
+/// `hear all`: what a player heard from the start to this moment, in numbers and as a picture.
+namespace agent
+
+/// All voices of one sound. The parts of one piece of music are one lane.
+struct Lane { name: str, clips: Vec<u64> = [], voices: std.Set<u64> = std.Set.new(), begins: Vec<u64> = [], loops: bool = false, live: bool = false }
+
+/// A sound that begins so many turns after its order is late.
+const TOO_LATE: u64 = 4
+/// A sound that is heard in less than this part of its loud turns is covered.
+const COVERED: f64 = 0.25
+/// A sound within so many turns after a change belongs to it.
+const BELONGS: u64 = 12
+/// Some games have so many values that nobody can read them in each turn.
+const READING_TIME: u64 = 10000000000
+const ACTIONS_TIME: u64 = 30000000000
+const LANE_HIGH: u64 = 26
+const PICTURE_WIDE: u64 = 900
+const SHOWN_LANES: u64 = 20
+
+fn Run.clip_name<G>(me: Run<G>, clip: u64) -> str {
+    let index = clip / 2
+    let path = if index < me.play.app.sounds.clips.len() { me.play.app.sounds.clips[index].path.clone() } else { "" }
+    if path == "" { "sound $index" } else { path }
+}
+
+/// A sound that the game made of numbers has only a number: the field that keeps it says more.
+fn Run.sound_words<G>(me: Run<G>, name: str) -> str {
+    if !name.starts_with("sound ") { return name.clone() }
+    named_sound(name, me.facts())
+}
+
+fn named_sound(name: str, facts: Facts) -> str {
+    if !name.starts_with("sound ") { return name.clone() }
+    let number = std.num.parse_u64(name[6..name.len()]) ?? return name.clone()
+    for one in facts.sounds { if one.1.to_u64() == number { return "${one.0} (sound $number)" } }
+    name.clone()
+}
+
+/// Puts the voices of these orders into lanes.
+fn Run.sort_orders<G>(me: Run<G>, mut lanes: Vec<Lane>, orders: [sound.Order], turn: u64, together: bool) {
+    for order in orders {
+        match order {
+            .Start { voice, clip, .. } => {
+                let name = if together { "music" } else { me.clip_name(clip) }
+                put_voice(mut lanes, name, clip, voice, turn)
+            }
+            .StartWith { voice, clip, .. } => put_voice(mut lanes, "music", clip, voice, turn),
+            .Together(all) => me.sort_orders(mut lanes, all, turn, true),
+            .Live(_) => { if !lanes.any({ (one: Lane) -> bool => one.live }) { lanes.push(Lane { name: "live", live: true, loops: true, begins: [turn] }) } }
+            _ => {}
+        }
+    }
+}
+
+fn put_voice(mut lanes: Vec<Lane>, name: str, clip: u64, voice: u64, turn: u64) {
+    let found: Option<u64> = .None
+    for i in 0..lanes.len() { if lanes[i].name == name { found = .Some(i) } }
+    let at = found ?? { lanes.push(Lane { name: name.clone() }); lanes.len() - 1 }
+    if !lanes[at].clips.contains(clip) { lanes[at].clips.push(clip) }
+    let _ = lanes[at].voices.insert(voice)
+    if lanes[at].begins.len() == 0 || lanes[at].begins[lanes[at].begins.len() - 1] != turn { lanes[at].begins.push(turn) }
+    if clip % 2 == 1 || name == "music" { lanes[at].loops = true }
+}
+
+/// The orders that concern one lane.
+fn Lane.own(me: Lane, orders: [sound.Order]) -> Vec<sound.Order> {
+    let kept: Vec<sound.Order> = []
+    for order in orders {
+        let mine = match order {
+            .Load { clip, .. } => me.clips.contains(clip),
+            .Buses(_) => true,
+            .Live(_) => me.live,
+            .Start { voice, .. } => me.voices.contains(voice),
+            .StartWith { voice, .. } => me.voices.contains(voice),
+            .Level { voice, .. } => me.voices.contains(voice),
+            .Pause { voice, .. } => me.voices.contains(voice),
+            .Stop(voice) => me.voices.contains(voice),
+            .Together(all) => { let part = me.own(all); if part.len() > 0 { kept.push(.Together(part)) }; false }
+        }
+        if mine { kept.push(order.clone()) }
+    }
+    kept
+}
+
+/// Mixes the orders of all turns again, for one lane or for all.
+fn strip_of_orders(turns: [Vec<sound.Order>], lane: Option<Lane>) -> Strip {
+    let recorder = sound.Recorder.new()
+    recorder.mixer.measures = true
+    for orders in turns { let _ = recorder.record(if lane is .Some(lane) { lane.own(orders) } else { orders.clone() }, SECONDS) }
+    strip_of(recorder.taped)
+}
+
+/// A value that counts or names something, and no place, no time and no number of a thing in the engine.
+fn is_event(path: str, value: str) -> bool {
+    if path.contains("[") || value.contains(" ") || value == "" { return false }
+    for end in ["index", "age", "number", "time", "turn", "frame", ".len", "seed", "state"] { if path.ends_with(end) { return false } }
+    true
+}
+
+fn second_of(turn: u64) -> str { "${rounded(turn.to_f64() * SECONDS, 2)} s" }
+fn seconds_of_all(turns: [u64]) -> str { let shown = [second_of(one) for one in turns[0..std.num.min(turns.len(), 4)]]; "${std.text.join(shown, ", ")}${if turns.len() > 4 { " and ${turns.len() - 4} more" } else { "" }}" }
+
+fn Run.hears<G>(mut me: Run<G>, name: str, value: f64) { me.felt.push(("hear.$name", value)) }
+
+fn Run.hear_all<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let stand = me.stand()
+    me.felt.retain { one => !one.0.starts_with("hear.") }
+    me.start(lines)?
+    let turns: Vec<Vec<sound.Order>> = []
+    let lanes: Vec<Lane> = []
+    let begins: Vec<u64> = []
+    let old: std.Map<str, str> = std.Map.new()
+    let changes: std.Map<str, Vec<u64>> = std.Map.new()
+    let measures: std.Set<str> = std.Set.new()
+    let reading: u64 = 0
+    me.play.listens = true
+    for i in 0..stand.turn {
+        me.one_turn(lines, watch)?
+        let orders = std.mem.take(mut me.play.ordered)
+        me.sort_orders(mut lanes, orders, i, false)
+        turns.push(move orders)
+        if me.play.begun.len() > 0 { begins.push(i) }
+        if reading > READING_TIME { continue }
+        let before_reading = std.sys.Clock.now()
+        let facts = me.facts()
+        reading += std.sys.Clock.now() - before_reading
+        for one in facts.all {
+            if !is_event(one.path, one.value) || measures.contains(one.path) { continue }
+            // With a point in it, it is a measure that grows, and no event.
+            if number_in(one.value) is .Some(_) && one.value.contains(".") { let _ = measures.insert(one.path.clone()); let _ = changes.remove(one.path); continue }
+            if old.lookup(one.path) is .Some(before) && before != one.value && one.value != "false" { let all = changes.lookup(one.path) ?? []; all.push(i); changes.insert(one.path.clone(), all) }
+            old.insert(one.path.clone(), one.value.clone())
+        }
+    }
+    me.play.listens = false
+    let facts = me.facts()
+    for i in 0..lanes.len() { lanes[i].name = named_sound(lanes[i].name, facts) }
+    if stand.turn == 0 { fail Trouble { message: "`hear all` listens from the start to this moment, and nothing was played yet" } }
+    let whole = strip_of_orders(turns, .None)
+    let strips = [strip_of_orders(turns, .Some(lane.clone())) for lane in lanes]
+    me.tell_whole(whole, strips, lanes)
+    me.tell_lanes(strips, lanes)
+    if reading > READING_TIME { me.say("careful: this game has very many values, so only its first turns tell what changed without a sound") }
+    me.tell_silence(begins, changes, stand.turn)
+    if lanes.len() > 0 { let what = "loudness from 0 to ${second_of(stand.turn)}, red where it clips, a white line where a sound begins. From the top: all${std.text.join([", ${one.name}" for one in lanes[0..std.num.min(lanes.len(), SHOWN_LANES)]], "")}"; me.show(sound_sheet(whole, strips, lanes), "", what) }
+    me.tell_quiet_actions(Stand { places: false, ..stand.clone() }, lines, watch)?
+    me.go_back(stand, lines, watch)?
+}
+
+fn Run.tell_whole<G>(mut me: Run<G>, whole: Strip, strips: [Strip], lanes: [Lane]) {
+    let peak: f32 = 0.0
+    let power: f32 = 0.0
+    let sounding: u64 = 0
+    let clipped: Vec<u64> = []
+    for i in 0..whole.peaks.len() {
+        peak = std.f32.max(peak, whole.peaks[i])
+        if whole.peaks[i] > 1.0 { clipped.push(i) }
+        if sum_of(whole.power[i]) > NO_POWER { power += sum_of(whole.power[i]); sounding += 1 }
+    }
+    me.hears("peak", peak.to_f64())
+    me.hears("clipped", clipped.len().to_f64())
+    if sounding == 0 { me.say("all: nothing is heard"); return }
+    let loud = decibels_of(power / sounding.to_f32())
+    me.hears("loudness", loud)
+    let clips = if clipped.len() == 0 { "" } else {
+        let owners: Vec<str> = []
+        for i in 0..strips.len() { if strips[i].peaks[clipped[0]] > 0.2 { owners.push(lanes[i].name.clone()) } }
+        "; it clips in ${clipped.len()} turns, first at ${second_of(clipped[0])} with ${std.text.join(owners, ", ")}: make them quieter, or give `Group {}` a `Limiter`"
+    }
+    me.say("all: the peak is ${rounded(peak.to_f64(), 2)} (more than 1 clips), ${rounded(loud, 0)} dB in the mean while something sounds$clips")
+}
+
+fn Run.tell_lanes<G>(mut me: Run<G>, strips: [Strip], lanes: [Lane]) {
+    let (covered, late) = (0u64, 0u64)
+    for i in 0..lanes.len() {
+        let lane = lanes[i]
+        let strip = strips[i]
+        let peak: f32 = 0.0
+        for one in strip.peaks { peak = std.f32.max(peak, one) }
+        let words: Vec<str> = ["${lane.name}: ${if lane.loops { "from ${second_of(lane.begins[0])}" } else { "${lane.begins.len()} times" }}, up to ${rounded(decibels_of(peak * peak), 0)} dB"]
+        if peak < 0.001 { words.push("never heard: too far away, too quiet or an empty file") } else {
+            let under: Vec<u64> = []
+            let by: Vec<str> = []
+            let slowest: u64 = 0
+            for k in 0..lane.begins.len() {
+                if lane.loops && k > 0 { break }
+                let end = if lane.loops || k + 1 == lane.begins.len() { strip.peaks.len() } else { lane.begins[k + 1] }
+                let loud = loud_turns(strip, lane.begins[k], end)
+                if loud.len() == 0 { continue }
+                if !lane.loops && end - lane.begins[k] > TOO_LATE { slowest = std.num.max(slowest, loud[0] - lane.begins[k]) }
+                if heard_share(strips, i, loud) >= COVERED { continue }
+                under.push(lane.begins[k])
+                if loudest_of(strips, i, loud) is .Some(other) && !by.contains(lanes[other].name) { by.push(lanes[other].name.clone()) }
+            }
+            if under.len() > 0 { covered += under.len(); words.push("covered by ${std.text.join(by, ", ")} at ${seconds_of_all(under)}") }
+            if slowest >= TOO_LATE { late += 1; words.push("loud only ${in_seconds(slowest)} after it was asked for: its file begins with silence or grows slowly") }
+        }
+        if i < SHOWN_LANES { me.say(std.text.join(words, ", ")) }
+    }
+    if lanes.len() > SHOWN_LANES { me.say("and ${lanes.len() - SHOWN_LANES} more sounds") }
+    me.hears("sounds", lanes.len().to_f64())
+    me.hears("covered", covered.to_f64())
+    me.hears("late", late.to_f64())
+}
+
+/// The values of the game that changed now and then, and when nothing was heard with it.
+fn Run.tell_silence<G>(mut me: Run<G>, begins: [u64], changes: std.Map<str, Vec<u64>>, turns: u64) {
+    let paths: Vec<str> = []
+    for path in changes.keys_view() { paths.push(path.clone()) }
+    paths.sort()
+    let unsaid: u64 = 0
+    let told: Vec<str> = []
+    for path in paths {
+        let all = changes.lookup(path) ?? []
+        if all.len() > 2 + turns / 60 { continue }
+        let silent: Vec<u64> = []
+        for one in all {
+            let heard = false
+            for begin in begins { if begin + 1 >= one && begin <= one + BELONGS { heard = true } }
+            if !heard { silent.push(one) }
+        }
+        if silent.len() == 0 { continue }
+        unsaid += silent.len()
+        told.push("$path at ${seconds_of_all(silent)}")
+    }
+    me.hears("unsaid", unsaid.to_f64())
+    if told.len() > 0 { me.say("changed without a sound: ${std.text.join(told[0..std.num.min(told.len(), 8)].to_vec(), "; ")}${if told.len() > 8 { " and ${told.len() - 8} more values" } else { "" }}") }
+}
+
+fn Run.tell_quiet_actions<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let names = [name.clone() for (name, means) in me.play.app.input.means.entries() if means.keys.len() + means.mouse.len() + means.pad.len() > 0]
+    names.sort()
+    let quiet: Vec<str> = []
+    if names.len() > 0 {
+        let began = std.sys.Clock.now()
+        let still = me.trace(stand, [], PRESSED + ANSWERS, 0, lines, watch)?
+        for name in names {
+            if std.sys.Clock.now() - began > ACTIONS_TIME { me.say("careful: no time was left to press all actions; begin nearer to the start of the game"); break }
+            let (begin, end) = hands_for(me.play.app, name)?
+            let pressed = me.trace(stand, [(0, begin.clone()), (PRESSED, end.clone())], PRESSED + ANSWERS, 0, lines, watch)?
+            if first_sound(still, pressed) is .None { quiet.push(name.clone()) }
+        }
+    }
+    me.hears("quiet", quiet.len().to_f64())
+    if quiet.len() > 0 { me.say("actions without a sound, pressed now for ${in_seconds(PRESSED)}: ${std.text.join(quiet, ", ")}") }
+}
+
+/// The loudness over the time: a row for all, and one for each sound.
+fn sound_sheet(whole: Strip, strips: [Strip], lanes: [Lane]) -> Sheet {
+    let count = whole.peaks.len()
+    let shown = std.num.min(strips.len(), SHOWN_LANES)
+    let (width, first) = (std.num.max(std.num.min(count * 4, PICTURE_WIDE), 200), LANE_HIGH * 2)
+    let height = first + shown * LANE_HIGH
+    let sheet = Sheet { width, height, bytes: Vec.filled(width * height * 4, 255u8) }
+    for y in 0..height { for x in 0..width { let line = y >= first && (y - first) % LANE_HIGH == 0 || y == first; sheet.dot(x, y, if line { 0x4a5058 } else { 0x1c1f24 }) } }
+    let columns = [(x * count / width, std.num.max((x + 1) * count / width, x * count / width + 1)) for x in 0..width]
+    for x in 0..width {
+        sheet.bar(x, 0, first, loudest_in(whole.peaks, columns[x]), 0x8fd3ff)
+        for i in 0..shown {
+            sheet.bar(x, first + i * LANE_HIGH, LANE_HIGH, loudest_in(strips[i].peaks, columns[x]), if i % 2 == 0 { 0xffc46b } else { 0x9be28f })
+            for begin in lanes[i].begins { if begin >= columns[x].0 && begin < columns[x].1 { for y in 1..LANE_HIGH / 3 { sheet.dot(x, first + i * LANE_HIGH + y, 0xffffff) } } }
+        }
+    }
+    sheet
+}
+
+fn loudest_in(peaks: [f32], turns: (u64, u64)) -> f32 { let most: f32 = 0.0; for i in turns.0..std.num.min(turns.1, peaks.len()) { most = std.f32.max(most, peaks[i]) }; most }
+
+fn Sheet.dot(mut me: Sheet, x: u64, y: u64, colour: u32) {
+    let at = (y * me.width + x) * 4
+    me.bytes[at] = (colour >> 16).to_u8()
+    me.bytes[at + 1] = (colour >> 8 & 255).to_u8()
+    me.bytes[at + 2] = (colour & 255).to_u8()
+}
+
+/// A bar from the lower side of its row: full at 1, and empty at 48 decibels less.
+fn Sheet.bar(mut me: Sheet, x: u64, top: u64, high: u64, peak: f32, colour: u32) {
+    if peak <= 0.0 { return }
+    let share = geo.clamp(1.0 + (decibels_of(peak * peak) / 48.0).to_f32(), 0.0, 1.0)
+    let long = (share * (high - 3).to_f32()).to_u64()
+    for i in 0..long { me.dot(x, top + high - 1 - i, if peak > 1.0 { 0xff4d4d } else { colour }) }
+}
+
+/// A line of `hear`, `sound 8: -18 dB, left`, with the name that the game gives to the sound.
+fn Run.heard_line<G>(me: Run<G>, line: str) -> str { let end = line.find(": ") ?? return line.clone(); "${me.sound_words(line[0..end].clone())}${line[end..line.len()]}" }

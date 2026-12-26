@@ -15,7 +15,10 @@ const SEARCH: u64 = 240
 const NOTICED: u64 = 20
 const SHOWN_ACTIONS: u64 = 10
 /// After so long no new part of the measurement begins.
-const FEEL_TIME: u64 = 70000000000
+const SLOW_READING: u64 = 60000000
+const FEEL_TIME: u64 = 80000000000
+/// An action needs up to so many tries.
+const ACTION_TRIES: u64 = 16
 
 const WAYS: [(str, geo.Vec2); 4] = [("Right", geo.Vec2 { x: 1.0, y: 0.0 }), ("Up", geo.Vec2 { x: 0.0, y: 1.0 }), ("Left", geo.Vec2 { x: -1.0, y: 0.0 }), ("Down", geo.Vec2 { x: 0.0, y: -1.0 })]
 
@@ -93,8 +96,9 @@ fn far_words(value: f64, flat: bool) -> str { if flat { rounded(value, 1) } else
 
 fn Run.felt_as<G>(me: Run<G>, path: str) -> str fails { Trouble } {
     let known: Vec<str> = []
-    for (name, value) in me.felt { if name == path { return rounded(value, 3) }; known.push(name.clone()) }
-    fail Trouble { message: if known.len() == 0 { "`$path` needs a `feel` before it" } else { "no `$path`; there are: ${std.text.join(known, " ")}" } }
+    let step = if path.starts_with("hear.") { "hear" } else { "feel" }
+    for (name, value) in me.felt { if name == path { return rounded(value, 3) }; if name.starts_with(step) { known.push(name.clone()) } }
+    fail Trouble { message: if known.len() == 0 { "`$path` needs a `${if step == "hear" { "hear all" } else { step }}` before it" } else { "no `$path`; there are: ${std.text.join(known, " ")}" } }
 }
 
 fn Run.feels<G>(mut me: Run<G>, name: str, value: f64) { me.felt.push(("feel.$name", value)) }
@@ -110,9 +114,9 @@ fn first_sound(still: Trace, pressed: Trace) -> Option<(u64, str)> {
 }
 
 /// The name in a line of a sound: `12 coins/ding.ogg volume 1.0 pitch 1.0`. A sound that the game made of numbers is called `sound 6`.
-fn sound_name(line: str) -> str {
+fn Run.sound_name<G>(me: Run<G>, line: str) -> str {
     let start = (line.find(" ") ?? 0) + 1
-    let name = line[start..line.find(" volume ") ?? line.len()].clone()
+    let name = me.sound_words(line[start..line.find(" volume ") ?? line.len()].clone())
     if name.starts_with("sound ") { name } else { "sound $name" }
 }
 
@@ -127,18 +131,24 @@ fn Run.feel<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) n
     let began = std.sys.Clock.now()
     let home = me.stand()
     if me.turn() < LOADED { me.turns(LOADED - me.turn(), lines, watch)? }
-    let stand = me.stand()
-    me.felt.clear()
+    let reading = std.sys.Clock.now()
+    let _ = me.facts()
+    let many = std.sys.Clock.now() - reading > SLOW_READING
+    if many { me.say("careful: this game has too many values to follow its places in each turn; only what the window shows and what is heard counts here") }
+    let stand = Stand { places: !many, ..me.stand() }
+    me.felt.retain { one => !one.0.starts_with("feel.") }
     me.warm(lines, watch)?
+    let before = std.sys.Clock.now()
     let still = me.trace(stand, [], HELD + AFTER, ANSWERS, lines, watch)?
-    let mover = me.feel_ways(stand, still, lines, watch)?
+    let one_try = std.sys.Clock.now() - before
+    let mover: Option<Mover> = if many { .None } else { me.feel_ways(stand, still, lines, watch)? }
     let names: Vec<str> = []
     for (name, means) in me.play.app.input.means.entries() { if means.keys.len() + means.mouse.len() + means.pad.len() > 0 { names.push(name.clone()) } }
-    if mover is .None && names.len() == 0 { me.go_back(home, lines, watch)?; me.say("nothing here answers to the hands: the game has no `app.action`, and `input.way` moves nothing"); return }
-    if mover is .None { me.say("way: `input.way` moves nothing here; when a menu is open, close it first") }
+    if mover is .None && names.len() == 0 && !many { me.go_back(home, lines, watch)?; me.say("nothing here answers to the hands: the game has no `app.action`, and `input.way` moves nothing"); return }
+    if mover is .None && !many { me.say("way: `input.way` moves nothing here; when a menu is open, close it first") }
     for i in 0..names.len() {
         if i == SHOWN_ACTIONS { me.say("and ${names.len() - i} more actions"); break }
-        if std.sys.Clock.now() - began > FEEL_TIME { me.say("careful: no time was left for ${std.text.join(names[i..names.len()].to_vec(), ", ")}; begin nearer to the start of the game"); break }
+        if std.sys.Clock.now() - began + one_try * if mover is .None { 1 } else { ACTION_TRIES } > FEEL_TIME { me.say("careful: no time was left for ${std.text.join(names[i..names.len()].to_vec(), ", ")}; begin nearer to the start of the game"); break }
         me.feel_action(stand, still, mover, names[i], began, lines, watch)?
     }
     if mover is .Some(mover) { me.feel_camera(stand, still, mover, lines, watch)? }
@@ -186,7 +196,7 @@ fn Run.feel_action<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, still: Trace,
     if me.play.app.menu.ui.closing is .Some(_) { me.say("$name: ends the game"); return }
     let sight = first_sight(still, pressed)
     let heard = first_sound(still, pressed)
-    let sound = if heard is .Some((turn, line)) { "${sound_name(line)} after ${turn_words(.Some(turn))}" } else { "no sound" }
+    let sound = if heard is .Some((turn, line)) { "${me.sound_name(line)} after ${turn_words(.Some(turn))}" } else { "no sound" }
     me.feels("$name.first", (sight ?? ANSWERS + 1).to_f64())
     me.feels("$name.sound", if heard is .Some((turn, _)) { turn.to_f64() } else { 0.0 })
     if mover is .Some(mover) {
@@ -321,7 +331,7 @@ fn turned_between(a: stage.Camera, b: stage.Camera) -> f64 { geo.degrees(a.place
 /// `feel hit PATH`: each change of a value from the start to this moment, and what the player hears and sees of it.
 fn Run.feel_hits<G: bloodbit.Game>(mut me: Run<G>, path: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
     let stand = me.stand()
-    me.felt.clear()
+    me.felt.retain { one => !one.0.starts_with("feel.") }
     let last = me.value(path)?
     me.start(lines)?
     let hits: Vec<(u64, str)> = []
@@ -341,7 +351,7 @@ fn Run.feel_hits<G: bloodbit.Game>(mut me: Run<G>, path: str, lines: host.Lines,
         let answers = me.answers_to(stand, turn, lines, watch)?
         let sound = "no sound"
         let heard = false
-        for (at, line) in sounds { if !heard && at + 1 >= turn && at < turn + ANSWERS { heard = true; sound = "${sound_name(line)}${if at <= turn { "" } else { " after ${turn_words(.Some(at - turn))}" }}" } }
+        for (at, line) in sounds { if !heard && at + 1 >= turn && at < turn + ANSWERS { heard = true; sound = "${me.sound_name(line)}${if at <= turn { "" } else { " after ${turn_words(.Some(at - turn))}" }}" } }
         if !heard { silent += 1 }
         if !answers.0 { still += 1 }
         if !answers.1 { plain += 1 }

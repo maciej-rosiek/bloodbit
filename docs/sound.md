@@ -44,4 +44,6 @@ music: beat 5.5, layers 100 % 0 %
 group 1: 25 % while somebody speaks
 ```
 
+`tools/bit GAME hear all` listens from the start to this moment: what clips, what covers what, which sound begins too late, which change and which action has none, with a picture of the loudness ([judge.md](judge.md#ears-what-a-player-heard)).
+
 In a test `trial.app.hearing()` gives the same lines, and `app.sounds.behind(voice)` is a number.

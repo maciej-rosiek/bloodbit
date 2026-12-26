@@ -102,6 +102,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Feel in numbers: turns from a key to an answer, speed and stop, the curve of a jump, presses too early and too late, when the camera loses the player, hits without a sound or a movement; each value can be a limit in a test | (none) | `tools/bit GAME feel`, [judge.md](judge.md), [court](../examples/court/test.txt) |
+| Ears: what clips, what covers what, what begins too late, which change and which action has no sound, a picture of the loudness; limits in a test | (none) | `tools/bit GAME hear all`, [judge.md](judge.md#ears-what-a-player-heard), [coins](../examples/coins/test.txt) |
 | Sound that reacts: music in layers that changes on the bar, variants, walls that muffle, places with an echo or a sound of their own, quiet music while somebody speaks, Doppler; `tools/bit GAME hear` tells what sounds | (other libraries) | [hark](../examples/hark/hark.blood), [sound.md](sound.md) |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
@@ -174,11 +175,10 @@ What works is in the table above. Open:
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
 
-1. **Ears** ([#115](https://github.com/maciej-rosiek/bloodbit/issues/115)): what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture. `tools/bit GAME hear` is a first part of it.
-2. **Places in words** ([#114](https://github.com/maciej-rosiek/bloodbit/issues/114)): "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
-3. **Time as a tree** ([#116](https://github.com/maciej-rosiek/bloodbit/issues/116)): jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
-4. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)). Open: a key for a fault that is no crash.
-5. **Bots that know more**: they go on from the best moment for a goal, not yet from states that nobody saw. Clumsy, normal and good bots would give a curve of how hard a game is.
+1. **Places in words** ([#114](https://github.com/maciej-rosiek/bloodbit/issues/114)): "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
+2. **Time as a tree** ([#116](https://github.com/maciej-rosiek/bloodbit/issues/116)): jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
+3. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)). Open: a key for a fault that is no crash.
+4. **Bots that know more**: they go on from the best moment for a goal, not yet from states that nobody saw. Clumsy, normal and good bots would give a curve of how hard a game is.
 
 ## Assets from online platforms
 
