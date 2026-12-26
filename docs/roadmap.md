@@ -191,9 +191,8 @@ and it works on all four systems. In this order, because the first ones cost lit
    - Small step: `tools/pack.sh` and its copy in `bloodbit.ps1` as one command of `tools/bit`. They already share `tools/bit data`, which copies the files of a game.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
-   glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. STL and PLY have too. Rare and difficult
+   glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too. Rare and difficult
    ones (FBX, Draco, meshopt, KTX2, EXR) stay in `bloodbit-read`, which only they need.
-   - Small step: OBJ with its MTL file.
    - MP3 and FLAC: only their readers are missing, because the writer is there.
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
