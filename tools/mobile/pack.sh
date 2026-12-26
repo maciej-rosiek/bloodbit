@@ -1,4 +1,7 @@
+# Makes the app of a game for a phone. `tools/bit pack NAME android|ios|ios-sim` calls it.
 set -e
+. "$(dirname "$0")/../env.sh"
+name=$1
 target=$2
 case "$name" in ''|*[!a-zA-Z0-9_]*) echo "Use a package name with letters, digits and underscores" >&2; exit 1;; esac
 out="$PWD/dist/$name-$target"

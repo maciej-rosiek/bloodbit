@@ -6,7 +6,7 @@
 | Play | `sh run.sh` | `bloodbit\tools\bloodbit.ps1 run game` |
 | Read one function, with its callers | `bloodbit/tools/bit code NAME` | `bloodbit\tools\bloodbit.ps1 bit code NAME` |
 | Look for faults | `bloodbit/tools/bit game check` | `bloodbit\tools\bloodbit.ps1 bit game check` |
-| Finished game | `sh bloodbit/tools/pack.sh game` | `bloodbit\tools\bloodbit.ps1 pack game` |
+| Finished game | `bloodbit/tools/bit pack game` | `bloodbit\tools\bloodbit.ps1 bit pack game` |
 | Web page | `bloodbit/tools/bit web game` | `bloodbit\tools\bloodbit.ps1 bit web game` |
 
 The game is in `game/game.blood`. The engine is in `bloodbit` (a Git submodule).

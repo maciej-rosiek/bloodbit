@@ -4,7 +4,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 
 | What | How |
 | --- | --- |
-| A finished game | `sh tools/pack.sh coins`, on Windows `tools\bloodbit.ps1 pack coins`, for browsers `tools/bit web coins` |
+| A finished game | `tools/bit pack coins`, on Windows `tools\bloodbit.ps1 bit pack coins`, for browsers `tools/bit web coins` |
 | Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
@@ -37,7 +37,7 @@ goal = 100.0
 
 The repository has no file of Steam. Get the [Steamworks SDK](https://partner.steamgames.com/doc/sdk) with your partner account, version 1.58 or newer, and unpack it.
 
-1. `STEAMWORKS=~/sdk sh tools/pack.sh coins` puts the library of Steam beside the program. The game finds it there; without it the game runs as always, so one build is good for all shops.
+1. `STEAMWORKS=~/sdk tools/bit pack coins` puts the library of Steam beside the program. The game finds it there; without it the game runs as always, so one build is good for all shops.
 2. In the settings of your game on Steam: make the achievements, the statistics (type FLOAT or INT), and turn on Steam Cloud with some megabytes and at least 20 files.
 3. To try it before the game is on Steam, put a `steam_appid.txt` with the number of your game beside the program, and start Steam. `ship` refuses a folder with this file.
 
@@ -62,8 +62,8 @@ the player, and says what is in the report, also that it has all that was typed.
 
 | System | How | Without it |
 | --- | --- | --- |
-| macOS | `SIGN="Developer ID Application: ..." NOTARY=profile sh tools/pack.sh coins`; make the profile once with `xcrun notarytool store-credentials` | signed for this computer only: others must allow the first start by hand |
-| Windows | `$env:SIGN = "thumbprint"` before `tools\bloodbit.ps1 pack coins`; needs `signtool` of the Windows SDK | SmartScreen warns the player |
+| macOS | `SIGN="Developer ID Application: ..." NOTARY=profile tools/bit pack coins`; make the profile once with `xcrun notarytool store-credentials` | signed for this computer only: others must allow the first start by hand |
+| Windows | `$env:SIGN = "thumbprint"` before `tools\bloodbit.ps1 bit pack coins`; needs `signtool` of the Windows SDK | SmartScreen warns the player |
 | Linux | nothing | |
 
 A game that comes through Steam needs no signature on Windows.

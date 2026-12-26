@@ -66,7 +66,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 
 - `sh tools/new.sh ../my-game` copies `template` and adds bloodbit as a Git submodule. The game needs the package `bloodbit` in its
   `package.blood`, and `geo` and `stage` when its own functions name a `geo.Vec3` or a `stage.Mesh`.
-- `sh tools/pack.sh NAME` (Windows: `tools\bloodbit.ps1 pack NAME`) makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
+- `tools/bit pack NAME` (Windows: `tools\bloodbit.ps1 bit pack NAME`) makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
 - In a game of your own, call the tools from its folder: `bloodbit/tools/bit web game`, `bloodbit\tools\bloodbit.ps1 run game`.
 - `BLOODBIT_HOME` names the folder of bloodbit when a game does not find it.
 - One unit is one metre, `y` is up, and a camera or a light looks along its own `-z`. Angles are in radians, but the angle of
@@ -119,7 +119,7 @@ A change must work on Linux and the web: test both here. The CI tests Windows an
 Phone apps ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) are in progress. See [the emulator commands](docs/platforms.md#phones). Consoles ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)) come later. For each change of the engine:
 
 - **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. Files, time and threads go through the capabilities of Blood (`needs`).
-- **Shaders**: each one is known when `tools/pack.sh` runs, so that a finished game starts without a compiler.
+- **Shaders**: each one is known when `tools/bit pack` runs, so that a finished game starts without a compiler.
 - **Files**: a game reads through `app`, by a path from its own folder, and keeps things with `app.save`.
 - **Input**: a gamepad alone can play all of it, menus too, and so can fingers. `app.action` gives both.
 - **Sleep**: the system can stop the game, take its window away and wake it at any time. Keep what must stay with `app.save` when it happens, not at the end.

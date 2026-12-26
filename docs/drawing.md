@@ -95,7 +95,7 @@ The last column is the mean difference of a colour, of 255, in a small picture w
 `.Learned` is **DLSS**, a closed library of NVIDIA, so it is not in this repository. A developer adds it on the own computer:
 
 1. `sh tools/dlss.sh` tells the most important rules of [its licence](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), and `sh tools/dlss.sh accept` downloads it and builds NRI again. `sh tools/dlss.sh remove` takes it away.
-2. `tools/build.sh`, `tools/bit` and `tools/pack.sh` put the library beside the program. A game finds it only there.
+2. `tools/build.sh` and `tools/bit` put the library beside the program. A game finds it only there.
 3. A game that others get needs its own application number of NVIDIA: `APPLICATION_ID` in the sources of NRI. Now it is the one for trials.
 
 - It works on Linux with an RTX card. Without the library, on another card, on Windows, macOS and in a browser, `.Learned` does the same as `.Gathered`, and no game must ask.

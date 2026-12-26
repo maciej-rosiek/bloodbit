@@ -6,7 +6,7 @@
 | Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
 | Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on the system where you build it, with `wasm-ld` and Rust |
 | Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `tools/bit web cube`, then `tools/bit browser dist/cube-web --serve` |
-| Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/bit web` is the whole site |
+| Finished game | `tools/bit pack cube` | `tools\bloodbit.ps1 bit pack cube` | `tools/bit pack cube` | the folder of `tools/bit web` is the whole site |
 | Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome with SwiftShader: `cube`, built on Linux and on Windows |
 
 `.github/workflows/check.yml` does this on Linux, Windows and macOS after each push: build, tests, a picture of each example, a comparison
@@ -79,7 +79,7 @@ emulator -avd bloodbit35 -gpu lavapipe -no-snapshot -no-window
 In another shell, after Android starts, run the following. Substitute `cube` for `coins` throughout for the smaller example.
 
 ```sh
-sh tools/pack.sh coins android
+tools/bit pack coins android
 adb install -r dist/coins-android/coins.apk
 adb shell am start -W -n org.bloodbit.coins/org.bloodbit.Game
 adb exec-out screencap -p >dist/coins-phone.png
@@ -92,9 +92,9 @@ This makes a debug-signed ARM64 APK. Keep the key in `.tools/android/debug.jks` 
 The experimental target needs Xcode, an installed iOS Simulator runtime, CMake and Ninja. After setup and booting an iPhone simulator, run the following.
 
 ```sh
-sh tools/pack.sh cube ios-sim
+tools/bit pack cube ios-sim
 xcrun simctl install booted dist/cube-ios-sim/build/cube.app
 xcrun simctl launch booted org.bloodbit.cube
 ```
 
-The `phones` workflow boots a simulator and takes pictures. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there, and it shows everything in the shadow of the sun. For an iPhone build, `sh tools/pack.sh cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.
+The `phones` workflow boots a simulator and takes pictures. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there, and it shows everything in the shadow of the sun. For an iPhone build, `tools/bit pack cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.

@@ -21,7 +21,7 @@ tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that yo
 | a font | `assets/pacifico.ttf` | `app.font("pacifico")`, for all words on the window |
 
 Beside each file lies one with `.txt` at the end: title, author, licence, address, and what was changed. `assets/CREDITS.txt` holds all of them, and
-`tools/pack.sh` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
+`tools/bit pack` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
 
 ## Where assets come from
 

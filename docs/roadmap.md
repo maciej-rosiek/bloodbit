@@ -96,7 +96,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
 | Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
-| Shaders ready made with a finished game | | `tools/pack.sh` |
+| Shaders ready made with a finished game | | `tools/bit pack` |
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
@@ -190,8 +190,8 @@ and it works on all four systems. In this order, because the first ones cost lit
 1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `web`, so nobody needs Python for the engine any more.
    The two tools for the web are Blood too: `tools/bit browser` plays a page in Chrome, and a game compiles its shaders for browsers itself (`bloodbit.web_shaders`), so nobody needs Node either.
    `tools/bit web` makes the page of a game on Windows too, where the shell script before it could not.
+   `tools/bit pack` makes a finished game on Linux, macOS and Windows; before it a shell script and a PowerShell one did the same twice. The apps for phones are still made by shell scripts (`tools/mobile`).
    `bricks.py` goes when somebody paints that picture again.
-   - Small step: `tools/pack.sh` and its copy in `bloodbit.ps1` as one command of `tools/bit`. They already share `tools/bit data`, which copies the files of a game.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise.
    glTF, GLB and VRM have: 135 sample files, nearly all of Khronos, give the same shapes, bones and clips as before, and their JPEG pictures are now exactly those of libjpeg. OBJ, STL and PLY have too.

@@ -1,0 +1,133 @@
+/// `tools/bit pack NAME`: makes a finished game in dist/NAME-linux, -macos or -windows that starts on a computer without tools:
+/// the program, all shaders compiled, and the files of the game. docs/shipping.md says what STEAMWORKS, SIGN and NOTARY do.
+namespace bit
+
+const PACK: str = "tools/bit pack NAME [android|ios|ios-sim]"
+const C_RUNTIME: [str; 3] = ["vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll"]
+
+/// Where the parts of a finished game go. Only on macOS are the program and its files in two folders.
+struct Finished { root: str, program: str, data: str }
+
+fn finished(name: str, system: std.os.Os) -> Finished {
+    match system {
+        .MacOs => Finished { root: "dist/$name-macos/$name.app", program: "dist/$name-macos/$name.app/Contents/MacOS", data: "dist/$name-macos/$name.app/Contents/Resources" },
+        .Windows => Finished { root: "dist/$name-windows", program: "dist/$name-windows", data: "dist/$name-windows" },
+        _ => Finished { root: "dist/$name-linux", program: "dist/$name-linux", data: "dist/$name-linux" },
+    }
+}
+
+fn steam_library(system: std.os.Os) -> str {
+    match system { .MacOs => "osx/libsteam_api.dylib", .Windows => "win64/steam_api64.dll", _ => "linux64/libsteam_api.so" }
+}
+
+fn info_plist(name: str, version: str) -> str {
+    let keys = "<key>CFBundleName</key><string>$name</string>\n<key>CFBundleExecutable</key><string>$name</string>\n<key>CFBundleIdentifier</key><string>bloodbit.$name</string>\n<key>CFBundlePackageType</key><string>APPL</string>\n<key>LSMinimumSystemVersion</key><string>15.0</string>\n<key>NSHighResolutionCapable</key><true/>\n"
+    if version != "" {
+        let safe = version.replace("&", "&amp;").replace("<", "&lt;")
+        keys.push("<key>CFBundleShortVersionString</key><string>$safe</string>\n<key>CFBundleVersion</key><string>$safe</string>\n")
+    }
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict>\n$keys</dict></plist>\n"
+}
+
+/// Without a name the signature is good for this computer only.
+fn codesign_words(signer: str, path: str) -> Vec<str> {
+    if signer == "" { ["--force", "--sign", "-", path.clone()] } else { ["--force", "--options", "runtime", "--timestamp", "--sign", signer.clone(), path.clone()] }
+}
+
+fn signtool_words(thumbprint: str, path: str) -> Vec<str> {
+    ["sign", "/sha1", thumbprint.clone(), "/fd", "SHA256", "/tr", "http://timestamp.digicert.com", "/td", "SHA256", path.clone()]
+}
+
+/// The variables of now, with one of them changed.
+fn with_variable(now: [(str, str)], name: str, value: str) -> Vec<str> {
+    let given: Vec<str> = []
+    for (key, old) in now { if !std.text.eq_ignore_ascii_case(key, name) { given.push("$key=$old") } }
+    given.push("$name=$value")
+    given
+}
+
+fn copy_to(from_: str, folder: str) needs { std.sys.Fs } fails { Trouble } {
+    let name = from_[(from_.rfind("/") ?? 0) + 1..from_.len()].clone()
+    let _ = std.sys.Fs.copy_file(from_, "$folder/$name") ?? fail Trouble { message: "cannot copy $from_ to $folder" }
+}
+
+/// The newest folder with the runtime of C++ that the Visual Studio Build Tools have for players.
+fn runtime_folder() -> str needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let command = std.sys.command("${std.sys.Env.var("ProgramFiles(x86)") ?? "C:/Program Files (x86)"}/Microsoft Visual Studio/Installer/vswhere.exe")
+    command.args = ["-latest", "-products", "*", "-property", "installationPath"]
+    let out = std.sys.Process.run_status(command)?
+    let studio = "${out.stdout}".trim().clone()
+    if out.status != (.Code { code: 0 }) || studio == "" { fail Trouble { message: "vswhere finds no Visual Studio Build Tools, and they have the runtime of C++ for players" } }
+    let above = "$studio/VC/Redist/MSVC"
+    let best = ""
+    for version in names_in(above, "")? {
+        for one in names_in("$above/$version/x64", ".CRT") ?? [] { if one.starts_with("Microsoft.VC") { best = "$above/$version/x64/$one" } }
+    }
+    if best == "" { fail Trouble { message: "no Microsoft.VC*.CRT under $above" } }
+    best
+}
+
+fn Bench.sign_app(me: Bench, to: Finished, signer: str, notary: str, stop: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    for library in names_in(to.program, ".dylib")? { me.call("codesign", codesign_words(signer, "${to.program}/$library"), stop)? }
+    me.call("codesign", codesign_words(signer, to.root), stop)?
+    me.call("codesign", ["--verify", "--strict", to.root.clone()], stop)?
+    if notary == "" { return }
+    let packed = "${to.root}.zip"
+    me.call("ditto", ["-c", "-k", "--keepParent", to.root.clone(), packed.clone()], stop)?
+    me.call("xcrun", ["notarytool", "submit", packed.clone(), "--keychain-profile", notary.clone(), "--wait"], stop)?
+    me.call("xcrun", ["stapler", "staple", to.root.clone()], stop)?
+    std.sys.Fs.remove(packed)?
+}
+
+fn pack(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let phone = words.len() == 2 && (words[1] == "android" || words[1] == "ios" || words[1] == "ios-sim")
+    if words.len() != 1 && !phone { fail Trouble { message: PACK } }
+    let bloodbit = bloodbit_folder()?
+    if !std.sys.Fs.exists("workspace.blood")? { fail Trouble { message: "no workspace.blood here: run this in the folder of bloodbit or of your game" } }
+    let work = Workshop.find()?
+    let game = work.game_named(words[0]) ?? fail Trouble { message: "no game `${words[0]}`; there are: ${std.text.join(work.names(), " ")}" }
+    let name = game.name
+    let system = std.os.target()
+    let stop = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move stop) ?? {} }
+    let bench = Bench { bloodbit: bloodbit.clone(), given: [] }
+    if phone {
+        if system is .Windows { fail Trouble { message: "a game for phones needs Linux or macOS" } }
+        bench.call("sh", ["$bloodbit/tools/mobile/pack.sh", name.clone(), words[1].clone()], stop)?
+        return 0
+    }
+    let to = finished(name, system)
+    if std.sys.Fs.exists(to.root)? { std.sys.Fs.remove_tree(to.root)? }
+    std.sys.Fs.make_dir_all(to.program)?
+    std.sys.Fs.make_dir_all(to.data)?
+    let program = "${to.program}/$name${exe()}"
+    bench.call("blood", ["build", "$name.main", "--release", "-o", program.clone()], stop)?
+    copy_data(bloodbit, name, to.data)?
+    work.copy_licences(name, to.data)?
+    let libraries = "$bloodbit/packages/gpu/vendor"
+    if system is .MacOs {
+        copy_to("$libraries/moltenvk/libMoltenVK.dylib", to.program)?
+        let _ = std.sys.Fs.copy_file("$libraries/moltenvk/LICENSE", "${to.data}/LICENSE-moltenvk.txt")?
+    }
+    if system is .Linux {
+        for library in names_in("$libraries/nri/lib", "")? {
+            if !library.starts_with("libnvidia-ngx-dlss.so.") { continue }
+            copy_to("$libraries/nri/lib/$library", to.program)?
+            copy_to("$libraries/nri/LICENSE-DLSS.txt", to.data)?
+        }
+    }
+    if system is .Windows {
+        let folder = runtime_folder()?
+        for file in C_RUNTIME { copy_to("$folder/$file", to.program)? }
+    }
+    if std.sys.Env.var_non_empty("STEAMWORKS") is .Some(steam) { copy_to("$steam/redistributable_bin/${steam_library(system)}", to.program)? }
+    Bench { bloodbit: bloodbit.clone(), given: with_variable(std.sys.Env.vars(), "BLOODBIT_SHADERS", "${to.data}/shaders") }.call(program, [], stop)?
+    let signer = std.sys.Env.var("SIGN") ?? ""
+    if system is .MacOs {
+        std.sys.write_text("${to.root}/Contents/Info.plist", info_plist(name, (std.sys.Fs.read_text("${to.data}/shaders/version") ?? "").trim()))?
+        bench.sign_app(to, signer, std.sys.Env.var("NOTARY") ?? "", stop)?
+    }
+    if system is .Windows && signer != "" { bench.call("signtool", signtool_words(signer, program), stop)? }
+    say("The game is in ${to.root}")
+    0
+}
