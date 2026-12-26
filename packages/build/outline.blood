@@ -1,0 +1,242 @@
+/// Solid shapes from an outline: with a depth, turned round an axis, or drawn along a curve.
+namespace build
+
+/// Lines that meet at a flatter angle than this look round.
+const ROUND: f32 = 0.7
+
+struct Edge { from_: geo.Vec2, to: geo.Vec2, first: geo.Vec2, second: geo.Vec2, start: f32, end: f32 }
+
+fn area(points: [geo.Vec2]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..points.len() { sum += points[i].cross(points[(i + 1) % points.len()]) }
+    sum / 2.0
+}
+
+/// Against the clock, or with it. Points at the same place count once.
+fn tidy(points: [geo.Vec2], with_clock: bool) -> Vec<geo.Vec2> {
+    let kept: Vec<geo.Vec2> = []
+    for point in points { if kept.is_empty() || kept[kept.len() - 1].distance_to(point) > 0.00001 { kept.push(point) } }
+    if kept.len() > 1 && kept[0].distance_to(kept[kept.len() - 1]) <= 0.00001 { kept.truncate(kept.len() - 1) }
+    if (area(kept) < 0.0) != with_clock { kept.reverse() }
+    kept
+}
+
+/// The edges of a line with their normals to the right of the way, which is outside for an outline against the clock.
+fn edges(points: [geo.Vec2], closed: bool) -> Vec<Edge> {
+    let count = if closed { points.len() } else { std.num.max(points.len(), 1) - 1 }
+    let normals = [points[(i + 1) % points.len()].sub(points[i]).normalized().orthogonal() for i in 0..count]
+    let along: f32 = 0.0
+    let made: Vec<Edge> = []
+    for i in 0..count {
+        let normal = normals[i]
+        let before = if i > 0 { normals[i - 1] } else if closed { normals[count - 1] } else { normal }
+        let after = if i + 1 < count { normals[i + 1] } else if closed { normals[0] } else { normal }
+        let (from_, to) = (points[i], points[(i + 1) % points.len()])
+        let end = along + from_.distance_to(to)
+        made.push(Edge {
+            from_, to, start: along, end
+            first: if before.dot(normal) > ROUND { before.add(normal).normalized() } else { normal }
+            second: if after.dot(normal) > ROUND { after.add(normal).normalized() } else { normal }
+        })
+        along = end
+    }
+    made
+}
+
+fn inside(point: geo.Vec2, a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> bool {
+    b.sub(a).cross(point.sub(a)) >= 0.0 && c.sub(b).cross(point.sub(b)) >= 0.0 && a.sub(c).cross(point.sub(c)) >= 0.0
+}
+
+/// One line round an outline and its holes: a way there and back to each hole.
+fn bridged(outline: [geo.Vec2], holes: [Vec<geo.Vec2>]) -> Vec<geo.Vec2> {
+    let ring = tidy(outline, false)
+    let left = [tidy(hole, true) for hole in holes if hole.len() > 2]
+    while left.len() > 0 {
+        let (next, right): (u64, f32) = (0, -std.f32.INFINITY)
+        for i in 0..left.len() { for point in left[i] { if point.x > right { right = point.x; next = i } } }
+        let hole = left.swap_remove(next) ?? break
+        let start: u64 = 0
+        for i in 0..hole.len() { if hole[i].x > hole[start].x { start = i } }
+        let from_ = hole[start]
+        let best: Option<u64> = .None
+        let nearest = std.f32.INFINITY
+        for i in 0..ring.len() {
+            let far = ring[i].distance_squared_to(from_)
+            if far >= nearest { continue }
+            let free = true
+            for k in 0..ring.len() {
+                let (a, b) = (ring[k], ring[(k + 1) % ring.len()])
+                if a == ring[i] || b == ring[i] { continue }
+                if geo.segments_cross(from_, ring[i], a, b) is .Some(_) { free = false; break }
+            }
+            let (before, after) = (ring[(i + ring.len() - 1) % ring.len()], ring[(i + 1) % ring.len()])
+            let way = from_.sub(ring[i])
+            let (one, two) = (after.sub(ring[i]), before.sub(ring[i]))
+            let within = if one.cross(two) >= 0.0 { one.cross(way) >= 0.0 && way.cross(two) >= 0.0 } else { !(two.cross(way) > 0.0 && way.cross(one) > 0.0) }
+            if free && within { best = .Some(i); nearest = far }
+        }
+        let at = best ?? continue
+        let joined: Vec<geo.Vec2> = ring[0..at + 1].to_vec()
+        for i in 0..hole.len() + 1 { joined.push(hole[(start + i) % hole.len()]) }
+        for i in at..ring.len() { joined.push(ring[i]) }
+        ring = move joined
+    }
+    ring
+}
+
+/// Triangles, against the clock, that fill an outline but not its holes.
+pub fn fill(outline: [geo.Vec2], holes: [Vec<geo.Vec2>] = []) -> Vec<geo.Vec2> {
+    let ring = bridged(outline, holes)
+    let made: Vec<geo.Vec2> = []
+    let left = [i for i in 0..ring.len()]
+    let at: u64 = 0
+    let missed: u64 = 0
+    while left.len() > 3 && missed < left.len() {
+        let count = left.len()
+        let (a, b, c) = (ring[left[(at + count - 1) % count]], ring[left[at % count]], ring[left[(at + 1) % count]])
+        let turn = b.sub(a).cross(c.sub(b))
+        let flat = std.f32.abs(turn) <= 0.0000001
+        let ear = turn > 0.0 && !flat
+        if ear { for i in left { let point = ring[i]; if point != a && point != b && point != c && inside(point, a, b, c) { ear = false; break } } }
+        if ear || (flat && b.sub(a).dot(c.sub(b)) <= 0.0) || (flat && missed + 1 == count) {
+            if ear { made.push(a); made.push(b); made.push(c) }
+            let _ = left.remove(at % count) ?? 0
+            missed = 0
+            at = if at % count == 0 { 0 } else { at % count - 1 }
+        } else { at = (at + 1) % count; missed += 1 }
+    }
+    if left.len() == 3 { for i in left { made.push(ring[i]) } }
+    made
+}
+
+/// What else a solid shape can have.
+pub struct Solid {
+    pub holes: Vec<Vec<geo.Vec2>> = []
+    pub colour: geo.Colour = geo.Colour.WHITE
+    /// How many metres one picture covers.
+    pub picture: f32 = 1.0
+    /// Close the ends.
+    pub ends: bool = true
+}
+
+fn lid(mut mesh: stage.Mesh, triangles: [geo.Vec2], solid: Solid, to: geo.Transform, front: bool) {
+    let normal = to.basis.apply(geo.vec3(0.0, 0.0, if front { 1.0 } else { -1.0 })).normalized()
+    let first = mesh.corners()
+    for point in triangles {
+        let uv = geo.vec2(if front { point.x } else { -point.x }, -point.y).over(solid.picture)
+        let _ = mesh.corner(stage.Corner { place: to.apply(geo.vec3(point.x, point.y, 0.0)), normal, colour: solid.colour, uv })
+    }
+    for i in 0..(triangles.len() / 3).to_u32() { if front { mesh.triangle(first + i * 3, first + i * 3 + 2, first + i * 3 + 1) } else { mesh.triangle(first + i * 3, first + i * 3 + 1, first + i * 3 + 2) } }
+}
+
+/// The wall between two rings of an edge. `one` is nearer to the start, and the normals look outside when the outline goes against the clock seen from the end that comes last.
+fn wall(mut mesh: stage.Mesh, edge: Edge, one: (geo.Transform, f32), two: (geo.Transform, f32), solid: Solid) {
+    let corners: [u32; 4] = [0, 0, 0, 0]
+    let at: u64 = 0
+    for end in [one, two] {
+        for (point, normal, u) in [(edge.from_, edge.first, edge.start), (edge.to, edge.second, edge.end)] {
+            corners[at] = mesh.corner(stage.Corner {
+                place: end.0.apply(geo.vec3(point.x, point.y, 0.0))
+                normal: end.0.basis.apply(geo.vec3(normal.x, normal.y, 0.0)).normalized()
+                colour: solid.colour, uv: geo.vec2(u, end.1).over(solid.picture)
+            })
+            at += 1
+        }
+    }
+    mesh.triangle(corners[0], corners[2], corners[1])
+    mesh.triangle(corners[1], corners[2], corners[3])
+}
+
+/// A flat shape with a depth: a sign, a wall with windows, a letter. The outline lies in x and y, and the shape goes from `-depth / 2` to `depth / 2` in z.
+pub fn extrude(outline: [geo.Vec2], depth: f32, solid: Solid = Solid {}) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    if outline.len() < 3 { return mesh }
+    let (back, front) = (geo.Transform { origin: geo.vec3(0.0, 0.0, -depth / 2.0) }, geo.Transform { origin: geo.vec3(0.0, 0.0, depth / 2.0) })
+    for edge in edges(tidy(outline, false), true) { wall(mut mesh, edge, (back, 0.0), (front, depth), solid) }
+    for hole in solid.holes { if hole.len() > 2 { for edge in edges(tidy(hole, true), true) { wall(mut mesh, edge, (back, 0.0), (front, depth), solid) } } }
+    if solid.ends {
+        let triangles = fill(outline, solid.holes)
+        lid(mut mesh, triangles, solid, front, true)
+        lid(mut mesh, triangles, solid, back, false)
+    }
+    mesh
+}
+
+/// A line turned round the y axis: a vase, a column, a wheel. `x` of each point is the distance from the axis. Go from the bottom to the top on the outside.
+pub fn turned(line: [geo.Vec2], around: u32 = 32, solid: Solid = Solid {}) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let sides = std.num.max(around, 3)
+    for edge in edges(line, false) {
+        let first = mesh.corners()
+        for i in 0..sides + 1 {
+            let part = i.to_f32() / sides.to_f32()
+            let (x, z) = (geo.sin(part * geo.TAU), geo.cos(part * geo.TAU))
+            for (point, normal, v) in [(edge.from_, edge.first, edge.start), (edge.to, edge.second, edge.end)] {
+                let far = std.f32.max(point.x, 0.0)
+                let _ = mesh.corner(stage.Corner { place: geo.vec3(x * far, point.y, z * far), normal: geo.vec3(x * normal.x, normal.y, z * normal.x), colour: solid.colour, uv: geo.vec2(part, -v / solid.picture) })
+            }
+        }
+        for i in 0..sides {
+            let at = first + i * 2
+            if edge.from_.x > 0.0 { mesh.triangle(at, at + 3, at + 2) }
+            if edge.to.x > 0.0 { mesh.triangle(at, at + 1, at + 3) }
+        }
+    }
+    mesh
+}
+
+/// An outline drawn along a curve: `x` is to the right of the way, `y` is up. A closed outline makes a pipe, a rail or a wall.
+pub fn Curve.solid(me: Curve, outline: [geo.Vec2], solid: Solid = Solid {}) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    if outline.len() < 3 { return mesh }
+    me.draw(mut mesh, edges(tidy(outline, false), true), solid)
+    if solid.ends && !me.bend.closed && me.spots.len() > 1 {
+        let triangles = fill(outline, [])
+        let rings = me.placed()
+        lid(mut mesh, triangles, solid, rings[0].0, true)
+        lid(mut mesh, triangles, solid, rings[rings.len() - 1].0, false)
+    }
+    mesh
+}
+
+/// A line drawn along a curve, seen from above: a road, a river, a carpet. The points go from left to right.
+pub fn Curve.strip(me: Curve, line: [geo.Vec2], solid: Solid = Solid {}) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let back = [point for point in line]
+    back.reverse()
+    me.draw(mut mesh, edges(back, false), solid)
+    mesh
+}
+
+/// The rings, each on the plane between the two parts that meet there, so that a sharp bend keeps its width.
+fn Curve.placed(me: Curve) -> Vec<(geo.Transform, f32)> {
+    [(widened(me, spot), spot.along) for spot in me.rings()]
+}
+
+fn widened(me: Curve, spot: Spot) -> geo.Transform {
+    let placed = spot.transform()
+    if !me.bend.straight { return placed }
+    let onward = me.at(spot.along + 0.0001).ahead
+    let share = geo.clamp(onward.dot(spot.ahead), 0.35, 1.0)
+    let across = onward.sub(spot.ahead.scale(onward.dot(spot.ahead)))
+    if across.length() < 0.001 { return placed }
+    let way = across.normalized()
+    let more = 1.0 / share - 1.0
+    let (x, y) = (placed.basis.x.dot(way), placed.basis.y.dot(way))
+    placed.basis.x = placed.basis.x.scale(1.0 + more * x * x)
+    placed.basis.y = placed.basis.y.scale(1.0 + more * y * y)
+    placed
+}
+
+fn Curve.draw(me: Curve, mut mesh: stage.Mesh, line: [Edge], solid: Solid) {
+    let rings = me.placed()
+    for i in 1..std.num.max(rings.len(), 1) { for edge in line { wall(mut mesh, edge, rings[i], rings[i - 1], solid) } }
+}
+
+/// A box as an outline, from its lower left corner.
+pub fn oblong(x: f32, y: f32, width: f32, height: f32) -> Vec<geo.Vec2> { [geo.vec2(x, y), geo.vec2(x + width, y), geo.vec2(x + width, y + height), geo.vec2(x, y + height)] }
+
+/// A circle as an outline, for pipes and round holes.
+pub fn circle(radius: f32, around: u32 = 24, middle: geo.Vec2 = geo.Vec2.ZERO) -> Vec<geo.Vec2> {
+    [middle.add(geo.Vec2.from_angle(i.to_f32() / around.to_f32() * geo.TAU).scale(radius)) for i in 0..around]
+}

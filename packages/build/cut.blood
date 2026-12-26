@@ -1,0 +1,228 @@
+/// Shapes from shapes: one without the other, both together, or only what both have. For closed shapes of up to a few thousand triangles.
+namespace build
+
+@derive(Copy) struct Tip { place: geo.Vec3, normal: geo.Vec3, light: geo.Vec4, uv: geo.Vec2 }
+
+@derive(Copy) struct Face { normal: geo.Vec3, d: f32 }
+
+/// A flat part with corners all round it.
+struct Flat { tips: Vec<Tip>, face: Face }
+
+/// Splits space again and again by the faces of a shape. 0 is no branch.
+struct Branch { face: Face, front: u32 = 0, back: u32 = 0 }
+
+fn Tip.lerp(a: Tip, b: Tip, t: f32) -> Tip {
+    Tip { place: a.place.lerp(b.place, t), normal: a.normal.lerp(b.normal, t), light: geo.vec4(geo.mix(a.light.x, b.light.x, t), geo.mix(a.light.y, b.light.y, t), geo.mix(a.light.z, b.light.z, t), geo.mix(a.light.w, b.light.w, t)), uv: a.uv.lerp(b.uv, t) }
+}
+
+fn flats(mesh: stage.Mesh, to: geo.Transform) -> Vec<Flat> {
+    let made: Vec<Flat> = []
+    let mirrored = to.basis.determinant() < 0.0
+    let across = to.basis.inverse().transposed()
+    for i in 0..(mesh.full() / 3).to_u64() {
+        let tips = [tip_of(mesh, mesh.indices[i * 3 + k], to, across) for k in 0..3u64]
+        if mirrored { tips.reverse() }
+        let normal = tips[2].place.sub(tips[0].place).cross(tips[1].place.sub(tips[0].place))
+        if normal.length_squared() < 0.00000000000001 { continue }
+        let normal_ = normal.normalized()
+        made.push(Flat { face: Face { normal: normal_, d: normal_.dot(tips[0].place) }, tips: move tips })
+    }
+    made
+}
+
+fn tip_of(mesh: stage.Mesh, corner: u32, to: geo.Transform, across: geo.Basis) -> Tip {
+    let light = mesh.light(corner)
+    let uvs = mesh.uvs(corner)
+    Tip {
+        place: to.apply(mesh.place(corner)), normal: across.apply(mesh.normal(corner)).normalized(), uv: geo.vec2(uvs.x, uvs.y)
+        light: geo.vec4((light & 255).to_f32(), ((light >> 8) & 255).to_f32(), ((light >> 16) & 255).to_f32(), (light >> 24).to_f32())
+    }
+}
+
+/// Which parts of a flat lie before and behind a face; both are empty when it lies in the face.
+fn split(flat: Flat, face: Face, near: f32) -> (Option<Flat>, Option<Flat>) {
+    let (before, behind) = (false, false)
+    let far = [face.normal.dot(tip.place) - face.d for tip in flat.tips]
+    for one in far { if one > near { before = true } else if one < -near { behind = true } }
+    if !behind { return (if before { Option<Flat>.Some(flat.clone()) } else { Option<Flat>.None }, Option<Flat>.None) }
+    if !before { return (Option<Flat>.None, Option<Flat>.Some(flat.clone())) }
+    let (front, back): (Vec<Tip>, Vec<Tip>) = ([], [])
+    for i in 0..flat.tips.len() {
+        let k = (i + 1) % flat.tips.len()
+        let (a, b) = (far[i], far[k])
+        if a >= -near { front.push(flat.tips[i]) }
+        if a <= near { back.push(flat.tips[i]) }
+        if (a > near && b < -near) || (a < -near && b > near) {
+            let middle = flat.tips[i].lerp(flat.tips[k], a / (a - b))
+            front.push(middle)
+            back.push(middle)
+        }
+    }
+    (if front.len() > 2 { Option<Flat>.Some(Flat { tips: move front, face: flat.face }) } else { Option<Flat>.None }, if back.len() > 2 { Option<Flat>.Some(Flat { tips: move back, face: flat.face }) } else { Option<Flat>.None })
+}
+
+fn grown(all: [Flat], near: f32) -> Vec<Branch> {
+    let tree: Vec<Branch> = []
+    let waits: Vec<(u32, bool, Vec<Flat>)> = [(0, true, all.to_vec())]
+    while waits.len() > 0 {
+        let (above, front_side, parts) = waits.pop() ?? break
+        if parts.is_empty() { continue }
+        let face = parts[parts.len() / 2].face
+        let index = tree.len().to_u32()
+        tree.push(Branch { face })
+        if index > 0 { if front_side { tree[above.to_u64()].front = index } else { tree[above.to_u64()].back = index } }
+        let (front, back): (Vec<Flat>, Vec<Flat>) = ([], [])
+        for part in parts {
+            let (one, two) = split(part, face, near)
+            if one is .Some(one) { front.push(move one) }
+            if two is .Some(two) { back.push(move two) }
+        }
+        waits.push((index, true, move front))
+        waits.push((index, false, move back))
+    }
+    tree
+}
+
+/// The parts of `all` that lie outside a shape, or inside it. A part that lies in a face of the shape and looks the same way counts as outside when `same` is true;
+/// one that looks the other way when `other` is.
+fn sorted_out(all: [Flat], tree: [Branch], room: geo.Aabb, near: f32, outside: bool, same: bool, other: bool) -> Vec<Flat> {
+    let made: Vec<Flat> = []
+    for whole in all {
+        let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+        for tip in whole.tips { low = low.min(tip.place); high = high.max(tip.place) }
+        let end = room.end()
+        if low.x > end.x || low.y > end.y || low.z > end.z || high.x < room.at.x || high.y < room.at.y || high.z < room.at.z { if outside { made.push(whole.clone()) }; continue }
+        let kept: Vec<Flat> = []
+        let lost = false
+        let waits: Vec<(u32, Flat)> = [(0, whole.clone())]
+        while waits.len() > 0 {
+            let (at, flat) = waits.pop() ?? break
+            let branch = tree[at.to_u64()]
+            let (front, back) = split(flat, branch.face, near)
+            if front is .None && back is .None {
+                if if flat.face.normal.dot(branch.face.normal) > 0.0 { same } else { other } { front = .Some(move flat) } else { back = .Some(move flat) }
+            }
+            if front is .Some(part) { if branch.front > 0 { waits.push((branch.front, move part)) } else if outside { kept.push(move part) } else { lost = true } }
+            if back is .Some(part) { if branch.back > 0 { waits.push((branch.back, move part)) } else if !outside { kept.push(move part) } else { lost = true } }
+        }
+        if lost { made.append_move(move kept) } else { made.push(whole.clone()) }
+    }
+    made
+}
+
+fn Flat.flipped(flat: Flat) -> Flat {
+    let tips = [Tip { place: tip.place, normal: tip.normal.neg(), light: tip.light, uv: tip.uv } for tip in flat.tips]
+    tips.reverse()
+    Flat { tips: move tips, face: Face { normal: flat.face.normal.neg(), d: -flat.face.d } }
+}
+
+enum Way { Without, With, Shared }
+
+fn combine(one: stage.Mesh, two: stage.Mesh, to: geo.Transform, way: Way) -> stage.Mesh {
+    let (a, b) = (flats(one, geo.Transform {}), flats(two, to))
+    if a.is_empty() || b.is_empty() {
+        match way { .Without => { return meshed(a, 0.00001) }, .With => { a.append_move(move b); return meshed(a, 0.00001) }, .Shared => { return stage.Mesh {} } }
+    }
+    let (first, second) = (room_of(a), room_of(b))
+    let size = first.merge(second).size
+    let near = std.f32.max(std.f32.max(size.x, std.f32.max(size.y, size.z)) * 0.000005, 0.000002)
+    let (first_room, second_room) = (first.grow(near), second.grow(near))
+    let (first_tree, second_tree) = (grown(a, near), grown(b, near))
+    let made = match way {
+        .Without => sorted_out(a, second_tree, second_room, near, true, false, true)
+        .With => sorted_out(a, second_tree, second_room, near, true, true, false)
+        .Shared => sorted_out(a, second_tree, second_room, near, false, false, true)
+    }
+    let more = match way {
+        .Without => [flat.flipped() for flat in sorted_out(b, first_tree, first_room, near, false, true, true)]
+        .With => sorted_out(b, first_tree, first_room, near, true, false, false)
+        .Shared => sorted_out(b, first_tree, first_room, near, false, true, true)
+    }
+    made.append_move(move more)
+    meshed(made, near)
+}
+
+fn room_of(all: [Flat]) -> geo.Aabb {
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for flat in all { for tip in flat.tips { low = low.min(tip.place); high = high.max(tip.place) } }
+    geo.Aabb { at: low, size: high.sub(low) }
+}
+
+/// Finds places by where they are.
+struct Net { low: geo.Vec3, cell: f32, places: std.Map<geo.Vec3i, Vec<geo.Vec3>> = std.Map.new() }
+
+fn Net.cell_of(net: Net, place: geo.Vec3) -> geo.Vec3i { place.sub(net.low).over(net.cell).floor().whole() }
+
+/// The corners of other parts that lie on the way from `a` to `b`, from near to far, as parts of the way.
+fn Net.on(net: Net, a: geo.Vec3, b: geo.Vec3, near: f32) -> Vec<f32> {
+    let found: Vec<f32> = []
+    let way = b.sub(a)
+    let length = way.length()
+    if length <= near * 2.0 { return found }
+    let (low, high) = (net.cell_of(a.min(b).sub(geo.vec3(near, near, near))), net.cell_of(a.max(b).add(geo.vec3(near, near, near))))
+    for x in low.x..high.x + 1 { for y in low.y..high.y + 1 { for z in low.z..high.z + 1 {
+        let key = geo.Vec3i { x, y, z }
+        let middle = key.real().add(geo.vec3(0.5, 0.5, 0.5)).scale(net.cell).add(net.low)
+        if middle.sub(a).cross(way).length() > net.cell * length { continue }
+        for place in net.places.get(key) ?? continue {
+            let along = place.sub(a).dot(way) / length
+            if along <= near || along >= length - near || place.distance_to(a.add(way.scale(along / length))) > near { continue }
+            found.push(along / length)
+        }
+    } } }
+    found.sort()
+    found
+}
+
+/// Triangles again. Where a corner of one part lies on the edge of another, the edge gets that corner too, so that no light shines through.
+fn meshed(all: [Flat], near: f32) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    if all.is_empty() { return mesh }
+    let room = room_of(all)
+    let net = Net { low: room.at, cell: std.f32.max(std.f32.max(room.size.x, std.f32.max(room.size.y, room.size.z)) / 24.0, 0.0001) }
+    for flat in all { for tip in flat.tips {
+        let key = net.cell_of(tip.place)
+        let there = net.places.remove(key) ?? []
+        if !there.contains(tip.place) { there.push(tip.place) }
+        let _ = net.places.insert(key, move there)
+    } }
+    for flat in all {
+        let tips: Vec<Tip> = []
+        for i in 0..flat.tips.len() {
+            let (a, b) = (flat.tips[i], flat.tips[(i + 1) % flat.tips.len()])
+            tips.push(a)
+            let last: f32 = 0.0
+            for part in net.on(a.place, b.place, near * 3.0) { if (part - last) * a.place.distance_to(b.place) > near { tips.push(a.lerp(b, part)); last = part } }
+        }
+        let first = mesh.corners()
+        let count = tips.len().to_u32()
+        if tips.len() > flat.tips.len() {
+            let middle = flat.tips[0]
+            for i in 1..flat.tips.len() { middle = middle.lerp(flat.tips[i], 1.0 / (i + 1).to_f32()) }
+            for tip in tips { put_tip(mut mesh, tip) }
+            put_tip(mut mesh, middle)
+            for i in 0..count { mesh.triangle(first + count, first + i, first + (i + 1) % count) }
+        } else {
+            for tip in tips { put_tip(mut mesh, tip) }
+            for i in 1..count - 1 { mesh.triangle(first, first + i, first + i + 1) }
+        }
+    }
+    mesh
+}
+
+fn put_tip(mut mesh: stage.Mesh, tip: Tip) {
+    let bytes = [std.f32.round_ties_even(part).to_u32() for part in [tip.light.x, tip.light.y, tip.light.z, tip.light.w]]
+    mesh.push(tip.place, tip.normal.normalized(), bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24), geo.vec4(tip.uv.x, tip.uv.y, 0.0, 0.0), geo.vec4(0.0, 0.0, 0.0, 0.0))
+}
+
+/// The first shape with a hole where the other one is: a door in a wall. The walls of the hole have the colour of the other shape.
+pub fn without(shape: stage.Mesh, other: stage.Mesh, to: geo.Transform = geo.Transform {}) -> stage.Mesh { combine(shape, other, to, .Without) }
+
+/// Both shapes as one, without the faces inside.
+pub fn with_(shape: stage.Mesh, other: stage.Mesh, to: geo.Transform = geo.Transform {}) -> stage.Mesh { combine(shape, other, to, .With) }
+
+/// Only what both shapes have.
+pub fn shared(shape: stage.Mesh, other: stage.Mesh, to: geo.Transform = geo.Transform {}) -> stage.Mesh { combine(shape, other, to, .Shared) }
+
+/// A place without a turn, for the shapes above.
+pub fn at(x: f32, y: f32, z: f32) -> geo.Transform { geo.Transform { origin: geo.vec3(x, y, z) } }

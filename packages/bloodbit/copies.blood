@@ -1,0 +1,76 @@
+/// Things that are made once and stand in many places.
+namespace bloodbit
+
+/// Another one of a node with all that it carries: shapes, lamps, cameras, particles, signs of words and models. Both share the shapes and the materials, so a hundred lamp posts cost
+/// one draw for each shape. After that each copy is a thing of its own: `scene.tint(scene.find(post, "lamp") ?? post, 0xff0000)` changes only this one.
+/// Movements, clips that play, and signs of menus stay with the first.
+pub fn Scene.another(mut me: Scene, node: Node, stand: Stand = Stand {}) -> Node {
+    if !me.alive(node) { let _ = me.mine(node, "another"); return Node.NONE }
+    let made = me.twin(node)
+    me.place(made, stand.at, stand.turn, stand.parent)
+    made
+}
+
+/// The same thing without a parent.
+fn Scene.twin(mut me: Scene, node: Node) -> Node {
+    let from_ = node.index.to_u64()
+    if me.entries[from_].what is .Particles(cloud) {
+        let made = me.particles(me.clouds[cloud.to_u64()].how)
+        me.dress_like(made, node)
+        return made
+    }
+    let made = me.make(me.entries[from_].what)
+    if me.entries[from_].own is .Some(own) {
+        me.keep_too(own.0, own.1)
+        me.entries[made.index.to_u64()].own = .Some(own)
+    }
+    if me.puppet_of(node) is .Some(puppet) { me.dress(made, me.puppets[puppet].model) }
+    if me.entries[from_].waits { me.entries[made.index.to_u64()].waits = true; me.copies.push((node, made)) }
+    me.dress_like(made, node)
+    made
+}
+
+/// The copies that wait for the model of a node which is there now.
+fn Scene.followers(mut me: Scene, node: Node) -> Vec<Node> {
+    let found = [one.1 for one in me.copies if one.0 == node && me.alive(one.1)]
+    me.copies = [one for one in me.copies if one.0 != node && me.alive(one.1)]
+    found
+}
+
+/// Gives a node the stand, the looks and the children of another one. Limbs that it has already become like theirs.
+fn Scene.dress_like(mut me: Scene, node: Node, like: Node) {
+    let (to, from_) = (node.index.to_u64(), like.index.to_u64())
+    me.entries[to].name = me.entries[from_].name.clone()
+    me.entries[to].at = me.entries[from_].at
+    me.entries[to].turn = me.entries[from_].turn
+    me.entries[to].stretch = me.entries[from_].stretch
+    me.entries[to].measure = me.entries[from_].measure
+    me.entries[to].shown = me.entries[from_].shown
+    me.entries[to].shadow = me.entries[from_].shadow
+    me.entries[to].colour = me.entries[from_].colour
+    me.entries[to].tint = me.entries[from_].tint
+    me.entries[to].pace = me.entries[from_].pace
+    let there = me.entries[to].children.clone()
+    for child in me.entries[from_].children.clone() {
+        let limb = me.taken_limb(child, mut there)
+        if limb is .Some(limb) {
+            me.dress_like(limb, child)
+            me.entries[limb.index.to_u64()].what = me.entries[child.index.to_u64()].what
+            continue
+        }
+        let made = me.twin(child)
+        let _ = me.attach(made, node)
+    }
+    for left in there { me.remove(left) }
+}
+
+/// The limb of the new model that is the same as one of the old.
+fn Scene.taken_limb(me: Scene, child: Node, mut there: Vec<Node>) -> Option<Node> {
+    let old = child.index.to_u64()
+    for i in 0..there.len() {
+        let new = there[i].index.to_u64()
+        let same_kind = match (me.entries[old].what, me.entries[new].what) { (.Mesh { .. }, .Mesh { .. }) => true, (.Group, .Group) => true, (.Light(_), .Light(_)) => true, (.Camera(_), .Camera(_)) => true, _ => false }
+        if same_kind && me.entries[old].name == me.entries[new].name { let limb = there[i]; let _ = there.remove(i) ?? limb; return .Some(limb) }
+    }
+    .None
+}

@@ -1,0 +1,89 @@
+/// Lamps, cameras and facts of a glTF file. Shapes and pictures come from the reader, these come from the text of the file.
+namespace bring
+
+/// The program that wrote most files measures light in its own way.
+const LUMENS: f32 = 683.0
+
+fn text_of_file(bytes: [u8]) -> [u8] {
+    if bytes.len() < 20 || !(bytes[0] == 103 && bytes[1] == 108 && bytes[2] == 84 && bytes[3] == 70) { return bytes }
+    let size = bytes[12].to_u64() | (bytes[13].to_u64() << 8) | (bytes[14].to_u64() << 16) | (bytes[15].to_u64() << 24)
+    if size > bytes.len() - 20 { bytes[0..0] } else { bytes[20..20 + size] }
+}
+
+/// The number of each limb is that of the node in the file.
+fn gear_of(bytes: [u8]) -> Vec<assets.Gear> { try { read_gear(std.json.Cursor.new(text_of_file(bytes)))? } catch { std.json.Bad { .. } => [] } }
+
+fn number_at(file: std.json.Cursor, name: str, otherwise: f32) -> f32 fails { std.json.Bad } { if file.get_field(name)? is .Some(one) && one.kind()? == .Number { one.as_f64()?.to_f32() } else { otherwise } }
+
+fn place_in(file: std.json.Cursor, name: str) -> Option<u64> fails { std.json.Bad } { let number = number_at(file, name, -1.0)?; if number < 0.0 { .None } else { .Some(number.to_u64()) } }
+
+fn lamp_of(node: std.json.Cursor) -> Option<u64> fails { std.json.Bad } {
+    if node.get_field("extensions")? is .Some(more) { if more.get_field("KHR_lights_punctual")? is .Some(light) { return place_in(light, "light")? } }
+    .None
+}
+
+fn read_gear(file: std.json.Cursor) -> Vec<assets.Gear> fails { std.json.Bad } {
+    let made: Vec<assets.Gear> = []
+    let lamps: Vec<assets.Lamp> = []
+    let cameras: Vec<assets.Camera> = []
+    let blender = false
+    if file.get_field("asset")? is .Some(about) { blender = about.str_or("generator", "")?.contains("Blender") }
+    if file.get_field("extensions")? is .Some(more) { if more.get_field("KHR_lights_punctual")? is .Some(lights) {
+        let all = lights.field("lights")?
+        while all.next_elem()? is .Some(light) { lamps.push(read_lamp(light, blender)?) }
+    } }
+    if file.get_field("cameras")? is .Some(_) {
+        let all = file.field("cameras")?
+        while all.next_elem()? is .Some(camera) { cameras.push(read_camera(camera)?) }
+    }
+    if file.get_field("nodes")? is .None { return made }
+    let nodes = file.field("nodes")?
+    let limb: u32 = 0
+    while nodes.next_elem()? is .Some(node) {
+        let gear = assets.Gear { limb }
+        limb += 1
+        if lamp_of(node)? is .Some(at) { if at < lamps.len() { gear.lamp = .Some(lamps[at]) } }
+        if place_in(node, "camera")? is .Some(at) { if at < cameras.len() { gear.camera = .Some(cameras[at]) } }
+        if node.get_field("extras")? is .Some(extras) && extras.kind()? == .Object {
+            let facts = node.field("extras")?
+            while facts.next_field()? is .Some(fact) {
+                let value = fact.value
+                gear.facts.push((key_of(fact)?, if value.kind()? == .Str { value.as_str()? } else { std.text.from_utf8_lossy(value.raw()?) }))
+            }
+        }
+        if gear.lamp is .Some(_) || gear.camera is .Some(_) || gear.facts.len() > 0 { made.push(move gear) }
+    }
+    made
+}
+
+fn read_lamp(light: std.json.Cursor, blender: bool) -> assets.Lamp fails { std.json.Bad } {
+    let kind = light.str_or("type", "point")?
+    let made = assets.Lamp { kind: if kind == "directional" { assets.Glow.Sun } else if kind == "spot" { assets.Glow.Spot } else { assets.Glow.Lamp } }
+    made.energy = number_at(light, "intensity", 1.0)? / geo.PI / (if blender { LUMENS } else { 1.0 })
+    if light.get_field("color")? is .Some(_) {
+        let parts: Vec<f32> = []
+        let all = light.field("color")?
+        while all.next_elem()? is .Some(part) { parts.push(part.as_f64()?.to_f32()) }
+        if parts.len() == 3 { made.colour = geo.rgb(parts[0], parts[1], parts[2]).to_shown() }
+    }
+    made.reach = if made.kind == .Sun { 100.0 } else { number_at(light, "range", geo.clamp(std.f32.sqrt(made.energy * 200.0), 2.0, 100.0))? }
+    if light.get_field("spot")? is .Some(spot) {
+        made.angle = number_at(spot, "outerConeAngle", geo.PI / 4.0)?
+        made.soft = geo.clamp(1.0 - number_at(spot, "innerConeAngle", 0.0)? / std.f32.max(made.angle, 0.001), 0.0, 1.0)
+    }
+    made
+}
+
+fn read_camera(camera: std.json.Cursor) -> assets.Camera fails { std.json.Bad } {
+    let made = assets.Camera {}
+    if camera.get_field("perspective")? is .Some(lens) {
+        made.angle = geo.degrees(number_at(lens, "yfov", 0.8)?)
+        made.near = number_at(lens, "znear", made.near)?
+        made.far = number_at(lens, "zfar", made.far)?
+    } else if camera.get_field("orthographic")? is .Some(lens) {
+        made.flat = number_at(lens, "ymag", 1.0)? * 2.0
+        made.near = number_at(lens, "znear", made.near)?
+        made.far = number_at(lens, "zfar", made.far)?
+    }
+    made
+}

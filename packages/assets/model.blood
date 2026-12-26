@@ -2,8 +2,8 @@
 namespace assets
 
 const SIGN: str = "bloodbit"
-/// Files with pictures in files of their own have the third version, those with shapes the second, all others the first.
-const VERSION: u32 = 3
+/// Files with lamps, cameras or facts have the fourth version, those with pictures in files of their own the third, those with shapes the second, all others the first.
+const VERSION: u32 = 4
 
 /// A picture with its smaller copies, the largest first. `packed`: a quarter of the room (BC3), else four bytes for each pixel.
 /// `shared` names the file in the folder `shared` beside the model that has the copies; then `copies` is empty until `fill`.
@@ -54,7 +54,26 @@ pub struct Model {
     pub limbs: Vec<Limb> = []
     pub skeletons: Vec<Skeleton> = []
     pub clips: Vec<Clip> = []
+    pub gear: Vec<Gear> = []
 }
+
+/// What a limb has besides its shape: a lamp, a camera, and facts that somebody wrote to it in Blender.
+pub struct Gear { pub limb: u32, pub lamp: Option<Lamp> = Option.None, pub camera: Option<Camera> = Option.None, pub facts: Vec<(str, str)> = [] }
+
+@derive(Copy, Eq, std.Show) pub enum Glow { Sun, Lamp, Spot }
+
+/// A light in the measures of the engine: white paper is white in a sun of 1, and one metre from a lamp of 1.
+@derive(Copy, std.Show) pub struct Lamp {
+    pub kind: Glow = Glow.Lamp
+    pub colour: geo.Colour = geo.Colour.WHITE
+    pub energy: f32 = 1.0
+    pub reach: f32 = 30.0
+    pub angle: f32 = 0.5
+    pub soft: f32 = 0.3
+}
+
+/// How much a camera sees from top to bottom: degrees, or metres when `flat` is not 0.
+@derive(Copy, std.Show) pub struct Camera { pub angle: f32 = 45.0, pub flat: f32 = 0.0, pub near: f32 = 0.05, pub far: f32 = 500.0 }
 
 /// Four bones and their shares of a corner as four numbers that a shader can take apart again.
 pub fn pack_bones(bones: [u32; 4], shares: [f32; 4]) -> geo.Vec4 {
@@ -105,8 +124,9 @@ fn Scan.transform(mut scan: Scan) -> geo.Transform fails { Broken } {
 pub fn Model.write(model: Model) -> Vec<u8> {
     let pen = Pen {}
     pen.bytes.push_str(SIGN)
-    let shares = model.shares()
-    pen.whole(if shares { 3 } else if model.has_shapes() { 2 } else { 1 })
+    let equipped = model.gear.len() > 0
+    let shares = equipped || model.shares()
+    pen.whole(if equipped { 4 } else if shares { 3 } else if model.has_shapes() { 2 } else { 1 })
     pen.whole(model.sheets.len().to_u32())
     for sheet in model.sheets {
         pen.text(sheet.name)
@@ -156,6 +176,7 @@ pub fn Model.write(model: Model) -> Vec<u8> {
     pen.whole(model.clips.len().to_u32())
     for clip in model.clips { clip.write(mut pen) }
     if shares || model.has_shapes() { model.write_shapes(mut pen) }
+    if equipped { model.write_gear(mut pen) }
     pen.bytes.into_vec()
 }
 
@@ -230,12 +251,42 @@ fn Scan.limb(mut scan: Scan, before: u64, bodies: u64, skeletons: u64) -> Limb f
     limb
 }
 
+fn Model.write_gear(model: Model, mut pen: Pen) {
+    pen.whole(model.gear.len().to_u32())
+    for one in model.gear {
+        pen.whole(one.limb)
+        pen.yes(one.lamp is .Some(_))
+        if one.lamp is .Some(lamp) {
+            pen.whole(match lamp.kind { .Sun => 0, .Lamp => 1, .Spot => 2 })
+            push_colour(mut pen, lamp.colour)
+            for number in [lamp.energy, lamp.reach, lamp.angle, lamp.soft] { pen.number(number) }
+        }
+        pen.yes(one.camera is .Some(_))
+        if one.camera is .Some(camera) { for number in [camera.angle, camera.flat, camera.near, camera.far] { pen.number(number) } }
+        pen.whole(one.facts.len().to_u32())
+        for fact in one.facts { pen.text(fact.0); pen.text(fact.1) }
+    }
+}
+
+fn Scan.gear(mut scan: Scan, limbs: u64) -> Gear fails { Broken } {
+    let made = Gear { limb: scan.link_to(limbs)? }
+    if scan.yes()? {
+        let kind = scan.whole()?
+        if kind > 2 { fail Broken { what: "it has a lamp that nobody knows" } }
+        let colour = scan.colour()?
+        made.lamp = .Some(Lamp { kind: if kind == 0 { Glow.Sun } else if kind == 1 { Glow.Lamp } else { Glow.Spot }, colour, energy: scan.number()?, reach: scan.number()?, angle: scan.number()?, soft: scan.number()? })
+    }
+    if scan.yes()? { made.camera = .Some(Camera { angle: scan.number()?, flat: scan.number()?, near: scan.number()?, far: scan.number()? }) }
+    for _ in 0..scan.count(8)? { let name = scan.text()?; made.facts.push((name, scan.text()?)) }
+    made
+}
+
 /// Reads what `write` made. Each number that names a part is checked, so a broken file fails here and nowhere else.
 pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
     let scan = Scan { bytes }
     let version = scan.sign_of(SIGN, VERSION)?
     let model = Model {}
-    for _ in 0..scan.count(20)? { model.sheets.push(scan.sheet(version == 3)?) }
+    for _ in 0..scan.count(20)? { model.sheets.push(scan.sheet(version >= 3)?) }
     for _ in 0..scan.count(80)? { model.surfaces.push(scan.surface(model.sheets.len())?) }
     for _ in 0..scan.count(40)? { model.bodies.push(scan.body(model.surfaces.len())?) }
     for _ in 0..scan.count(4)? {
@@ -248,6 +299,7 @@ pub fn Model.read(move bytes: Vec<u8>) -> Model fails { Broken } {
     for skeleton in model.skeletons { for bone in skeleton.bones { if bone.to_u64() >= model.limbs.len() { fail Broken { what: "it names a part that is not there" } } } }
     for _ in 0..scan.count(12)? { model.clips.push(scan.clip(model.limbs.len())?) }
     if version >= 2 { scan.shapes(mut model)? }
+    if version >= 4 { for _ in 0..scan.count(16)? { model.gear.push(scan.gear(model.limbs.len())?) } }
     model
 }
 

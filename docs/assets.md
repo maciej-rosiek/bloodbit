@@ -75,7 +75,7 @@ Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 - **Shapes** (shape keys, morph targets): they stay, up to 256 for a mesh, and `add` lists their names; `scene.face(hero, "smile", 1.0)` shows one, and up to 12 can have a say
   in a mesh at a time. Clips of glTF files move them too, clips of FBX files do not.
 
-The engine has no cameras and lights of files, and one way for all pictures of a material to lie on a mesh. `add` says when it
+Lamps, cameras and custom properties of Blender and glTF files come with the model ([levels from Blender](building.md)), those of `.fbx` do not. The engine has one way for all pictures of a material to lie on a mesh. `add` says when it
 leaves something out.
 
 ## Clips for another skeleton

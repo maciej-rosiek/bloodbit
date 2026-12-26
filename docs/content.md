@@ -34,6 +34,7 @@ hit = "arrow"
   `weapons.names`, `weapons.all` in the order of the file, and `weapons.get("sword")`, which is `.None` for a name that is not there.
 - A field without a first value must be in the file. A field with one can be left out. An `Option` is `.None` when it is left out, if its first value says so.
 - Fields can be numbers, `bool`, `str`, `geo.Vec2` (`[1, 2.5]`), `geo.Vec3`, `Option`, `Vec`, and structs and enums that derive `bloodbit.Content` too. An enum has only names, no values.
+- `like = "sword"` in an entry takes all that it does not say from the entry `[sword]` of the same file, also inside of tables. A struct cannot have a field `like` of its own.
 - `low` and `high` are the limits of a number; one alone is enough. `of` says that the text is the name of an entry in another file, or in the same one.
   The game must read that file too.
 

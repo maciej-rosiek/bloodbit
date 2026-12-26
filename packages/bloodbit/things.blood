@@ -58,6 +58,27 @@ struct Shared {
     form_of: std.Map<Geometry, Form> = std.Map.new()
     looks: std.Map<Standard, (Material, u32)> = std.Map.new()
     look_of: std.Map<Material, Standard> = std.Map.new()
+    /// How many copies have a geometry or a material that a node brought with it.
+    more_forms: std.Map<Geometry, u32> = std.Map.new()
+    more_looks: std.Map<Material, u32> = std.Map.new()
+}
+
+fn one_less<T: std.Eq + std.Hash + std.Copy>(mut more: std.Map<T, u32>, move thing: T) -> bool {
+    let count = more.lookup(thing) ?? return false
+    if count > 1 { more.insert(move thing, count - 1) } else { let _ = more.remove(thing) }
+    true
+}
+
+/// One node more has what another one brought with it.
+fn Scene.keep_too(mut me: Scene, geometry: Geometry, material: Material) {
+    if geometry != Geometry.NONE {
+        let form = me.shared.form_of.lookup(geometry)
+        if form is .Some(form) && me.shared.forms.lookup(form) is .Some(found) { me.shared.forms.insert(form, (geometry, found.1 + 1)) } else { me.shared.more_forms.insert(geometry, (me.shared.more_forms.lookup(geometry) ?? 0) + 1) }
+    }
+    if material != Material.NONE {
+        let look = me.shared.look_of.lookup(material)
+        if look is .Some(look) && me.shared.looks.lookup(look) is .Some(found) { me.shared.looks.insert(look, (material, found.1 + 1)) } else { me.shared.more_looks.insert(material, (me.shared.more_looks.lookup(material) ?? 0) + 1) }
+    }
 }
 
 fn Scene.shared_form(mut me: Scene, form: Form) -> Geometry {
@@ -79,12 +100,12 @@ fn Scene.shared_look(mut me: Scene, look: Standard) -> Material {
 /// A node with a geometry and a material of its own is gone. What it shared stays for the others.
 fn Scene.give_back(mut me: Scene, geometry: Geometry, material: Material) {
     let form = me.shared.form_of.lookup(geometry)
-    if form is .Some(form) && me.shared.forms.lookup(form) is .Some(found) && found.1 > 1 { me.shared.forms.insert(form, (geometry, found.1 - 1)) } else {
+    if form is .Some(form) && me.shared.forms.lookup(form) is .Some(found) && found.1 > 1 { me.shared.forms.insert(form, (geometry, found.1 - 1)) } else if !one_less(mut me.shared.more_forms, geometry) {
         if form is .Some(form) { me.shared.forms.remove(form); me.shared.form_of.remove(geometry) }
         me.free_geometry(geometry)
     }
     let look = me.shared.look_of.lookup(material)
-    if look is .Some(look) && me.shared.looks.lookup(look) is .Some(found) && found.1 > 1 { me.shared.looks.insert(look, (material, found.1 - 1)) } else {
+    if look is .Some(look) && me.shared.looks.lookup(look) is .Some(found) && found.1 > 1 { me.shared.looks.insert(look, (material, found.1 - 1)) } else if !one_less(mut me.shared.more_looks, material) {
         if look is .Some(look) { me.shared.looks.remove(look); me.shared.look_of.remove(material) }
         me.free_material(material)
     }

@@ -1,0 +1,180 @@
+/// A curve through points in space, measured in metres.
+namespace build
+
+/// A place on a curve: where it is, the way it goes there, what is up, and how far it is from the start.
+@derive(Copy, std.Show) pub struct Spot {
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub ahead: geo.Vec3 = geo.Vec3.FORWARD
+    pub up: geo.Vec3 = geo.Vec3.UP
+    pub along: f32 = 0.0
+}
+
+/// How a curve goes through its points.
+@derive(Copy, std.Show) pub struct Bend {
+    /// The last point goes on to the first.
+    pub closed: bool = false
+    /// Straight from point to point.
+    pub straight: bool = false
+    /// Up stays up, as on a road. Without it the curve does not twist and can go over head, as a pipe or a roller coaster.
+    pub level: bool = true
+}
+
+pub struct Curve { points: Vec<geo.Vec3> = [], bend: Bend = Bend {}, spots: Vec<Spot> = [] }
+
+/// To the right of who goes along.
+pub fn Spot.side(me: Spot) -> geo.Vec3 { me.ahead.cross(me.up).normalized() }
+
+/// A thing that looks ahead: `scene.set_turn(cart, spot.turn())`.
+pub fn Spot.turn(me: Spot) -> geo.Quat { geo.Quat.of_basis(me.transform().basis) }
+
+pub fn Spot.transform(me: Spot) -> geo.Transform { geo.transform(geo.Basis { x: me.side(), y: me.up, z: me.ahead.neg() }, me.at) }
+
+/// A place beside the curve: to the right and up, in metres.
+pub fn Spot.beside(me: Spot, right: f32, up: f32 = 0.0) -> geo.Vec3 { me.at.add(me.side().scale(right)).add(me.up.scale(up)) }
+
+fn level_up(ahead: geo.Vec3, before: geo.Vec3) -> geo.Vec3 {
+    let up = geo.Vec3.UP.sub(ahead.scale(ahead.y))
+    if up.length() > 0.02 { up.normalized() } else { carried_up(ahead, before) }
+}
+
+fn carried_up(ahead: geo.Vec3, before: geo.Vec3) -> geo.Vec3 {
+    let up = before.sub(ahead.scale(before.dot(ahead)))
+    if up.length() > 0.001 { return up.normalized() }
+    let other = if std.f32.abs(ahead.x) < 0.9 { geo.vec3(1.0, 0.0, 0.0) } else { geo.vec3(0.0, 0.0, 1.0) }
+    ahead.cross(other).normalized()
+}
+
+/// Between two points, with the points before and after them. The pace follows the distances, so a curve has no loops at points that are near each other.
+fn between(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3, t: f32) -> geo.Vec3 {
+    let one = std.f32.max(std.f32.sqrt(a.distance_to(b)), 0.0001)
+    let two = std.f32.max(std.f32.sqrt(b.distance_to(c)), 0.0001)
+    let three = std.f32.max(std.f32.sqrt(c.distance_to(d)), 0.0001)
+    let start = b.sub(a).over(one).sub(c.sub(a).over(one + two)).add(c.sub(b).over(two)).scale(two)
+    let end = c.sub(b).over(two).sub(d.sub(b).over(two + three)).add(d.sub(c).over(three)).scale(two)
+    let turn = b.sub(c).scale(2.0).add(start).add(end)
+    let bow = c.sub(b).scale(3.0).sub(start.scale(2.0)).sub(end)
+    turn.scale(t).add(bow).scale(t).add(start).scale(t).add(b)
+}
+
+/// A curve through all points. Points at the same place count once.
+pub fn curve(points: [geo.Vec3], bend: Bend = Bend {}) -> Curve {
+    let kept: Vec<geo.Vec3> = []
+    for point in points { if kept.is_empty() || kept[kept.len() - 1].distance_to(point) > 0.0001 { kept.push(point) } }
+    if bend.closed && kept.len() > 1 && kept[0].distance_to(kept[kept.len() - 1]) < 0.0001 { kept.truncate(kept.len() - 1) }
+    let me = Curve { points: move kept, bend }
+    me.measure()
+    me
+}
+
+fn Curve.point(me: Curve, i: i64) -> geo.Vec3 {
+    let count = me.points.len().to_i64()
+    if me.bend.closed { return me.points[((i % count + count) % count).to_u64()] }
+    if i < 0 { return me.points[0].scale(2.0).sub(me.points[1]) }
+    if i >= count { return me.points[(count - 1).to_u64()].scale(2.0).sub(me.points[(count - 2).to_u64()]) }
+    me.points[i.to_u64()]
+}
+
+fn Curve.measure(mut me: Curve) {
+    let count = me.points.len()
+    if count < 2 { if count == 1 { me.spots.push(Spot { at: me.points[0] }) }; return }
+    let places: Vec<geo.Vec3> = []
+    let parts = if me.bend.closed { count } else { count - 1 }
+    for i in 0..parts {
+        let (b, c) = (me.point(i.to_i64()), me.point(i.to_i64() + 1))
+        if me.bend.straight { places.push(b); continue }
+        let (a, d) = (me.point(i.to_i64() - 1), me.point(i.to_i64() + 2))
+        let steps = geo.clamp_whole(geo.ceil_whole(b.distance_to(c) * 4.0), 16, 96)
+        for k in 0..steps { places.push(between(a, b, c, d, k.to_f32() / steps.to_f32())) }
+    }
+    places.push(me.point(parts.to_i64()))
+    let last = places.len() - 1
+    let along: f32 = 0.0
+    let up = geo.Vec3.UP
+    for i in 0..last + 1 {
+        if i > 0 { along += places[i].distance_to(places[i - 1]) }
+        let before = if i > 0 { places[i].direction_to(places[i - 1]).neg() } else if me.bend.closed { places[last - 1].direction_to(places[last]) } else { geo.Vec3.ZERO }
+        let after = if i < last { places[i].direction_to(places[i + 1]) } else if me.bend.closed { places[0].direction_to(places[1]) } else { geo.Vec3.ZERO }
+        let ahead = before.add(after).normalized()
+        if ahead == geo.Vec3.ZERO { ahead = after }
+        up = if me.bend.level { level_up(ahead, up) } else { carried_up(ahead, up) }
+        me.spots.push(Spot { at: places[i], ahead, up, along })
+    }
+    if me.bend.closed && !me.bend.level { me.untwist() }
+}
+
+/// The end of a closed curve must have the same up as its start: each spot takes its part of the difference.
+fn Curve.untwist(mut me: Curve) {
+    let (first, last) = (me.spots[0], me.spots[me.spots.len() - 1])
+    let angle = std.f32.atan2(last.up.cross(first.up).dot(first.ahead), last.up.dot(first.up))
+    for i in 0..me.spots.len() { me.spots[i].up = me.spots[i].up.rotated(me.spots[i].ahead, angle * me.spots[i].along / last.along) }
+}
+
+/// In metres, along the curve.
+pub fn Curve.length(me: Curve) -> f32 { if me.spots.is_empty() { 0.0 } else { me.spots[me.spots.len() - 1].along } }
+
+/// The place that is so many metres from the start. A closed curve goes round and round, another one stops at its ends.
+pub fn Curve.at(me: Curve, metres: f32) -> Spot {
+    if me.spots.len() < 2 { return if me.spots.is_empty() { Spot {} } else { me.spots[0] } }
+    let along = if me.bend.closed { geo.wrap(metres, me.length()) } else { geo.clamp(metres, 0.0, me.length()) }
+    let low: u64 = 0
+    let high = me.spots.len() - 1
+    while high - low > 1 { let middle = (low + high) / 2; if me.spots[middle].along <= along { low = middle } else { high = middle } }
+    let (a, b) = (me.spots[low], me.spots[high])
+    let part = if b.along > a.along { (along - a.along) / (b.along - a.along) } else { 0.0 }
+    let ahead = if me.bend.straight { a.at.direction_to(b.at) } else { a.ahead.lerp(b.ahead, part).normalized() }
+    let up = a.up.lerp(b.up, part)
+    Spot { at: a.at.lerp(b.at, part), ahead, up: up.sub(ahead.scale(up.dot(ahead))).normalized(), along }
+}
+
+/// The place on the curve that is nearest to a point.
+pub fn Curve.near(me: Curve, point: geo.Vec3) -> Spot {
+    let best = std.f32.INFINITY
+    let along: f32 = 0.0
+    for i in 1..std.num.max(me.spots.len(), 1) {
+        let (a, b) = (me.spots[i - 1], me.spots[i])
+        let way = b.at.sub(a.at)
+        let part = geo.clamp(point.sub(a.at).dot(way) / std.f32.max(way.length_squared(), 0.0000001), 0.0, 1.0)
+        let far = a.at.add(way.scale(part)).distance_squared_to(point)
+        if far < best { best = far; along = geo.mix(a.along, b.along, part) }
+    }
+    if along >= me.length() { return if me.spots.is_empty() { Spot {} } else { me.spots[me.spots.len() - 1] } }
+    me.at(along)
+}
+
+/// Places with the same distance from each other, from the start to the end: posts, lamps, sleepers. The distance changes a little so that it fits.
+pub fn Curve.spread(me: Curve, step: f32) -> Vec<Spot> {
+    if me.spots.len() < 2 || step <= 0.0 { return me.spots.clone() }
+    let count = std.num.max(geo.round_whole(me.length() / step), 1)
+    [me.at(me.length() * i.to_f32() / count.to_f32()) for i in 0..(if me.bend.closed { count } else { count + 1 })]
+}
+
+/// A piece of the curve from one distance to another, for a shape that is only there: a bridge, a tunnel, a gap in a fence.
+pub fn Curve.part(me: Curve, from_: f32, to: f32) -> Curve {
+    let made = Curve { bend: Bend { closed: false, ..me.bend } }
+    if me.spots.len() < 2 || to <= from_ { return made }
+    let count = std.num.max(geo.ceil_whole((to - from_) * 4.0), 1)
+    for i in 0..count + 1 {
+        let far = (to - from_) * i.to_f32() / count.to_f32()
+        let spot = me.at(from_ + far)
+        spot.along = far
+        made.points.push(spot.at)
+        made.spots.push(spot)
+    }
+    made
+}
+
+/// The places where a shape along the curve needs a ring: more in a bend, few where it is straight.
+fn Curve.rings(me: Curve) -> Vec<Spot> {
+    let rings: Vec<Spot> = []
+    for i in 0..me.spots.len() {
+        let spot = me.spots[i]
+        let turned = rings.is_empty() || i + 1 == me.spots.len() || me.bend.straight
+        if !turned {
+            let before = rings[rings.len() - 1]
+            let next = me.spots[i + 1]
+            turned = next.ahead.dot(before.ahead) < 0.9976 || next.up.dot(before.up) < 0.9976 || next.along - before.along > 12.0
+        }
+        if turned { rings.push(spot) }
+    }
+    rings
+}

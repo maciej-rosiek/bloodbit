@@ -1,0 +1,149 @@
+/// A lane round a river, built from parts: the road, the fence and the river are drawn along curves, the house and the bridges have holes cut out of them, the ruin is a plan in letters,
+/// and the lamp posts are described once in `posts.toml`. Space rides along on the cart.
+namespace lane
+
+@derive(bloodbit.Content) struct Post { high: f32, glass: u32, energy: f32 }
+
+struct Lane { road: build.Curve, cart: bloodbit.Node, wheels: Vec<bloodbit.Node> = [], view: bloodbit.Follow, far: bloodbit.Node, along: f32 = 8.0, rides: bool = false }
+
+const RUIN: str = "
+###D###
+#.....#
+#..o..#
+#......
+##.o..#
+.#.#.##"
+
+fn at(x: f32, y: f32, z: f32) -> geo.Vec3 { geo.vec3(x, y, z) }
+
+fn heading(spot: build.Spot) -> f32 { std.f32.atan2(-spot.ahead.x, -spot.ahead.z) }
+
+/// The road goes up where it meets the river.
+fn high(x: f32) -> f32 { 1.6 * (1.0 - geo.smooth_step(0.8, 7.5, std.f32.abs(x))) }
+
+fn house() -> (stage.Mesh, stage.Mesh, stage.Mesh) {
+    let arch: Vec<geo.Vec2> = [geo.vec2(-0.55, -0.1), geo.vec2(0.55, -0.1)]
+    for i in 0..13 { arch.push(geo.vec2(0.0, 1.5).add(geo.Vec2.from_angle(i.to_f32() / 12.0 * geo.PI).scale(0.55))) }
+    let walls = build.without(stage.box(at(6.0, 3.0, 4.6)), stage.box(at(5.5, 3.2, 4.1)))
+    walls = build.without(walls, build.extrude(arch, 1.0), build.at(0.0, -1.5, 2.3))
+    for side in [-1.8f32, 1.8] { for wall in [-2.3f32, 2.3] { walls = build.without(walls, stage.box(at(1.1, 1.2, 1.0)), build.at(side, 0.15, wall)) } }
+    let frames = stage.Mesh {}
+    let frame = build.extrude(build.oblong(-0.62, -0.67, 1.24, 1.34), 0.14, .{ holes: [build.oblong(-0.5, -0.55, 0.46, 1.1), build.oblong(0.04, -0.55, 0.46, 1.1)] })
+    for side in [-1.8f32, 1.8] { for wall in [-2.3f32, 2.3] { frames.join(frame, build.at(side, 0.15, wall)) } }
+    let roof = build.extrude([geo.vec2(-2.8, 0.0), geo.vec2(2.8, 0.0), geo.vec2(0.0, 2.1)], 6.8)
+    let chimney = build.without(stage.box(at(0.7, 2.0, 0.7)), stage.box(at(0.4, 2.2, 0.4)))
+    walls.join(chimney, build.at(1.7, 3.0, -0.9))
+    (walls, frames, roof)
+}
+
+fn post(mut scene: bloodbit.Scene, how: Post) -> bloodbit.Node {
+    let node = scene.group()
+    let foot = [geo.vec2(0.16, 0.0), geo.vec2(0.16, 0.12), geo.vec2(0.06, 0.3), geo.vec2(0.045, how.high), geo.vec2(0.0, how.high)]
+    scene.add(build.turned(foot, 12), parent: node, colour: 0x2f3437, metalness: 0.6, roughness: 0.5)
+    scene.add(build.turned([geo.vec2(0.0, 0.0), geo.vec2(0.12, 0.05), geo.vec2(0.17, 0.35), geo.vec2(0.0, 0.5)], 6), at: .{ y: how.high }, parent: node, colour: how.glass, emission: how.glass, emission_energy: 1.6)
+    scene.lamp(at: .{ y: how.high + 0.25 }, parent: node, colour: how.glass, energy: how.energy, reach: 7.0, shadow: false)
+    node
+}
+
+fn ruin(mut scene: bloodbit.Scene) {
+    let kit = build.Kit { cell: at(1.4, 1.0, 1.4), at: at(5.6, 0.0, -4.0) }
+    kit.join(["wall", "door"])
+    let _ = kit.plan(RUIN, [("#", "wall"), ("D", "door"), ("o", "column")])
+    let (whole, half) = (build.oblong(-0.7, 0.0, 1.4, 1.9), build.oblong(-0.2, 0.0, 0.9, 1.9))
+    let arm = build.extrude(half, 0.4)
+    let corner = build.with_(arm, arm, geo.Transform { basis: geo.Basis.turned(geo.Vec3.UP, geo.PI / 2.0) })
+    let line = build.extrude(whole, 0.4)
+    let shapes = [
+        ("wall_line", scene.geometry(line.clone())), ("wall_corner", scene.geometry(move corner)), ("wall_end", scene.geometry(move arm))
+        ("wall_tee", scene.geometry(build.with_(line, stage.box(at(0.4, 1.9, 0.9)), build.at(0.0, 0.95, -0.25))))
+        ("door", scene.geometry(build.without(line, stage.box(at(0.9, 3.0, 1.0)))))
+        ("column", scene.geometry(build.turned([geo.vec2(0.0, 0.0), geo.vec2(0.34, 0.0), geo.vec2(0.34, 0.2), geo.vec2(0.22, 0.3), geo.vec2(0.19, 2.2), geo.vec2(0.34, 2.35), geo.vec2(0.34, 2.5), geo.vec2(0.0, 2.5)], 20)))
+    ]
+    let stone = scene.material(colour: 0xc9bfae, roughness: 0.95)
+    for piece in kit.pieces() { for shape in shapes { if shape.0 == piece.name { scene.mesh(shape.1, at: piece.at, turn: piece.turn, material: stone) } } }
+}
+
+fn Lane.roll(me: Lane, mut app: bloodbit.App) -> build.Spot {
+    let spot = me.road.at(me.along)
+    app.scene.move_to(me.cart, spot.beside(0.0, 0.05))
+    app.scene.set_turn(me.cart, spot.turn())
+    for wheel in me.wheels { app.scene.turn_to(wheel, x: -me.along / 0.38) }
+    spot
+}
+
+impl bloodbit.Game for Lane {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Lane", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Lane {
+        let posts: bloodbit.Book<Post> = app.content("examples/lane/posts.toml")
+        app.scene.sun(at: .{ x: -9.0, y: 10.0, z: 8.0 }, energy: 1.5, reach: 70.0)
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        app.scene.sky = .Some(bloodbit.Sky {})
+        app.scene.fog = .Some(.{ density: 0.003 })
+        app.scene.bloom = .Some(bloodbit.Bloom {})
+
+        let way = build.curve([at(0.0, 0.0, 11.5), at(14.0, 0.0, 9.0), at(19.0, 0.0, 0.0), at(14.0, 0.0, -9.5), at(0.0, 0.0, -11.5), at(-14.0, 0.0, -9.0), at(-18.0, 0.0, 1.0), at(-13.0, 0.0, 9.5)], .{ closed: true })
+        let road = build.curve([spot.beside(0.0, high(spot.at.x)) for spot in way.spread(1.0)], .{ closed: true })
+        let river = build.curve([at(6.0, 0.0, -81.0), at(0.0, 0.0, -20.0), at(0.0, 0.0, -10.0), at(-1.5, 0.0, 0.0), at(0.0, 0.0, 10.0), at(0.5, 0.0, 20.0), at(-6.0, 0.0, 81.0)])
+        let bed = river.solid([geo.vec2(-1.4, -1.0), geo.vec2(1.4, -1.0), geo.vec2(2.8, 0.2), geo.vec2(-2.8, 0.2)], .{ colour: geo.hex(0xa08a62) })
+        app.scene.add(build.without(stage.box(at(160.0, 2.0, 160.0)), bed, build.at(0.0, 1.0, 0.0)), at: .{ y: -1.0 }, colour: 0x7fa05e, roughness: 0.95)
+        app.scene.add(river.strip([geo.vec2(-2.4, -0.35), geo.vec2(2.4, -0.35)]), colour: 0x2f6f8f, roughness: 0.08)
+
+        let paving = [geo.vec2(-1.6, -0.3), geo.vec2(1.6, -0.3), geo.vec2(1.6, 0.05), geo.vec2(-1.6, 0.05)]
+        app.scene.add(road.solid(paving), colour: 0xb39a78, roughness: 0.95)
+        for z in [-11.5f32, 11.5] {
+            let middle = road.near(at(0.0, 1.6, z)).along
+            let over = road.part(middle - 6.0, middle + 6.0).solid(build.oblong(-1.95, -2.2, 3.9, 2.2))
+            app.scene.add(build.without(over, bloodbit.cylinder(1.9, 8.0), geo.placed(at(0.0, -0.6, z), geo.Quat.turned(bloodbit.RIGHT, geo.PI / 2.0), geo.Vec3.ONE)), colour: 0xa9a196, roughness: 0.9)
+        }
+        let fence = build.curve([spot.beside(2.3) for spot in road.spread(2.0)], .{ closed: true })
+        let wood = app.scene.material(colour: 0x8a5a3a, roughness: 0.85)
+        for y in [0.45f32, 0.8] { app.scene.add(fence.solid(build.oblong(-0.03, y, 0.06, 0.13)), material: wood) }
+        let stake = app.scene.add(build.extrude([geo.vec2(-0.07, -0.4), geo.vec2(0.07, -0.4), geo.vec2(0.07, 1.0), geo.vec2(0.0, 1.1), geo.vec2(-0.07, 1.0)], 0.12), material: wood)
+        for spot in fence.spread(1.8) { app.scene.another(stake, at: spot.at, turn: .{ y: heading(spot) }) }
+        app.scene.remove(stake)
+
+        let (walls, frames, roof) = house()
+        let home = app.scene.group(at: .{ x: -9.0, y: 1.45, z: -1.0 }, turn: .{ y: 0.5 })
+        app.scene.add(move walls, parent: home, colour: 0xf1e7d6, roughness: 0.9)
+        app.scene.add(move frames, parent: home, colour: 0x5f7f86, roughness: 0.7)
+        app.scene.add(move roof, parent: home, at: .{ y: 1.5 }, turn: .{ y: geo.PI / 2.0 }, colour: 0xa8503a, roughness: 0.85)
+        ruin(mut app.scene)
+
+        if posts.all.len() > 2 {
+            let kinds = [post(mut app.scene, one) for one in posts.all]
+            let spots = road.spread(8.5)
+            for i in 0..spots.len() {
+                if std.f32.abs(spots[i].at.x) < 5.0 { continue }
+                app.scene.another(kinds[if i % 5 == 2 { 2u64 } else { i % 2 }], at: spots[i].beside(-2.1))
+            }
+            for kind in kinds { app.scene.remove(kind) }
+        }
+
+        let cart = app.scene.group()
+        app.scene.add(build.without(stage.box(at(1.1, 0.5, 1.8)), stage.box(at(0.94, 0.5, 1.64)), build.at(0.0, 0.1, 0.0)), at: .{ y: 0.75 }, parent: cart, colour: 0xb4552d)
+        let wheel = build.turned([geo.vec2(0.26, -0.06), geo.vec2(0.38, -0.06), geo.vec2(0.38, 0.06), geo.vec2(0.26, 0.06), geo.vec2(0.26, -0.06)], 24)
+        for i in 0..3 { wheel.join(stage.box(at(0.05, 0.05, 0.6)), geo.Transform { basis: geo.Basis.turned(geo.Vec3.UP, i.to_f32() * geo.PI / 3.0) }) }
+        let rolling = app.scene.geometry(move wheel)
+        let wheels: Vec<bloodbit.Node> = []
+        for side in [-0.62f32, 0.62] { for end in [-0.6f32, 0.6] {
+            let hub = app.scene.group(at: .{ x: side, y: 0.43, z: end }, parent: cart)
+            app.scene.mesh(rolling, turn: .{ z: geo.PI / 2.0 }, parent: hub, colour: 0x40342b)
+            wheels.push(hub)
+        } }
+        let far = app.scene.camera(at: .{ x: -13.0, y: 12.5, z: 27.0 }, to: .{ x: -0.3, y: 0.4, z: 1.0 }, angle: 42.0)
+        let me = Lane { road: move road, cart, wheels: move wheels, far, view: bloodbit.Follow { camera: app.scene.camera(angle: 60.0), distance: 5.0 } }
+        me.roll(mut app)
+        me
+    }
+
+    fn turn(mut me: Lane, mut app: bloodbit.App) {
+        if app.input.pressed(.Space) { me.rides = !me.rides; app.scene.look_through(if me.rides { me.view.camera } else { me.far }, 1.0) }
+        me.along += 3.0 * app.seconds
+        let spot = me.roll(mut app)
+        me.view.heading = .Some(heading(spot))
+        me.view.update(mut app, spot.beside(0.0, 0.6))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Lane>() } }

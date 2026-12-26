@@ -1,0 +1,252 @@
+/// Levels that somebody drew in Tiled (`.tmj`, `.json`) or LDtk (`.ldtk`). All places and sizes are in cells: x to the right, y down.
+namespace build
+
+/// A level cannot be read.
+@derive(std.Show) pub struct Broken { what: str }
+
+/// One floor of tiles. `tiles` has a number for each cell, row by row; 0 is empty.
+/// In Tiled it is the number of the tile in the whole map, in LDtk the number of an `IntGrid`, or of a tile and one more.
+pub struct Tiles {
+    pub name: str = ""
+    pub width: i32 = 0
+    pub height: i32 = 0
+    pub tiles: Vec<u32> = []
+    /// For each cell: 1 is flipped from left to right, 2 from top to bottom, 4 over the diagonal.
+    pub flips: Vec<u8> = []
+    /// What the numbers mean, when the level says it: the names of an `IntGrid`, and the classes of the tiles of Tiled.
+    pub names: Vec<(u32, str)> = []
+}
+
+/// A thing in a level: a start, an enemy, a way. `kind` is the class in Tiled, and the name of the entity in LDtk.
+pub struct Mark {
+    pub name: str = ""
+    pub kind: str = ""
+    pub layer: str = ""
+    /// The upper left corner, before it turns.
+    pub at: geo.Vec2 = geo.Vec2.ZERO
+    pub size: geo.Vec2 = geo.Vec2.ZERO
+    /// Round its upper left corner, with the clock, in radians.
+    pub turn: f32 = 0.0
+    /// The corners of a line or an outline, in the level.
+    pub points: Vec<geo.Vec2> = []
+    /// Everything that somebody wrote to it, as text.
+    pub facts: Vec<(str, str)> = []
+}
+
+pub struct Drawn {
+    pub name: str = ""
+    /// Where it lies in the world of LDtk, in pixels.
+    pub at: geo.Vec2 = geo.Vec2.ZERO
+    /// How many pixels a cell has.
+    pub cell: geo.Vec2 = geo.Vec2.ONE
+    pub width: i32 = 0
+    pub height: i32 = 0
+    /// From the lowest to the highest.
+    pub layers: Vec<Tiles> = []
+    pub marks: Vec<Mark> = []
+}
+
+pub fn Drawn.layer(me: Drawn, name: str) -> Option<Tiles> { for layer in me.layers { if layer.name == name { return .Some(layer.clone()) } }; .None }
+
+/// The marks of a kind.
+pub fn Drawn.kind(me: Drawn, kind: str) -> Vec<Mark> { [mark.clone() for mark in me.marks if mark.kind == kind] }
+
+/// The number in a cell, 0 outside.
+pub fn Tiles.at(me: Tiles, x: i32, y: i32) -> u32 { if x < 0 || y < 0 || x >= me.width || y >= me.height { 0 } else { me.tiles[(y * me.width + x).to_u64()] } }
+
+/// What the number in a cell means, or nothing.
+pub fn Tiles.name_at(me: Tiles, x: i32, y: i32) -> str { let number = me.at(x, y); for one in me.names { if one.0 == number { return one.1.clone() } }; "" }
+
+/// What somebody wrote to a thing, or nothing.
+pub fn Mark.fact(me: Mark, name: str) -> str { for fact in me.facts { if fact.0 == name { return fact.1.clone() } }; "" }
+
+pub fn Mark.number(me: Mark, name: str, otherwise: f32 = 0.0) -> f32 { (std.num.parse_f64(me.fact(name)) ?? otherwise.to_f64()).to_f32() }
+
+/// The middle, on the ground of a 3D world: x stays x, down is nearer.
+pub fn Mark.ground(me: Mark, y: f32 = 0.0) -> geo.Vec3 { let middle = me.at.add(me.size.scale(0.5).rotated(me.turn)); geo.vec3(middle.x, y, middle.y) }
+
+/// All levels of a file. A file of Tiled has one.
+pub fn read_drawn(bytes: [u8]) -> Vec<Drawn> fails { Broken } {
+    try {
+        let file = std.json.Cursor.new(bytes)
+        if file.kind()? != .Object { fail Broken { what: "it is no level of Tiled or LDtk" } }
+        if file.get_field("levels")? is .Some(_) { return ldtk(file)? }
+        if file.get_field("layers")? is .Some(_) { return [tiled(file)?] }
+        fail Broken { what: "it has no `layers` and no `levels`: save it in Tiled as `.tmj`, or in LDtk" }
+    } catch { std.json.Bad { .. } => fail Broken { what: "it is no level of Tiled or LDtk, or it is cut off" }, Broken { what } => fail Broken { what } }
+}
+
+fn real(file: std.json.Cursor, name: str) -> f32 fails { std.json.Bad } { if file.get_field(name)? is .Some(one) && one.kind()? == .Number { one.as_f64()?.to_f32() } else { 0.0 } }
+
+fn whole(file: std.json.Cursor, name: str) -> i32 fails { std.json.Bad } { real(file, name)?.to_i32() }
+
+fn words(file: std.json.Cursor, name: str) -> str fails { std.json.Bad } { if file.get_field(name)? is .Some(one) && one.kind()? == .Str { one.as_str()? } else { "" } }
+
+fn is_list(file: std.json.Cursor, name: str) -> bool fails { std.json.Bad } { if file.get_field(name)? is .Some(one) { one.kind()? == .Array } else { false } }
+
+/// A list to go through, an empty one when it is not there.
+fn list(file: std.json.Cursor, name: str) -> std.json.Cursor fails { std.json.Bad } { if is_list(file, name)? { file.field(name)? } else { std.json.Cursor.new(b"[]") } }
+
+fn told(value: std.json.Cursor) -> str fails { std.json.Bad } {
+    match value.kind()? { .Null => "", .Str => value.as_str()?, _ => std.text.from_utf8_lossy(value.raw()?) }
+}
+
+/// A level can say that it is as large as it wants. No game has more.
+const MOST_CELLS: i64 = 16777216
+
+fn cells(width: i32, height: i32) -> u64 fails { Broken } {
+    if width < 0 || height < 0 || width.to_i64() * height.to_i64() > MOST_CELLS { fail Broken { what: "a layer of $width x $height cells is too large" } }
+    (width.to_i64() * height.to_i64()).to_u64()
+}
+
+/// The four highest bits of a tile say how it is flipped.
+const FLIPS: u32 = 0xF000_0000
+
+fn put_tile(mut to: Tiles, at: u64, number: u32) {
+    to.tiles[at] = number & ~FLIPS
+    to.flips[at] = (((number >> 31) & 1) | (((number >> 30) & 1) << 1) | (((number >> 29) & 1) << 2)).to_u8()
+}
+
+fn tiled(file: std.json.Cursor) -> Drawn fails { std.json.Bad, Broken } {
+    let made = Drawn { cell: geo.vec2(std.f32.max(real(file, "tilewidth")?, 1.0), std.f32.max(real(file, "tileheight")?, 1.0)), width: whole(file, "width")?, height: whole(file, "height")? }
+    let names: Vec<(u32, str)> = []
+    let all_set = list(file, "tilesets")?
+    while all_set.next_elem()? is .Some(set) {
+        let first = real(set, "firstgid")?.to_u32()
+        let all_tile = list(set, "tiles")?
+        while all_tile.next_elem()? is .Some(tile) {
+            let kind = words(tile, "type")?
+            if kind == "" { kind = words(tile, "class")? }
+            if kind != "" { names.push((first + real(tile, "id")?.to_u32(), kind)) }
+        }
+    }
+    tiled_layers(file, names, geo.Vec2.ZERO, mut made, 0)?
+    made
+}
+
+fn tiled_layers(above: std.json.Cursor, names: [(u32, str)], shift: geo.Vec2, mut made: Drawn, depth: u32) fails { std.json.Bad, Broken } {
+    if depth > 16 { return }
+    let all_layer = list(above, "layers")?
+    while all_layer.next_elem()? is .Some(layer) {
+        let name = words(layer, "name")?
+        let by = shift.add(geo.vec2(real(layer, "offsetx")?, real(layer, "offsety")?).div(made.cell))
+        tiled_layers(layer, names, by, mut made, depth + 1)?
+        let all_object = list(layer, "objects")?
+        while all_object.next_elem()? is .Some(object) { made.marks.push(tiled_mark(object, name, by, made.cell)?) }
+        if words(layer, "type")? != "tilelayer" { continue }
+        if words(layer, "encoding")? == "base64" { fail Broken { what: "the layer \"$name\" is packed: set `Tile Layer Format` to CSV in the settings of the map" } }
+        let to = Tiles { name, width: whole(layer, "width")?, height: whole(layer, "height")?, names: names.to_vec() }
+        let count = cells(to.width, to.height)?
+        to.tiles = [0u32 for _ in 0..count]
+        to.flips = [0u8 for _ in 0..count]
+        let at: u64 = 0
+        let all_tile = list(layer, "data")?
+        while all_tile.next_elem()? is .Some(tile) { if at < count { put_tile(mut to, at, tile.as_u64()?.to_u32()) }; at += 1 }
+        let (left, top) = (whole(layer, "startx")?, whole(layer, "starty")?)
+        let all_chunk = list(layer, "chunks")?
+        while all_chunk.next_elem()? is .Some(chunk) {
+            let (x, y, wide) = (whole(chunk, "x")? - left, whole(chunk, "y")? - top, std.num.max(whole(chunk, "width")?, 1))
+            let next: i32 = 0
+            let all_tile = list(chunk, "data")?
+            while all_tile.next_elem()? is .Some(tile) {
+                let (column, line) = (x + next % wide, y + next / wide)
+                if column >= 0 && line >= 0 && column < to.width && line < to.height { put_tile(mut to, (line * to.width + column).to_u64(), tile.as_u64()?.to_u32()) }
+                next += 1
+            }
+        }
+        made.layers.push(move to)
+    }
+}
+
+fn tiled_mark(object: std.json.Cursor, layer: str, shift: geo.Vec2, cell: geo.Vec2) -> Mark fails { std.json.Bad } {
+    let made = Mark { name: words(object, "name")?, kind: words(object, "type")?, layer: layer.clone(), turn: geo.radians(real(object, "rotation")?) }
+    if made.kind == "" { made.kind = words(object, "class")? }
+    made.size = geo.vec2(real(object, "width")?, real(object, "height")?).div(cell)
+    made.at = geo.vec2(real(object, "x")?, real(object, "y")?).div(cell).add(shift)
+    if object.get_field("gid")? is .Some(_) { made.at = made.at.sub(geo.vec2(0.0, made.size.y).rotated(made.turn)) }
+    for name in ["polygon", "polyline"] {
+        let all_point = list(object, name)?
+        while all_point.next_elem()? is .Some(point) { made.points.push(geo.vec2(real(point, "x")?, real(point, "y")?).rotated(made.turn).div(cell).add(made.at)) }
+    }
+    let all_fact = list(object, "properties")?
+    while all_fact.next_elem()? is .Some(fact) { if fact.get_field("value")? is .Some(value) { made.facts.push((words(fact, "name")?, told(value)?)) } }
+    made
+}
+
+fn ldtk(file: std.json.Cursor) -> Vec<Drawn> fails { std.json.Bad, Broken } {
+    let made: Vec<Drawn> = []
+    let names: std.Map<str, Vec<(u32, str)>> = std.Map.new()
+    if file.get_field("defs")? is .Some(defs) {
+        let all_layer = list(defs, "layers")?
+        while all_layer.next_elem()? is .Some(layer) {
+            let all: Vec<(u32, str)> = []
+            let all_value = list(layer, "intGridValues")?
+            while all_value.next_elem()? is .Some(value) { let word = words(value, "identifier")?; if word != "" { all.push((real(value, "value")?.to_u32(), word)) } }
+            let _ = names.insert(words(layer, "identifier")?, move all)
+        }
+    }
+    let all_level = list(file, "levels")?
+    while all_level.next_elem()? is .Some(level) {
+        let one = Drawn { name: words(level, "identifier")?, at: geo.vec2(real(level, "worldX")?, real(level, "worldY")?) }
+        let grid: f32 = 0.0
+        if !is_list(level, "layerInstances")? { fail Broken { what: "the level \"${one.name}\" is in a file of its own: switch `Save levels to separate files` off in LDtk" } }
+        let all_layer = list(level, "layerInstances")?
+        while all_layer.next_elem()? is .Some(layer) {
+            let name = words(layer, "__identifier")?
+            let size = std.f32.max(real(layer, "__gridSize")?, 1.0)
+            if grid == 0.0 || size < grid { grid = size }
+            let to = Tiles { name: name.clone(), width: whole(layer, "__cWid")?, height: whole(layer, "__cHei")?, names: names.get(name) ?? [] }
+            let shift = geo.vec2(real(layer, "__pxTotalOffsetX")?, real(layer, "__pxTotalOffsetY")?)
+            let all_entity = list(layer, "entityInstances")?
+            while all_entity.next_elem()? is .Some(entity) { one.marks.push(ldtk_mark(entity, name, shift)?) }
+            if words(layer, "__type")? == "Entities" { continue }
+            let count = cells(to.width, to.height)?
+            to.tiles = [0u32 for _ in 0..count]
+            to.flips = [0u8 for _ in 0..count]
+            if words(layer, "__type")? == "IntGrid" {
+                let at: u64 = 0
+                let grid_ = list(layer, "intGridCsv")?
+                while grid_.next_elem()? is .Some(tile) { if at < count { to.tiles[at] = tile.as_f64()?.to_u32() }; at += 1 }
+            } else { for field in ["gridTiles", "autoLayerTiles"] {
+                let all_tile = list(layer, field)?
+                while all_tile.next_elem()? is .Some(tile) {
+                    let place = pair_of(tile, "px")?.over(size).floor().whole()
+                    if place.x < 0 || place.y < 0 || place.x >= to.width || place.y >= to.height { continue }
+                    let at = (place.y * to.width + place.x).to_u64()
+                    to.tiles[at] = real(tile, "t")?.to_u32() + 1
+                    to.flips[at] = real(tile, "f")?.to_u8()
+                }
+            } }
+            one.layers.push(move to)
+        }
+        one.layers.reverse()
+        if grid == 0.0 { grid = 1.0 }
+        one.cell = geo.vec2(grid, grid)
+        one.width = (real(level, "pxWid")? / grid).to_i32()
+        one.height = (real(level, "pxHei")? / grid).to_i32()
+        for i in 0..one.marks.len() {
+            one.marks[i].at = one.marks[i].at.over(grid)
+            one.marks[i].size = one.marks[i].size.over(grid)
+        }
+        made.push(move one)
+    }
+    made
+}
+
+/// In pixels: how large a cell is comes at the end.
+fn ldtk_mark(entity: std.json.Cursor, layer: str, shift: geo.Vec2) -> Mark fails { std.json.Bad } {
+    let made = Mark { kind: words(entity, "__identifier")?, layer: layer.clone(), size: geo.vec2(real(entity, "width")?, real(entity, "height")?) }
+    made.at = pair_of(entity, "px")?.sub(pair_of(entity, "__pivot")?.mul(made.size)).add(shift)
+    let all_fact = list(entity, "fieldInstances")?
+    while all_fact.next_elem()? is .Some(fact) { if fact.get_field("__value")? is .Some(value) { made.facts.push((words(fact, "__identifier")?, told(value)?)) } }
+    made.name = made.fact("name")
+    made
+}
+
+fn pair_of(file: std.json.Cursor, name: str) -> geo.Vec2 fails { std.json.Bad } {
+    let pair: Vec<f32> = [0.0, 0.0]
+    let at: u64 = 0
+    let both = list(file, name)?
+    while both.next_elem()? is .Some(one) { if at < 2 { pair[at] = one.as_f64()?.to_f32() }; at += 1 }
+    geo.vec2(pair[0], pair[1])
+}

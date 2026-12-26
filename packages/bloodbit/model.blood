@@ -115,9 +115,48 @@ fn Scene.dress(mut me: Scene, node: Node, model: Model) {
         }
         limbs.push(made)
     }
+    for gear in kit.model.gear {
+        let row = limbs[gear.limb.to_u64()].index.to_u64()
+        if gear.lamp is .Some(lamp) { me.entries[row].what = .Light(light_of(lamp)) } else if gear.camera is .Some(camera) {
+            me.entries[row].what = .Camera(Lens { angle: camera.angle, flat: camera.flat, near: camera.near, far: camera.far })
+            if !me.alive(me.eye) { me.eye = limbs[gear.limb.to_u64()] }
+        }
+    }
     put_at(mut me.puppets, puppet, Puppet { node, model, limbs, mimic: kit.features.still() })
     me.entries[node.index.to_u64()].puppet = .Some(puppet)
     me.kits[model.index.to_u64()] = move kit
+}
+
+fn light_of(lamp: assets.Lamp) -> Light {
+    Light {
+        kind: match lamp.kind { .Sun => Shine.Directional, .Lamp => Shine.Point, .Spot => Shine.Spot }
+        colour: lamp.colour.number(), energy: lamp.energy, reach: lamp.reach, angle: lamp.angle, soft: lamp.soft
+    }
+}
+
+/// What somebody wrote to a limb of a model in Blender, as a custom property: `scene.fact(start, "team")`. Nothing when there is none.
+pub fn Scene.fact(me: Scene, limb: Node, name: str) -> str {
+    let above = limb
+    while me.alive(above) {
+        if me.puppet_of(above) is .Some(puppet) {
+            for gear in me.kits[me.puppets[puppet].model.index.to_u64()].model.gear {
+                if me.puppets[puppet].limbs[gear.limb.to_u64()] == limb { for fact in gear.facts { if fact.0 == name { return fact.1.clone() } } }
+            }
+            return ""
+        }
+        above = me.parent(above)
+    }
+    ""
+}
+
+/// The limbs of a model with this fact, for example all starts of a level: `scene.with_fact(level, "team")`.
+pub fn Scene.with_fact(me: Scene, node: Node, name: str) -> Vec<Node> {
+    let puppet = me.puppet_of(node) ?? return []
+    let made: Vec<Node> = []
+    for gear in me.kits[me.puppets[puppet].model.index.to_u64()].model.gear {
+        for fact in gear.facts { if fact.0 == name { made.push(me.puppets[puppet].limbs[gear.limb.to_u64()]); break } }
+    }
+    made
 }
 
 /// Gives the memory back. The nodes that show the model stay, but nothing is seen there.

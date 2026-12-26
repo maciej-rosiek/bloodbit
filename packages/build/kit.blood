@@ -1,0 +1,114 @@
+/// Pieces that snap together on a grid, put one by one or drawn as a plan in letters.
+namespace build
+
+/// A piece on the grid. `turns` are quarters of a turn against the clock, seen from above.
+@derive(Copy, Eq, std.Show) struct Block { name: u32, turns: i32 }
+
+/// Where a piece of a kit stands.
+@derive(std.Show) pub struct Placed { pub name: str, pub cell: geo.Vec3i, pub at: geo.Vec3, pub turn: geo.Vec3 }
+
+/// A grid of pieces. `cell` is the room of one, and the middle of the bottom of the cell 0 0 0 is at `at`.
+pub struct Kit {
+    pub cell: geo.Vec3 = geo.Vec3.ONE
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    names: Vec<str> = []
+    blocks: std.Map<geo.Vec3i, Block> = std.Map.new()
+    joined: Vec<Vec<str>> = []
+}
+
+fn Kit.number_of(mut me: Kit, name: str) -> u32 {
+    for i in 0..me.names.len() { if me.names[i] == name { return i.to_u32() } }
+    me.names.push(name.clone())
+    me.names.len().to_u32() - 1
+}
+
+/// Puts a piece into a cell. What was there goes away.
+pub fn Kit.put(mut me: Kit, cell: geo.Vec3i, name: str, turns: i32 = 0) {
+    let number = me.number_of(name)
+    let _ = me.blocks.insert(cell, Block { name: number, turns: geo.wrap_whole(turns, 4) })
+}
+
+pub fn Kit.clear(mut me: Kit, cell: geo.Vec3i) { let _ = me.blocks.remove(cell) ?? Block { name: 0, turns: 0 } }
+
+/// The name of the piece in a cell, or nothing.
+pub fn Kit.piece(me: Kit, cell: geo.Vec3i) -> str { if me.blocks.lookup(cell) is .Some(block) { me.names[block.name.to_u64()].clone() } else { "" } }
+
+/// The cell of a place in the world, for a click.
+pub fn Kit.cell_of(me: Kit, place: geo.Vec3) -> geo.Vec3i { place.sub(me.at).div(me.cell).add(geo.vec3(0.5, 0.0, 0.5)).floor().whole() }
+
+/// The middle of the bottom of a cell.
+pub fn Kit.place_of(me: Kit, cell: geo.Vec3i) -> geo.Vec3 { cell.real().mul(me.cell).add(me.at) }
+
+fn letters(line: str) -> Vec<str> {
+    let made: Vec<str> = []
+    let start: u64 = 0
+    for end in 1..line.len() + 1 { if line.is_char_boundary(end) { made.push(line[start..end].clone()); start = end } }
+    made
+}
+
+/// Draws one floor of the grid in letters: the first letter is the cell 0 0, a line goes to the right and the next line is nearer.
+/// `legend` says what each letter is, for example `[("#", "wall"), ("D", "door")]`. A space and a point are empty. It gives the letters that nobody explained.
+pub fn Kit.plan(mut me: Kit, plan: str, legend: [(str, str)], floor: i32 = 0) -> Vec<str> {
+    let unknown: Vec<str> = []
+    let row: i32 = 0
+    for line in std.text.split(plan, "\n") {
+        let column: i32 = 0
+        for sign in letters(line) {
+            if sign == "\r" { continue }
+            if sign != " " && sign != "." {
+                let found = false
+                for one in legend { if one.0 == sign { me.put(geo.Vec3i { x: column, y: floor, z: row }, one.1); found = true } }
+                if !found && !unknown.contains(sign) { unknown.push(sign.clone()) }
+            }
+            column += 1
+        }
+        row += 1
+    }
+    unknown
+}
+
+/// These pieces hold on to each other. The first name then becomes `_end`, `_line`, `_corner`, `_tee`, `_cross` or `_alone` by its neighbours, and all of them turn to fit:
+/// `kit.join(["wall", "door"])` makes `wall_corner` where a wall goes round a corner, and turns a door along its wall. A line goes along x. An end holds on to the right,
+/// a corner to the right and to the back, and a tee also to the left.
+pub fn Kit.join(mut me: Kit, names: [str]) { me.joined.push(names.to_vec()) }
+
+/// The words for the neighbours to the right, back, left and front, and the quarters of a turn.
+fn fitting(right: bool, back: bool, left: bool, front: bool) -> (str, i32) {
+    let sides = [right, back, left, front]
+    let count: i32 = 0
+    for one in sides { if one { count += 1 } }
+    if count == 0 { return ("_alone", 0) }
+    if count == 4 { return ("_cross", 0) }
+    for turns in 0..4i32 {
+        let (a, b, c) = (sides[turns.to_u64()], sides[((turns + 1) % 4).to_u64()], sides[((turns + 2) % 4).to_u64()])
+        if count == 1 && a { return ("_end", turns) }
+        if count == 2 && a && c { return ("_line", turns) }
+        if count == 2 && a && b { return ("_corner", turns) }
+        if count == 3 && a && b && c { return ("_tee", turns) }
+    }
+    ("_alone", 0)
+}
+
+fn Kit.fitted(me: Kit, cell: geo.Vec3i, name: str, turns: i32) -> (str, i32) {
+    for group in me.joined {
+        if !group.contains(name) { continue }
+        let holds = [group.contains(me.piece(cell.add(way))) for way in [geo.Vec3i { x: 1 }, geo.Vec3i { z: -1 }, geo.Vec3i { x: -1 }, geo.Vec3i { z: 1 }]]
+        let (word, turned_) = fitting(holds[0], holds[1], holds[2], holds[3])
+        return if name == group[0] { ("$name$word", turned_) } else { (name.clone(), turned_ + turns) }
+    }
+    (name.clone(), turns)
+}
+
+/// All pieces with their places, in an order that is always the same.
+pub fn Kit.pieces(me: Kit) -> Vec<Placed> {
+    let cells = [(cell.y, cell.z, cell.x) for cell in me.blocks.keys()]
+    cells.sort()
+    let made: Vec<Placed> = []
+    for (y, z, x) in cells {
+        let cell = geo.Vec3i { x, y, z }
+        let block = me.blocks.lookup(cell) ?? continue
+        let (name, turns) = me.fitted(cell, me.names[block.name.to_u64()], block.turns)
+        made.push(Placed { name, cell, at: me.place_of(cell), turn: geo.vec3(0.0, geo.wrap_whole(turns, 4).to_f32() * geo.TAU / 4.0, 0.0) })
+    }
+    made
+}

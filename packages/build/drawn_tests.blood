@@ -1,0 +1,32 @@
+namespace build
+
+const TILED: str = "{\"width\":4,\"height\":2,\"tilewidth\":16,\"tileheight\":16,\"orientation\":\"orthogonal\",\"tilesets\":[{\"firstgid\":1,\"name\":\"a\",\"tiles\":[{\"id\":2,\"type\":\"water\"}]}],\"layers\":[{\"name\":\"ground\",\"type\":\"tilelayer\",\"width\":4,\"height\":2,\"data\":[1,0,3,2147483651,0,0,0,1]},{\"name\":\"all\",\"type\":\"group\",\"offsetx\":16,\"layers\":[{\"name\":\"things\",\"type\":\"objectgroup\",\"objects\":[{\"id\":1,\"name\":\"start\",\"type\":\"player\",\"x\":16,\"y\":8,\"width\":32,\"height\":16,\"rotation\":0,\"properties\":[{\"name\":\"speed\",\"type\":\"float\",\"value\":2.5},{\"name\":\"team\",\"type\":\"string\",\"value\":\"red\"}]},{\"id\":2,\"name\":\"way\",\"class\":\"path\",\"x\":0,\"y\":0,\"polyline\":[{\"x\":0,\"y\":0},{\"x\":32,\"y\":16}]}]}]}]}"
+const LDTK: str = "{\"defs\":{\"layers\":[{\"identifier\":\"Walls\",\"intGridValues\":[{\"value\":1,\"identifier\":\"stone\"},{\"value\":2,\"identifier\":null}]}]},\"levels\":[{\"identifier\":\"First\",\"worldX\":32,\"worldY\":0,\"pxWid\":32,\"pxHei\":16,\"layerInstances\":[{\"__identifier\":\"Things\",\"__type\":\"Entities\",\"__cWid\":4,\"__cHei\":2,\"__gridSize\":8,\"entityInstances\":[{\"__identifier\":\"Door\",\"px\":[16,16],\"width\":8,\"height\":16,\"__pivot\":[0.5,1],\"fieldInstances\":[{\"__identifier\":\"locked\",\"__value\":true}]}]},{\"__identifier\":\"Walls\",\"__type\":\"IntGrid\",\"__cWid\":4,\"__cHei\":2,\"__gridSize\":8,\"intGridCsv\":[1,0,0,2,1,1,1,1]}]}]}"
+
+test "a level of Tiled comes with its tiles, things and ways" {
+    let level = read_drawn(std.bytes.of_str(TILED))?[0]
+    let ground = level.layer("ground") ?? Tiles {}
+    assert level.width == 4 && ground.at(0, 0) == 1 && ground.at(3, 0) == 3 && ground.flips[3] == 1 && ground.at(9, 0) == 0
+    assert ground.name_at(2, 0) == "water" && ground.name_at(0, 0) == ""
+    let start = level.kind("player")[0]
+    assert start.at == geo.vec2(2.0, 0.5) && start.ground() == geo.vec3(3.0, 0.0, 1.0) && start.number("speed") == 2.5 && start.fact("team") == "red"
+    assert level.kind("path")[0].points == [geo.vec2(1.0, 0.0), geo.vec2(3.0, 1.0)]
+}
+
+test "a level of LDtk comes with its grid and its entities" {
+    let level = read_drawn(std.bytes.of_str(LDTK))?[0]
+    let walls = level.layer("Walls") ?? Tiles {}
+    assert level.name == "First" && level.width == 4 && walls.name_at(0, 1) == "stone" && walls.at(3, 0) == 2
+    let door = level.kind("Door")[0]
+    assert door.at == geo.vec2(1.5, 0.0) && door.size == geo.vec2(1.0, 2.0) && door.fact("locked") == "true"
+}
+
+test "a file that is no level says so, and a broken one stops nobody" {
+    let chance = geo.Chance.new(3)
+    for text in ["", "[]", "{}", "{\"layers\":[{\"type\":\"tilelayer\",\"width\":999999,\"height\":999999}]}"] {
+        let words = try { let _ = read_drawn(std.bytes.of_str(text))?; "read" } catch { Broken { what } => what }
+        assert words != "read"
+    }
+    for i in 0..400 { let _ = try { read_drawn(chance.broken(std.bytes.of_str(if i % 2 == 0 { TILED } else { LDTK })))?.len() } catch { Broken { .. } => 0u64 } }
+    assert chance.real() < 1.0
+}
