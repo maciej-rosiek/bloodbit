@@ -1,0 +1,46 @@
+namespace agent
+
+fn diary_of(turns: [(str, str)]) -> Story {
+    let diary = Diary {}
+    for i in 0..turns.len() {
+        let x = "${i}"
+        diary.note([("boss.dead", turns[i].0.clone()), ("score", turns[i].1.clone()), ("hero.x", x), ("enemy.index", "$i")], i)
+    }
+    diary.story(turns.len() - 1)
+}
+
+fn fight(death: u64, points: u64) -> Story {
+    let turns: Vec<(str, str)> = []
+    for i in 0u64..=600 { turns.push((if i >= death { "true" } else { "false" }, "${if i >= 60 { points } else { 0 }}")) }
+    diary_of(turns)
+}
+
+test "a story keeps what happened and leaves out what moves" {
+    let story = fight(480, 5)
+    assert story.changes == [Change { turn: 60, path: "score", value: "5" }, Change { turn: 480, path: "boss.dead", value: "true" }].to_vec()
+    assert story.end("hero.x") == .Some("600") && story.end("enemy.index") == .None
+    let again = Story.read(std.text.join(story.lines(), "\n"))
+    assert again.changes == story.changes && again.length == 600 && again.against(story).len() == 0
+}
+
+test "two stories say what comes earlier, what is new and what is gone" {
+    assert fight(480, 5).against(fight(240, 5)) == ["boss.dead becomes true 4 s earlier: at 4 s, before that at 8 s"].to_vec()
+    assert fight(480, 5).against(fight(900, 5)) == ["boss.dead no longer becomes true in the 10 s of the tape; before that at 8 s"].to_vec()
+    assert fight(480, 5).against(fight(480, 7)) == ["score becomes 7 at 1 s; before that 5 at 1 s"].to_vec()
+}
+
+test "the last digits of a number are no change" {
+    assert almost("1.001 2", "1.002 2") && almost("800", "801") && !almost("1", "1.1") && !almost("true", "false") && !almost("1", "1 2")
+}
+
+test "the ways of a fork stand between `or`, and the paths behind `then`" {
+    let words = Words.read("fork hold Right 1 or wait 1 or do jump wait 1 then score hero.at\nlook", [])
+    let _ = words.begin()?
+    let (ways, paths) = words.ways()?
+    assert [std.text.join(one.all, " ") for one in ways] == ["hold Right 1", "wait 1", "do jump wait 1"].to_vec()
+    assert paths == ["score", "hero.at"].to_vec() && words.here() == "look"
+    let typed = Words.read("fork\nwait\n1\nor\nwait\n2\nthen\nscore\nlook", [])
+    let _ = typed.begin()?
+    let (two, asked) = typed.ways()?
+    assert two.len() == 2 && asked == ["score"].to_vec() && typed.here() == "look"
+}

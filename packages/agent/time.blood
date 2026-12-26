@@ -1,0 +1,219 @@
+/// Time as a tree: back to the first turn where something is true, several ways from one moment, who wrote a value, and old tapes with new code.
+namespace agent
+
+/// The question of `who` for `tools/bit`, which marks the lines of the game and lets it play that turn again.
+const QUESTION: str = "who"
+/// So many lines tell how a tape differs.
+const MOST_TOLD: u64 = 8
+/// So many values of `fork`, when nobody names them.
+const MOST_ROWS: u64 = 16
+
+/// Back to where the player was when a search found nothing.
+fn Run.gives_up<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, message: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    me.go_back(stand, lines, watch)?
+    fail Trouble { message: message.clone() }
+}
+
+/// `when ball.at.y < 0`: the first turn of what was played in which this is true. The input after it stays, as with `at`.
+fn Run.first<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let (path, sign, wanted) = words.condition()?
+    let _ = holds(me.value(path)?, sign, wanted)?
+    let stand = me.stand()
+    let goal = me.tape.length
+    me.start(lines)?
+    while !holds(me.value(path)?, sign, wanted)? {
+        if me.turn() >= goal || me.play.app.menu.ui.closing is .Some(_) { me.gives_up(stand, "$path was never $sign $wanted from the start to ${rounded(me.tape.seconds(goal), 3)} s", lines, watch)? }
+        me.turns(1, lines, watch)?
+        me.broken = ""
+    }
+    me.tape.length = std.num.max(me.tape.length, goal)
+    me.say("$path is ${me.value(path)?} for the first time at ${me.when()}, turn ${me.turn()}")
+}
+
+/// The ways of a `fork`, and the paths of the values to compare. In a file they end with the line.
+fn Words.ways(mut me: Words) -> (Vec<Words>, Vec<str>) fails { Trouble } {
+    let ways: Vec<Words> = []
+    let paths: Vec<str> = []
+    if !me.more() { fail Trouble { message: "`fork` needs ways, such as `fork hold Right 1 or hold Left 1 then score`" } }
+    let line = me.lines[me.next]
+    let in_line = me.next + 1 < me.all.len() && me.lines[me.next + 1] == line
+    let way = Words { all: [], lines: [], parts: me.parts.clone() }
+    while me.more() && (!in_line || me.lines[me.next] == line) {
+        let word = me.here()
+        if word == "then" { me.next += 1; while me.names() && (!in_line || me.lines[me.next] == line) { paths.push(me.word("a path")?) }; break }
+        if word == "or" { ways.push(std.mem.replace(mut way, Words { all: [], lines: [], parts: me.parts.clone() })) }
+        else { way.whole.push(me.whole[me.next].clone()); way.lines.push(me.lines[me.next]); way.all.push(word) }
+        me.next += 1
+    }
+    ways.push(way)
+    (ways, paths)
+}
+
+/// Each value that is not in a list, and the places of the nodes.
+fn Run.plain_values<G>(me: Run<G>, listed: bool) -> Vec<(str, str)> {
+    let facts = me.facts()
+    let found = [(one.path.clone(), one.value.clone()) for one in facts.all if one.path != "" && (listed || !one.path.contains("["))]
+    for (name, index, age) in facts.nodes {
+        let node = bloodbit.Node { index, age }
+        if name.contains("[") || !me.play.app.scene.alive(node) { continue }
+        let at = me.play.app.scene.world_position(node)
+        found.push(("$name.at", "${rounded(at.x.to_f64(), 3)} ${rounded(at.y.to_f64(), 3)} ${rounded(at.z.to_f64(), 3)}"))
+    }
+    found
+}
+
+/// Plays the steps of one way and gives what they said, with their mistake if there is one.
+fn Run.goes<G: bloodbit.Game>(mut me: Run<G>, mut way: Words, lines: host.Lines, watch: Watch) -> str needs { Machine } fails { gpu.Error } {
+    let before = std.mem.replace(mut me.said, "")
+    try {
+        while way.more() {
+            me.step(way.begin()?, mut way, lines, watch)?
+            if me.broken != "" { fail Trouble { message: std.mem.replace(mut me.broken, "") } }
+            if me.play.app.menu.ui.closing is .Some(_) { me.say("the game ends itself"); break }
+        }
+    } catch {
+        Trouble { message } => me.say(message)
+        gpu.Error { message } => fail gpu.Error { message }
+    }
+    std.mem.replace(mut me.said, before)
+}
+
+/// `fork hold Right 1 or hold Left 1 then score ball.at`: each way from this moment, and then the game stands here again.
+fn Run.fork_ways<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let (ways, paths) = words.ways()?
+    let stand = me.stand()
+    let mark = me.mark()
+    let now = if paths.len() == 0 { me.plain_values(false) } else { [(path.clone(), me.value(path)?) for path in paths] }
+    let ends: Vec<std.Map<str, str>> = []
+    let said: Vec<str> = []
+    let head: Vec<str> = ["", "now"]
+    let times: Vec<str> = ["time", me.when()]
+    for i in 0..ways.len() {
+        let way = ways[i].clone()
+        head.push("${i + 1}: ${std.text.join(way.all, " ")}")
+        let words_of_way = me.goes(mut way, lines, watch)?
+        if words_of_way != "" { said.push("way ${i + 1}: $words_of_way") }
+        times.push(me.when())
+        let end: std.Map<str, str> = std.Map.new()
+        if paths.len() == 0 { for (path, value) in me.plain_values(false) { end.insert(path.clone(), value.clone()) } } else { for path in paths { let value = me.value(path) ?? "gone"; end.insert(path.clone(), value) } }
+        ends.push(end)
+        me.go_back(stand, lines, watch)?
+        if me.mark() != mark { fail Trouble { message: "the same input does not bring the game back to this moment, so its ways cannot be compared; `same` finds the turn" } }
+    }
+    let rows: Vec<Vec<str>> = [head, times]
+    me.felt.retain({ (one: (str, f64)) -> bool => !one.0.starts_with("fork.") })
+    let more: u64 = 0
+    for (path, value) in now {
+        let row: Vec<str> = [path.clone(), value.clone()]
+        let differs = paths.len() > 0
+        for i in 0..ends.len() {
+            let end = ends[i].get(path) ?? "gone"
+            if end != (ends[0].get(path) ?? "gone") { differs = true }
+            if number_in(end) is .Some(number) { me.felt.push(("fork.${i + 1}.$path", number)) }
+            row.push(end)
+        }
+        if !differs { continue }
+        if paths.len() == 0 && rows.len() > MOST_ROWS { more += 1 } else { rows.push(row) }
+    }
+    me.say(table(rows))
+    if rows.len() == 2 { me.say("no value of the game differs between the ways") }
+    if more > 0 { me.say("$more more values differ; `then PATH...` names those that you want") }
+    for one in said { me.say(one) }
+}
+
+/// `who score`: the turn in which the value changed last. `tools/bit` finds the line, see `packages/bit/who.blood`.
+fn Run.last_change<G: bloodbit.Game>(mut me: Run<G>, path: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let now = me.value(path)?
+    let stand = me.stand()
+    me.start(lines)?
+    let old = me.value(path) ?? "nothing"
+    let begun = old.clone()
+    let last: Option<(u64, str, str)> = .None
+    while me.turn() < stand.turn {
+        let before = me.turn()
+        me.turns(1, lines, watch)?
+        me.broken = ""
+        if me.turn() == before { break }
+        let value = me.value(path) ?? "nothing"
+        if value != old { last = .Some((me.turn(), old, value.clone())); old = value }
+    }
+    me.go_back(stand, lines, watch)?
+    if old != now { me.say("$path is $now: the step `set` wrote it"); return }
+    let (turn, was, is_now) = last ?? { me.say("$path is $begun since the start: no turn changed it"); return }
+    me.say("$path became $is_now at ${rounded(me.tape.seconds(turn), 3)} s, turn $turn; before that it was $was")
+    std.sys.Fs.write_atomic("${me.folder}/$QUESTION", std.bytes.of_str("$path\n$turn\n$was\n$is_now\n${stand.tape}\n")) ?? {}
+}
+
+/// Plays the turn of the question again. The marked lines of the game write into the log.
+fn Run.play_marked<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let asked = (std.sys.Fs.read_text("${me.folder}/$QUESTION") ?? "").split("\n")
+    if asked.len() < 5 { fail Trouble { message: "`marked` belongs to `who PATH`" } }
+    let turn = std.num.parse_u64(asked[1]) ?? 1
+    let stand = me.stand()
+    me.tape = Tape.read(std.text.join(asked[4..asked.len()].to_vec(), "\n"))
+    me.start(lines)?
+    me.turns(turn - 1, lines, watch)?
+    std.sys.Stdio.eprintln("who begins")
+    me.one_turn(lines, watch)?
+    std.sys.Stdio.eprintln("who ends")
+    me.go_back(stand, lines, watch)?
+    me.say("played")
+}
+
+/// Plays the tape of this moment from its start and writes down what happens.
+fn Run.lives<G: bloodbit.Game>(mut me: Run<G>, goal: u64, lines: host.Lines, watch: Watch) -> Story needs { Machine } fails { gpu.Error } {
+    me.start(lines)?
+    let diary = Diary {}
+    let first = me.plain_values(true)
+    let pace = std.num.min(std.num.max(first.len() / 1000, 1), 60)
+    diary.note(first, 0)
+    while me.turn() < goal {
+        let before = me.turn()
+        me.turns(std.num.min(pace, goal - before), lines, watch)?
+        if me.turn() == before { break }
+        let values = me.plain_values(true)
+        if me.broken != "" { values.push(("a promise", "broken")); me.broken = "" }
+        diary.note(values, me.turn())
+        if me.play.app.menu.ui.closing is .Some(_) { break }
+    }
+    diary.story(me.turn())
+}
+
+/// The tapes of `save`: those of this place, and those that the repository of the game keeps in its folder `tapes`.
+fn Run.tape_files<G>(me: Run<G>) -> Vec<(str, str)> needs { std.sys.Env, std.sys.Fs } {
+    let found: Vec<(str, str)> = []
+    for folder in ["${std.sys.Env.var(ROOT) ?? "."}/${std.sys.Env.var(GAME) ?? ""}/tapes", me.folder.clone()] {
+        let names = [one.name.clone() for one in std.sys.Fs.list(folder) ?? [] if one.name.ends_with(".tape")]
+        names.sort()
+        for name in names { found.push((name.replace(".tape", ""), "$folder/$name")) }
+    }
+    found
+}
+
+/// `tapes`: plays each saved tape with the code of now and says what differs from the day when it was saved. `tapes keep` takes the new stories.
+fn Run.tapes<G: bloodbit.Game>(mut me: Run<G>, keep: bool, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let stand = me.stand()
+    let (count, changed) = (0u64, 0u64)
+    for (name, path) in me.tape_files() {
+        let text = std.sys.Fs.read_text(path) ?? continue
+        let old = Story.read(text)
+        if old.ends.len() == 0 && old.changes.len() == 0 { continue }
+        count += 1
+        me.tape = Tape.read(text)
+        let new = me.lives(old.length, lines, watch)?
+        let apart = old.against(new)
+        if apart.len() == 0 { me.say("$name: the same in ${moment(old.length)}") } else {
+            changed += 1
+            me.say("$name, ${moment(old.length)}:")
+            for line in apart[0..std.num.min(apart.len(), MOST_TOLD)] { me.say("  $line") }
+            if apart.len() > MOST_TOLD { me.say("  ... and ${apart.len() - MOST_TOLD} more differences") }
+        }
+        if keep && apart.len() > 0 { me.write_tape(path, new)? }
+    }
+    me.go_back(stand, lines, watch)?
+    if count == 0 { fail Trouble { message: "no tape has a story yet: `save NAME` keeps what was played here, `save GAME/tapes/NAME.tape` with a path keeps it in the repository" } }
+    me.felt.retain({ (one: (str, f64)) -> bool => !one.0.starts_with("tapes.") })
+    me.felt.push(("tapes.changed", changed.to_f64()))
+    me.felt.push(("tapes.count", count.to_f64()))
+    me.say(if changed == 0 { "$count tapes: nothing differs" } else if keep { "$changed of $count tapes differ, and have the new story now" } else { "$changed of $count tapes differ; `tapes keep` takes that as right" })
+}

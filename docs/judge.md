@@ -123,3 +123,38 @@ for place in bloodbit.spots(mut app.chance, middle, 20.0, 12.0, 5, 2.0) {   // f
 ```
 
 The scene does not know the heights of a `land.Land`: there take `hills.field.on(place)`.
+
+## Time: back to the cause, several ways, old tapes
+
+A picture shows that something is wrong. These steps show when it began, which line did it, and what a change of the code does to all that was played before.
+
+```
+$ tools/bit coins when found = 1
+found is 1 for the first time at 0.85 s, turn 51
+$ tools/bit coins who found
+found became 1 at 0.85 s, turn 51; before that it was 0
+  examples/coins/coins.blood:86 in coins.Coins.turn: me.found += 1
+$ tools/bit coins fork hold Right 1 or hold Up 1 then found ball.at
+         now          1: hold Right 1  2: hold Up 1
+time     0.85 s       1.867 s          1.867 s
+found    1            1                1
+ball.at  5.286 0.5 0  7.416 0.5 0      6.469 0.5 -4.967
+```
+
+- **`when PATH < 3`** goes back to the first turn of what was played in which this is true. The input after it stays, as with `at`. `until` plays on and looks for a new one.
+- **`who PATH`** names the line that wrote the value last. It marks the lines of the game that can write it in its own copy, plays that turn again and takes the marks away: about 5 s.
+  For the place of a node (`who ball.at`) it is the call of the scene that moved it. When a package wrote the value, or a body moved the node, no mark can tell; then it lists the lines that could.
+- **`fork WAY or WAY then PATH...`** plays each way from this moment and goes back. A way is any row of steps, also `do jump look`. Without `then` it shows the values that differ.
+  It plays the input again for each way, so the moment is the same one; late in a long session a way costs as long as that takes. `expect fork.2.found > 1` works after it.
+- **`save NAME`** keeps with the input what happened: when each value of the game changed, and what was there at the end. `save examples/coins/tapes/round.tape`, a path, keeps the tape in the repository.
+- **`tapes`** plays all of them with the code of now, those in the folder `tapes` beside the game and those that `save NAME` kept here, and says what differs:
+
+```
+$ tools/bit coins tapes
+round, 6.27 s:
+  found becomes 1 0.13 s earlier: at 0.72 s, before that at 0.85 s
+  ball.at is -3.51 0.5 3.243 at the end; before that -3.094 0.5 5.528
+1 of 1 tapes differ; `tapes keep` takes that as right
+```
+
+When you want the difference, `tapes keep` writes the new story into the tapes. In a test: `tapes`, then `expect tapes.changed = 0`, as in [the test of coins](../examples/coins/test.txt).

@@ -1,0 +1,358 @@
+/// `who score`: which line of the game wrote a value last. The lines that can write it get a mark in the copy of the sources, and the game plays the
+/// turn of the change again. No line keeps a mark, and the sources of the game are never touched.
+namespace bit
+
+/// A field on the way to the value: `enemies[2].health` has two. `rest` is what follows it, or nothing when a place in a list comes on the way.
+struct Step { name: str, rest: Option<str>, last: bool, listed: bool }
+
+/// A piece of code that can write the value: from its first letter to behind its last one.
+struct Writer { from_: u64, to: u64, line: u64, place: str = "", statement: bool = false }
+
+/// What a mark said: the line, and the value before and after it when the mark could read it.
+@derive(Eq, std.Show) struct Wrote { file: str, line: u64, was: str = "", is_now: str = "", known: bool = false }
+
+const MARK: str = "who:"
+/// Methods of a list that change what is at a number.
+const LIST_CHANGES: [str; 12] = ["push", "pop", "insert", "remove", "swap_remove", "retain", "clear", "truncate", "append_move", "sort", "sort_by_key", "sort_by"]
+
+fn steps_to(path: str) -> Vec<Step> {
+    let steps: Vec<Step> = []
+    let parts = path.split(".")
+    for i in 0..parts.len() {
+        let end = parts[i].find("[") ?? parts[i].len()
+        let listed = end < parts[i].len()
+        let name = parts[i][0..end].clone()
+        if !is_word(name) || name.byte(0) <= '9' { break }
+        let rest = std.text.join(parts[i + 1..parts.len()].to_vec(), ".")
+        steps.push(Step { name, rest: if listed || rest.contains("[") { .None } else { .Some(if rest == "" { "" } else { ".$rest" }) }, last: i + 1 == parts.len(), listed })
+    }
+    steps
+}
+
+fn blank(letter: u8) -> bool { letter == ' ' || letter == '\t' }
+
+/// Behind a text that begins at `at`, also one with code in it.
+fn past_text(code: str, at: u64) -> u64 {
+    let next = at + 1
+    while next < code.len() {
+        let letter = code.byte(next)
+        if letter == '\\' { next += 2; continue }
+        if letter == '"' { return next + 1 }
+        if letter == '$' && next + 1 < code.len() && code.byte(next + 1) == '$' { next += 2; continue }
+        if letter == '$' && next + 1 < code.len() && code.byte(next + 1) == '{' { next = past_brackets(code, next + 1); continue }
+        next += 1
+    }
+    next
+}
+
+/// Behind the bracket that closes the one at `at`.
+fn past_brackets(code: str, at: u64) -> u64 {
+    let depth: u64 = 0
+    let next = at
+    while next < code.len() {
+        let after = past_dead(code, next)
+        if after != next { next = after; continue }
+        let letter = code.byte(next)
+        next += 1
+        if letter == '(' || letter == '[' || letter == '{' { depth += 1 }
+        if letter == ')' || letter == ']' || letter == '}' { depth -= 1; if depth == 0 { return next } }
+    }
+    next
+}
+
+/// Behind a text, a letter or a comment, or `at` itself.
+fn past_dead(code: str, at: u64) -> u64 {
+    let letter = code.byte(at)
+    if letter == '"' { return past_text(code, at) }
+    if letter == 'r' && at + 2 < code.len() && code.byte(at + 1) == '#' && code.byte(at + 2) == '"' { return (code.find_from("\"#", at + 3) ?? code.len() - 2) + 2 }
+    if letter == '/' && at + 1 < code.len() && code.byte(at + 1) == '/' { return code.find_from("\n", at) ?? code.len() }
+    if letter == 39 && at + 3 < code.len() {
+        let end = if code.byte(at + 1) == 92 { at + 3 } else { at + 2 }
+        if code.byte(end) == 39 { return end + 1 }
+    }
+    at
+}
+
+/// Where a chain such as `me.enemies[i].health` begins, when its last word begins at `at`.
+fn chain_start(code: str, at: u64) -> u64 {
+    let start = at
+    while start > 0 {
+        let letter = code.byte(start - 1)
+        if in_word(letter) || letter == '.' { start -= 1; continue }
+        if letter != ']' { break }
+        let depth: u64 = 0
+        while start > 0 {
+            start -= 1
+            if code.byte(start) == ']' { depth += 1 }
+            if code.byte(start) == '[' { depth -= 1; if depth == 0 { break } }
+        }
+    }
+    start
+}
+
+/// The end of the value that begins at `at`: a line, a comma, a semicolon or a bracket ends it.
+fn value_end(code: str, at: u64) -> u64 {
+    let next = at
+    while next < code.len() {
+        let after = past_dead(code, next)
+        if after != next { if code.byte(next) == '/' { break }; next = after; continue }
+        let letter = code.byte(next)
+        if letter == '(' || letter == '[' || letter == '{' { next = past_brackets(code, next); continue }
+        if letter == ')' || letter == ']' || letter == '}' || letter == ',' || letter == ';' { break }
+        if letter == '\n' {
+            let more = code[next..code.len()].trim()
+            let goes_on = false
+            for sign in [".", "??", "&&", "||", "+ ", "- ", "* ", "/ ", "else"] { goes_on = goes_on || more.starts_with(sign) }
+            if !goes_on { break }
+        }
+        next += 1
+    }
+    while next > at && blank(code.byte(next - 1)) { next -= 1 }
+    next
+}
+
+/// The end of a call whose bracket opens at `at`, with what follows it at once: `?`, `.len()`.
+fn call_end(code: str, at: u64) -> u64 {
+    let next = past_brackets(code, at)
+    while next < code.len() {
+        let letter = code.byte(next)
+        if letter == '?' && !(next + 1 < code.len() && code.byte(next + 1) == '?') { next += 1; continue }
+        if letter != '.' || next + 1 >= code.len() || !in_word(code.byte(next + 1)) { break }
+        next += 1 + word_at(code, next + 1).len()
+        if next < code.len() && code.byte(next) == '(' { next = past_brackets(code, next) }
+    }
+    next
+}
+
+/// Behind `=`, `+=` and the like, or nothing when no value is written here.
+fn past_sign(code: str, at: u64) -> Option<u64> {
+    let next = at
+    while next < code.len() && blank(code.byte(next)) { next += 1 }
+    if next + 1 >= code.len() { return .None }
+    let two = std.bytes.of_str(code[next..std.num.min(next + 3, code.len())])
+    if two[0] == '=' { return if two[1] == '=' || two[1] == '>' { .None } else { .Some(next + 1) } }
+    for sign in std.bytes.of_str("+-*/%&|^") { if two[0] == sign && two[1] == '=' { return .Some(next + 2) } }
+    .None
+}
+
+/// All places in the code of a file that can write the value at the end of the steps.
+fn writers_in(code: str, steps: [Step]) -> Vec<Writer> {
+    let found: Vec<Writer> = []
+    let taken: std.Set<u64> = std.Set.new()
+    let at: u64 = 0
+    let line: u64 = 1
+    // A place in a text with code, such as "${me.score}", only reads.
+    while at < code.len() {
+        let after = past_dead(code, at)
+        if after != at { line += lines_in(code[at..after]); at = after; continue }
+        if code.byte(at) == '\n' { line += 1 }
+        if code.byte(at) != '.' || at + 1 >= code.len() || !in_word(code.byte(at + 1)) || at == 0 { at += 1; continue }
+        let word = word_at(code, at + 1)
+        let end = at + 1 + word.len()
+        let start = chain_start(code, at + 1)
+        for step in steps {
+            if step.name != word { continue }
+            if writer_at(code, step, start, end, line) is .Some(one) { if taken.insert(one.from_) { found.push(one) } }
+        }
+        at = end
+    }
+    found
+}
+
+fn lines_in(text: str) -> u64 { let count: u64 = 0; for letter in std.bytes.of_str(text) { if letter == '\n' { count += 1 } }; count }
+
+fn writer_at(code: str, step: Step, start: u64, word_end: u64, line: u64) -> Option<Writer> {
+    let end = word_end
+    while end < code.len() && code.byte(end) == '[' { end = past_brackets(code, end) }
+    let chain = code[start..end].clone()
+    let place = if step.rest is .Some(rest) && end == word_end && !chain.contains("(") && !chain.contains("\"") && !chain.contains("$") { "$chain$rest" } else { "" }
+    if past_sign(code, end) is .Some(from_) { return .Some(Writer { from_: start, to: value_end(code, from_), line, place, statement: true }) }
+    if end + 1 < code.len() && code.byte(end) == '.' {
+        let method = word_at(code, end + 1)
+        let open = end + 1 + method.len()
+        let calls = open < code.len() && code.byte(open) == '('
+        if !calls || step.last && !LIST_CHANGES.to_vec().contains(method) { return .None }
+        return .Some(Writer { from_: start, to: call_end(code, open), line, place })
+    }
+    // `hurt(mut me.health, 3)`, and a node in a call of the scene: `scene.move_to(me.ball, next)`.
+    let before = start
+    while before > 0 && blank(code.byte(before - 1)) { before -= 1 }
+    let given = before >= 3 && code[before - 3..before] == "mut"
+    if !given && !(step.rest ?? "").starts_with(".at") { return .None }
+    let depth: u64 = 1
+    while before > 0 {
+        before -= 1
+        let letter = code.byte(before)
+        if letter == '\n' || letter == ';' || letter == '{' { return .None }
+        if letter == ')' || letter == ']' { depth += 1 }
+        if letter == '(' || letter == '[' { depth -= 1; if depth == 0 { break } }
+    }
+    if before == 0 || code.byte(before) != '(' || !in_word(code.byte(before - 1)) { return .None }
+    let name_start = before
+    while name_start > 0 && in_word(code.byte(name_start - 1)) { name_start -= 1 }
+    let call_start = chain_start(code, name_start)
+    let scene = code[call_start..before].find("scene.") ?? code.len()
+    if !given && scene == code.len() { return .None }
+    let node = if chain.contains("(") || chain.contains("$") { "" } else { "${code[call_start..std.num.min(call_start + scene, before)]}scene.position($chain)" }
+    .Some(Writer { from_: call_start, to: call_end(code, before), line, place: if given { place } else { node } })
+}
+
+/// The code with marks. `bare` are lines where the mark cannot read the value, and `without` those that take no mark at all.
+fn with_marks(code: str, file: str, writers: [Writer], bare: [u64], without: [u64]) -> str {
+    let pieces: Vec<(u64, u64, u64, str)> = []
+    for one in writers {
+        if without.to_vec().contains(one.line) { continue }
+        let reads = one.place != "" && !bare.to_vec().contains(one.line)
+        let mark = "$MARK$file:${one.line}:"
+        let (open, close) = if !reads { ("{ let _ = dbg(\"$mark\"); ", " }") } else if one.statement { ("{ let who_was = \"$${${one.place}}\"; ", "; let _ = dbg(\"$mark$${who_was}|$${${one.place}}\") }") } else { ("{ let who_was = \"$${${one.place}}\"; let who_gave = ", "; let _ = dbg(\"$mark$${who_was}|$${${one.place}}\"); who_gave }") }
+        pieces.push((one.from_, 1, code.len() - one.to, open))
+        pieces.push((one.to, 0, code.len() - one.from_, close))
+    }
+    pieces.sort_by_key({ one => (one.0, one.1, one.2) })
+    let out = ""
+    let at: u64 = 0
+    for (place, _, _, text) in pieces { out.push(code[at..place]); out.push(text); at = place }
+    out.push(code[at..code.len()])
+    out
+}
+
+/// The answer of the game with the line of the code below the words of `who`.
+fn with_line(said: str, found: str) -> str {
+    let lines = said.lines()
+    for i in 0..lines.len() {
+        let at = lines.len() - 1 - i
+        if lines[at].contains(" became ") && lines[at].contains("; before that it was ") { lines[at] = "${lines[at]}\n$found"; return std.text.join(lines, "\n") }
+    }
+    "$said\n$found"
+}
+
+/// The marks of the turn in what the game wrote.
+fn marks_in(log: str) -> Vec<Wrote> {
+    let found: Vec<Wrote> = []
+    let inside = false
+    for line in log.lines() {
+        if line == "who begins" { inside = true; found.clear() }
+        if line == "who ends" { inside = false }
+        if !inside { continue }
+        let at = line.find(MARK) ?? continue
+        let parts = line[at + MARK.len()..line.len()].clone().split(":")
+        if parts.len() < 3 { continue }
+        let values = std.text.join(parts[2..parts.len()].to_vec(), ":").split("|")
+        let known = values.len() == 2
+        found.push(Wrote { file: parts[0].clone(), line: std.num.parse_u64(parts[1]) ?? 0, was: values[0].clone(), is_now: if known { values[1].clone() } else { "" }, known })
+    }
+    found
+}
+
+/// The same number, although the answer of the game has only three digits after the point.
+fn same_value(one: str, other: str) -> bool {
+    if one == other || one.ends_with(".$other") { return true }
+    let a = std.num.parse_f64(one) ?? return false
+    let b = std.num.parse_f64(other) ?? return false
+    std.f64.abs(a - b) < 0.00051
+}
+
+/// The lines that wrote the value: the last one that brought it (of a place the last one that moved it), or all that ran when no mark could read the value.
+fn guilty(marks: [Wrote], value: str) -> Vec<Wrote> {
+    for i in 0..marks.len() {
+        let one = marks[marks.len() - 1 - i]
+        if one.known && one.was != one.is_now && (same_value(one.is_now, value) || one.is_now.contains(" ")) { return [one.clone()] }
+    }
+    let found: Vec<Wrote> = []
+    for one in marks { if !one.known && !found.contains(one) { found.push(one.clone()) } }
+    found
+}
+
+/// The lines of our files that the compiler names: `examples/coins/coins.blood:42:7`.
+fn lines_named(said: str, file: str) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let at: u64 = 0
+    while true {
+        at = (said.find_from("$file:", at) ?? break) + file.len() + 1
+        let line = std.num.parse_u64(word_at(said, at)) ?? continue
+        if !found.contains(line) { found.push(line) }
+    }
+    found
+}
+
+/// The question of the game, see `Run.last_change` in packages/agent/time.blood.
+struct Question { path: str, value: str }
+
+/// Finds the line for the question that the game left, and gives the words for the answer.
+fn Live.who(me: Live) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Trouble } {
+    let asked = me.read("who").split("\n")
+    if asked.len() < 5 { return "" }
+    let question = Question { path: asked[0].clone(), value: asked[3].clone() }
+    let files: Vec<str> = []
+    code_files(me.work.root, me.game.folder, mut files)?
+    let places: Vec<(str, str, Vec<Writer>)> = []
+    let count: u64 = 0
+    for file in files {
+        let text = std.sys.Fs.read_text("${me.work.root}/$file") ?? continue
+        let writers = writers_in(text, steps_to(question.path))
+        count += writers.len()
+        if writers.len() > 0 { places.push((file.clone(), text, writers)) }
+    }
+    if count == 0 { return "  no line of the game writes it; a package does" }
+    let found: Vec<Wrote> = if me.cold { [] } else { guilty(me.marks_of(places)?, question.value) }
+    let sure = found.len() > 0
+    if !sure { for (file, _, writers) in places { for one in writers { let place = Wrote { file: file.clone(), line: one.line }; if !found.contains(place) { found.push(place) } } } }
+    let lines: Vec<str> = []
+    if !sure { lines.push("  no mark tells the line; these can write it:") } else if found.len() > 1 { lines.push("  these lines ran in that turn, in this order:") }
+    for one in found[0..std.num.min(found.len(), 8)] {
+        for (file, text, _) in places {
+            if file != one.file { continue }
+            let owner = if part_at(parts_of(file, text), file, one.line) is .Some(part) { " in ${part.name}" } else { "" }
+            lines.push("  ${one.file}:${one.line}$owner: ${clipped(text.lines()[one.line - 1].trim(), 140)}")
+        }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Builds the game with marks, plays the turn again and gives the game its old code back.
+fn Live.marks_of(me: Live, places: [(str, str, Vec<Writer>)]) -> Vec<Wrote> needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { std.sys.IoError, Trouble } {
+    let own = "${me.folder}/${library()}"
+    let old = std.sys.Fs.read(own)?
+    let hidden = hidden_of(me.read("hidden"), me.read("hidden").split("\n")[0])
+    let kept: Vec<(str, str)> = []
+    for (file, _, _) in places { kept.push((file.clone(), std.sys.Fs.read_text("${me.tree}/$file") ?? "")) }
+    let bare: Vec<(str, u64)> = []
+    let without: Vec<(str, u64)> = []
+    let built = false
+    for _ in 0..6u32 {
+        for (file, text, writers) in places {
+            let code = with_marks(text, file, writers, [one.1 for one in bare if one.0 == file], [one.1 for one in without if one.0 == file])
+            put("${me.tree}/$file", without_hidden(with_words(code), hidden))?
+        }
+        let (fine, said) = me.blood(["build", "live.play_on", "--emit", "dylib", "-o", own.clone(), "--dev"])?
+        if fine { built = true; break }
+        let more = false
+        for (file, _, writers) in places {
+            for line in lines_named(said, file) {
+                if ![one.line for one in writers].contains(line) || without.contains((file.clone(), line)) { continue }
+                more = true
+                if bare.contains((file.clone(), line)) { without.push((file.clone(), line)) } else { bare.push((file.clone(), line)) }
+            }
+        }
+        if !more { break }
+    }
+    let marks: Vec<Wrote> = []
+    if built {
+        let from_ = me.read("log").len()
+        let pid = me.process()
+        me.write("ask", "renew")?
+        me.wait_taken(pid)
+        me.write("ask", "marked\n")?
+        let _ = me.answer(from_)?
+        let log = me.read("log")
+        marks = marks_in(log[std.num.min(from_, log.len())..log.len()])
+    }
+    for (file, text) in kept { put("${me.tree}/$file", text)? }
+    std.sys.Fs.write_atomic(own, old)?
+    if built {
+        let pid = me.process()
+        me.write("ask", "renew")?
+        me.wait_taken(pid)
+    }
+    marks
+}

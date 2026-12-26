@@ -1,0 +1,130 @@
+/// What happened while a tape played, as words that stay in its file: when each value changed, and what was there at the end. New code plays the
+/// same tape, and the two stories are compared.
+namespace agent
+
+/// `turn` is the turn after which the value was there.
+@derive(Eq, std.Show) struct Change { turn: u64, path: str, value: str }
+
+struct Story {
+    changes: Vec<Change> = []
+    ends: Vec<(str, str)> = []
+    length: u64 = 0
+}
+
+/// A value that changes more often than this moves; only its end counts.
+const MOST_CHANGES: u64 = 40
+/// With more changes than this the things in lists are left out.
+const MOST_LINES: u64 = 400
+const SAW: str = "saw"
+const LEFT: str = "left"
+
+/// The values of a game turn by turn, before it is known which of them move all the time.
+struct Diary { now: std.Map<str, str> = std.Map.new(), order: Vec<str> = [], found: std.Map<str, Vec<Change>> = std.Map.new(), begun: bool = false }
+
+/// The numbers that the engine gives to things say nothing to a player.
+fn is_told(path: str) -> bool {
+    for end in ["index", "age", "number", "seed"] { if path == end || path.ends_with(".$end") { return false } }
+    true
+}
+
+fn Diary.note(mut me: Diary, values: [(str, str)], turn: u64) {
+    for (path, value) in values {
+        if !is_told(path) { continue }
+        let old = me.now.lookup(path)
+        if old is .Some(old) { if old == value { continue } } else { me.order.push(path.clone()) }
+        me.now.insert(path.clone(), value.clone())
+        if !me.begun { continue }
+        let all = me.found.get(path) ?? []
+        if all.len() <= MOST_CHANGES { all.push(Change { turn, path: path.clone(), value: value.clone() }); me.found.insert(path.clone(), all) }
+    }
+    me.begun = true
+}
+
+fn Diary.story(me: Diary, length: u64) -> Story {
+    let story = Story { length }
+    let listed: Vec<Change> = []
+    for path in me.order {
+        let changes = me.found.get(path) ?? []
+        let moves = changes.len() > MOST_CHANGES || changes.len() * 4 > length
+        if !path.contains("[") { story.ends.push((path.clone(), me.now.get(path) ?? "")) }
+        if moves || changes.len() > 0 && place_in(changes[0].value) is .Some(_) { continue }
+        for one in changes { if path.contains("[") { listed.push(one.clone()) } else { story.changes.push(one.clone()) } }
+    }
+    if story.changes.len() + listed.len() <= MOST_LINES { story.changes.append_move(move listed) }
+    story.changes.sort_by_key({ one => one.turn })
+    story
+}
+
+/// The lines for the file of the tape.
+fn Story.lines(me: Story) -> Vec<str> {
+    let lines = ["${one.turn} $SAW ${one.path} ${one.value}" for one in me.changes]
+    for (path, value) in me.ends { lines.push("${me.length} $LEFT $path $value") }
+    lines
+}
+
+fn Story.read(text: str) -> Story {
+    let story = Story {}
+    for line in text.lines() {
+        let words = words_of(line)
+        if words.len() < 3 { continue }
+        let turn = std.num.parse_u64(words[0]) ?? continue
+        let value = std.text.join(words[3..words.len()].to_vec(), " ")
+        if words[1] == SAW { story.changes.push(Change { turn, path: words[2].clone(), value }) }
+        else if words[1] == LEFT { story.ends.push((words[2].clone(), value)); story.length = turn }
+    }
+    story
+}
+
+fn Story.of(me: Story, path: str) -> Vec<Change> { [one.clone() for one in me.changes if one.path == path] }
+fn Story.end(me: Story, path: str) -> Option<str> { for (name, value) in me.ends { if name == path { return .Some(value.clone()) } }; .None }
+
+/// Not a change of the game: the last digits of a number differ between two systems.
+fn almost(one: str, other: str) -> bool {
+    let (some, others) = (one.split(" "), other.split(" "))
+    if one == other { return true }
+    if some.len() != others.len() { return false }
+    for i in 0..some.len() {
+        if some[i] == others[i] { continue }
+        let (a, b) = (number_in(some[i]) ?? return false, number_in(others[i]) ?? return false)
+        if std.f64.abs(a - b) > std.f64.max(0.02, std.f64.abs(a) * 0.005) { return false }
+    }
+    true
+}
+
+fn moment(turn: u64) -> str { "${rounded(turn.to_f64() * SECONDS, 2)} s" }
+
+/// How one value went another way: the first difference, with its turn.
+fn told_apart(path: str, old: [Change], new: [Change], length: u64) -> Option<(u64, str)> {
+    for i in 0..std.num.max(old.len(), new.len()) {
+        if i >= new.len() { return .Some((old[i].turn, "$path no longer becomes ${old[i].value} in the ${moment(length)} of the tape; before that at ${moment(old[i].turn)}")) }
+        if i >= old.len() { return .Some((new[i].turn, "$path now becomes ${new[i].value} at ${moment(new[i].turn)}; before that never")) }
+        let (was, is_now) = (old[i].clone(), new[i].clone())
+        if !almost(was.value, is_now.value) { return .Some((std.num.min(was.turn, is_now.turn), "$path becomes ${is_now.value} at ${moment(is_now.turn)}; before that ${was.value} at ${moment(was.turn)}")) }
+        if was.turn == is_now.turn { continue }
+        let earlier = is_now.turn < was.turn
+        let apart = if earlier { was.turn - is_now.turn } else { is_now.turn - was.turn }
+        return .Some((std.num.min(was.turn, is_now.turn), "$path becomes ${is_now.value} ${moment(apart)} ${if earlier { "earlier" } else { "later" }}: at ${moment(is_now.turn)}, before that at ${moment(was.turn)}"))
+    }
+    .None
+}
+
+/// What differs, in the order of the play. `me` is the story in the tape.
+fn Story.against(me: Story, new: Story) -> Vec<str> {
+    let found: Vec<(u64, str)> = []
+    let paths: Vec<str> = []
+    let seen: std.Set<str> = std.Set.new()
+    for one in me.changes { if seen.insert(one.path.clone()) { paths.push(one.path.clone()) } }
+    for one in new.changes { if (one.path.contains("[") || me.end(one.path) is .Some(_)) && seen.insert(one.path.clone()) { paths.push(one.path.clone()) } }
+    for path in paths {
+        if !path.contains("[") && new.end(path) is .None { continue }
+        if told_apart(path, me.of(path), new.of(path), me.length) is .Some(one) { found.push(one) }
+    }
+    found.sort_by_key({ one => one.0 })
+    let lines = [one.1.clone() for one in found]
+    for (path, value) in me.ends {
+        let end = new.end(path) ?? { lines.push("$path is no longer there"); continue }
+        if !seen.contains(path) && !almost(value, end) { lines.push("$path is $end at the end; before that $value") }
+    }
+    if new.length != me.length { lines.push("the game ends itself at ${moment(new.length)}; before that it went on to ${moment(me.length)}") }
+    lines
+}

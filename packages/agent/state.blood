@@ -34,14 +34,28 @@ fn Run.start<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines) needs { Machin
 
 fn Run.file<G>(me: Run<G>, name: str) -> str needs { std.sys.Env } { if name.starts_with("/") || name.contains(":") { name.clone() } else if name.contains("/") { "${std.sys.Env.var(ROOT) ?? "."}/$name" } else { "${me.folder}/$name.tape" } }
 
-/// `save NAME`: the input up to this turn, and the number of its state.
-fn Run.save<G: bloodbit.Game>(mut me: Run<G>, name: str) needs { std.sys.Fs, std.sys.Env } fails { Trouble } {
+/// `save NAME`: the input up to this turn, the number of its state, and what happened on the way.
+fn Run.save<G: bloodbit.Game>(mut me: Run<G>, name: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
     let path = me.file(name)
+    let stand = me.stand()
+    let mark = me.mark()
+    let story = me.lives(stand.turn, lines, watch)?
+    if me.mark() != mark { me.go_back(stand, lines, watch)? }
+    me.tape.length = stand.length
+    me.play.app.scene.guest = stand.guest
+    me.write_tape(path, story)?
+    me.say("saved ${me.when()}, turn ${me.turn()}, in $path")
+}
+
+/// The game stands at the end of the story.
+fn Run.write_tape<G: bloodbit.Game>(me: Run<G>, path: str, story: Story) needs { std.sys.Fs } fails { Trouble } {
     let kept = Tape.read(me.tape.up_to(me.turn()))
     kept.hand.steps.retain({ (one: (u64, Vec<str>)) -> bool => one.0 <= me.turn() })
     kept.mark = me.mark()
-    std.sys.Fs.write_atomic(path, std.bytes.of_str("${kept.text()}\n")) ?? fail Trouble { message: "cannot write $path" }
-    me.say("saved ${me.when()}, turn ${me.turn()}, in $path")
+    let text = kept.text()
+    for line in story.lines() { text = "$text\n$line" }
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0]) ?? {}
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("$text\n")) ?? fail Trouble { message: "cannot write $path" }
 }
 
 /// `load NAME`: plays a tape from the start to its end, and says whether the state is the one that `save` saw.
