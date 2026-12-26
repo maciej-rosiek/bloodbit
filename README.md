@@ -2,7 +2,7 @@
 
 **Tell an agent what game you want. It writes the game, plays it, looks at the picture and repairs what is wrong.**
 
-bloodbit is a small engine for 3D and for [2D games of pixels](docs/pixel.md), written in [Blood](https://blood-lang.org). It has no editor: a game is code, text and pictures.
+bloodbit is a game engine for 3D and for 2D, from [pixels](docs/pixel.md) to [sharp drawings](docs/drawn.md), written in [Blood](https://blood-lang.org). It has no editor: a game is code, text and pictures.
 
 [![A brick house full of holes, a van, and a water tower that falls](docs/pictures/breach.png)](https://anything-that-has-blood.github.io/bloodbit/breach/)
 

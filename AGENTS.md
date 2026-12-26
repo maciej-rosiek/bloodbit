@@ -1,6 +1,6 @@
 # bloodbit, for agents
 
-A small 3D and 2D game engine in Blood. `examples/cube/cube.blood` is a whole program.
+A 3D and 2D game engine in Blood. `examples/cube/cube.blood` is a whole program.
 
 **The rule of the design: agents make games with this engine, and agents work on it. No editor, no tool windows. An agent must see the
 result of a change fast, as text and as a picture.** Menus for the players of a game stay possible, but they are not a focus.
