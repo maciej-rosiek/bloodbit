@@ -170,14 +170,15 @@ the CI painted all 39 examples on an RTX 3070, and all pictures agree with `docs
 ## More of it in Blood
 
 The engine is written in Blood, but not all of it. In December 2026 `packages` has 37,700 lines of Blood, 5,600 of GLSL (shaders), 1,000 of JavaScript (the page of a browser) and 800 of C (calls to SDL
-and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 1,000 of shell, JavaScript, PowerShell and Python. SDL, NRI, `glslang` and, for the web, naga come from others.
+and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) and 900 of shell, PowerShell and Python. SDL, NRI, `glslang` and, for the web, naga come from others.
 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
 
 1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `page`, so nobody needs Python for the engine any more.
-   `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
-   - Small step: the steps of `shaders.mjs` behind naga and `glslang`, when a game can give its shaders without a page.
+   The two tools for the web are Blood too: `tools/bit browser` plays a page in Chrome, and a game compiles its shaders for browsers itself (`bloodbit.web_shaders`), so nobody needs Node either.
+   `bricks.py` goes when somebody paints that picture again.
+   - Small step: `tools/web.sh` as a command of `tools/bit`, so that Windows has it too.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise. Next is glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.

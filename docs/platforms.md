@@ -5,7 +5,7 @@
 | Draws with | Vulkan | Vulkan | Vulkan over Metal (MoltenVK) | WebGPU |
 | Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
 | Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on Linux or macOS, with `lld` and Rust |
-| Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `sh tools/web.sh cube`, then `node tools/browser.mjs dist/cube-web --serve` |
+| Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `sh tools/web.sh cube`, then `tools/bit browser dist/cube-web --serve` |
 | Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/web.sh` is the whole site |
 | Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | not now |
 
@@ -46,7 +46,7 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 1.5 to 2 MB for an
   example. A hash in each name lets browsers keep them for ever; `tools/bit site` writes this rule for Cloudflare. What `app.save` keeps goes into the IndexedDB of the browser.
-- A game cannot read its own picture back; `tools/browser.mjs` takes pictures from outside.
+- A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
 
 ## What Blood supports

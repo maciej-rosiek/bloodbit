@@ -39,24 +39,34 @@ fn own_folder(base: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     fail std.sys.IoError { path: base.clone(), kind: .Exists }
 }
 
-/// Compiles GLSL to SPIR-V with `glslang` into a folder, when it is not there yet.
-pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
+/// Compiles GLSL to SPIR-V with `glslang` into a folder, when it is not there yet. `web` makes the WGSL of browsers from that, with `naga`.
+pub fn Source.compile(source: Source, folder: str, web: bool = false) needs { std.sys.Fs, std.sys.Process } fails { Error } {
     let base = "$folder/${source.file()}"
     let kind = source.kind()
+    let ending = if web { "wgsl" } else { "spv" }
     try {
-        if std.sys.Fs.exists("$base.spv")? { return }
+        if std.sys.Fs.exists("$base.$ending")? { return }
         std.sys.Fs.make_dir_all(folder)?
         let own = own_folder(base)?
         defer { std.sys.Fs.remove_tree(own) ?? {} }
-        std.sys.Fs.write("$own/text", std.bytes.of_str(source.text()))?
+        std.sys.Fs.write_atomic("$own/text", std.bytes.of_str(source.text()))?
         let command = std.sys.command("glslang")
-        for word in ["-V", "--target-env", "vulkan1.2", "-S", kind.clone(), "-o", "$own/code", "$own/text"] { std.sys.arg(mut command, word) }
+        for word in ["-V", "--target-env", "vulkan1.2", "-S", kind.clone(), "-o", "$own/code.spv", "$own/text"] { std.sys.arg(mut command, word) }
         let output = std.sys.Process.run_status(command) ?? fail Error { message: "The shader ${source.name} is not among the ready ones, and the program glslang does not start. Install it, or run `. tools/env.sh` first." }
         if !(output.status is .Code { code: 0 }) {
             std.sys.Fs.rename("$own/text", "$base.$kind")?
             fail Error { message: "the shader $base.$kind does not compile:\n${output.stdout}${output.stderr}" }
         }
-        try { std.sys.Fs.rename("$own/code", "$base.spv")? } catch { std.sys.IoError { path, kind } => { if !std.sys.Fs.exists("$base.spv")? { fail std.sys.IoError { path, kind } } } }
+        if web {
+            let command = std.sys.command("naga")
+            for word in ["--keep-coordinate-space", "$own/code.spv", "$own/code.wgsl"] { std.sys.arg(mut command, word) }
+            let output = std.sys.Process.run_status(command) ?? fail Error { message: "The program naga does not start. `sh tools/naga.sh` builds it, and `tools/web.sh` puts it on the PATH." }
+            if !(output.status is .Code { code: 0 }) {
+                std.sys.Fs.rename("$own/text", "$base.$kind")?
+                fail Error { message: "the shader $base.$kind does not become one for browsers:\n${output.stdout}${output.stderr}" }
+            }
+        }
+        try { std.sys.Fs.rename("$own/code.$ending", "$base.$ending")? } catch { std.sys.IoError { path, kind } => { if !std.sys.Fs.exists("$base.$ending")? { fail std.sys.IoError { path, kind } } } }
     } catch {
         std.sys.IoError { path, kind } => { fail Error { message: "the shader ${source.name}: $path: $kind" } }
         _ => ?
@@ -64,19 +74,22 @@ pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.P
 }
 
 /// Compiles many at the same time into the cache, and puts them into a folder beside each other.
-pub fn compile_all(sources: [Source], cache: str, folder: str) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Error } {
+pub fn compile_all(sources: [Source], cache: str, folder: str, web: bool = false) needs { std.sys.Fs, std.sys.Process, std.tasks.Tasks } fails { Error } {
     let known: std.Set<str> = std.Set.new()
     let different: Vec<u64> = []
     for i in 0..sources.len() { if known.insert(sources[i].file()) { different.push(i) } }
-    let faults = std.tasks.for_n_bounded(different.len(), std.tasks.Tasks.width()) { i => try { sources[different[i]].compile(cache)?; "" } catch { Error { message } => message } }
+    let faults = std.tasks.for_n_bounded(different.len(), std.tasks.Tasks.width()) { i => try { sources[different[i]].compile(cache, web)?; "" } catch { Error { message } => message } }
     for fault in faults { if fault != "" { fail Error { message: fault.clone() } } }
     try {
         std.sys.Fs.make_dir_all(folder)?
-        for source in sources { std.sys.Fs.write("$folder/${source.file()}.spv", std.sys.Fs.read("$cache/${source.file()}.spv")?)? }
+        for i in different {
+            let file = "${sources[i].file()}.${if web { "wgsl" } else { "spv" }}"
+            std.sys.Fs.write_atomic("$folder/$file", std.sys.Fs.read("$cache/$file")?)?
+        }
     } catch { std.sys.IoError { path, kind } => { fail Error { message: "the shaders for $folder: $path: $kind" } } }
 }
 
-/// WebGPU has a shading language of its own; the build tool makes these files from SPIR-V.
+/// WebGPU has a shading language of its own; `compile_all` makes these files for the page.
 fn compiled() -> str { if std.os.target() is .Wasm { "wgsl" } else { "spv" } }
 
 /// Takes a shader from the ones that came with the game, or compiles it into the cache.

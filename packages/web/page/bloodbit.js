@@ -77,7 +77,6 @@ function pageCalls(memory, files, given) {
             const value = variables.get(memory.text(name, length));
             return value === null ? -1 : memory.putText(to, room, value);
         },
-        page_shader() {},
     };
 }
 

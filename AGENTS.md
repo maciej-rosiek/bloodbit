@@ -43,7 +43,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `sh tools/look.sh [NAMES]`: builds examples and compares their pictures. Run it for all after a change of the renderer.
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an
-  e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `sh tools/web.sh cube`, then `node tools/browser.mjs dist/cube-web --picture dist/cube.png`.
+  e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `sh tools/web.sh cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.
 - The CI tests each push on Linux, Windows and macOS (`check.yml`), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
@@ -55,7 +55,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - On Windows: `tools\bloodbit.ps1 setup|check|build NAME|run NAME|pack NAME`. `docs/platforms.md` says what each system needs and how it was tried.
 - `sh tools/web.sh NAMES`: the web page of a game in `dist/NAME-web`. Needs `wasm-ld` and Rust. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
-- `node tools/browser.mjs dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
+- `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/web.sh` built into the whole site in `dist/site`. `site.yml` does this.
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.

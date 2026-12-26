@@ -1,0 +1,61 @@
+namespace bit
+
+fn wish_of(line: str) -> str {
+    try { let wish = Wish.read([word.clone() for word in line.split(" ")])?; "${wish.place} ${wish.picture} ${wish.drag} ${wish.port} ${wish.serve} ${wish.twice}" } catch { Trouble { message } => first_line(message.replace("\n", "\r\n")) }
+}
+
+test "the words of the browser command" {
+    assert wish_of("dist/cube-web --picture a.png --drag=300,-5 --twice") == "dist/cube-web a.png 300,-5 0 false true"
+    assert wish_of("--serve --port 80 dist/x") == "dist/x   80 true false"
+    assert wish_of("dist/x --drag") == "`--drag` needs a value, or is not known"
+    assert wish_of("dist/x --wat 3") == "`--wat` is not known"
+    assert wish_of("dist/x dist/y") == "one folder or address, not also `dist/y`"
+    let phone = Wish { stick: "1,-1", hands: "a b&c.txt", frames: "60" }
+    assert phone.variables() == "BLOODBIT_WINDOW=1&BLOODBIT_HANDS=a+b%26c.txt&BLOODBIT_FRAMES=60"
+    let (x, y) = pair_of("1.5,-2")?
+    assert x == 1.5 && y == -2.0
+    for wrong in ["", "1", "1,2,3", "a,b"] { assert (try { let _ = pair_of(wrong)?; false } catch { Trouble { .. } => true }) }
+}
+
+test "a request gets a file of the folder and nothing outside of it" {
+    for (line, file) in [("GET / HTTP/1.1", "index.html"), ("GET /cube/ HTTP/1.1", "cube/index.html"), ("GET /a%20b.js?x=../y HTTP/1.1", "a b.js"), ("GET //etc/passwd HTTP/1.1", "etc/passwd"), ("GET /./a/./b HTTP/1.1", "a/b")] { assert (asked_file(line) ?? "refused") == file }
+    for line in ["GET /../a HTTP/1.1", "GET /a/%2e%2e/%2e%2e/b HTTP/1.1", "GET /..%5cb HTTP/1.1", "GET /C:/b HTTP/1.1", "GET /%zz HTTP/1.1", "GET", ""] { assert asked_file(line).is_none() }
+    assert type_of("a/game.wasm") == "application/wasm" && type_of("x.pack") == "application/octet-stream"
+}
+
+/// What the other side sees: the piece without the four numbers that mix it.
+fn unmixed(frame: [u8]) -> str {
+    let wide: u64 = match frame[1] & 127 { 126 => 2, 127 => 8, _ => 0 }
+    let text: Vec<u8> = []
+    for i in 6 + wide..frame.len() { text.push(frame[i] ^ frame[2 + wide + (i - 6 - wide) % 4]) }
+    text.into_str() ?? ""
+}
+
+test "a message has the length and the form that a WebSocket wants" {
+    for (size, head) in [(5u64, 6u64), (125, 6), (126, 8), (65535, 8), (65536, 14)] {
+        let text = "x".repeat(size)
+        let frame = frame_of(text)
+        assert frame.len() == size + head && frame[0] == 0x81 && frame[1] > 127 && unmixed(frame) == text
+    }
+}
+
+test "pieces are found only when all of them is there" {
+    for (size, wide) in [(3u64, 0u64), (126, 2), (70000, 8)] {
+        let bytes: Vec<u8> = [0x81, if wide == 0 { size.to_u8() } else if wide == 2 { 126 } else { 127 }]
+        for i in 0..wide { bytes.push((size >> ((wide - 1 - i) * 8).to_u32() & 255).to_u8()) }
+        for _ in 0..size { bytes.push(7) }
+        for cut in [0u64, 1, 2, bytes.len() - 1] { assert piece_at(bytes[0..cut], 0).is_none() }
+        if piece_at(bytes, 0) is .Some(piece) { assert piece.last && piece.kind == 1 && piece.from_ == 2 + wide && piece.end == bytes.len() } else { assert false }
+    }
+    assert piece_at([0x81, 127, 255, 255, 255, 255, 255, 255, 255, 255], 0).is_none()
+}
+
+test "the page tells its words and its errors" {
+    provide { std.sys.Host } {
+        let talk = Talk {}
+        for line in [r#"{"method":"Runtime.consoleAPICalled","params":{"type":"error","args":[{"value":"bad"},{"value":5},{"description":"Error: x"}]}}"#,
+            r#"{"method":"Runtime.exceptionThrown","params":{"exceptionDetails":{"text":"Uncaught"}}}"#,
+            r#"{"method":"Log.entryAdded","params":{"entry":{"level":"info","text":"fine"}}}"#] { talk.hear(std.json.Value.parse(line)?) }
+        assert talk.errors == ["bad 5 Error: x", "Uncaught"]
+    }
+}
