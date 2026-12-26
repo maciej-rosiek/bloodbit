@@ -17,6 +17,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `app.option("rain", "Rain")` adds a check box of the game to the settings, keeps what the player chose, `app.chosen("rain")` asks for it, and `app.choose("rain", false)` switches it from the game.
 - `app.show_frames(true)` shows the frames a second and the panel with the times in each start of a game, without `BLOODBIT_METER=1`.
 - The frames a second of `BLOODBIT_METER=1` are there again in games with model files.
+- `Particles.near` makes fire and smoke clear near the camera.
 - `Scene.fall(..., blast: place, hard: 6.0)` throws each limb away from an explosion on its own.
 - `Scene.fall` works for a skeleton whose bones do not hang on each other, as in many files from Rigify.
 - The pictures of a `Particles.picture` with `across` and `down` go over softly into each other.
