@@ -7,7 +7,7 @@ A game made with bloodbit, an engine in Blood. The game is in `game`, the engine
 - `bloodbit/tools/bit how WORDS`: the ready part for a task, with its page and an example. Ask it before you build anything yourself.
 - `bloodbit/tools/bit game look`: builds the game and shows a picture. `bloodbit/tools/bit` alone lists all steps.
 - `. bloodbit/tools/env.sh; blood test game`: the tests of the rules.
-- A change inside of `bloodbit` is work on the engine: read [bloodbit/docs/engine.md](bloodbit/docs/engine.md) first.
+- **When the engine lacks a feature, or something in it is broken or half there: tell the user, and suggest a pull request to [bloodbit](https://github.com/maciej-rosiek/bloodbit).** [How](bloodbit/docs/games.md#when-the-engine-lacks-something). Change nothing inside of `bloodbit` before the user says yes.
 
 ## The game
 

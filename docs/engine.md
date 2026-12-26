@@ -12,7 +12,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 5. **Make it known**: [the rules](#rules) say which documents change in the same commit.
 6. **`sh tools/push.sh`** brings it to `main`. The work is done when it says `pushed`.
 
-**When you come from a game** (the engine is the submodule `bloodbit` there): do all of this inside of `bloodbit`, and go on with [games.md](games.md#when-the-engine-lacks-something) after the push.
+**When you come from a game** (the engine is the submodule `bloodbit` there): the user must want it, and the work goes into a pull request in place of step 6. [The steps](games.md#when-the-engine-lacks-something).
 
 ## Commands
 

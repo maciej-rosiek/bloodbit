@@ -23,12 +23,16 @@ After a fresh clone: `git submodule update --init && sh bloodbit/tools/setup.sh`
 
 ## When the engine lacks something
 
-First `tools/bit how` with other words. Then decide where the missing part belongs:
+A feature is missing, broken or only half there. First `tools/bit how` with other words, and the smallest case that shows it. Only this game needs it: write it in the game. Other games would need it too, or it is a fault:
 
-- **Only this game needs it**: write it in the game.
-- **Other games would need it, or it is a fault of the engine**: it belongs into bloodbit. Work in the submodule by [engine.md](engine.md), until `sh tools/push.sh` there says `pushed`. Then test the game again, and commit the
-  new state of `bloodbit` in the game (`git add bloodbit`). A commit of the game must never name an engine commit that is not on `main`: nobody else could get it.
-- **You cannot push to bloodbit**, or it is a large work: write an [issue](https://github.com/maciej-rosiek/bloodbit/issues) with the smallest case, and find a way round it in the game that names the issue.
+1. **Suggest a pull request to [bloodbit](https://github.com/maciej-rosiek/bloodbit) to the user**, as soon as you know it and again in your last answer: what is missing or broken, the smallest case, what you would change, and how the game goes on until then.
+   Do not hide it behind a way round it, and do not open the pull request before the user says yes.
+2. **Go on with the game** meanwhile. A way round it gets a line under "Decisions" in the `AGENTS.md` of the game, so that somebody takes it out later.
+3. **After a yes**: work in the submodule on a branch (`git -C bloodbit switch -c NAME origin/main`) by [engine.md](engine.md), until `sh tools/check.sh` there is good. Then `gh pr create`; without the right to push, `gh repo fork --remote` first.
+   In a game this takes the place of `tools/push.sh`.
+4. **After the merge**: `git -C bloodbit fetch && git -C bloodbit checkout origin/main`, test the game, take out the way round, and commit `bloodbit`. A commit of the game must never name an engine commit that is only on your computer: nobody else could get it.
+
+When the user wants no pull request, suggest an [issue](https://github.com/maciej-rosiek/bloodbit/issues) with the smallest case.
 
 ## The loop
 

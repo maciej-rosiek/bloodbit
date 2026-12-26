@@ -15,7 +15,7 @@ Decide this first, then read the whole page of that work before you change a fil
 | **A game**: a new one, or one that uses bloodbit | [docs/games.md](docs/games.md) | the list "Done" there, in the repository of the game |
 
 - A new game gets a repository of its own: `sh tools/new.sh ../my-game`. Go on there: it has its own `AGENTS.md`.
-- A game that needs something new from the engine is both: [how to go from one to the other](docs/games.md#when-the-engine-lacks-something).
+- A game finds a feature that is missing or broken here: suggest a pull request to the user, [in these steps](docs/games.md#when-the-engine-lacks-something).
 
 ## For both
 
