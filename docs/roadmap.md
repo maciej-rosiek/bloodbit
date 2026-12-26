@@ -236,8 +236,10 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 For large role-playing games, colonies, cities and factories. The parts are optional packages, and the rules of a game stay in the game. The order counts.
 
+- **Terraforming** ([#76](https://github.com/maciej-rosiek/bloodbit/issues/76)): brushes that raise, lower, level and smooth the land, level ground under a building, and only the changed part goes to the card. The cuts and embankments of the next line use it.
 - **Networks of ways** ([#67](https://github.com/maciej-rosiek/bloodbit/issues/67)): roads and rails as free curves with junctions, bridges, routes and traffic.
 - **Goods, stores and deliveries** ([#68](https://github.com/maciej-rosiek/bloodbit/issues/68)): reservations, carriers, the reason why a workplace stands still; charts and large tables for the player.
+- **A whole city builder** ([#77](https://github.com/maciej-rosiek/bloodbit/issues/77)): the example `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
 
 ## Action, films, vehicles, armies
 
