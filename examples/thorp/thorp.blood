@@ -1,0 +1,183 @@
+/// Ten people live here. Each has a bed, a day, thirst and hunger, and remembers what it saw. Walk into the tavern, take the golden cup, and see who tells it to whom.
+/// W, A, S, D walk, Shift runs, Q and E turn the view. F takes or gives back the cup, P pays a guard, R makes rain, H lets an hour go by, and T three days.
+/// Shows: People with a life of their own. A text file gives each one a day, needs and groups; who is far away costs nothing until the next change, and who saw a theft tells the guards.
+namespace thorp
+
+const VILLAGE: str = "examples/thorp/village.toml"
+const HALF: f32 = 34.0
+const CUP: geo.Vec3 = geo.Vec3 { x: 12.0, y: 1.12, z: -8.5 }
+const FIGURES: [(str, str); 10] = [("Anna", "farmer"), ("Bert", "farmer"), ("Cora", "trader"), ("Ida", "trader"), ("Dora", "trader"), ("Emil", "farmer"), ("Finn", "trader"), ("Hugo", "farmer"), ("Gerd", "guard"), ("Gunn", "guard")]
+
+struct Figure { who: u32, node: bloodbit.Node, sign: bloodbit.Control, words: bloodbit.Control, stool: bloodbit.Node, mug: Option<bloodbit.Node> }
+
+struct Thorp {
+    folk: folk.Folk
+    yard: Yard
+    me: bump.Walker = bump.Walker { at: .{ x: 11.9, y: 0.1, z: -4.0 }, height: 1.7, radius: 0.3 }
+    thief: bloodbit.Node
+    cup: bloodbit.Node
+    sun: bloodbit.Node
+    rain: bloodbit.Node
+    figures: Vec<Figure> = []
+    view: bloodbit.Follow = bloodbit.Follow { distance: 14.0, lift: 0.78, turn: -0.5 }
+    clock: bloodbit.Control
+    news: bloodbit.Control
+    why: bloodbit.Control
+    has_cup: bool = false
+    coins: f32 = 100.0
+    wet: bool = false
+}
+
+impl bloodbit.Game for Thorp {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Thorp", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Thorp {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder])
+        app.action("cup", "Take", keys: [.F], pad: [.South])
+        app.action("pay", "Pay", keys: [.P], pad: [.West])
+        app.action("rain", "Rain", keys: [.R], pad: [.North])
+        app.action("hour", "One hour", keys: [.H], pad: [.Right])
+        app.action("days", "Three days", keys: [.T], pad: [.East])
+        app.scene.camera(angle: 45.0)
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        let yard = Yard.new(mut app.scene)
+        let people = folk.Folk.read(mut app, VILLAGE)
+        people.map = .Some(yard.floors())
+        people.own("cup", "Hugo")
+        people.skip(8.5)
+        let cup = app.scene.cylinder(0.09, 0.24, at: CUP, colour: 0xffc83a, metalness: 1.0, roughness: 0.25, emission: 0xffa820, emission_energy: 0.25)
+        let panel = app.menu.panel(.TopLeft)
+        let me = Thorp {
+            folk: move people, yard: move yard, cup
+            thief: app.model("examples/thorp/thief.model")
+            sun: app.scene.sun(at: .{ x: 20.0, y: 40.0, z: 20.0 }, energy: 2.0, reach: 90.0)
+            rain: app.scene.particles(at: .{ y: 14.0 }, turn: .{ x: 3.1416 }, rate: 2400.0, early: 1.0, life: 1.2, speed: 13.0, angle: 0.02, area: .{ x: 26.0, y: 1.0, z: 26.0 }, size: 0.02, size_end: 0.02, stretch: 2.0, colour: 0xa9bde0, colour_end: 0xa9bde0, alpha: 0.5, alpha_end: 0.5)
+            clock: app.menu.label(panel, ""), news: app.menu.text(panel, " ", 330.0)
+            why: app.menu.text(panel, " ", 330.0)
+        }
+        for (name, model) in FIGURES {
+            let who = me.folk.find(name) ?? { continue }
+            let node = app.model("examples/thorp/$model.model")
+            let sign = app.sign(node, 1.95, 26.0)
+            me.figures.push(Figure { mug: app.scene.find(node, "Mug"), who, node, sign, words: app.menu.label(sign, name), stool: app.scene.cylinder(0.24, 0.45, colour: 0x7a5636, roughness: 0.9) })
+        }
+        for name in ["Knife", "Knife_Offhand", "1H_Crossbow", "2H_Crossbow", "Throwable", "1H_Axe", "1H_Axe_Offhand", "2H_Axe", "Barbarian_Round_Shield", "Mug", "1H_Sword_Offhand", "2H_Sword", "Badge_Shield", "Rectangle_Shield", "Spike_Shield", "Round_Shield"] { for one in me.all_figures() { if app.scene.find(one, name) is .Some(part) { app.scene.show(part, false) } } }
+        for name in ["Rogue_Head_Hooded", "Rogue_Cape"] { if app.scene.find(me.thief, name) is .Some(part) { app.scene.tint(part, 0x9a4aa8) } }
+        app.scene.show(me.rain, false)
+        me
+    }
+
+    fn parts(mut me: Thorp, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.folk, mut app) }
+
+    fn turn(mut me: Thorp, mut app: bloodbit.App) {
+        me.folk.renew(mut app, VILLAGE)
+        me.walk(mut app)
+        if app.input.did("cup") { me.take(mut app) }
+        if app.input.did("pay") && me.folk.owes(folk.PLAYER) > 0.0 && me.coins >= me.folk.owes(folk.PLAYER) { me.coins -= me.folk.owes(folk.PLAYER); me.folk.pay(folk.PLAYER); app.menu.say(me.news, "You paid. The guards leave you alone.") }
+        if app.input.did("rain") { me.wet = !me.wet; me.folk.flag("rain", me.wet); app.scene.show(me.rain, me.wet) }
+        if app.input.did("hour") { me.folk.skip(1.0) }
+        if app.input.did("days") { me.folk.skip(72.0) }
+        let space = me.yard.space
+        me.folk.live(app.seconds, me.me.at, { a, b => clear(space, a, b) })
+        for (who, event) in me.folk.take_events() { app.menu.say(me.news, me.told(who, event)) }
+        me.show(mut app)
+        me.light(mut app.scene)
+    }
+
+    fn promises(me: Thorp, app: bloodbit.App, mut told: bloodbit.Promises) {
+        for one in me.figures {
+            let at = me.folk.at(one.who)
+            told.between("${me.folk.name(one.who)} is in the village", std.f32.max(std.f32.abs(at.x), std.f32.abs(at.z)), 0.0, HALF)
+        }
+    }
+}
+
+fn Thorp.all_figures(me: Thorp) -> Vec<bloodbit.Node> { let all = [one.node for one in me.figures]; all.push(me.thief); all }
+
+/// Whether a line between two heads meets no wall.
+fn clear(space: bump.Space, a: geo.Vec3, b: geo.Vec3) -> bool {
+    let (from_, to) = (a.add(.{ y: 1.5 }), b.add(.{ y: 1.5 }))
+    space.ray(from_, to.sub(from_)) is .None
+}
+
+fn Thorp.told(me: Thorp, who: u32, event: folk.Event) -> str {
+    let name = me.folk.name(who)
+    match event {
+        .Saw(news) => "$name saw it: ${me.folk.name(me.folk.news(news).by)} took the ${me.folk.news(news).what}!"
+        .Told(news, from_) => "${me.folk.name(from_)} told $name of the ${me.folk.news(news).what}."
+        .Caught(_) => "$name: Stop! That costs you ${me.folk.owes(folk.PLAYER).to_u32()} coins. P pays."
+    }
+}
+
+fn Thorp.walk(mut me: Thorp, mut app: bloodbit.App) {
+    me.view.look(app.input.axis(.Q, .E) * app.seconds * 1.8, 0.0)
+    let way = app.input.way()
+    let wish = bloodbit.turned(bloodbit.UP, me.view.turn).apply(geo.vec3(way.x, 0.0, -way.y)).scale(if app.input.does("run") { 4.2 } else { 1.9 })
+    me.me.walk(me.yard.space, wish, std.f32.min(app.seconds, 0.05))
+    app.scene.move_to(me.thief, me.me.at)
+    turn_to(mut app, me.thief, wish)
+    app.scene.stride(me.thief, me.me.speed, ground: me.me.stands())
+    me.yard.roofs(mut app.scene, me.me.at)
+    me.view.update(mut app, me.me.at)
+    me.view.avoid(mut app, me.yard.space)
+}
+
+fn turn_to(mut app: bloodbit.App, node: bloodbit.Node, way: geo.Vec3) {
+    let flat = way.with_y(0.0)
+    if flat.length() < 0.1 { return }
+    app.scene.set_turn(node, app.scene.turn(node).slerp(geo.Quat.looking(flat, bloodbit.UP), geo.clamp(app.seconds * 9.0, 0.0, 1.0)))
+}
+
+/// Only who takes the cup of somebody else does wrong. Who brings it back is not forgiven for that.
+fn Thorp.take(mut me: Thorp, mut app: bloodbit.App) {
+    if me.me.at.distance_to(CUP.with_y(0.0)) > 2.6 { app.menu.say(me.news, "Nothing to take here. The golden cup stands on the bar of the tavern."); return }
+    me.has_cup = !me.has_cup
+    app.scene.play(me.thief, "Interact", once: true, part: "chest")
+    if !me.has_cup { app.scene.move_to(me.cup, CUP); app.menu.say(me.news, "You put the cup back."); return }
+    let space = me.yard.space
+    let fine = me.folk.take("cup", folk.PLAYER, me.me.at, "theft", { a, b => clear(space, a, b) })
+    app.menu.say(me.news, if fine { "You took the cup." } else { "You stole the cup. Nobody saw it." })
+}
+
+fn Thorp.show(mut me: Thorp, mut app: bloodbit.App) {
+    let best = (5.0f32, 0u32)
+    for one in me.figures {
+        let (deed, here) = me.folk.does(one.who)
+        let at = me.folk.at(one.who)
+        let (sits, sleeps) = (here && (deed == "tavern" || deed == "eat" || deed == "sit"), here && deed == "sleep")
+        app.scene.move_to(one.node, if sleeps { at.add(.{ y: 0.45 }) } else { at })
+        app.scene.show(one.stool, sits)
+        if sits { app.scene.move_to(one.stool, at.add(.{ y: 0.22 })) }
+        let speed = me.folk.speed(one.who)
+        if me.folk.middle(one.who) is .Some(middle) { turn_to(mut app, one.node, middle.sub(at)) } else { turn_to(mut app, one.node, speed) }
+        if sleeps { app.scene.set_turn(one.node, geo.Quat.turned(geo.Vec3.UP, geo.PI)); app.scene.play(one.node, "Lie_Idle") } else if sits { app.scene.play(one.node, "Sit_Chair_Idle") } else if here && deed == "work" { app.scene.play(one.node, "Interact") } else { app.scene.stride(one.node, speed) }
+        let moves = deed == "round" || deed == "report" || deed == "chase"
+        app.menu.say(one.words, "${me.folk.name(one.who)} ${if here || moves { me.folk.words(one.who) } else { "is on the way" }}")
+        if one.mug is .Some(mug) { app.scene.show(mug, sits) }
+        app.menu.show(one.sign, clear(me.yard.space, me.me.at, at))
+        let far = at.distance_to(me.me.at)
+        if far < best.0 { best = (far, one.who) }
+    }
+    app.menu.say(me.why, if best.0 < 5.0 { me.folk.why(best.1) } else { "Go to somebody, and read here why they do what they do." })
+    let day = std.f64.floor(me.folk.hours() / 24.0).to_i64() + 1
+    let minutes = (me.folk.hour() * 60.0).to_u32()
+    app.menu.say(me.clock, "Day $day, ${minutes / 60}:${if minutes % 60 < 10 { "0" } else { "" }}${minutes % 60}    ${me.coins.to_u32()} coins")
+    if me.has_cup { app.scene.move_to(me.cup, me.me.at.add(app.scene.turn(me.thief).apply(geo.vec3(0.35, 0.95, -0.3)))) }
+    app.scene.move_to(me.rain, me.me.at.with_y(14.0))
+}
+
+/// The sun goes over the village from six to twenty, and the moon is there in the night.
+fn Thorp.light(mut me: Thorp, mut scene: bloodbit.Scene) {
+    let part = (me.folk.hour() - 6.0) / 14.0
+    let high = if part > 0.0 && part < 1.0 { bloodbit.sin(part * geo.PI) } else { 0.0 }
+    let day = geo.smooth_step(0.0, 0.35, high) * (if me.wet { 0.45 } else { 1.0 })
+    let at = if high > 0.0 { geo.vec3(std.f32.cos(part * geo.PI) * 60.0, 12.0 + high * 50.0, 30.0) } else { geo.vec3(-20.0, 50.0, 30.0) }
+    scene.set_light(me.sun, bloodbit.Light { colour: bloodbit.blend(0x7f98d8, bloodbit.blend(0xffb070, 0xfff2dc, high), day), energy: 0.35 + 1.9 * day, reach: 90.0 })
+    scene.move_to(me.sun, at)
+    scene.look_at(me.sun, geo.Vec3.ZERO)
+    scene.sky = .Some(.{ top: bloodbit.blend(0x0a1026, if me.wet { 0x66717e } else { 0x4a82c8 }, day), horizon: bloodbit.blend(0x1a2340, if me.wet { 0x9aa2aa } else { 0xd8e2e6 }, day), ground: bloodbit.blend(0x10141c, 0x6b7a54, day), energy: 0.35 + 0.45 * day })
+    me.yard.lamps(mut scene, 1.0 - day)
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Thorp>() } }

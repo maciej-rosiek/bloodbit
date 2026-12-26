@@ -1,0 +1,202 @@
+/// The people round the player: they walk on the floors, see, hear, chase and flee.
+namespace folk
+
+fn Folk.bring_near(mut me: Folk, who: u32) {
+    if me.is_near(who) { return }
+    let at = me.at(who)
+    if me.map is .Some(map) { at = map.near(at) ?? at }
+    let one = me.life.people[who.to_u64()]
+    let (here, to) = (one.here, one.to)
+    let _ = me.walks.insert(who, me.walkers.len())
+    me.walkers.push(Walker { who, at, thinks: (who % 8).to_f32() * 0.03 })
+    if !here { let last = me.walkers.len() - 1; me.walkers[last].way = if me.map is .Some(map) { map.path(at, to) } else { [to] } }
+}
+
+fn Folk.send_away(mut me: Folk, who: u32) {
+    let i = me.walks.remove(who) ?? return
+    let at = me.walkers[i].at
+    let last = me.walkers.len() - 1
+    if i != last { let _ = me.walks.insert(me.walkers[last].who, i) }
+    let _ = me.walkers.swap_remove(i) ?? return
+    let one = me.life.people[who.to_u64()]
+    if one.here || one.deed == NONE { return }
+    let to = one.to
+    me.go(who, at, to)
+    me.wake(who, me.life.people[who.to_u64()].there)
+}
+
+/// One turn of the village. `player` is the place of the player, and `sees` says whether nothing stands between two places at the height of the eyes.
+pub fn Folk.live(mut me: Folk, seconds: f32, player: geo.Vec3, sees: |geo.Vec3, geo.Vec3| -> bool) {
+    me.player = player
+    if !me.ready { me.catch_up(me.life.hour); me.look_round(me.life.people.len()) } else { me.look_round(me.life.people.len() / 12 + 1) }
+    me.catch_up(me.life.hour + seconds.to_f64() * me.life.pace)
+    let places = [one.at for one in me.walkers]
+    let crowd = ways.Crowd.of(places, 0.7)
+    for i in 0..me.walkers.len() { me.walk(i, crowd, seconds) }
+    for who in me.near_ones() { me.feel(who, seconds, sees) }
+}
+
+/// Finds who came near or went away, some of the people in each turn.
+fn Folk.look_round(mut me: Folk, count: u64) {
+    let all = me.life.people.len()
+    if all == 0 { return }
+    for _ in 0..std.num.min(count, all) {
+        me.looked = (me.looked + 1) % all
+        let who = me.looked.to_u32()
+        let far = me.at(who).distance_to(me.player)
+        if far < me.near { me.bring_near(who) } else if far > me.near * 1.15 + 2.0 && me.is_near(who) { me.send_away(who) }
+    }
+}
+
+fn Folk.walk(mut me: Folk, i: u64, crowd: ways.Crowd, seconds: f32) {
+    let (who, at) = (me.walkers[i].who, me.walkers[i].at)
+    let one = me.life.people[who.to_u64()]
+    if one.deed == NONE { return }
+    let pace = me.laws.deeds[one.deed.to_u64()].text.pace
+    let suspect = me.walkers[i].suspect
+    let stands = suspect != NONE && me.laws.deeds[one.deed.to_u64()].goes == .Suspect && me.at(suspect).distance_to(at) < 1.2
+    let left = if stands { 0.0 } else { pace * seconds }
+    let to = at
+    while left > 0.0 && me.walkers[i].way.len() > 0 {
+        let corner = me.walkers[i].way[0]
+        let far = to.distance_to(corner)
+        if far <= left { to = corner; left -= far; let _ = me.walkers[i].way.remove(0) ?? return } else { to = to.add(corner.sub(to).scale(left / far)); left = 0.0 }
+    }
+    let walks = me.walkers[i].way.len() > 0 && !stands
+    if walks {
+        let side = crowd.apart(at).scale(0.6 * seconds)
+        to = if me.map is .Some(map) { map.walk(to, side) } else { to.add(side) }
+    }
+    let speed = if seconds > 0.0 { to.sub(at).scale(1.0 / seconds) } else { geo.Vec3.ZERO }
+    me.walkers[i].speed = me.walkers[i].speed.lerp(speed, geo.clamp(seconds * 10.0, 0.0, 1.0))
+    me.walkers[i].at = to
+    if !walks && !stands && !me.life.people[who.to_u64()].here { me.life.people[who.to_u64()].to = to; me.arrive(who); me.life.people[who.to_u64()].next = me.life.hour; me.queue.push(Next { saved: key(me.life.hour), who }) }
+}
+
+/// Looks round some times in a second, and thinks at once when that changes something.
+fn Folk.feel(mut me: Folk, who: u32, seconds: f32, sees: |geo.Vec3, geo.Vec3| -> bool) {
+    let i = me.walker_of(who) ?? return
+    me.walkers[i].thinks -= seconds
+    me.walkers[i].quiet -= seconds
+    if me.walkers[i].thinks > 0.0 { return }
+    me.walkers[i].thinks = 0.25
+    let (suspect, enemy) = if me.asleep(me.life.people[who.to_u64()]) { (NONE, Option<geo.Vec3>.None) } else { (me.suspect_for(who, sees), me.enemy_for(who, sees)) }
+    let changed = (suspect == NONE) != (me.walkers[i].suspect == NONE) || enemy.is_some() != me.walkers[i].enemy.is_some()
+    me.walkers[i].suspect = suspect
+    me.walkers[i].enemy = enemy
+    let chases = suspect != NONE && me.life.people[who.to_u64()].deed != NONE && me.laws.deeds[me.life.people[who.to_u64()].deed.to_u64()].goes == .Suspect
+    if chases && me.at(suspect).distance_to(me.at(who)) < 1.6 && me.walkers[i].quiet <= 0.0 { me.walkers[i].quiet = 3.0; me.events.push((who, .Caught(suspect))) }
+    if changed || chases || me.life.people[who.to_u64()].noise.is_some() { me.think(who) }
+}
+
+/// How far people look for each other.
+const SIGHT: f32 = 16.0
+
+fn Folk.suspect_for(me: Folk, who: u32, sees: |geo.Vec3, geo.Vec3| -> bool) -> u32 {
+    let one = me.life.people[who.to_u64()]
+    if !me.guards(one.group) { return NONE }
+    let here = me.at(who)
+    for known in one.knows {
+        let news = me.life.news[known.news]
+        if news.paid || news.by == who { continue }
+        let there = me.at(news.by)
+        if there.distance_to(here) < SIGHT && (news.by == PLAYER || me.is_near(news.by)) && sees(here, there) { return news.by }
+    }
+    NONE
+}
+
+fn Folk.enemy_for(me: Folk, who: u32, sees: |geo.Vec3, geo.Vec3| -> bool) -> Option<geo.Vec3> {
+    let here = me.at(who)
+    if me.likes(who, PLAYER) < -50.0 && me.player.distance_to(here) < SIGHT * 0.6 && sees(here, me.player) { return .Some(me.player) }
+    for other in me.walkers {
+        if other.who == who || other.at.distance_to(here) > SIGHT * 0.6 { continue }
+        if me.likes(who, other.who) < -50.0 && sees(here, other.at) { return .Some(other.at) }
+    }
+    .None
+}
+
+/// Something loud: near people who are awake and at most so far away can go and look (`heard` in a condition).
+pub fn Folk.noise(mut me: Folk, at: geo.Vec3, reach: f32) {
+    for who in me.near_ones() {
+        if me.at(who).distance_to(at) > reach || me.asleep(me.life.people[who.to_u64()]) { continue }
+        me.life.people[who.to_u64()].noise = .Some(at)
+        me.wake(who, me.life.hour)
+    }
+}
+
+/// What a person thinks of another one or of `PLAYER`, from -100 to 100: the groups, and each crime that the person knows of.
+pub fn Folk.likes(me: Folk, who: u32, other: u32) -> f32 {
+    let one = me.life.people[who.to_u64()]
+    let row = me.life.likes[one.group.to_u64()]
+    let sum = row[if other == PLAYER { row.len() - 1 } else { me.life.people[other.to_u64()].group.to_u64() }]
+    for known in one.knows {
+        let news = me.life.news[known.news]
+        if news.by == other { sum -= me.laws.text.crime.all[news.crime.to_u64()].hate * (if news.paid { 0.3 } else { 1.0 }) }
+    }
+    geo.clamp(sum, -100.0, 100.0)
+}
+
+/// Changes what a group thinks of another one or of `player`: a gift, a quest, a war.
+pub fn Folk.change_likes(mut me: Folk, group: str, other: str, by: f32) {
+    let names = me.laws.text.group.names.clone()
+    names.push("player")
+    let (a, b) = (index(names, group), index(names, other))
+    if a == NONE || b == NONE || a.to_u64() + 1 == names.len() { return }
+    me.life.likes[a.to_u64()][b.to_u64()] = geo.clamp(me.life.likes[a.to_u64()][b.to_u64()] + by, -100.0, 100.0)
+}
+
+/// A thing or a place belongs to a person, a group or `player`.
+pub fn Folk.own(mut me: Folk, thing: str, owner: str) { let _ = me.life.owners.insert(thing.clone(), owner.clone()) }
+pub fn Folk.owner(me: Folk, thing: str) -> str { me.life.owners.get(thing) ?? "" }
+/// Whether somebody may take or use a thing.
+pub fn Folk.may(me: Folk, who: u32, thing: str) -> bool {
+    let owner = me.owner(thing)
+    owner == "" || (if who == PLAYER { owner == "player" } else { owner == me.life.people[who.to_u64()].name || owner == me.group(who) })
+}
+
+/// A crime. All who are near enough, awake and can see the place know of it now. The number is that of the news.
+pub fn Folk.happens(mut me: Folk, crime: str, by: u32, at: geo.Vec3, what: str, sees: |geo.Vec3, geo.Vec3| -> bool) -> Option<u64> {
+    let law = index(me.laws.text.crime.names, crime)
+    if law == NONE { me.laws.faults.push("`$crime` is no crime${meant(crime, me.laws.text.crime.names)}"); return .None }
+    let news = me.life.news.len()
+    me.life.news.push(News { crime: law, by, at, hour: me.life.hour, what: what.clone() })
+    let reach = me.laws.text.crime.all[law.to_u64()].seen
+    for i in 0..me.life.people.len() {
+        let who = i.to_u32()
+        if who == by || me.asleep(me.life.people[i]) { continue }
+        let there = me.at(who)
+        if there.distance_to(at) < reach && sees(there, at) && me.learn(who, news, NONE) { me.events.push((who, .Saw(news))) }
+    }
+    .Some(news)
+}
+
+/// Takes a thing. When it belongs to somebody else that is a crime.
+pub fn Folk.take(mut me: Folk, thing: str, by: u32, at: geo.Vec3, crime: str, sees: |geo.Vec3, geo.Vec3| -> bool) -> bool {
+    let fine = me.may(by, thing)
+    if !fine { let _ = me.happens(crime, by, at, thing, sees) }
+    fine
+}
+
+/// What somebody owes for the crimes that guards know of.
+pub fn Folk.owes(me: Folk, by: u32) -> f32 {
+    let sum = 0.0f32
+    for i in 0..me.life.news.len() {
+        let news = me.life.news[i]
+        if news.by == by && !news.paid && me.guard_knows(i) { sum += me.laws.text.crime.all[news.crime.to_u64()].price }
+    }
+    sum
+}
+
+fn Folk.guard_knows(me: Folk, news: u64) -> bool {
+    for guard in me.watch { if me.knows(guard, news) { return true } }
+    false
+}
+
+/// All that somebody did is paid for. Those who know of it like them only a little less then.
+pub fn Folk.pay(mut me: Folk, by: u32) { for news in mut me.life.news { if news.by == by { news.paid = true } } }
+
+/// The news of an event.
+pub fn Folk.news(me: Folk, number: u64) -> News { me.life.news[number].clone() }
+/// Who knows of it.
+pub fn Folk.who_knows(me: Folk, number: u64) -> Vec<u32> { [i.to_u32() for i in 0..me.life.people.len() if me.knows(i.to_u32(), number)] }
+pub fn Folk.knows(me: Folk, who: u32, number: u64) -> bool { for one in me.life.people[who.to_u64()].knows { if one.news == number { return true } }; false }

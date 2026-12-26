@@ -1,0 +1,165 @@
+/// Why somebody does something, what cannot work, and how a village is kept.
+namespace folk
+
+fn clock(hour: f64) -> str {
+    let minutes = (hour_of(hour) * 60.0 + 0.01).to_u32()
+    let less = minutes % 60
+    "${minutes / 60}:${if less < 10 { "0" } else { "" }}$less"
+}
+
+fn whole(value: f32) -> str { "${std.f32.round(value).to_i64()}" }
+
+/// Conditions that are one word of the engine, for people who read.
+fn plain(when: str) -> str {
+    let all = when.clone()
+    for (word, words) in [("knows_crime", "they know of a crime"), ("sees_suspect", "they see who did it"), ("sees_enemy", "they see an enemy"), ("heard", "they heard something"), ("_", " ")] { all = all.replace(word, words) }
+    all
+}
+
+/// `anna goes to the well since 14:10: thirst was 81 (thirst > 80). The day says work until 18:00.`
+pub fn Folk.why(me: Folk, who: u32) -> str {
+    let one = me.life.people[who.to_u64()]
+    if one.deed == NONE { return "${me.name(who)} has not begun the day" }
+    let law = me.laws.deeds[one.deed.to_u64()]
+    let day = me.laws.days[one.day.to_u64()]
+    let (planned, end) = day.now(me.hour())
+    let names = me.laws.text.deed.names
+    let words = if law.text.words == "" { names[one.deed.to_u64()].clone() } else { law.text.words.clone() }
+    let plan = "the day says ${names[planned.to_u64()]} until ${clock(end.to_f64())}"
+    let reason = match one.cause {
+        .Day => plan
+        .But(i) => "${day.but[i.to_u64()].when}, else $plan"
+        .Own(value) => {
+            let first = if law.begins.len() > 0 && (law.begins[0].sign == .Less || law.begins[0].sign == .More) { "${law.text.when.split(" ")[0]} was ${whole(value)} (${law.text.when})" } else { plain(law.text.when) }
+            "$first. Else $plan"
+        }
+    }
+    "${me.name(who)}: $words since ${clock(one.began)}${if one.here { "" } else { ", on the way" }}, because $reason"
+}
+
+fn Folk.tell_person(me: Folk, who: u32) -> str {
+    let one = me.life.people[who.to_u64()]
+    let at = me.at(who)
+    let lines: Vec<str> = [me.why(who), "at ${whole(at.x)} ${whole(at.y)} ${whole(at.z)}${if me.is_near(who) { ", near" } else { ", far" }}, group ${me.group(who)}, thinks ${whole(me.likes(who, PLAYER))} of the player"]
+    for i in 0..me.laws.text.need.names.len() { lines.push("${me.laws.text.need.names[i]} ${whole(me.level(one, i))}") }
+    for known in one.knows { lines.push("knows since ${clock(known.hour)}: ${me.news_words(known.news)}, ${if known.from_ == NONE { "saw it" } else { "from ${me.name(known.from_)}" }}${if known.told { ", told the guards" } else { "" }}") }
+    lines.push("next change at ${clock(one.next)}")
+    std.text.join(lines, "\n")
+}
+
+fn Folk.news_words(me: Folk, number: u64) -> str {
+    let news = me.life.news[number]
+    let words = me.laws.text.crime.all[news.crime.to_u64()].words
+    "${me.name(news.by)} ${if words == "" { me.laws.text.crime.names[news.crime.to_u64()] } else { words }} ${news.what} at ${clock(news.hour)}${if news.paid { ", paid" } else { "" }}"
+}
+
+/// What does not belong together: names that are not there, people without a bed, and places that nobody can walk to.
+pub fn Folk.faults(me: Folk) -> Vec<str> {
+    let all = me.laws.faults.clone()
+    for i in 0..me.life.people.len() {
+        let one = me.life.people[i]
+        if one.name == "" { continue }
+        let first: Option<geo.Vec3> = .None
+        for deed in me.deeds_of(one.day) {
+            if me.laws.deeds[deed.to_u64()].goes is .Place(place) {
+                if place == NONE { continue }
+                let name = me.laws.places[place.to_u64()]
+                let own = [own.1 for own in one.places if own.0 == place]
+                if own.len() == 0 && index(me.laws.text.place.names, name) == NONE { all.push("${one.name} has no `$name` for `${me.laws.text.deed.names[deed.to_u64()]}`"); continue }
+                let at = if own.len() > 0 { own[0] } else { me.goal(i.to_u32(), deed) }
+                let words = "${one.name} can never reach the $name"
+                if first is .Some(start) { if me.map is .Some(map) { if start.distance_to(at) > 0.5 && !all.contains(words) && !leads(map, start, at) { all.push(words) } } } else { first = .Some(at) }
+            }
+        }
+    }
+    all
+}
+
+/// Whether a way ends near the goal.
+fn leads(map: ways.Map, from_: geo.Vec3, to: geo.Vec3) -> bool {
+    let start = map.near(from_) ?? { return false }
+    let path = map.path(start, to)
+    path.len() > 0 && geo.vec2(path[path.len() - 1].x - to.x, path[path.len() - 1].z - to.z).length() < 1.5
+}
+
+fn Folk.deeds_of(me: Folk, day: u32) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for one in me.laws.days[day.to_u64()].hours { if !all.contains(one.1) { all.push(one.1) } }
+    for one in me.laws.days[day.to_u64()].but { if !all.contains(one.to) { all.push(one.to) } }
+    for i in 0..me.laws.deeds.len() { if me.laws.deeds[i].begins.len() > 0 && !all.contains(i.to_u32()) { all.push(i.to_u32()) } }
+    all
+}
+
+impl bloodbit.Part for Folk {
+    fn about() -> bloodbit.About { bloodbit.About { name: "folk", fits: "0.1", asks: "all, reason NAME, person NAME, news, clock, skip HOURS, flag WORD on, flag WORD off" } }
+    fn answer(mut me: Folk, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 0 { return .None }
+        if words.len() == 1 && words[0] == "clock" { return .Some("day ${std.f64.floor(me.life.hour / 24.0).to_i64()}, ${clock(me.life.hour)}, ${me.life.people.len()} people, ${me.walkers.len()} near") }
+        if words.len() == 1 && words[0] == "all" { return .Some(std.text.join([me.why(i) for i in 0..std.num.min(me.count(), 60)], "\n")) }
+        if words.len() == 1 && words[0] == "news" { return .Some(if me.life.news.len() == 0 { "nothing happened" } else { std.text.join(["${me.news_words(i)}: known by ${std.text.join([me.name(who) for who in me.who_knows(i)], ", ")}" for i in 0..me.life.news.len()], "\n") }) }
+        if words.len() == 2 && words[0] == "skip" { me.skip((std.num.parse_f32(words[1]) ?? { return .None }).to_f64()); return .Some("it is ${clock(me.life.hour)} now") }
+        if words.len() == 3 && words[0] == "flag" { me.flag(words[1], words[2] == "on"); return .Some("${words[1]} is ${words[2]}") }
+        if words.len() == 2 && (words[0] == "reason" || words[0] == "person") {
+            let who = me.find(words[1]) ?? { let number = std.num.parse_u32(words[1]) ?? NONE; if number < me.count() { number } else { return .Some("nobody has the name ${words[1]}${meant(words[1], [one.name.clone() for one in me.life.people if one.name != ""])}") } }
+            return .Some(if words[0] == "reason" { me.why(who) } else { me.tell_person(who) })
+        }
+        .None
+    }
+    fn faults(me: Folk, app: bloodbit.App) -> Vec<str> { me.faults() }
+}
+
+/// The new numbers of old ones after the file changed; what is gone becomes the first.
+fn renamed(old: [str], new: [str]) -> Vec<u32> { [{ let at = index(new, name); if at == NONE { 0 } else { at } } for name in old] }
+
+impl papers.Kept for Folk {
+    fn write(me: Folk, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "life", me.life)
+        papers.put(mut on, table, "near", me.near)
+        papers.put(mut on, table, "walkers", [(one.who, one.at) for one in me.walkers])
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Folk {
+        let me = Folk { life: papers.wanted<Life>(mut on, at, "life") }
+        papers.other(mut on, at, "near", mut me.near)
+        let walkers: Vec<(u32, geo.Vec3)> = papers.wanted<Vec<(u32, geo.Vec3)>>(mut on, at, "walkers")
+        for one in walkers { me.walkers.push(Walker { who: one.0, at: one.1 }) }
+        me
+    }
+    fn stay(mut me: Folk, mut old: Folk) {
+        me.laws = std.mem.replace(mut old.laws, Laws {})
+        me.map = std.mem.take(mut old.map)
+        me.detour = old.detour
+        me.fit()
+        for one in std.mem.take(mut me.walkers) { let i = one.who.to_u64(); if !me.life.people[i].here { let to = me.life.people[i].to; let hour = me.life.hour; me.life.people[i].from_ = one.at; me.life.people[i].left = hour; let _ = to } }
+    }
+}
+
+/// Gives the numbers of a saved life the meaning that they have in the file of today.
+fn Folk.fit(mut me: Folk) {
+    let text = me.laws.text
+    let (needs, deeds, days, groups) = (me.life.needs.clone(), renamed(me.life.deeds, text.deed.names), renamed(me.life.days, text.day.names), renamed(me.life.groups, text.group.names))
+    let (crimes, flags, places) = (renamed(me.life.crimes, text.crime.names), renamed(me.life.flag_names, text.flags), me.life.places.clone())
+    let old_flags = me.life.flags.clone()
+    let old_likes = me.life.likes.clone()
+    let new_places: Vec<u32> = []
+    for name in places { if index(me.laws.places, name) == NONE { me.laws.places.push(name.clone()) }; new_places.push(index(me.laws.places, name)) }
+    me.life.flags = Vec.filled(text.flags.len(), 0.0)
+    for i in 0..old_flags.len() { if index(text.flags, me.life.flag_names[i]) != NONE { me.life.flags[flags[i].to_u64()] = old_flags[i] } }
+    me.life.likes = me.laws.likes.clone()
+    let last = text.group.names.len()
+    for i in 0..old_likes.len() { for other in 0..old_likes[i].len() { me.life.likes[groups[i].to_u64()][if other + 1 == old_likes[i].len() { last } else { groups[other].to_u64() }] = old_likes[i][other] } }
+    for news in mut me.life.news { news.crime = crimes[news.crime.to_u64()] }
+    for one in mut me.life.people {
+        one.group = groups[one.group.to_u64()]
+        one.day = days[one.day.to_u64()]
+        if one.deed != NONE { one.deed = deeds[one.deed.to_u64()] }
+        one.flags = [(flags[flag.0.to_u64()], flag.1) for flag in one.flags]
+        one.places = [(new_places[own.0.to_u64()], own.1) for own in one.places]
+        let old = one.needs.clone()
+        one.needs = [{ let before = index(needs, text.need.names[i]); if before == NONE { text.need.all[i].first } else { old[before.to_u64()] } } for i in 0..text.need.names.len()]
+    }
+    me.watch = [i.to_u32() for i in 0..me.life.people.len() if me.guards(me.life.people[i].group)]
+    me.name_all()
+    me.add_missing()
+}

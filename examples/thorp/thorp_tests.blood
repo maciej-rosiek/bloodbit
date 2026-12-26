@@ -1,0 +1,68 @@
+namespace thorp
+
+/// Who should be where at this hour, by the file. Whoever is thirsty or hungry may be at the well or in the tavern.
+fn fits(folk: folk.Folk, name: str, today: str) -> bool {
+    let (deed, _) = folk.does(folk.find(name) ?? 0)
+    today == deed || deed == "drink" || deed == "eat"
+}
+
+test "one sees the theft, the player is away for three days, and then the guard knows and all are where their day says" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Thorp>()
+        trial.game.me.at = geo.vec3(10.0, 0.05, -10.0)
+        trial.game.folk.skip(6.3)
+        trial.wait(0.1)
+        assert trial.game.folk.count() == 10; assert std.text.join(trial.game.folk.faults(), ";") == ""
+        trial.press(.F)
+        trial.wait(0.1)
+        assert trial.game.has_cup && std.text.join([trial.game.folk.name(who) for who in trial.game.folk.who_knows(0)], " ") == "Hugo"
+        assert trial.game.folk.owes(folk.PLAYER) == 0.0
+        trial.game.me.at = geo.vec3(-32.0, 0.05, -31.0)
+        trial.press(.T)
+        trial.wait(0.2)
+        let people = trial.game.folk
+        assert people.hour() > 22.8 && people.hour() < 22.9
+        assert people.owes(folk.PLAYER) == 40.0 && people.knows(people.find("Gerd") ?? 0, 0)
+        assert people.who_knows(0).len() > 4
+        for name in ["Anna", "Bert", "Cora", "Dora", "Emil", "Finn", "Ida", "Gerd"] { assert fits(people, name, "sleep") }
+        assert fits(people, "Hugo", "serve") && fits(people, "Gunn", "round")
+        for one in trial.game.figures { assert people.at(one.who).y > -0.1 }
+    }
+}
+
+test "a guard who knows runs after the player, and a player who pays is free" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Thorp>()
+        trial.game.me.at = geo.vec3(0.0, 0.05, -4.0)
+        trial.game.folk.skip(16.0)
+        trial.wait(0.1)
+        let gerd = trial.game.folk.find("Gerd") ?? 0
+        let there = trial.game.folk.at(gerd)
+        let _ = trial.game.folk.take("cup", folk.PLAYER, there, "theft", { _, _ => true })
+        trial.game.me.at = there.add(.{ x: 6.0 })
+        trial.wait(0.6)
+        assert trial.game.folk.does(gerd).0 == "chase"
+        trial.wait(4.0)
+        assert trial.game.folk.at(gerd).distance_to(trial.game.me.at) < 2.0
+        trial.press(.P)
+        trial.wait(0.6)
+        assert trial.game.coins == 60.0 && trial.game.folk.owes(folk.PLAYER) == 0.0 && trial.game.folk.does(gerd).0 != "chase"
+    }
+}
+
+test "in the rain the fields are empty" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Thorp>()
+        trial.game.folk.skip(16.0)
+        trial.press(.R)
+        trial.wait(0.1)
+        trial.press(.H)
+        trial.wait(0.1)
+        assert fits(trial.game.folk, "Bert", "home") && fits(trial.game.folk, "Dora", "work")
+        trial.press(.R)
+        trial.wait(0.1)
+        trial.press(.H)
+        trial.wait(0.1)
+        assert fits(trial.game.folk, "Bert", "work")
+    }
+}

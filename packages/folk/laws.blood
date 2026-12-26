@@ -1,0 +1,210 @@
+/// The text of a village: needs, deeds, days, groups, crimes, places and people.
+namespace folk
+
+/// `[need.thirst]`: a number from 0 to 100 that rises.
+@derive(bloodbit.Content) pub struct NeedText {
+    /// So much more in an hour, up to 100.
+    pub rises: f32 = 0.0
+    /// From 0 to 1: how much faster or slower it rises for each person, so that not all come to the well at once.
+    pub differs: f32 = 0.0
+    pub first: f32 = 0.0
+}
+/// What a deed takes from a need in an hour.
+@derive(bloodbit.Content) pub struct EaseText { pub need: str, pub by: f32 }
+
+/// What a person can do. A deed with `when` begins by itself when that is true and its `over` is higher than that of what the person does now. What the day says counts 10, or the `over` of its deed when that is more.
+@derive(bloodbit.Content) pub struct DeedText {
+    /// For `why` and for signs: "goes to the well".
+    pub words: str = ""
+    /// The name of a place: one of the person's own, or one of the village. Without it the person stays where they are.
+    pub at: str = ""
+    /// In place of `at`: `guards`, `suspect`, `away` from an enemy, or the `noise` that was heard.
+    pub goes: str = ""
+    pub when: str = ""
+    /// With this a deed goes on until it is true, also when `when` is not true any more.
+    pub until: str = ""
+    pub over: f32 = 0.0
+    /// At least so many minutes of the village.
+    pub lasts: f32 = 0.0
+    /// What a need loses in an hour while the person is there and does this.
+    pub eases: Vec<EaseText> = []
+    /// Metres in a second.
+    pub pace: f32 = 1.3
+    /// Sees and hears nothing.
+    pub asleep: bool = false
+    /// Tells the others who do the same at the same place what happened.
+    pub talks: bool = false
+    /// Goes from place to place, again and again.
+    pub round: Vec<geo.Vec3> = []
+}
+
+/// While `when` is true the deed `of` is replaced by `to`; without `of` each one is.
+@derive(bloodbit.Content) pub struct ButText { pub when: str, pub of: str = "", pub to: str }
+/// `hours = ["6 eat", "7.5 work", "22 sleep"]`. The last one goes on over midnight.
+@derive(bloodbit.Content) pub struct DayText { pub hours: Vec<str>, pub but: Vec<ButText> = [] }
+/// What a group thinks of another one, from -100 to 100.
+@derive(bloodbit.Content) pub struct LikeText { pub group: str, pub much: f32 }
+/// `[group.village]`: people who think the same of others.
+@derive(bloodbit.Content) pub struct GroupText {
+    /// They must know of each crime, and look for the one who did it.
+    pub guards: bool = false
+    /// From -100 to 100, also for the group `player`. Less than -50 is an enemy.
+    pub likes: Vec<LikeText> = []
+}
+/// `[crime.theft]`: what it costs, and who sees and remembers it.
+@derive(bloodbit.Content) pub struct CrimeText {
+    pub words: str = ""
+    pub price: f32 = 0.0
+    /// What everybody who knows of it likes the one less.
+    pub hate: f32 = 20.0
+    /// Who is so near and awake can see it.
+    pub seen: f32 = 14.0
+    /// After so many hours nobody remembers it.
+    pub forgets: f32 = 240.0
+}
+/// `[place.well]`: a place for all.
+@derive(bloodbit.Content) pub struct SpotText {
+    pub at: geo.Vec3
+    /// People stand round it, at most so far away. The middle can be a table or a fire.
+    pub wide: f32 = 1.2
+}
+/// A place of one person: the bed, the work.
+@derive(bloodbit.Content) pub struct OwnText { pub name: str, pub at: geo.Vec3 }
+/// `[person.Anna]`: the group, the day and the own places.
+@derive(bloodbit.Content) pub struct PersonText { pub group: str, pub day: str, pub places: Vec<OwnText> = [] }
+
+/// A whole file.
+@derive(bloodbit.Content) pub struct Text {
+    /// Words that the game or a person can switch: `rain`, `feast`, `ill`.
+    pub flags: Vec<str> = []
+    pub need: bloodbit.Book<NeedText> = .{}
+    pub deed: bloodbit.Book<DeedText> = .{}
+    pub day: bloodbit.Book<DayText> = .{}
+    pub group: bloodbit.Book<GroupText> = .{}
+    pub crime: bloodbit.Book<CrimeText> = .{}
+    pub place: bloodbit.Book<SpotText> = .{}
+    pub person: bloodbit.Book<PersonText> = .{}
+}
+
+/// The number of no name.
+const NONE: u32 = 4294967295
+
+@derive(Copy, Eq, std.Show) enum Fact { Need(u32), Hour, Flag(u32), Knows(u32), Untold, Suspect, Enemy, Noise }
+@derive(Copy, Eq, std.Show) enum Sign { Is, Not, Less, More }
+@derive(Copy, std.Show) struct Test { fact: Fact, sign: Sign, limit: f32 = 0.0 }
+@derive(Copy, Eq) enum Goes { Place(u32), Stays, Guards, Suspect, Away, Noise, Round }
+struct Deed { goes: Goes, begins: Vec<Test>, until: Vec<Test>, eases: Vec<(u32, f32)>, text: DeedText }
+struct But { tests: Vec<Test>, of: u32, to: u32, when: str }
+struct Day { hours: Vec<(f32, u32)>, but: Vec<But> }
+
+/// The file with numbers in the place of names.
+struct Laws {
+    text: Text = .{}
+    deeds: Vec<Deed> = []
+    days: Vec<Day> = []
+    /// The names of places that people have for themselves come first.
+    places: Vec<str> = []
+    /// The numbers of each need that some condition asks for, and the hours.
+    limits: Vec<Vec<f32>> = []
+    hours: Vec<f32> = []
+    /// What each group thinks of each other one and, last, of the player.
+    likes: Vec<Vec<f32>> = []
+    faults: Vec<str> = []
+}
+
+fn index(names: [str], name: str) -> u32 { for i in 0..names.len() { if names[i] == name { return i.to_u32() } }; NONE }
+fn meant(name: str, names: [str]) -> str { let near = papers.near_name(name, names); if near == "" { "" } else { ": did you mean `$near`?" } }
+
+/// Reads what a text says about its own names.
+fn Laws.of(move text: Text) -> Laws {
+    let me = Laws { text: move text }
+    if me.text.deed.names.len() == 0 { me.faults.push("there is no [deed.NAME]"); me.text.deed.names.push("nothing"); me.text.deed.all.push(DeedText {}) }
+    if me.text.day.names.len() == 0 { me.faults.push("there is no [day.NAME]"); me.text.day.names.push("every"); me.text.day.all.push(DayText { hours: ["0 ${me.text.deed.names[0]}"] }) }
+    if me.text.group.names.len() == 0 { me.text.group.names.push("everybody"); me.text.group.all.push(GroupText {}) }
+    for person in me.text.person.all { for own in person.places { if index(me.places, own.name) == NONE { me.places.push(own.name.clone()) } } }
+    for name in me.text.place.names { if index(me.places, name) == NONE { me.places.push(name.clone()) } }
+    for _ in me.text.need.names { me.limits.push([]) }
+    let deeds: Vec<Deed> = []
+    for i in 0..me.text.deed.names.len() {
+        let one = me.text.deed.all[i].clone()
+        let name = "deed.${me.text.deed.names[i]}"
+        let goes: Goes = match one.goes {
+            "" => if one.round.len() > 0 { .Round } else if one.at == "" { .Stays } else { let place = index(me.places, one.at); if place == NONE { me.faults.push("[$name] is at `${one.at}`, which is no place${meant(one.at, me.places)}") }; .Place(place) },
+            "guards" => .Guards, "suspect" => .Suspect, "away" => .Away, "noise" => .Noise,
+            _ => { me.faults.push("[$name] goes to `${one.goes}`: write `guards`, `suspect`, `away` or `noise`, or `at` for a place"); .Stays }
+        }
+        let eases: Vec<(u32, f32)> = []
+        for ease in one.eases { let need = index(me.text.need.names, ease.need); if need == NONE { me.faults.push("[$name] eases `${ease.need}`, which is no need${meant(ease.need, me.text.need.names)}") } else { eases.push((need, ease.by)) } }
+        deeds.push(Deed { goes, begins: me.tests(one.when, name), until: me.tests(one.until, name), eases, text: one })
+    }
+    me.deeds = move deeds
+    for i in 0..me.text.day.names.len() { let day = me.day(me.text.day.all[i].clone(), "day.${me.text.day.names[i]}"); me.days.push(move day) }
+    let groups = me.text.group.names.clone()
+    groups.push("player")
+    for i in 0..me.text.group.names.len() {
+        let row: Vec<f32> = Vec.filled(groups.len(), 0.0)
+        for like in me.text.group.all[i].likes { let other = index(groups, like.group); if other == NONE { me.faults.push("[group.${groups[i]}] likes `${like.group}`, which is no group${meant(like.group, groups)}") } else { row[other.to_u64()] = like.much } }
+        me.likes.push(move row)
+    }
+    me
+}
+
+fn Laws.deed(mut me: Laws, name: str, where_: str) -> u32 {
+    let at = index(me.text.deed.names, name)
+    if at == NONE { me.faults.push("[$where_] names `$name`, which is no deed${meant(name, me.text.deed.names)}") }
+    if at == NONE { 0 } else { at }
+}
+
+fn Laws.day(mut me: Laws, text: DayText, name: str) -> Day {
+    let hours: Vec<(f32, u32)> = []
+    for line in text.hours {
+        let words = [word.clone() for word in line.split(" ") if word != ""]
+        let hour = if words.len() == 2 { std.num.parse_f32(words[0]) ?? -1.0 } else { -1.0 }
+        if hour < 0.0 || hour >= 24.0 { me.faults.push("[$name] cannot read \"$line\": write an hour from 0 to 24 and a deed, such as \"7.5 work\""); continue }
+        if hours.len() > 0 && hours[hours.len() - 1].0 >= hour { me.faults.push("[$name] \"$line\" comes too early: the hours must rise") }
+        hours.push((hour, me.deed(words[1], name)))
+    }
+    if hours.len() == 0 { me.faults.push("[$name] has no hours"); hours.push((0.0, 0)) }
+    let but: Vec<But> = []
+    for one in text.but { but.push(But { tests: me.tests(one.when, name), of: if one.of == "" { NONE } else { me.deed(one.of, name) }, to: me.deed(one.to, name), when: one.when.clone() }) }
+    Day { hours, but }
+}
+
+const KNOWN: [str; 6] = ["hour", "knows_crime", "sees_suspect", "sees_enemy", "heard", "knows"]
+
+fn Laws.tests(mut me: Laws, when: str, name: str) -> Vec<Test> {
+    let made: Vec<Test> = []
+    if when == "" { return made }
+    for part in when.split(" and ") {
+        let words = [word.clone() for word in part.trim().split(" ") if word != ""]
+        let not = words.len() == 2 && words[0] == "not"
+        let sums = words.len() == 3 && (words[1] == "<" || words[1] == ">")
+        let limit = if sums { std.num.parse_f32(words[2]) ?? std.f32.NAN } else { 0.0 }
+        if !(words.len() == 1 || not || sums) || limit != limit { me.faults.push("[$name] cannot read \"$part\": write `rain`, `not rain` or `thirst > 80`"); continue }
+        let word = if not { words[1].clone() } else { words[0].clone() }
+        let fact: Fact = match word { "hour" => .Hour, "knows_crime" => .Untold, "sees_suspect" => .Suspect, "sees_enemy" => .Enemy, "heard" => .Noise, _ => {
+            let need = index(me.text.need.names, word)
+            let flag = index(me.text.flags, word)
+            let crime = if word.starts_with("knows.") { index(me.text.crime.names, word[6..word.len()]) } else { NONE }
+            if need != NONE { .Need(need) } else if flag != NONE { .Flag(flag) } else if crime != NONE { .Knows(crime) } else {
+                let names = me.text.need.names.clone()
+                for one in me.text.flags { names.push(one.clone()) }
+                for one in KNOWN { names.push(one.clone()) }
+                me.faults.push("[$name] asks for `$word`, which is no need and no flag${meant(word, names)}")
+                continue
+            }
+        } }
+        if sums && fact is .Need(need) { me.limits[need.to_u64()].push(limit) }
+        if sums && fact == .Hour { me.hours.push(limit) }
+        made.push(Test { fact, sign: if not { .Not } else if !sums { .Is } else if words[1] == "<" { .Less } else { .More }, limit })
+    }
+    made
+}
+
+/// What the day says at an hour, and at which hour that ends.
+fn Day.now(me: Day, hour: f32) -> (u32, f32) {
+    let at = me.hours.len() - 1
+    for i in 0..me.hours.len() { if me.hours[i].0 <= hour { at = i } }
+    if hour < me.hours[0].0 { return (me.hours[me.hours.len() - 1].1, me.hours[0].0) }
+    (me.hours[at].1, if at + 1 < me.hours.len() { me.hours[at + 1].0 } else { me.hours[0].0 + 24.0 })
+}

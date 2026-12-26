@@ -1,0 +1,236 @@
+namespace folk
+
+const VILLAGE: str = r#"
+flags = ["rain", "ill"]
+[need.thirst]
+rises = 10
+[need.tired]
+rises = 5
+[deed.sleep]
+words = "sleeps"
+at = "bed"
+asleep = true
+over = 40
+eases = [{ need = "tired", by = 17 }]
+[deed.work]
+words = "works"
+at = "work"
+[deed.home]
+words = "stays at home"
+at = "bed"
+[deed.tavern]
+words = "sits in the tavern"
+at = "tavern"
+talks = true
+[deed.drink]
+words = "goes to the well"
+at = "well"
+when = "thirst > 80"
+until = "thirst < 5"
+over = 30
+eases = [{ need = "thirst", by = 300 }]
+[deed.report]
+words = "looks for a guard"
+goes = "guards"
+when = "knows_crime"
+over = 60
+pace = 2.2
+[deed.chase]
+words = "runs after a thief"
+goes = "suspect"
+when = "sees_suspect"
+over = 90
+pace = 3.0
+[deed.flee]
+words = "runs away"
+goes = "away"
+when = "sees_enemy"
+over = 80
+[deed.look]
+words = "looks where the noise was"
+goes = "noise"
+when = "heard"
+over = 50
+[deed.round]
+words = "goes round the village"
+round = [[0, 0, 0], [20, 0, 0], [20, 0, 20], [0, 0, 20]]
+[day.smith]
+hours = ["7 work", "18 tavern", "22 sleep"]
+but = [{ when = "rain", of = "work", to = "home" }, { when = "ill", to = "home" }]
+[day.guard]
+hours = ["6 round", "23 sleep"]
+[group.village]
+likes = [{ group = "bandits", much = -80 }]
+[group.watch]
+guards = true
+[group.bandits]
+[crime.theft]
+words = "stole"
+price = 40
+hate = 60
+seen = 12
+forgets = 100
+[place.well]
+at = [0, 0, 30]
+[place.tavern]
+at = [30, 0, 0]
+[person.anna]
+group = "village"
+day = "smith"
+places = [{ name = "bed", at = [-20, 0, 0] }, { name = "work", at = [-20, 0, 20] }]
+[person.bert]
+group = "village"
+day = "smith"
+places = [{ name = "bed", at = [-30, 0, 0] }, { name = "work", at = [40, 0, 40] }]
+[person.gerd]
+group = "watch"
+day = "guard"
+places = [{ name = "bed", at = [10, 0, -10] }]
+"#
+
+fn village(text: str = VILLAGE) -> Folk {
+    let paper = papers.read_paper("village.toml", std.bytes.of_str(text))
+    let laws = bloodbit.Content.read<Text>(mut paper, 0)
+    let folk = Folk.of(move laws)
+    for one in paper.faults { folk.laws.faults.push(one.clone()) }
+    folk
+}
+fn open(a: geo.Vec3, b: geo.Vec3) -> bool { true }
+fn wall(a: geo.Vec3, b: geo.Vec3) -> bool { false }
+const FAR: geo.Vec3 = geo.Vec3 { x: 900.0, y: 0.0, z: 0.0 }
+fn deed(folk: Folk, name: str) -> str { folk.does(folk.find(name) ?? 0).0 }
+fn play(mut folk: Folk, seconds: f32, player: geo.Vec3) { for _ in 0..(seconds * 30.0).to_u64() { folk.live(1.0 / 30.0, player, open) } }
+
+test "far people do what the day and their needs say, and nothing in between" {
+    let folk = village()
+    assert folk.faults() == []
+    folk.live(0.0, FAR, open)
+    folk.skip(1.0)
+    assert deed(folk, "anna") == "work" && folk.does(0).1 && folk.at(0) == geo.vec3(-20.0, 0.0, 20.0)
+    let before = folk.thoughts
+    folk.skip(6.9)
+    assert deed(folk, "anna") == "work" && folk.thoughts - before < 60
+    folk.skip(0.25)
+    assert deed(folk, "anna") == "drink"
+    assert folk.why(0).contains("thirst was 80 (thirst > 80)") && folk.why(0).contains("the day says work until 18:00")
+    folk.skip(1.0)
+    assert deed(folk, "anna") == "work" && folk.need(0, "thirst") < 15.0
+    folk.skip(8.0)
+    assert deed(folk, "anna") == "sleep" && folk.at(0) == geo.vec3(-20.0, 0.0, 0.0)
+    folk.flag("rain", true)
+    folk.skip(8.5)
+    assert deed(folk, "anna") == "home" && folk.why(0).contains("because rain, else")
+}
+
+test "the same hours in one step and in many give the same village" {
+    let (one, many) = (village(), village())
+    one.live(0.0, FAR, open)
+    many.live(0.0, FAR, open)
+    one.skip(72.0)
+    for _ in 0..720 { many.skip(0.1) }
+    for who in 0..3u32 { assert one.does(who) == many.does(who) && one.at(who).distance_to(many.at(who)) < 0.05 && std.f32.abs(one.need(who, "thirst") - many.need(who, "thirst")) < 0.1 }
+}
+
+test "one sees a theft, tells the guard, and later the others in the tavern know it" {
+    let folk = village()
+    folk.live(0.0, FAR, open)
+    folk.skip(1.0)
+    folk.own("ring", "bert")
+    let at = geo.vec3(-14.0, 0.0, 20.0)
+    assert folk.may(1, "ring") && !folk.may(PLAYER, "ring")
+    folk.live(0.01, at, open)
+    assert !folk.take("ring", PLAYER, at, "theft", open)
+    assert folk.who_knows(0) == [0] && folk.owes(PLAYER) == 0.0 && folk.likes(0, PLAYER) == -60.0
+    folk.live(0.01, FAR, open)
+    folk.skip(72.0)
+    assert folk.who_knows(0).len() == 3 && folk.owes(PLAYER) == 40.0
+    assert folk.tell_person(1).contains("the player stole ring") && folk.tell_person(1).contains("from anna")
+    assert deed(folk, "anna") == "work"
+    folk.pay(PLAYER)
+    assert folk.owes(PLAYER) == 0.0 && folk.likes(0, PLAYER) == -18.0
+    folk.skip(30.0)
+    assert folk.who_knows(0) == []
+}
+
+test "a guard near the thief runs after them, and a wall hides the player" {
+    let folk = village()
+    folk.live(0.0, FAR, open)
+    folk.skip(0.5)
+    let guard = folk.find("gerd") ?? 0
+    let there = folk.at(guard).add(geo.vec3(8.0, 0.0, 0.0))
+    folk.live(0.03, there, open)
+    let _ = folk.happens("theft", PLAYER, there, "a loaf", open)
+    for _ in 0..30 { folk.live(0.03, there, wall) }
+    assert deed(folk, "gerd") == "round"
+    play(mut folk, 6.0, there)
+    assert deed(folk, "gerd") == "chase" && folk.at(guard).distance_to(there) < 1.7
+    let caught = [one for one in folk.take_events() if one.1 == .Caught(PLAYER)]
+    assert caught.len() >= 1
+    folk.pay(PLAYER)
+    play(mut folk, 1.0, there)
+    assert deed(folk, "gerd") == "round"
+}
+
+test "people run from an enemy, and look where a noise was" {
+    let folk = village()
+    let bandit = folk.add("bandits", "smith", [("bed", geo.vec3(-40.0, 0.0, 20.0)), ("work", geo.vec3(-40.0, 0.0, 20.0))], "bandit")
+    folk.live(0.0, FAR, open)
+    folk.skip(1.0)
+    let here = geo.vec3(-25.0, 0.0, 30.0)
+    play(mut folk, 0.5, here)
+    folk.noise(geo.vec3(-26.0, 0.0, 20.0), 10.0)
+    folk.live(0.03, here, open)
+    assert deed(folk, "anna") == "look"
+    play(mut folk, 8.0, here)
+    assert deed(folk, "anna") == "work"
+    folk.walkers[folk.walker_of(bandit) ?? 0].at = geo.vec3(-17.0, 0.0, 20.0)
+    let before = folk.at(0)
+    folk.walkers[folk.walker_of(0) ?? 0].thinks = 0.0
+    folk.live(0.03, here, open)
+    assert deed(folk, "anna") == "flee"
+    play(mut folk, 1.0, here)
+    assert folk.at(0).x < before.x - 0.5
+}
+
+test "a saved village goes on in the same way, also with a file that has one deed more" {
+    let folk = village()
+    folk.live(0.0, FAR, open)
+    folk.skip(5.0)
+    let _ = folk.happens("theft", PLAYER, folk.at(0), "a loaf", open)
+    let paper = papers.read_paper("saved", std.bytes.of_str(papers.text_of(folk)))
+    let back = papers.Kept.read<Folk>(mut paper, 0)
+    assert paper.faults == []
+    let new = village("${VILLAGE.replace("[deed.sleep]", "[deed.sing]\nwords = \"sings\"\n[deed.sleep]")}\n[person.carl]\ngroup = \"village\"\nday = \"smith\"\nplaces = [{ name = \"bed\", at = [0, 0, 0] }, { name = \"work\", at = [1, 0, 1] }]\n")
+    papers.stay_within<Folk>(mut back, mut new)
+    assert back.count() == 4
+    folk.skip(30.0)
+    back.skip(30.0)
+    for who in 0..3u32 { assert folk.does(who) == back.does(who) && folk.knows(who, 0) == back.knows(who, 0) }
+}
+
+test "mistakes in the text are told with the likely word" {
+    let folk = village(VILLAGE.replace("thirst > 80", "thrist > 80").replace("\"18 tavern\"", "\"18 travern\"").replace("name = \"work\", at = [40, 0, 40]", "name = \"wrk\", at = [40, 0, 40]"))
+    let all = std.text.join(folk.faults(), "\n")
+    assert all.contains("`thrist`, which is no need and no flag: did you mean `thirst`?") && all.contains("names `travern`, which is no deed: did you mean `tavern`?") && all.contains("bert has no `work` for `work`")
+}
+
+test "many simple people cost only what changes" {
+    let folk = village()
+    let place = geo.Chance.new(4)
+    for _ in 0..3000 {
+        let bed = geo.vec3(place.single() * 400.0 - 200.0, 0.0, place.single() * 400.0 - 200.0)
+        let _ = folk.add("village", "smith", [("bed", bed), ("work", bed.add(geo.vec3(place.single() * 60.0, 0.0, 30.0)))])
+    }
+    folk.live(0.0, FAR, open)
+    let before = folk.thoughts
+    folk.skip(24.0)
+    assert folk.thoughts - before < 3000 * 30 && folk.near_ones() == []
+}
+
+test "an empty file has faults, and its people stand still" {
+    let folk = village("")
+    let who = folk.add("village", "smith", [("bed", geo.vec3(3.0, 0.0, 0.0))])
+    folk.skip(30.0)
+    folk.live(0.1, geo.Vec3.ZERO, open)
+    assert folk.at(who) == geo.vec3(3.0, 0.0, 0.0) && folk.faults().len() == 4
+}
