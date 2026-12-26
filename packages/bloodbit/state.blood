@@ -1,0 +1,36 @@
+/// A number for the state of a scene, to compare games on two computers.
+namespace bloodbit
+
+const STATE_START: u64 = 14695981039346656037
+
+/// Bits of FNV-1a.
+@overflow(wrap)
+fn state_with(mark: u64, bits: u64) -> u64 { (mark ^ bits) * 1099511628211 }
+
+fn state_at(mark: u64, at: geo.Vec3) -> u64 { state_with(state_with(state_with(mark, at.x.to_bits().to_u64()), at.y.to_bits().to_u64()), at.z.to_bits().to_u64()) }
+
+/// The same number for the same nodes at the same places, and almost surely another one for others. Two computers that play the same game compare it.
+/// Cameras count only with `cameras`, because they follow the shape of the window.
+pub fn Scene.state(scene: Scene, cameras: bool = false) -> u64 {
+    let mark = STATE_START
+    for one in scene.entries {
+        if !one.alive || !cameras && one.what is .Camera(_) { continue }
+        mark = state_at(state_at(mark, one.at), one.stretch)
+        mark = state_with(state_at(mark, geo.vec3(one.turn.x, one.turn.y, one.turn.z)), one.turn.w.to_bits().to_u64())
+        mark = state_with(state_at(mark, geo.vec3(one.tint.r, one.tint.g, one.tint.b)), if one.shown { 1 } else { 0 })
+        if one.what is .Light(light) { mark = state_with(mark, light.energy.to_bits().to_u64()) }
+    }
+    mark
+}
+
+/// Keys that the game has an action for, and the arrows, each held for a while. The same keys in the same turns on each system.
+fn App.chance_keys(app: App, turn: u64) -> Vec<window.Event> {
+    let (part, held) = (turn / 20, turn % 20)
+    if held != 0 && held != 15 { return [] }
+    let keys: Vec<Key> = [.Left, .Right, .Up, .Down]
+    let names = app.input.means.keys()
+    names.sort()
+    for name in names { if app.input.means.lookup_str(name) is .Some(means) { for key in means.keys { if key != .Escape && !keys.contains(key) { keys.push(key) } } } }
+    let chance = geo.Chance.new(part.to_i32() + 1)
+    [.Key { key: keys[chance.below(keys.len().to_i32()).to_u64()].number(), pressed: held == 0, echo: false, held: window.Held {} }]
+}

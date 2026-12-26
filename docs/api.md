@@ -237,6 +237,10 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 - A `Trial` ends the test. With `trial.forgiving = true` it goes on, and `trial.promises.broken` has the rules that broke. To try a state, write it into the fields first: `trial.game.found = 11`.
 - The program that a player gets never asks, and the rules are not in it.
 
+**The same state everywhere.** `app.scene.state()` is a number for where all nodes are, how they are turned, and their colours: two computers that play the same game compare it. Cameras are
+not in it, because they follow the shape of the window; `state(true)` has them. `tools/bit state coins` plays the built game for 10,000 turns, with keys of its actions by chance, and says where
+the state on the page `dist/coins-web` first differs. The CI does it with `coins` and `tower` on Linux, Windows, macOS and in a browser. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
+
 **Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
 common keys and the mouse.
 

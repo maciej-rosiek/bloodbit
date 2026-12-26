@@ -58,6 +58,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this.
+- `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.
 - **`tools/bit api WORD`**: what a game can call, from the code, with fields and words. [`docs/api.md`](docs/api.md) is the same as a short page by topic: read it first.
 - `. tools/env.sh` puts `blood` on the PATH; then `blood map --sig 'bloodbit.*'` lists an API and `blood guide` explains the language.
@@ -166,6 +167,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_SAVES=file` | keeps what `app.save` writes in this file; without a window nothing is kept otherwise |
 | `BLOODBIT_MESSAGES=1` | standard input and output are `app.messages` and `app.post`, see [`docs/messages.md`](docs/messages.md) |
+| `BLOODBIT_STATE=1000` | writes the number of the state each 1,000 turns, with even turns and with keys pressed by chance (use it with `BLOODBIT_FRAMES=10000`) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |

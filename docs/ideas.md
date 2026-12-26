@@ -115,7 +115,7 @@ When the same input gives the same state on all systems, players exchange only t
 Games need no code for it, and bots can test it with lost and late messages. [Photon Quantum](https://blog.photonengine.com/the-evolution-of-deterministic-multiplayer-photon-quantum-now-a-unity-verified-solution/) sells this for Unity.
 
 - Decided: networking is a large goal in [roadmap.md](roadmap.md). This way fits small groups. Many players, secrets and worlds that stay need a server that decides, so both ways are there.
-- First step, useful without it: the CI compares `mark` after 10,000 turns between Linux, Windows, macOS and the web. The functions `sin`, `cos` and `pow` can differ between systems.
+- The first step is done: the CI compares the state of two games after 10,000 turns between Linux, Windows, macOS and the web (`tools/bit state`). `exp`, `pow` and `atan2` of the systems can still differ.
   [Box3D](https://box2d.org/posts/2026/06/announcing-box3d/) reaches the same result on all platforms with normal numbers, renew with fixed-point numbers.
 
 ### 9. A factory for assets

@@ -369,6 +369,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
 14. **Play together over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible. A program outside can already hold the connection and hand each game its lines ([messages.md](messages.md)).
+    The same input gives the same state on Linux, Windows, macOS and in a browser: the CI compares `coins` and `tower` after 10,000 turns (`tools/bit state`). Next: two players who send only their input, and turns that are played again when a message comes late.
     - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
       message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.

@@ -126,10 +126,14 @@ async function play() {
     exports.step(game);
     await card.device.queue.onSubmittedWorkDone();
     say("running");
+    // A run that only compares states need not wait for the clock.
+    const turns = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 1;
     await new Promise((end, stop) => {
         const turn = () => {
             try {
-                if (exports.step(game)) return requestAnimationFrame(turn);
+                let more = 1;
+                for (let i = 0; i < turns && more; i++) more = exports.step(game);
+                if (more) return requestAnimationFrame(turn);
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
             } catch (error) {

@@ -1,0 +1,77 @@
+/// `tools/bit state`: does a game have the same state on each system after the same input? Players who send each other only their input need that.
+namespace bit
+
+const STATE: str = "tools/bit state NAME... [to FILE]   plays dist/NAME, and dist/NAME-web when it is there\ntools/bit state files FILE...   compares what several systems wrote"
+const STATE_TURNS: str = "10000"
+const STATE_EACH: str = "1000"
+
+/// The lines of a run that name a state, with the game before them.
+fn states_in(game: str, said: str) -> Vec<str> { [(if game == "" { line.clone() } else { "$game $line" }) for line in said.lines() if line.contains("turn ") && line.contains(": state ")] }
+
+/// The first turn in which two runs differ, or nothing.
+fn first_apart(one: [str], other: [str]) -> Option<str> {
+    if one.len() == 0 { return .Some("there is no state") }
+    for i in 0..std.num.min(one.len(), other.len()) { if one[i] != other[i] { return .Some("${one[i]}, but ${other[i]}") } }
+    if one.len() != other.len() { return .Some("${one.len()} states, but ${other.len()}") }
+    .None
+}
+
+fn exists(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) ?? false }
+
+/// Runs a program to its end and takes the states out of all that it says.
+fn told_by(game: str, move command: std.sys.Command) -> Vec<str> needs { std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let out = std.sys.Process.run_status(command)?
+    let said = "${out.stderr}\n${out.stdout}"
+    if !(out.status == .Code { code: 0 }) { fail Trouble { message: "$game failed:\n$said" } }
+    states_in(game, said)
+}
+
+/// Plays a built game without a window. One program with all examples also does.
+fn played_here(game: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let program = if exists("dist/$game${exe()}") { "dist/$game${exe()}" } else { "dist/entry_all${exe()}" }
+    if !exists(program) { fail Trouble { message: "there is no dist/$game; `sh tools/build.sh $game` makes it" } }
+    let command = std.sys.command(program)
+    let given: Vec<str> = ["$name=$value" for (name, value) in std.sys.Env.vars()]
+    for (name, value) in [("BLOODBIT_EXAMPLE", game.clone()), ("BLOODBIT_STATE", STATE_EACH), ("BLOODBIT_FRAMES", STATE_TURNS), ("BLOODBIT_SPARING", "1")] { given.push("$name=$value") }
+    command.env = .Some(move given)
+    told_by(game, move command)?
+}
+
+fn played_page(game: str) -> Vec<str> needs { std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let command = std.sys.command(std.sys.Process.self_path()?)
+    command.args = ["browser", "dist/$game-web", "--software", "--state", STATE_EACH.clone(), "--frames", STATE_TURNS.clone()]
+    told_by(game, move command)?
+}
+
+fn compare_states(names: [str], all: [Vec<str>]) -> u8 needs { std.sys.Stdio } {
+    let code: u8 = 0
+    for i in 1..all.len() {
+        if first_apart(all[0], all[i]) is .Some(apart) { code = 1; say("${names[0]} and ${names[i]} differ: $apart") } else { say("${names[0]} and ${names[i]}: the same in ${all[0].len()} moments") }
+    }
+    code
+}
+
+fn state(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    if words.len() == 0 { fail Trouble { message: STATE } }
+    if words[0] == "files" {
+        let files = words[1..words.len()].to_vec()
+        if files.len() < 2 { fail Trouble { message: STATE } }
+        let all: Vec<Vec<str>> = []
+        for i in 0..files.len() { all.push(states_in("", std.sys.Fs.read_text(files[i]) ?? "")) }
+        return compare_states(files, all)
+    }
+    let games = words.to_vec()
+    let to = ""
+    if games.len() > 2 && games[games.len() - 2] == "to" { to = games[games.len() - 1].clone(); games.truncate(games.len() - 2) }
+    let whole: Vec<str> = []
+    let code: u8 = 0
+    for game in games {
+        let states = played_here(game)?
+        if states.len() == 0 { fail Trouble { message: "$game told no state" } }
+        say(states[states.len() - 1])
+        if exists("dist/$game-web") { code = std.num.max(code, compare_states(["$game here", "in a browser"], [states.clone(), played_page(game)?])) }
+        for line in states { whole.push(line.clone()) }
+    }
+    if to != "" { std.sys.Fs.write_atomic(to, std.bytes.of_str("${std.text.join(whole, "\n")}\n"))? }
+    code
+}
