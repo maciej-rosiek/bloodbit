@@ -15,8 +15,18 @@ players of a game stay possible, but they are not a focus.
 
 The second and the last point are open work.
 
-The order of the work: "Made for agents"; glTF together with
-"Assets from online platforms"; the rest of "Missing, by value for a small game"; the large goals. Time and difficulty are no reason to leave a large goal out.
+**The core comes before optional packages.** The core is what each game has: `bloodbit` and the packages below it, such as `render`, `bump`, `ways` and `sound`. An optional package is one that only
+some games name, and the core never names it ([packages.md](packages.md)). Each issue has a label that says where its work goes: [`core`](https://github.com/maciej-rosiek/bloodbit/issues?q=is%3Aopen+label%3Acore),
+[`optional package`](https://github.com/maciej-rosiek/bloodbit/issues?q=is%3Aopen+label%3A%22optional+package%22), [`tools`](https://github.com/maciej-rosiek/bloodbit/issues?q=is%3Aopen+label%3Atools) or [`example`](https://github.com/maciej-rosiek/bloodbit/issues?q=is%3Aopen+label%3Aexample). When a package needs something from the core, its issue has both.
+
+The order of the work:
+
+1. "Made for agents", because it makes all other work faster.
+2. "Ready to take" ([#75](https://github.com/maciej-rosiek/bloodbit/issues/75)).
+3. The core that much other work builds on: the form of exact places ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41)), work on all threads ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)), more content than memory ([#89](https://github.com/maciej-rosiek/bloodbit/issues/89)).
+4. Phones, as far as they need no true phone: [#98](https://github.com/maciej-rosiek/bloodbit/issues/98), [#93](https://github.com/maciej-rosiek/bloodbit/issues/93), [#92](https://github.com/maciej-rosiek/bloodbit/issues/92), [#96](https://github.com/maciej-rosiek/bloodbit/issues/96).
+5. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
+6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/maciej-rosiek/bloodbit/issues/76)) and vehicles ([#72](https://github.com/maciej-rosiek/bloodbit/issues/72)) come first, because others build on them.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
 This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
@@ -167,7 +177,7 @@ contains nothing of them, and the engine measures while the game sets the limits
 2. **Ears** ([#115](https://github.com/maciej-rosiek/bloodbit/issues/115)): what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture. `tools/bit GAME hear` is a first part of it.
 3. **Places in words** ([#114](https://github.com/maciej-rosiek/bloodbit/issues/114)): "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
 4. **Time as a tree** ([#116](https://github.com/maciej-rosiek/bloodbit/issues/116)): jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
-5. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
+5. **Players send tapes**: after a crash this works ([shipping.md](shipping.md#reports-after-a-crash)). Open: a key for a fault that is no crash.
 6. **Bots that know more**: they go on from the best moment for a goal, not yet from states that nobody saw. Clumsy, normal and good bots would give a curve of how hard a game is.
 
 ## Assets from online platforms
@@ -176,7 +186,7 @@ contains nothing of them, and the engine measures while the game sets the limits
 formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another animal**: `--onto` knows persons only.
-2. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
+2. **Small packed pictures for phones** ([#92](https://github.com/maciej-rosiek/bloodbit/issues/92), core): a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
 3. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows without a computer with Windows
@@ -225,12 +235,17 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Ready to take** ([#75](https://github.com/maciej-rosiek/bloodbit/issues/75)): versions with a list of changes, NRI, SDL and `tools/bit` to download instead of to compile, and one command that updates a game. The engine stays source code inside the game, so that agents can read and change it; a finished binary engine is not planned.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
-- **In two dimensions** ([pixel.md](pixel.md)), when a game needs it:
+- **Screen readers outside of the browser** ([#62](https://github.com/maciej-rosiek/bloodbit/issues/62)): a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
+- **Phones** ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)): [apps](platforms.md#phones) for Android ([#90](https://github.com/maciej-rosiek/bloodbit/issues/90)) and the iPhone ([#91](https://github.com/maciej-rosiek/bloodbit/issues/91)) come first. `cube` and `coins` run on the Android emulator and in the iPhone simulator. Next: safe areas, the keyboard and words that are large enough on a dense screen ([#93](https://github.com/maciej-rosiek/bloodbit/issues/93)), then true phones. Also open: heat and battery ([#94](https://github.com/maciej-rosiek/bloodbit/issues/94)), reports after a crash ([#95](https://github.com/maciej-rosiek/bloodbit/issues/95)), name and icon ([#96](https://github.com/maciej-rosiek/bloodbit/issues/96)), vibration and sharing ([#97](https://github.com/maciej-rosiek/bloodbit/issues/97)).
+- **The web page on a phone**: true phones, limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there.
+- **HDR screens** ([#74](https://github.com/maciej-rosiek/bloodbit/issues/74)): a picture with more than 8 bits and menus that stay readable. It waits for a person with such a screen.
+- **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
+
+In optional packages, when a game needs it:
+
+- **In two dimensions** ([pixel.md](pixel.md)):
   - soft light (`screen.radiance`): many threads or the graphics card for large pictures, and glass that colours the light;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
-- **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
-- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. [Native apps](platforms.md#phones) are in progress ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)). Cube and coins run on the Android emulator and in the iPhone simulator. Next: menus count in pixels, so their words are small on a dense screen; safe areas; true phones.
-- **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
@@ -242,14 +257,14 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Worlds that live
 
-For large role-playing games, colonies, cities and factories. The parts are optional packages, and the rules of a game stay in the game. The order counts.
+For large role-playing games, colonies, cities and factories. **Optional packages**, and the rules of a game stay in the game. The order counts.
 
-- **Terraforming** ([#76](https://github.com/maciej-rosiek/bloodbit/issues/76)): brushes that raise, lower, level and smooth the land, level ground under a building, and only the changed part goes to the card. Cuts and embankments beside roads are there already ([roads](roads.md)).
-- **A whole city builder** ([#77](https://github.com/maciej-rosiek/bloodbit/issues/77)): the example `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
+- **Terraforming** ([#76](https://github.com/maciej-rosiek/bloodbit/issues/76), one part is core: only the changed part of a picture goes to the card): brushes that raise, lower, level and smooth the land, and level ground under a building. Cuts and embankments beside roads are there already ([roads](roads.md)).
+- Example: **a whole city builder** ([#77](https://github.com/maciej-rosiek/bloodbit/issues/77)): `borough` with zones, land value, services and taxes, which uses all of these together and shows how fast they are at full size.
 
 ## Action, films, vehicles, armies
 
-Optional packages too, with the [contract for packages](packages.md).
+**Optional packages** too, with the [contract for packages](packages.md).
 
 - **Action** ([#70](https://github.com/maciej-rosiek/bloodbit/issues/70)): blows with their times, hit zones, combos, dodge, lock on, weapons that shoot; climb, hang on a ledge, swim, take cover.
 - **Film scenes** ([#71](https://github.com/maciej-rosiek/bloodbit/issues/71)): a short text that says who, where, when and which camera, with a way to skip it.
@@ -260,14 +275,22 @@ Optional packages too, with the [contract for packages](packages.md).
 
 What stops a game such as Grand Theft Auto VI when all other lists here are done. The first two stop it today, so they come first. The limits were measured in December 2026; the numbers are in the issues.
 
+Core:
+
 - **Work of a game on all threads** ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)): one thread does all jobs of a game today.
 - **More content than memory** ([#89](https://github.com/maciej-rosiek/bloodbit/issues/89)): packed files, clips and sounds in parts, and a limit for memory that holds.
 - **Many people near and far** ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/maciej-rosiek/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
 - **Ways over a large land** ([#80](https://github.com/maciej-rosiek/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
-- **People and traffic as one city** ([#79](https://github.com/maciej-rosiek/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
 - **Light for a whole city** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
+
+Optional packages:
+
+- **People and traffic as one city** ([#79](https://github.com/maciej-rosiek/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
 - **Cars that break** ([#84](https://github.com/maciej-rosiek/bloodbit/issues/84)) and **a search by the police** ([#85](https://github.com/maciej-rosiek/bloodbit/issues/85)).
+
+A tool and an example:
+
 - **Content for a large world** ([#86](https://github.com/maciej-rosiek/bloodbit/issues/86)): made from rules, built in parts, tested by itself.
 - **Downtown** ([#87](https://github.com/maciej-rosiek/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
@@ -275,7 +298,7 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 
 What a game such as Microsoft Flight Simulator needs when all other lists here are done. Aircraft systems, navigation, air traffic, live weather and the map data itself stay in such a game.
 
-In the engine, because many games use them:
+Core, because many games use them:
 
 - **Exact places on a whole planet** ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41)): the form of a place is decided before the rest of 12 below, because everything that counts in metres builds on it.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/maciej-rosiek/bloodbit/issues/104)): several devices for one player, and force in the wheel. Only gamepads work today.
@@ -291,10 +314,15 @@ Optional packages and a tool. They wait until a game needs them:
 
 ## Useful for fewer games
 
+Core:
+
+- **Devices** ([#59](https://github.com/maciej-rosiek/bloodbit/issues/59)): gyro, pen, microphone, video.
+
+Optional packages:
+
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
 - **Online services** ([#57](https://github.com/maciej-rosiek/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
 - **Live games** ([#58](https://github.com/maciej-rosiek/bloodbit/issues/58)): statistics, remote settings, experiments, purchases.
-- **Devices** ([#59](https://github.com/maciej-rosiek/bloodbit/issues/59)): gyro, pen, microphone, video.
 
 ## Next for tarn
 
@@ -392,7 +420,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **A server for a game over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible.
+14. **A server for a game over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43), in the optional package `peers`) Built late, but nothing before it may make it impossible.
     The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
     - Gives: the server holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     - First: a game that runs without a window as a server, and the difference between two states in few bytes.
