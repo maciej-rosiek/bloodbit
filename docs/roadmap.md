@@ -35,7 +35,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 | Feature | Like in three.js | Where |
 | --- | --- | --- |
-| Endless third-person shooting | Animated glTF models and lights | [temple](../examples/temple/temple.blood) |
+| A whole third-person game: rockets, ragdolls, gems, levels, weapons to choose | Animated glTF models, particles and lights | [temple](../examples/temple/temple.blood) |
 | Camera framing on narrow screens and pinch zoom | Camera distance and orthographic size | `Lens.fit`, `Orbit.fit`, [lane](../examples/lane/lane.blood), [wheel](../examples/wheel/wheel.blood) |
 | Box, sphere, plane, quad, cylinder, cone, torus, capsule | `BoxGeometry` and others | `bloodbit.box` ... |
 | Own meshes | `BufferGeometry` | `bloodbit.mesh`, `Mesh.corner`, `Mesh.triangle` |
@@ -74,7 +74,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Soft edges in the finished picture (SMAA) | `SMAAPass` | `app.menu.ui.screen.smooth`, `examples/shore` |
 | Colour tables from code, `.cube` files and pictures, with a strength | `LUTPass`, `LUTCubeLoader` | `Scene.grade`, `Scene.table`, `App.table`, `examples/shore` |
 | Looks that read the depth and the light of the screen: water with foam, mist without an edge | `Water`, `DepthTexture` | `Scene.shader`, `examples/shore` |
-| Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
+| Fog, near and high, with the glow of the sun and its beams | `Fog`, `FogExp2` | `Scene.fog`, `Fog.beams` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
 | A camera that focuses, an eye that adapts, shadows where things touch | `BokehPass`, `AdaptiveToneMappingPass`, none | `Scene.focus`, `Scene.adaptation`, `Scene.contacts`; [studio](../examples/studio/studio.blood) |

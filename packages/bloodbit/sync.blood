@@ -22,6 +22,7 @@ struct Shown {
     known: std.Map<Kin, u64> = std.Map.new()
     /// The thing of the sky, and the picture on it.
     sky: Option<(u32, Option<u32>)> = Option.None
+    beams: Option<u32> = Option.None
     /// For each cloud of particles its thing, the material of it, the version that it has, and its mesh.
     clouds: Vec<(u32, u32, u32, u32)> = []
     dot: Option<u32> = Option.None
@@ -84,6 +85,44 @@ fn Shown.drop_batches(mut me: Shown, geometry: Option<u32>, material: Option<u32
 const PANORAMA: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nuniform sampler2D panorama : source_color, filter_linear, repeat_enable;\nuniform float turn;\nuniform float energy;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * way.xyz; }\nvoid fragment() { vec3 way = normalize(far); ALBEDO = engine_sky_fog(texture(panorama, engine_panorama_at(way, turn)).rgb * energy, way); }"
 
 const SKY: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { ALBEDO = engine_sky_fog(engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, normalize(far), 0.0), normalize(far)); }"
+
+/// The sun in the fog: goes from the eye to what stands there, and asks at each step whether the sun shines on the air.
+const BEAMS: str = "shader_type spatial;
+render_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, depth_test_disabled, cull_disabled, blend_add;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+uniform float strength;
+float thick(vec3 world) {
+    vec3 p = world * 0.55 + vec3(TIME * 0.16, -TIME * 0.05, TIME * 0.09);
+    float cloud = sin(p.x + 1.3 * sin(p.z * 0.7)) * sin(p.y * 1.4 + 1.1 * sin(p.x * 0.8)) * sin(p.z + sin(p.y * 0.9));
+    return exp(-clamp((world.y - engine_fog_shape.x) * engine_fog_shape.y, -2.0, 60.0)) * (1.0 + 0.45 * cloud);
+}
+void vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); }
+void fragment() {
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);
+    vec3 way = behind.xyz / behind.w;
+    float far = min(length(way), 60.0);
+    way = normalize(way);
+    float grit = fract(52.9829189 * fract(dot(FRAGCOORD.xy, vec2(0.06711056, 0.00583715))));
+    vec3 eye = INV_VIEW_MATRIX[3].xyz;
+    vec3 along = mat3(INV_VIEW_MATRIX) * way;
+    float seen = 1.0;
+    float light = 0.0;
+    float last = 0.0;
+    for (int i = 0; i < 32; i++) {
+        float share = (float(i) + 1.0) / 32.0;
+        float next = far * share * sqrt(share);
+        float metres = next - last;
+        vec3 world = eye + along * (last + metres * grit);
+        float stopped = 1.0 - exp(-engine_fog.w * thick(world) * metres);
+        light += seen * stopped * engine_sun_in_air(world);
+        seen *= 1.0 - stopped;
+        last = next;
+    }
+    float ahead = dot(way, engine_sun_way.xyz);
+    float scatter = 0.03 + 0.05 / pow(1.3 - 1.05 * ahead, 1.5);
+    ALBEDO = engine_sun_colour.rgb * light * scatter * strength;
+    ALPHA = 1.0;
+}"
 
 fn Scene.lens(me: Scene) -> Lens { me.lens_of(me.eye) }
 
@@ -599,9 +638,24 @@ fn Scene.give_all(mut me: Scene, move bones: Vec<f32>, mut shown: Shown, mut to:
         }
     }
     if shown.sky is .Some(now) { to.show(now.0, me.sky is .Some(_)) }
+    me.give_beams(mut shown, mut to)
     me.give_shows(mut shown, mut to)
     if me.surroundings is .Some(around) { to.around = .Some(stage.Around { at: .Some(around.at), room: around.room, version: around.version }) }
     me.compare(mut shown, to)
+}
+
+fn Scene.give_beams(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    let strength = if me.fog is .Some(fog) && !me.ray_tracing { fog.beams } else { 0.0 }
+    if strength > 0.0 && shown.beams is .None {
+        let look = to.look(BEAMS)
+        let thing = to.still(stage.quad(1.0, 1.0), to.material(look))
+        to.set_room(thing, .Some(geo.Aabb { at: geo.vec3(-1e6, -1e6, -1e6), size: geo.vec3(2e6, 2e6, 2e6) }))
+        shown.beams = .Some(thing)
+    }
+    if shown.beams is .Some(thing) {
+        to.show(thing, strength > 0.0)
+        if strength > 0.0 { to.set(to.things[thing.to_u64()].material, "strength", [strength]) }
+    }
 }
 
 /// Whether anything is another than on the last picture.

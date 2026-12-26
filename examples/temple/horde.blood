@@ -1,0 +1,50 @@
+/// Who comes, when, and how strong. It never ends, it only gets harder.
+namespace temple
+
+/// All aliens that can be there at once.
+const HORDE: [(Kind, u32); 3] = [(NINJA, 12), (SPIDER, 7), (DEMON, 9)]
+const GIANT_EACH: f32 = 75.0
+
+struct Horde { until: f32 = 1.0, giants: u32 = 0 }
+
+fn new_aliens(mut app: bloodbit.App) -> Vec<Alien> {
+    let aliens: Vec<Alien> = []
+    for (kind, count) in HORDE { for _ in 0..count { aliens.push(Alien.new(mut app, kind)) } }
+    aliens
+}
+
+fn wanted(time: f32) -> u64 { std.num.min(3 + (time / 10.0).to_u64(), 26) }
+fn haste(time: f32) -> f32 { std.f32.min(1.0 + time / 300.0, 2.1) }
+fn toughness(time: f32) -> f32 { 1.0 + time / 110.0 + time * time / 45000.0 }
+
+/// Only ninjas at first, spiders after 20 seconds, demons after 50.
+fn comes_at(kind: Kind, time: f32) -> bool { kind.model == "ninja" || kind.model == "spider" && time > 20.0 || time > 50.0 }
+
+/// Somewhere at the edge, not near the player.
+fn far_from(player: geo.Vec3, mut chance: geo.Chance) -> geo.Vec3 {
+    let best = geo.Vec3.ZERO
+    for _ in 0..5 {
+        let at = clear_of_ruins(bloodbit.around(chance.single() * bloodbit.TAU, EDGE + 1.0))
+        if at.sub(player).length() > best.sub(player).length() || best == geo.Vec3.ZERO { best = at }
+        if at.sub(player).length() > 14.0 { return at }
+    }
+    best
+}
+
+fn Horde.grow(mut me: Horde, mut app: bloodbit.App, mut aliens: Vec<Alien>, player: geo.Vec3, time: f32) {
+    let giant = time > GIANT_EACH * (me.giants + 1).to_f32()
+    me.until -= app.seconds
+    if me.until > 0.0 && !giant { return }
+    me.until = std.f32.max(0.25, 1.1 - time / 300.0)
+    let there: u64 = 0
+    let ready: Vec<u64> = []
+    for i in 0..aliens.len() {
+        if aliens[i].life == .Comes { there += 1 }
+        if aliens[i].life == .Waits && (if giant { aliens[i].kind.model == "demon" } else { comes_at(aliens[i].kind, time) }) { ready.push(i) }
+    }
+    if ready.len() == 0 || there >= wanted(time) && !giant { return }
+    let pick = ready[app.chance.below(ready.len().to_i32()).to_u64()]
+    let at = far_from(player, mut app.chance)
+    if giant { me.giants += 1 }
+    aliens[pick].come(mut app, at, toughness(time) * (if giant { 9.0 } else { 1.0 }), haste(time) * (if giant { 0.8 } else { 1.0 }), if giant { 1.9 } else { 1.0 })
+}

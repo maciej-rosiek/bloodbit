@@ -1,0 +1,71 @@
+namespace temple
+
+/// Looks at the nearest alien.
+fn aim(mut game: Temple, scene: bloodbit.Scene) {
+    let eye = scene.position(scene.eye)
+    let least = std.f32.INFINITY
+    let goal = game.walk.at.add(.{ y: 1.5, z: -9.0 })
+    for one in game.aliens {
+        let far = one.at.sub(game.walk.at).length()
+        if one.life == .Comes && far < least && far > 1.5 { least = far; goal = one.middle() }
+    }
+    let way = goal.sub(eye)
+    game.walk.turn = std.f32.atan2(-way.x, -way.z)
+    game.walk.lift = std.f32.atan2(way.y, way.flat().length())
+}
+
+/// The key that leads away from aliens that are near, and else to the nearest gem.
+fn step(game: Temple) -> bloodbit.Key {
+    let wish = game.walk.at.scale(-0.02)
+    for one in game.aliens {
+        let gap = game.walk.at.sub(one.at)
+        if one.life == .Comes && gap.length() < 6.5 { wish = wish.add(gap.normalized().scale(3.0 / std.f32.max(gap.length() - 2.0, 0.3))) }
+    }
+    let least: f32 = 14.0
+    let gem = geo.Vec3.ZERO
+    for one in game.loot.drops { let gap = one.at.sub(game.walk.at); if one.there && gap.length() < least { least = gap.length(); gem = gap.normalized() } }
+    let own = bloodbit.turned(bloodbit.UP, -game.walk.turn).apply(wish.add(gem))
+    if own.x.abs() > own.z.abs() { if own.x > 0.0 { .D } else { .A } } else if own.z > 0.0 { .S } else { .W }
+}
+
+/// Plays until the end or for so many seconds, and takes the first offer.
+fn play(mut trial: bloodbit.Trial<Temple>, seconds: f32) needs { engine.Os } {
+    if trial.game.stage == .Before { trial.wait(0.1); trial.press(.Enter); trial.down(.Space) }
+    while trial.game.time < seconds && trial.game.stage != .Over {
+        if trial.game.stage == .Chooses { trial.press(.One); trial.down(.Space); continue }
+        aim(mut trial.game, trial.app.scene)
+        trial.hold(step(trial.game), 0.1)
+    }
+}
+
+test "who shoots gets gems, levels and weapons, and more aliens come with the time" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Temple>()
+        play(mut trial, 100.0)
+        assert trial.game.stage == .Fights && trial.game.level > 4 && trial.game.beaten > 50
+        let taken: u32 = 0
+        for one in trial.game.perks.levels { taken += one }
+        assert taken == trial.game.level - 1
+        assert wanted(100.0) > wanted(10.0) && haste(100.0) > haste(10.0) && toughness(100.0) > toughness(10.0)
+    }
+}
+
+test "who does nothing dies, and the best time stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Temple>()
+        trial.wait(0.1)
+        trial.press(.Enter)
+        trial.wait(90.0)
+        assert trial.game.stage == .Over && trial.game.health <= 0.0
+        let best = trial.app.saved<Best>("best") ?? Best {}
+        assert best.seconds == trial.game.time && best.seconds > 5.0
+        trial.press(.Enter)
+    }
+}
+
+test "three offers, and none that is full" {
+    let perks = Perks {}
+    for i in 0..OFFERS.len { if i > 1 { perks.levels[i] = OFFERS[i].most } }
+    assert perks.draw(mut geo.Chance.new(3)).len() == 2
+    assert Perks {}.draw(mut geo.Chance.new(3)).len() == 3
+}

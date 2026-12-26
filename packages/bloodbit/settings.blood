@@ -22,7 +22,15 @@ pub struct SettingsWords {
 /// What the player needs to read, to hear and to press.
 @derive(bind.Pack) struct Likes { language: str = "", size: u32 = 0, quiet: bool = false, pad: Vec<(str, u32)> = [] }
 
+/// What the player switched on or off of the options of the game.
+@derive(bind.Pack) struct Picks { all: Vec<(str, bool)> = [] }
+
+/// One check box of the game, from `App.option`.
+struct Pick { name: str, words: str, on: bool, control: Control = Control {} }
+
 struct Settings {
+    picks: Picks = Picks {}
+    options: Vec<Pick> = []
     chosen: Chosen = Chosen {}
     likes: Likes = Likes {}
     read: bool = false
@@ -48,6 +56,7 @@ struct Settings {
 
 const SETTINGS: str = "bloodbit settings"
 const LIKES: str = "bloodbit likes"
+const PICKS: str = "bloodbit picks"
 /// So much larger are the menus for each size of words.
 const SIZES: [f32; 3] = [1.0, 1.25, 1.5]
 const OF_PAD: [PadButton; 15] = [.South, .East, .West, .North, .Back, .Guide, .Start, .LeftStick, .RightStick, .LeftShoulder, .RightShoulder, .Up, .Down, .Left, .Right]
@@ -76,6 +85,14 @@ pub fn App.settings(mut app: App, parent: Control, move words: SettingsWords = S
     app.tell_own(app.settings.full, "settings.full", words.full)
     app.settings.subtitles = if app.has_subtitles() { app.menu.check(column, words.subtitles, !app.settings.likes.quiet) } else { Control {} }
     app.tell_own(app.settings.subtitles, "settings.subtitles", words.subtitles)
+    if app.settings.options.len() > 0 {
+        let checks = app.menu.grid(column, 2)
+        for i in 0..app.settings.options.len() {
+            let one = app.settings.options[i].clone()
+            app.settings.options[i].control = app.menu.check(checks, one.words, one.on)
+            app.tell_own(app.settings.options[i].control, "options.${one.name}", one.words)
+        }
+    }
     app.settings.of_pad = app.hints.pad
     app.settings.keys.clear()
     let named: Vec<(str, str)> = []
@@ -95,6 +112,20 @@ pub fn App.settings(mut app: App, parent: Control, move words: SettingsWords = S
     app.say_settings()
     column
 }
+
+/// A check box of the game in the settings, such as `app.option("beams", "Light beams")`. Call it in `start`; the engine keeps what the player chose.
+/// It is as `on` until then. `app.chosen("beams")` asks for it.
+pub fn App.option(mut app: App, name: str, words: str, on: bool = true) -> bool {
+    app.read_settings()
+    let now = on
+    for (kept, value) in app.settings.picks.all { if kept == name { now = value } }
+    app.settings.options.retain({ (one: Pick) -> bool => one.name != name })
+    app.settings.options.push(Pick { name: name.clone(), words: words.clone(), on: now })
+    now
+}
+
+/// Whether an option of `App.option` is on.
+pub fn App.chosen(app: App, name: str) -> bool { app.settings.options.any(|one| one.name == name && one.on) }
 
 fn App.say_row(mut app: App, parent: Control, name: str, words: str) { let made = app.menu.label(parent, words); app.tell_own(made, name, words) }
 
@@ -124,6 +155,7 @@ fn App.read_settings(mut app: App) {
     if app.settings.chosen.level > 2 { app.settings.chosen.level = 0 }
     app.settings.likes = app.saved<Likes>(LIKES) ?? Likes {}
     if app.settings.likes.size > 2 { app.settings.likes.size = 0 }
+    app.settings.picks = app.saved<Picks>(PICKS) ?? Picks {}
     app.settle_size()
     if app.settings.chosen.full { app.full_screen(true) }
     let names = app.hints.all.clone()
@@ -263,6 +295,15 @@ fn App.work_settings(mut app: App) {
     }
     if app.settings.subtitles.number != 0 && app.menu.changed(app.settings.subtitles) { app.settings.likes.quiet = !app.menu.on(app.settings.subtitles); app.keep_likes() }
     if app.settings.language.number != 0 && app.menu.clicked(app.settings.language) { let all = app.all_languages(); app.speak(all[(app.languages.now + 1) % all.len()]) }
+    for i in 0..app.settings.options.len() {
+        let one = app.settings.options[i].clone()
+        if !app.menu.lives(one.control) || !app.menu.changed(one.control) { continue }
+        let on = app.menu.on(one.control)
+        app.settings.options[i].on = on
+        app.settings.picks.all.retain({ (kept: (str, bool)) -> bool => kept.0 != one.name })
+        app.settings.picks.all.push((one.name.clone(), on))
+        app.save(PICKS, app.settings.picks)
+    }
     if changed { app.save(SETTINGS, app.settings.chosen) }
 }
 

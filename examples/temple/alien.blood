@@ -1,0 +1,112 @@
+namespace temple
+
+struct Kind { model: str, walks: str, strikes: str, size: f32, speed: f32, tall: f32, wide: f32, pace: f32, health: f32, bite: f32, worth: u32 }
+
+const DEMON: Kind = Kind { model: "demon", walks: "WALKING", strikes: "atack", size: 1.12, speed: 1.6, tall: 1.7, wide: 1.25, pace: 2.2, health: 30.0, bite: 9.0, worth: 3 }
+const NINJA: Kind = Kind { model: "ninja", walks: "A_walk_F", strikes: "A_atk_01", size: 1.1, speed: 2.0, tall: 1.2, wide: 1.2, pace: 1.4, health: 10.0, bite: 4.0, worth: 1 }
+const SPIDER: Kind = Kind { model: "spider", walks: "ArmatureAction", strikes: "subjectAction", size: 1.0, speed: 1.8, tall: 1.2, wide: 1.9, pace: 1.5, health: 20.0, bite: 6.0, worth: 2 }
+
+/// `Waits`: it is not there, and can come again.
+@derive(Copy, Eq, std.Show) enum Life { Waits, Comes, Lies }
+
+struct Alien {
+    kind: Kind, node: bloodbit.Node, at: geo.Vec3 = geo.Vec3.ZERO, life: Life = .Waits
+    health: f32 = 0.0, hurt: f32 = 0.0, rest: f32 = 0.0, bites: f32 = 0.0, strikes: bool = false, doll: Option<bloodbit.Doll> = .None
+    /// 1, or more for a giant.
+    size: f32 = 1.0, haste: f32 = 1.0
+}
+
+/// How long a beaten one lies there. In the last part of it the body burns.
+const REST: f32 = 4.5
+const BURNS: f32 = 0.9
+
+fn Alien.new(mut app: bloodbit.App, kind: Kind) -> Alien {
+    let node = app.model("examples/temple/${kind.model}.model", at: .{ y: -40.0 })
+    app.scene.show(node, false)
+    Alien { kind: kind.clone(), node }
+}
+
+fn Alien.wide(me: Alien) -> f32 { me.kind.wide * me.size }
+fn Alien.middle(me: Alien) -> geo.Vec3 { me.at.add(.{ y: me.kind.tall * me.size }) }
+
+fn Alien.come(mut me: Alien, mut app: bloodbit.App, at: geo.Vec3, health: f32, haste: f32, size: f32) {
+    me.life = .Comes
+    me.at = at
+    me.size = size
+    me.haste = haste
+    me.health = me.kind.health * health
+    me.hurt = 0.0
+    me.bites = 0.0
+    me.strikes = false
+    let whole = me.kind.size * size
+    app.scene.stretch_to(me.node, x: whole, y: whole, z: whole)
+    app.scene.move_to(me.node, at)
+    app.scene.show(me.node, true)
+    app.scene.play(me.node, me.kind.walks, speed: me.pace(), start: at.x.abs() * 0.2)
+}
+
+fn Alien.pace(me: Alien) -> f32 { me.kind.pace * me.haste / me.size }
+
+/// The body lies where it fell and burns up.
+fn Alien.lie(mut me: Alien, mut app: bloodbit.App, mut space: bump.Space, ashes: bloodbit.Node) {
+    me.rest -= app.seconds
+    if me.doll is .Some(doll) { app.scene.limp(doll, mut space) }
+    if me.rest < BURNS {
+        app.scene.move_to(ashes, app.scene.world_position(me.node).add(.{ y: 0.35 }))
+        app.scene.burst(ashes, 7)
+    }
+    if me.rest <= 0.0 { me.leave(mut app, mut space) }
+}
+
+fn Alien.leave(mut me: Alien, mut app: bloodbit.App, mut space: bump.Space) {
+    if me.doll is .Some(doll) { app.scene.rise(doll, mut space, 0.0) }
+    me.doll = .None
+    me.life = .Waits
+    app.scene.show(me.node, false)
+}
+
+/// Comes nearer and bites. Gives the harm that it does to the player in this turn.
+fn Alien.approach(mut me: Alien, mut app: bloodbit.App, player: geo.Vec3, others: [Option<geo.Vec3>], index: u64) -> f32 {
+    me.hurt = std.f32.max(0.0, me.hurt - app.seconds)
+    let gap = player.sub(me.at)
+    let near = gap.length() < me.wide() + 1.3
+    if near != me.strikes {
+        me.strikes = near
+        me.bites = 0.5
+        app.scene.play(me.node, if near { me.kind.strikes } else { me.kind.walks }, speed: me.pace(), fade: 0.25)
+    }
+    let step = if me.hurt > 0.0 { -6.0 * me.hurt / me.size } else if near { 0.0f32 } else { me.kind.speed * me.haste }
+    if gap.length() > 0.01 { me.at = me.at.add(gap.normalized().scale(step * app.seconds)) }
+    for i in 0..others.len {
+        if i == index { continue }
+        let apart = me.at.sub(others[i] ?? continue)
+        if apart.length() < me.wide() * 1.9 && apart.length() > 0.01 { me.at = me.at.add(apart.normalized().scale(1.8 * app.seconds)) }
+    }
+    let sight = app.scene.position(app.scene.eye).with_y(0.0).sub(player)
+    let part = me.at.sub(player).dot(sight) / std.f32.max(sight.length_squared(), 0.01)
+    let aside = me.at.sub(player.add(sight.scale(geo.clamp(part, 0.0, 1.2))))
+    let room = me.wide() + 1.3
+    if part > 0.2 && aside.length() < room && aside.length() > 0.01 { me.at = me.at.add(aside.normalized().scale(std.f32.min(room - aside.length(), 5.0 * app.seconds))) }
+    me.at = clear_of_ruins(me.at)
+    app.scene.move_to(me.node, me.at)
+    app.scene.look_at(me.node, player)
+    app.scene.turn_by(me.node, x: me.hurt * 0.8)
+    if !near { return 0.0 }
+    me.bites -= app.seconds
+    if me.bites > 0.0 { return 0.0 }
+    me.bites = 1.1
+    me.kind.bite * me.size
+}
+
+/// True when this beat it. `from_` is where the harm comes from.
+fn Alien.harm(mut me: Alien, mut app: bloodbit.App, mut space: bump.Space, much: f32, from_: geo.Vec3, push: f32, falls: bool) -> bool {
+    if me.life != .Comes { return false }
+    me.health -= much
+    me.hurt = std.f32.max(me.hurt, push)
+    if me.health > 0.0 { return false }
+    me.life = .Lies
+    me.rest = if falls { REST } else { BURNS }
+    let away = me.at.sub(from_).with_y(0.0).normalized()
+    if falls { me.doll = .Some(app.scene.fall(me.node, mut space, heavy: 90.0 * me.size, speed: away.scale(3.2).add(.{ y: 3.6 }))) }
+    true
+}

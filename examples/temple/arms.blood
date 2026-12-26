@@ -1,0 +1,97 @@
+/// The weapons that need no aim: saws round the player, rockets from the sky, mines and the shock wave.
+namespace temple
+
+struct Saw { arm: bloodbit.Node, blade: bloodbit.Node }
+struct Mine { node: bloodbit.Node, at: geo.Vec3 = geo.Vec3.ZERO, there: bool = false, age: f32 = 0.0 }
+
+struct Arms { saws: Vec<Saw>, mines: Vec<Mine>, turn: f32 = 0.0, bite: f32 = 0.0, barrage: f32 = 1.0, mine: f32 = 1.0, shock: f32 = 1.0, pulse: bloodbit.Node }
+
+const SAW_AWAY: f32 = 2.7
+
+fn Arms.new(mut app: bloodbit.App) -> Arms {
+    let saws: Vec<Saw> = []
+    for _ in 0..5 {
+        let arm = app.scene.group()
+        let blade = app.model("examples/temple/saw.model", parent: arm)
+        app.scene.stretch_to(blade, x: 0.42, y: 0.42, z: 0.42)
+        if app.scene.find(blade, "BuzzsawBody") is .Some(body) { app.scene.show(body, false) }
+        if app.scene.find(blade, "BuzzsawBlade") is .Some(disc) { app.scene.move_to(blade, app.scene.world_position(disc).neg()) }
+        app.scene.show(arm, false)
+        saws.push(Saw { arm, blade })
+    }
+    let mines: Vec<Mine> = []
+    for _ in 0..10 {
+        let node = app.model("examples/temple/mine.model", at: .{ y: -40.0 })
+        app.scene.show(node, false)
+        mines.push(Mine { node })
+    }
+    let pulse = app.scene.particles(.{ rate: 0.0, life: 0.55, speed: 13.0, differ: 0.06, turn: .{ x: 1.57 }, angle: 3.14, drag: 2.0, size: 0.35, size_end: 1.1, colour: 0x9fe8ff, colour_end: 0x2a6bff, energy: 3.0, alpha: 0.5, add: true, soft: 0.3 })
+    Arms { saws, mines, pulse }
+}
+
+fn Arms.work(mut me: Arms, mut app: bloodbit.App, perks: Perks, player: geo.Vec3, aliens: [Alien], mut rockets: Rockets) -> Vec<Blast> {
+    let made: Vec<Blast> = []
+    let harm = perks.times(.Harm, 0.35)
+    let reach = perks.times(.Reach, 0.2)
+    let near: Vec<geo.Vec3> = []
+    for one in aliens { if one.life == .Comes && one.at.sub(player).length() < 17.0 { near.push(one.at) } }
+
+    let count = perks.level(.Saws)
+    me.turn += app.seconds * 2.9
+    me.bite -= app.seconds
+    let bites = me.bite <= 0.0
+    if bites { me.bite = 0.25 }
+    for i in 0..me.saws.len() {
+        let there = i < count.to_u64()
+        app.scene.show(me.saws[i].arm, there)
+        if !there { continue }
+        let at = player.add(bloodbit.around(me.turn + i.to_f32() * bloodbit.TAU / count.to_f32(), SAW_AWAY)).add(.{ y: 0.75 })
+        app.scene.move_to(me.saws[i].arm, at)
+        app.scene.turn_by(me.saws[i].arm, y: app.seconds * 24.0)
+        if bites { made.push(Blast { at, wide: 0.7, harm: 4.0 + 1.5 * count.to_f32() }) }
+    }
+
+    me.barrage -= app.seconds
+    if perks.level(.Barrage) > 0 && me.barrage <= 0.0 && near.len() > 0 {
+        me.barrage = 4.2
+        for _ in 0..perks.level(.Barrage) + 1 {
+            let goal = near[app.chance.below(near.len().to_i32()).to_u64()].add(bloodbit.around(app.chance.single() * bloodbit.TAU, app.chance.single() * 1.6))
+            let from_ = goal.add(.{ x: 5.0 - app.chance.single() * 10.0, y: 24.0 + app.chance.single() * 12.0, z: 5.0 })
+            rockets.send(mut app, from_, goal.sub(from_).normalized(), 16.0)
+        }
+    }
+
+    me.mine -= app.seconds
+    if perks.level(.Mines) > 0 && me.mine <= 0.0 {
+        me.mine = 4.6 - perks.level(.Mines).to_f32() * 0.9
+        for i in 0..me.mines.len() {
+            if me.mines[i].there { continue }
+            me.mines[i] = Mine { node: me.mines[i].node, at: player, there: true }
+            app.scene.move_to(me.mines[i].node, player)
+            app.scene.show(me.mines[i].node, true)
+            break
+        }
+    }
+    for i in 0..me.mines.len() {
+        if !me.mines[i].there { continue }
+        me.mines[i].age += app.seconds
+        let at = me.mines[i].at
+        let hit = me.mines[i].age > 0.6 && aliens.any(|one| one.life == .Comes && one.at.sub(at).length() < one.wide() + 0.5)
+        if !hit { continue }
+        me.mines[i].there = false
+        app.scene.show(me.mines[i].node, false)
+        rockets.explode(mut app, at.add(.{ y: 0.4 }))
+        made.push(Blast { at, wide: 2.4 * reach, harm: 18.0 * harm })
+    }
+
+    me.shock -= app.seconds
+    if perks.level(.Shock) > 0 && me.shock <= 0.0 && near.any(|one| one.sub(player).length() < 5.0) {
+        me.shock = 5.0
+        app.scene.move_to(me.pulse, player.add(.{ y: 0.5 }))
+        app.scene.burst(me.pulse, 130)
+        rockets.ring(mut app, player)
+        app.scene.shake(app.scene.eye, 0.3)
+        made.push(Blast { at: player, wide: 4.6 * reach, harm: (6.0 + 6.0 * perks.level(.Shock).to_f32()) * harm })
+    }
+    made
+}

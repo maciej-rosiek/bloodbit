@@ -33,7 +33,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[walk](https://anything-that-has-blood.github.io/bloodbit/walk/)**: first person ([code](../examples/walk/walk.blood))
 - **[paint](https://anything-that-has-blood.github.io/bloodbit/paint/)**: a menu with sliders, a field and a check ([code](../examples/paint/paint.blood))
 - **[bells](https://anything-that-has-blood.github.io/bloodbit/bells/)**: sound that comes from a place, with an echo ([code](../examples/bells/bells.blood))
-- **[temple](https://anything-that-has-blood.github.io/bloodbit/temple/)**: Forgotten Temple, a robot that walks and shoots endless guardians among the ruins ([code](../examples/temple/temple.blood))
+- **[temple](https://anything-that-has-blood.github.io/bloodbit/temple/)**: Forgotten Temple, a mech in scanned ruins fights more and more aliens, takes their gems and chooses a new weapon at each level ([code](../examples/temple/temple.blood))
 - **[trek](https://anything-that-has-blood.github.io/bloodbit/trek/)**: a knight on steps, a slope and a hill, whose feet stay on the ground ([code](../examples/trek/trek.blood))
 - **[golem](https://anything-that-has-blood.github.io/bloodbit/golem/)**: a stone figure that came without bones and walks ([code](../examples/golem/golem.blood))
 - **[faces](https://anything-that-has-blood.github.io/bloodbit/faces/)**: robots that are angry, surprised and sad ([code](../examples/faces/faces.blood))

@@ -110,10 +110,11 @@ freely, subject to the following restrictions:
 
 ## Forgotten Temple
 
-[Poly Haven](https://polyhaven.com) models and materials are CC0 1.0.
-The two robots and their textures from the [Godot TPS demo](https://github.com/godotengine/tps-demo)
-are copyright 2018 Juan Linietsky and Fernando Miguel Calabró, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
-Bloodbit converts the models, scales them and selects clips. See the example's CREDITS.txt for individual credits.
+[Poly Haven](https://polyhaven.com) models and materials, the explosions of [Unity Labs Paris](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks)
+and the walk of [Quaternius](https://quaternius.com/packs/universalanimationlibrary.html) are CC0 1.0.
+The robot, the aliens, the ruins, the launcher, the rocket and the other things are models from Sketchfab under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+One more clip of the robot is from the [Godot TPS demo](https://github.com/godotengine/tps-demo), copyright 2018 Juan Linietsky and Fernando Miguel Calabró, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Bloodbit converts and scales them. [The credits](examples/temple/CREDITS.txt) name each author, with links and changes.
 
 ## Mayor
 

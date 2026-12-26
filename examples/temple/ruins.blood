@@ -1,0 +1,169 @@
+namespace temple
+
+const FLOOR: str = "shader_type spatial;
+uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic;
+uniform sampler2D bumps : filter_linear_mipmap_anisotropic;
+uniform sampler2D orm : filter_linear_mipmap_anisotropic;
+uniform float mirrors = 1.0;
+uniform sampler2D mirrored : source_color, filter_linear, repeat_disable;
+varying vec3 world;
+float grit(vec2 i) { vec3 h = fract(i.xyx * 0.1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
+float grain(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y); }
+vec2 rings(vec2 p) {
+    vec2 slope = vec2(0.0);
+    for (int i = 0; i < 2; i++) {
+        vec2 q = p * (2.3 + float(i) * 1.1) + float(i) * 7.7;
+        vec2 cell = floor(q);
+        float age = fract(TIME * 1.1 + grit(cell + 3.1));
+        vec2 to = q - cell - 0.3 - 0.4 * vec2(grit(cell), grit(cell + 9.2));
+        float away = length(to);
+        float wave = sin((away - age * 0.45) * 44.0) * smoothstep(0.09, 0.0, abs(away - age * 0.45)) * (1.0 - age);
+        slope += to / max(away, 0.01) * wave;
+    }
+    return slope;
+}
+void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+    vec2 at = world.xz / 6.0;
+    vec3 stone = texture(picture, at).rgb;
+    vec3 parts = texture(orm, at).rgb;
+    vec4 bump = texture(bumps, at);
+    vec2 slope = vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0;
+    float low = grain(world.xz * 0.34 + 4.0) * 0.62 + grain(world.xz * 0.9) * 0.28 + grain(world.xz * 3.1) * 0.10;
+    float pool = smoothstep(0.50, 0.60, low + (0.55 - parts.r) * 0.10 - dot(slope, slope) * 0.12);
+    float damp = smoothstep(0.30, 0.56, low);
+    float near = 1.0 - smoothstep(7.0, 22.0, length(VERTEX));
+    vec2 ring = rings(world.xz) * near;
+    slope = mix(slope, ring * 0.045, pool);
+    stone = mix(vec3(dot(stone, vec3(0.3, 0.59, 0.11))), stone, 0.55) * vec3(0.82, 0.92, 0.90);
+    ALBEDO = stone * mix(1.0, 0.42, max(damp * 0.7, pool));
+    float rough = mix(parts.g * 0.95, 0.30, damp * 0.75);
+    ROUGHNESS = mix(rough, 0.06, pool);
+    NORMAL_MAP = vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.0))) * 0.5 + 0.5;
+    UV = at;
+    float glance = 0.04 + 0.96 * pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 5.0);
+    float shows = max(pool, damp * 0.28);
+    vec2 seen = vec2(SCREEN_UV.x, 1.0 - SCREEN_UV.y) + slope * mix(0.05, 0.16, pool);
+    vec2 soft = vec2(0.0016, 0.0045) * mix(5.0, 0.5, pool);
+    vec3 image = texture(mirrored, seen).rgb * 0.4 + (texture(mirrored, seen + soft).rgb + texture(mirrored, seen - soft).rgb + texture(mirrored, seen + vec2(soft.x, -soft.y)).rgb + texture(mirrored, seen - vec2(soft.x, -soft.y)).rgb) * 0.15;
+    EMISSION = min(image, vec3(6.0)) * min(glance * 1.9 + 0.07, 1.0) * shows * mirrors * vec3(0.80, 0.90, 0.96);
+    AO = parts.r * (1.0 - 0.85 * pool);
+}"
+
+struct Ruins { floor: bloodbit.Material, stone: bloodbit.Material, rain: bloodbit.Node, dust: bloodbit.Node, below: bloodbit.Node, wet: bool = false }
+
+/// What nobody can walk or shoot through: a place on the ground and how wide it is.
+const WALLS: [(f32, f32, f32); 14] = [(-8.40, -25.50, 3.84), (8.40, -25.50, 3.84), (-9.60, -12.75, 2.04), (9.60, -12.75, 2.04), (-21.90, -9.75, 4.32), (21.90, -9.75, 4.32), (-23.25, 9.00, 4.56), (23.25, 9.00, 4.56), (-9.90, 23.70, 4.08), (9.90, 23.70, 4.08), (-10.00, 11.00, 2.00), (10.00, 11.00, 2.00), (-25.50, -2.50, 2.60), (25.50, -2.50, 2.60)]
+
+/// How far the player can walk from the middle.
+const EDGE: f32 = 20.0
+
+@derive(Copy) struct Spot { down: f32 = 0.0, turn: f32 = 0.0, to: geo.Vec3 = geo.Vec3.ZERO }
+
+fn place(mut app: bloodbit.App, name: str, x: f32, z: f32, size: f32, spot: Spot = Spot {}) -> bloodbit.Node {
+    let node = app.model("examples/temple/$name.model", at: .{ x, y: -spot.down, z })
+    app.scene.look_at(node, .{ x: spot.to.x, y: -spot.down, z: spot.to.z })
+    app.scene.turn_by(node, y: spot.turn)
+    app.scene.stretch_to(node, x: size, y: size, z: size)
+    node
+}
+
+fn Ruins.new(mut app: bloodbit.App) -> Ruins {
+    app.scene.sun(at: .{ x: 7.0, y: 13.5, z: -24.0 }, colour: 0xffcf96, energy: 4.6, reach: 85.0)
+    app.scene.sky = .Some(.{ picture: app.texture("examples/temple/sky.hdr"), energy: 0.40 })
+    app.option("beams", "Light beams")
+    app.option("mirrors", "Mirrors in the water")
+    app.option("corners", "Shade in corners")
+    app.option("glow", "Glow")
+    app.option("rain", "Rain")
+    app.scene.tone = .Filmic
+    let stone = app.material("examples/temple/mossy-brick-floor.material", 14.0)
+    let hidden = app.scene.plane(1.0, 1.0, at: .{ y: -30.0 }, material: stone)
+    app.scene.cast_shadow(hidden, false)
+    let floor = app.scene.shader(FLOOR)
+    let ground = app.scene.plane(150.0, 150.0, material: floor)
+    let below = app.scene.camera(angle: 54.0)
+    app.scene.give_texture(floor, "mirrored", app.scene.film(below, .{ width: 800, height: 450 }))
+    app.scene.hide_from(below, ground)
+    place(mut app, "gate", 0.0, -27.0, 1.86, down: 0.14)
+    for side in [-1.0f32, 1.0] {
+        place(mut app, "knight", side * 9.6, -12.75, 1.26, down: 0.06, to: .{ x: 0.0, z: 2.0 })
+        place(mut app, "knight", side * 10.0, 11.0, 1.26, down: 0.06)
+        place(mut app, "aqueduct", side * 23.4, -21.75, 1.62, down: 0.24)
+        place(mut app, "doorway", side * 23.4, -8.4, 1.5, down: 0.14)
+        place(mut app, "rocks", side * 25.5, -2.0, 1.5, down: 0.5, turn: side)
+        place(mut app, "aqueduct", side * 27.7, 8.2, 1.56, down: 0.24)
+        place(mut app, "doorway", side * 10.8, 26.1, 1.56, down: 0.14)
+        place(mut app, "patio", side * 25.5, 21.0, 1.68, down: 0.7)
+        place(mut app, "rocks", side * 17.4, -19.5, 1.2, down: 0.48)
+        place(mut app, "root-cluster-01", side * 14.4, -21.9, 1.9, down: 0.12, turn: side)
+        place(mut app, "rocks", side * 21.6, 1.4, 0.96, down: 0.54, turn: 1.0)
+    }
+    place(mut app, "gate", 0.0, 31.5, 1.56, down: 0.14)
+    for i in 0..76 {
+        let n = i.to_f32()
+        let at = bloodbit.around(n * bloodbit.TAU / 38.0 + 0.1, (if i < 38 { 37.0f32 } else { 49.0 }) + bloodbit.sin(n * 4.6) * 4.0)
+        if at.x.abs() < 6.0 && at.z < 0.0 && i < 38 { continue }
+        let tree = place(mut app, "canopy", at.x, at.z, 4.1 + bloodbit.cos(n * 2.3) * 0.9, down: 0.4, turn: n * 1.9)
+        if i >= 38 {
+            app.scene.cast_shadow(tree, false)
+            app.scene.hide_from(below, tree)
+        }
+    }
+    for i in 0..92 {
+        let n = i.to_f32()
+        let at = bloodbit.around(n * bloodbit.TAU / 92.0 + bloodbit.sin(n * 7.1) * 0.04, 21.4 + bloodbit.sin(n * 3.7) * 1.8)
+        if at.x.abs() < 4.4 { continue }
+        place(mut app, "fronds", at.x, at.z, 1.6 + bloodbit.cos(n * 5.0) * 0.5, turn: n * 2.4)
+    }
+    let rain = app.scene.particles(.{ rate: 2400.0, early: 0.75, life: 0.76, at: .{ y: 10.0 }, area: .{ x: 11.0, z: 11.0 }, turn: .{ z: 3.05 }, speed: 13.5, differ: 0.04, angle: 0.015, stretch: 1.1, size: 0.011, size_end: 0.011, colour: 0xffe9c8, alpha: 0.34, alpha_end: 0.16 })
+    let dust = app.scene.particles(.{ rate: 40.0, early: 8.0, life: 8.0, at: .{ y: 2.0 }, area: .{ x: 9.0, y: 2.5, z: 9.0 }, speed: 0.12, angle: 3.14, size: 0.022, size_end: 0.022, colour: 0xffd79a, energy: 2.5, add: true })
+    app.play(app.sound("examples/temple/rain.wav"), repeat: true, volume: 0.5)
+    let ruins = Ruins { floor, stone, rain, dust, below }
+    ruins.dress(mut app)
+    ruins
+}
+
+/// Shows what the player chose in the settings.
+fn Ruins.dress(me: Ruins, mut app: bloodbit.App) {
+    app.scene.fog = .Some(.{ colour: 0x465a60, density: 0.013, thinner: 0.06, glow: 0.02, beams: if app.chosen("beams") { 0.62 } else { 0.0 } })
+    app.scene.occlusion = if app.chosen("corners") { .Some(.{ radius: 0.9, strength: 1.25 }) } else { .None }
+    app.scene.contacts = if app.chosen("corners") { .Some(.{}) } else { .None }
+    app.scene.bloom = if app.chosen("glow") { .Some(.{ strength: 0.55, threshold: 1.3, radius: 0.75 }) } else { .None }
+    app.scene.show(me.below, app.chosen("mirrors"))
+    app.scene.give(me.floor, "mirrors", [if app.chosen("mirrors") { 1.0 } else { 0.0 }])
+    app.scene.show(me.rain, app.chosen("rain"))
+}
+
+fn Ruins.update(mut me: Ruins, mut app: bloodbit.App, at: geo.Vec3) {
+    if !me.wet && app.scene.picture_of(me.stone, "picture") != bloodbit.Texture.NONE {
+        for name in ["picture", "bumps", "orm"] { app.scene.give_texture(me.floor, name, app.scene.picture_of(me.stone, name)) }
+        me.wet = true
+    }
+    app.scene.move_to(me.rain, at.add(.{ y: 10.0 }))
+    app.scene.move_to(me.dust, at.add(.{ y: 2.0 }))
+}
+
+/// Puts the second camera where the water sees the first one.
+fn Ruins.reflect(me: Ruins, mut app: bloodbit.App, eye: geo.Vec3, turn: f32, lift: f32) {
+    app.scene.move_to(me.below, .{ x: eye.x, y: -eye.y, z: eye.z })
+    app.scene.set_turn(me.below, bloodbit.turned(bloodbit.UP, turn).mul(bloodbit.turned(.{ x: 1.0 }, -lift)))
+}
+
+/// The nearest place on the ground that is not inside a wall.
+fn clear_of_ruins(at: geo.Vec3) -> geo.Vec3 {
+    for (x, z, wide) in WALLS {
+        let centre = bloodbit.vec3(x, 0.0, z)
+        let gap = at.sub(centre)
+        if gap.length() < wide { return centre.add(if gap.length() < 0.001 { bloodbit.vec3(0.0, 0.0, wide) } else { gap.normalized().scale(wide) }) }
+    }
+    at
+}
+
+/// The ground and the walls, for bodies that fall.
+fn solid() -> bump.Space {
+    let space = bump.Space {}
+    let _ = space.add(.Box { size: bloodbit.vec3(160.0, 2.0, 160.0) }, .{ y: -1.0 })
+    for (x, z, wide) in WALLS { let _ = space.add(.Capsule { radius: wide - 0.8, height: 12.0 }, .{ x, y: 4.0, z }) }
+    space
+}
