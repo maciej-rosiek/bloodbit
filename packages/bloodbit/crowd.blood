@@ -11,8 +11,8 @@ pub trait Crowd<P> {
     fn draw(part: P, me: Self, mut to: Sheet)
 }
 
-/// A shape with its material, to be drawn many times.
-@derive(Copy, Eq, std.Show) pub struct Stamp { pub geometry: Geometry, pub material: Material, pub shadow: bool = true, radius: f32 }
+/// A shape with its material, to be drawn many times. Stamps of different layers are never one draw, so what is clear can lie between them.
+@derive(Copy, Eq, std.Show) pub struct Stamp { pub geometry: Geometry, pub material: Material, pub shadow: bool = true, radius: f32, pub layer: u32 = 0 }
 
 pub fn Scene.stamp(mut me: Scene, move mesh: stage.Mesh, standard: Standard = Standard {}) -> Stamp {
     let geometry = me.geometry(move mesh)
@@ -52,6 +52,25 @@ pub fn Sheet.put(mut to: Sheet, stamp: Stamp, pose: Pose) {
     to.pages[i].low = to.pages[i].low.min(pose.at.sub(room))
     to.pages[i].high = to.pages[i].high.max(pose.at.add(room))
     stage.push_instance(mut to.pages[i].numbers, geo.placed(pose.at, pose.turn, pose.size), geo.hex(pose.colour).nearly_linear(), geo.Vec4.ZERO)
+}
+
+/// Draws a stamp with a transform of its own, which may also lean it, a colour as numbers of light, and four numbers that its shader finds in `INSTANCE_CUSTOM`.
+pub fn Sheet.lay(mut to: Sheet, stamp: Stamp, place: geo.Transform, colour: geo.Colour, more: geo.Vec4 = geo.Vec4.ZERO) {
+    let i = to.page(stamp)
+    let b = place.basis
+    let reach = stamp.radius * std.f32.sqrt(b.x.dot(b.x) + b.y.dot(b.y) + b.z.dot(b.z))
+    let room = geo.vec3(reach, reach, reach)
+    to.pages[i].low = to.pages[i].low.min(place.origin.sub(room))
+    to.pages[i].high = to.pages[i].high.max(place.origin.add(room))
+    stage.push_instance(mut to.pages[i].numbers, place, colour, more)
+}
+
+/// Shows a sheet that a game without entities filled in this turn, and empties it for the next one.
+pub fn App.lay(mut app: App, mut sheet: Sheet) {
+    let sheets: Vec<Sheet> = [std.mem.replace(mut sheet, Sheet {})]
+    show_sheets(mut app.scene, mut sheets, mut app.shown, mut app.menu.ui.stage)
+    sheets[0].clear()
+    sheet = sheets.pop() ?? Sheet {}
 }
 
 fn Sheet.clear(mut to: Sheet) { for page in mut to.pages { page.numbers.clear(); page.low = geo.Vec3.INF; page.high = geo.Vec3.LOWEST } }

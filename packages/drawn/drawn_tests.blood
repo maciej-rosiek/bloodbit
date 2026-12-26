@@ -1,0 +1,94 @@
+namespace drawn
+
+fn small(mut app: bloodbit.App) -> Board {
+    let board = board(mut app, 720.0)
+    board.window = geo.vec2(1280.0, 720.0)
+    board
+}
+
+struct Sheet { board: Board }
+
+impl bloodbit.Game for Sheet {
+    fn start(mut app: bloodbit.App) -> Sheet { Sheet { board: small(mut app) } }
+    fn turn(mut me: Sheet, mut app: bloodbit.App) {
+        let art = Art { sheet: me.board.new_look(mut app, bloodbit.Texture.NONE, bloodbit.Texture.NONE), size: geo.vec2(100.0, 50.0) }
+        me.board.on(2)
+        me.board.disc(geo.vec2(10.0, 10.0), 20.0)
+        me.board.on(1)
+        me.board.art(art, geo.vec2(0.0, 0.0))
+        me.board.box(geo.vec2(5000.0, 0.0), geo.vec2(10.0, 10.0))
+        me.board.show(mut app)
+    }
+}
+
+test "a turn shows what the window sees, in few draws" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Sheet>()
+        trial.turn([])
+        assert trial.game.board.count == 2 && trial.game.board.draws == 1
+    }
+}
+
+test "far layers go by slowly and the window stays in the world" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = bloodbit.trial<Sheet>().app
+        let board = small(mut app)
+        assert board.size() == geo.vec2(1280.0, 720.0)
+        board.follow(geo.vec2(-500.0, 400.0), 0.0, geo.vec2(0.0, 0.0), geo.vec2(3000.0, 720.0))
+        assert board.at == geo.vec2(640.0, 360.0)
+        board.home = board.at
+        board.at.x += 100.0
+        board.on(0, 0.25)
+        assert board.paced(geo.vec2(50.0, 60.0)) == geo.vec2(125.0, 60.0)
+        board.on(0, 0.0)
+        assert board.paced(geo.vec2(50.0, 60.0)) == geo.vec2(150.0, 60.0)
+        board.zoom = 2.0
+        assert board.size() == geo.vec2(640.0, 360.0)
+    }
+}
+
+fn room_of(all: [(geo.Vec2, geo.Vec2, geo.Vec2)]) -> f32 { let sum: f32 = 0.0; for (a, b, c) in all { sum += side_of(a, b, c) * 0.5 }; sum }
+
+test "a shape with a dent becomes triangles without a gap" {
+    let arrow = [geo.vec2(0.0, 0.0), geo.vec2(10.0, 0.0), geo.vec2(10.0, 10.0), geo.vec2(5.0, 4.0), geo.vec2(0.0, 10.0)]
+    let made = triangles(arrow)
+    assert made.len() == 3 && std.f32.abs(room_of(made) - 70.0) < 0.001
+    let back = arrow.to_vec()
+    back.reverse()
+    assert std.f32.abs(room_of(triangles(back)) - 70.0) < 0.001
+}
+
+test "a reel shows its pictures one after the other" {
+    let reel = Reel { arts: [Art { sheet: i, size: geo.vec2(i.to_f32(), 1.0) } for i in 1..4u32], speed: 10.0 }
+    assert reel.at(0.0).sheet == 1 && reel.at(0.25).sheet == 3 && reel.at(0.35).sheet == 1 && reel.at(9.0, true).sheet == 3
+    assert Reel {}.at(1.0) == Art {}
+}
+
+fn two_limbs() -> Puppet {
+    let limbs = bloodbit.Book<Limb> { names: ["arm", "hand"], all: [Limb { joint: Joint { at: geo.vec2(0.0, -10.0) } }, Limb { on: "arm", joint: Joint { at: geo.vec2(20.0, 0.0) } }] }
+    let wave = Clip { seconds: 2.0, limbs: bloodbit.Book { names: ["arm"], all: [Track { turn: [geo.vec2(0.0, 0.0), geo.vec2(1.0, 90.0), geo.vec2(2.0, 0.0)] }] } }
+    let fall = Clip { seconds: 1.0, once: true, limbs: bloodbit.Book { names: ["arm"], all: [Track { turn: [geo.vec2(0.0, 180.0)] }] } }
+    let made = Puppet { figure: Figure { limbs, clips: bloodbit.Book { names: ["wave", "fall"], all: [wave, fall] } }, arts: [Art {}, Art {}], parents: [.None, .Some(0)], aims: [0.0, 0.0], places: [geo.Transform2 {}, geo.Transform2 {}] }
+    made.turn(0.0)
+    made
+}
+
+fn near(a: geo.Vec2, b: geo.Vec2) -> bool { a.sub(b).length() < 0.01 }
+
+test "limbs carry each other through a clip" {
+    let one = two_limbs()
+    assert near(one.limb("hand"), geo.vec2(20.0, -10.0))
+    one.play("wave")
+    one.turn(1.0)
+    assert near(one.limb("hand"), geo.vec2(0.0, 10.0))
+    one.turn(1.0)
+    assert near(one.limb("hand"), geo.vec2(20.0, -10.0))
+    one.play("fall", fade: 0.4)
+    one.turn(0.2)
+    assert one.limb("hand").y > 9.0 && !one.over()
+    one.turn(1.0)
+    assert near(one.limb("hand"), geo.vec2(-20.0, -10.0)) && one.over() && one.playing() == "fall"
+    one.aim("arm", geo.PI)
+    one.turn(0.1)
+    assert near(one.limb("hand"), geo.vec2(20.0, -10.0))
+}

@@ -1,0 +1,178 @@
+/// Figures made of limbs: each limb is a picture that turns round its joint, and a file says how they move.
+namespace drawn
+
+/// A limb in the file of a figure.
+@derive(Copy, bloodbit.Content, std.Show) struct Joint {
+    /// Where it hangs on the limb before it, from the joint of that one.
+    at: geo.Vec2 = geo.Vec2 { x: 0.0, y: 0.0 }
+    /// In degrees.
+    turn: f32 = 0.0
+    /// What has more lies over what has less.
+    over: f32 = 0.0
+}
+
+@derive(bloodbit.Content, std.Show) struct Limb {
+    /// The limb that carries it.
+    on: str = ""
+    /// Its picture in the atlas. The `middle` of the picture lies on the joint.
+    art: str = ""
+    joint: Joint = Joint {}
+}
+
+/// What one limb does in a clip: rows of a second and a value, added to how the limb hangs.
+@derive(bloodbit.Content, std.Show) struct Track {
+    /// A second and degrees.
+    turn: Vec<geo.Vec2> = []
+    /// A second and a place.
+    shift: Vec<geo.Vec3> = []
+    /// A second, the width and the height.
+    size: Vec<geo.Vec3> = []
+}
+
+@derive(bloodbit.Content, std.Show) struct Clip {
+    seconds: f32
+    /// It stays at its end.
+    once: bool = false
+    limbs: bloodbit.Book<Track> = bloodbit.Book {}
+}
+
+@derive(bloodbit.Content, std.Show) struct Figure { limbs: bloodbit.Book<Limb>, clips: bloodbit.Book<Clip> = bloodbit.Book {} }
+
+@derive(Copy, std.Show) struct Bend { turn: f32 = 0.0, shift: geo.Vec2 = geo.Vec2.ZERO, size: geo.Vec2 = geo.Vec2.ONE }
+
+@derive(Copy, std.Show) struct Run { clip: u64, time: f32 = 0.0, speed: f32 = 1.0 }
+
+/// A figure that plays its clips.
+pub struct Puppet {
+    figure: Figure
+    arts: Vec<Art> = []
+    parents: Vec<Option<u64>> = []
+    now: Option<Run> = Option.None
+    before: Option<Run> = Option.None
+    fade: f32 = 0.0
+    fading: f32 = 0.0
+    aims: Vec<f32> = []
+    /// The limbs of the last turn, as seen from the place of the figure.
+    places: Vec<geo.Transform2> = []
+}
+
+/// Reads `assets/NAME.toml`, with the pictures of an atlas. For `start`.
+pub fn puppet(mut app: bloodbit.App, name: str, arts: Arts) -> Puppet {
+    let figure: Figure = app.content(name)
+    let me = Puppet { figure: move figure }
+    let count = me.figure.limbs.names.len()
+    for i in 0..count {
+        let limb = me.figure.limbs.all[i].clone()
+        me.arts.push(if limb.art == "" { Art {} } else { arts.get(mut app, limb.art) })
+        let parent: Option<u64> = .None
+        for k in 0..count { if me.figure.limbs.names[k] == limb.on { parent = .Some(k) } }
+        if limb.on != "" && (parent ?? count) >= i { app.scene.trouble("$name: the limb \"${me.figure.limbs.names[i]}\" hangs on \"${limb.on}\", which must stand before it in the file"); parent = .None }
+        me.parents.push(parent)
+        me.aims.push(0.0)
+        me.places.push(geo.Transform2 {})
+    }
+    for i in 0..me.figure.clips.names.len() { for limb in me.figure.clips.all[i].limbs.names { if !me.figure.limbs.names.contains(limb) { app.scene.trouble("$name: the clip \"${me.figure.clips.names[i]}\" moves \"$limb\", but there is no such limb") } } }
+    me.lay_limbs()
+    me
+}
+
+/// How a clip begins.
+@derive(Copy, std.Show) pub struct Act {
+    /// So many seconds from the clip before it.
+    pub fade: f32 = 0.15
+    pub speed: f32 = 1.0
+    /// From its first moment, also when it plays already.
+    pub again: bool = false
+}
+
+/// Begins a clip softly. The clip that plays already goes on, so a game can call it in each turn.
+pub fn Puppet.play(mut me: Puppet, clip: str, act: Act = Act {}) {
+    let i = me.figure.clips.names.index_of(clip) ?? return
+    if me.now is .Some(now) {
+        if now.clip == i && !act.again { me.now = .Some(Run { speed: act.speed, ..now }); return }
+        me.before = .Some(now)
+        me.fade = act.fade
+        me.fading = act.fade
+    }
+    me.now = .Some(Run { clip: i, speed: act.speed })
+}
+
+/// The clip that plays now, and whether it is over.
+pub fn Puppet.playing(me: Puppet) -> str { if me.now is .Some(now) { me.figure.clips.names[now.clip].clone() } else { "" } }
+pub fn Puppet.over(me: Puppet) -> bool { if me.now is .Some(now) { let clip = me.figure.clips.all[now.clip]; clip.once && now.time >= clip.seconds } else { true } }
+
+/// Turns a limb more than its clip does, in radians: a head that looks, an arm that aims. It stays until the next call.
+pub fn Puppet.aim(mut me: Puppet, limb: str, turn: f32) { if me.limb_of(limb) is .Some(i) { me.aims[i] = turn } }
+
+/// Gives a limb another picture: a hat, a sword, a closed eye. `Art {}` takes it away.
+pub fn Puppet.wear(mut me: Puppet, limb: str, art: Art) { if me.limb_of(limb) is .Some(i) { me.arts[i] = art } }
+
+fn Puppet.limb_of(me: Puppet, name: str) -> Option<u64> { for i in 0..me.figure.limbs.names.len() { if me.figure.limbs.names[i] == name { return .Some(i) } }; .None }
+
+/// Lets the time go on. Once in each turn.
+pub fn Puppet.turn(mut me: Puppet, seconds: f32) {
+    if me.now is .Some(now) { me.now = .Some(Run { time: now.time + seconds * now.speed, ..now }) }
+    if me.before is .Some(old) { me.before = .Some(Run { time: old.time + seconds * old.speed, ..old }) }
+    me.fading -= seconds
+    if me.fading <= 0.0 { me.before = .None }
+    me.lay_limbs()
+}
+
+fn Puppet.lay_limbs(mut me: Puppet) {
+    let part = if me.before is .Some(_) { geo.smooth_step(0.0, 1.0, 1.0 - me.fading / std.f32.max(me.fade, 0.0001)) } else { 1.0 }
+    for i in 0..me.places.len() {
+        let bend = if me.now is .Some(now) { me.bend(now, i) } else { Bend {} }
+        if me.before is .Some(old) {
+            let other = me.bend(old, i)
+            bend = Bend { turn: other.turn + (bend.turn - other.turn) * part, shift: other.shift.lerp(bend.shift, part), size: other.size.lerp(bend.size, part) }
+        }
+        let joint = me.figure.limbs.all[i].joint
+        let own = Lay { turn: geo.radians(joint.turn + bend.turn) + me.aims[i], stretch: bend.size }.axes(joint.at.add(bend.shift))
+        me.places[i] = if me.parents[i] is .Some(parent) { hung(me.places[parent], own) } else { own }
+    }
+}
+
+fn hung(on: geo.Transform2, own: geo.Transform2) -> geo.Transform2 {
+    let round = geo.Transform2 { x: on.x, y: on.y }
+    geo.Transform2 { x: over(round, own.x), y: over(round, own.y), origin: over(on, own.origin) }
+}
+
+fn Puppet.bend(me: Puppet, run: Run, limb: u64) -> Bend {
+    let clip = me.figure.clips.all[run.clip]
+    let at = clip.limbs.names.index_of(me.figure.limbs.names[limb]) ?? return Bend {}
+    let track = clip.limbs.all[at]
+    let whole = std.f32.max(clip.seconds, 0.001)
+    let time = if clip.once { std.f32.min(run.time, whole) } else { run.time - std.f32.floor(run.time / whole) * whole }
+    let turns: Vec<(f32, geo.Vec2)> = [(one.x, geo.vec2(one.y, 0.0)) for one in track.turn]
+    let moves: Vec<(f32, geo.Vec2)> = [(one.x, geo.vec2(one.y, one.z)) for one in track.shift]
+    let sizes: Vec<(f32, geo.Vec2)> = [(one.x, geo.vec2(one.y, one.z)) for one in track.size]
+    Bend { turn: between(turns, time, geo.Vec2.ZERO).x, shift: between(moves, time, geo.Vec2.ZERO), size: between(sizes, time, geo.Vec2.ONE) }
+}
+
+/// The value at a moment, softly between the two rows round it.
+fn between(rows: [(f32, geo.Vec2)], time: f32, none: geo.Vec2) -> geo.Vec2 {
+    if rows.len == 0 { return none }
+    if time <= rows[0].0 { return rows[0].1 }
+    for i in 1..rows.len { if time < rows[i].0 { return rows[i - 1].1.lerp(rows[i].1, geo.smooth_step(rows[i - 1].0, rows[i].0, time)) } }
+    rows[rows.len - 1].1
+}
+
+/// Where a point of a limb is, from the place of the figure and in its own size: a hand that holds something.
+pub fn Puppet.limb(me: Puppet, name: str, point: geo.Vec2 = geo.Vec2.ZERO) -> geo.Vec2 { if me.limb_of(name) is .Some(i) { over(me.places[i], point) } else { geo.Vec2.ZERO } }
+
+/// Puts the figure with the place from which its limbs hang at `at`.
+pub fn Board.puppet(mut me: Board, puppet: Puppet, at: geo.Vec2, lay: Lay = Lay {}) {
+    let axes = lay.axes(at)
+    let order: Vec<u64> = [i for i in 0..puppet.places.len()]
+    let limbs = puppet.figure.limbs.all.clone()
+    order.sort_by_key { i => (limbs[i].joint.over, i) }
+    for i in order { if puppet.arts[i].sheet > 0 { me.art_in(puppet.arts[i], hung(axes, puppet.places[i]), lay) } }
+}
+
+impl std.Show for Puppet {
+    fn show(me: Puppet, mut out: str) {
+        let limbs = ""
+        for i in 0..me.places.len() { limbs = "$limbs ${me.figure.limbs.names[i]} ${me.places[i].origin}" }
+        out.push("Puppet { plays: ${me.playing()}, over: ${me.over()}, limbs:$limbs }")
+    }
+}

@@ -149,6 +149,7 @@ In two dimensions the same is a `flat.Space`, see below.
 
 [`docs/pixel.md`](docs/pixel.md) has all on one page: `pixel` paints a small picture with sprites, maps, words and light, `flat` is the physics and a character
 that runs and jumps. `examples/cave` is a platform game, `examples/sneak` has guards that see (`space.sees`), `examples/pinball` and `examples/toys` show the physics, `examples/glow` has soft light (`screen.radiance`), and `examples/underbough` tries nearly all of it in one land to dig and build in. A sprite is text in the code, so there are no files.
+Large pixels: `pixel`. All other games in two dimensions, with drawings that are sharp on each window: `drawn`, see [`docs/drawn.md`](docs/drawn.md) and `examples/stroll`.
 [`docs/retro.md`](docs/retro.md) is for the look of old computers: a road or a town in 256 colours (`examples/drive`), figures drawn with a dark line (`examples/chick`), tunes and motors.
 
 ## Run without a window

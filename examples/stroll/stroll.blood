@@ -1,0 +1,85 @@
+/// A drawn figure walks through a forest in the evening, with its lantern, before hills and peaks that go by slowly. Left and right walk, the mouse moves a second light.
+namespace stroll
+
+const WIDE: f32 = 12000.0
+const LEAVES: u32 = 10000
+const FLOOR: f32 = 900.0
+const PUMPKIN: f32 = 46.0
+
+@derive(Copy) struct Leaf { at: geo.Vec2, turn: f32, size: f32, kind: u64 }
+
+struct Stroll { board: drawn.Board, walker: drawn.Puppet, arts: drawn.Arts, leaves: Vec<Leaf> = [], trees: Vec<(str, geo.Vec2, f32)> = [], at: f32 = 700.0, left: bool = false, space: flat.Space = flat.Space {}, pumpkins: Vec<flat.Body> = [] }
+
+impl bloodbit.Game for Stroll {
+    fn start(mut app: bloodbit.App) -> Stroll {
+        let board = drawn.board(mut app, 1080.0, 0x8a86b8)
+        board.home = geo.vec2(0.0, 540.0)
+        board.dark = .Some(0x8f8aa8)
+        let arts = board.arts(mut app, "examples/stroll/forest.toml")
+        let me = Stroll { walker: drawn.puppet(mut app, "examples/stroll/walker.toml", arts), board, arts }
+        for i in 0..LEAVES { me.leaves.push(Leaf { at: geo.vec2(any(mut app, 0.0, WIDE), any(mut app, -200.0, FLOOR + 120.0)), turn: any(mut app, 0.0, 6.0), size: any(mut app, 0.4, 1.0), kind: i.to_u64() % 3 }) }
+        for i in 0..40u32 { me.trees.push((["oak", "birch", "bush"][app.chance.below(3).to_u64()].clone(), geo.vec2(i.to_f32() * 300.0 + any(mut app, 0.0, 200.0), FLOOR + 8.0), any(mut app, 0.9, 1.5))) }
+        me.space.gravity = geo.vec2(0.0, 2400.0)
+        let _ = me.space.add(flat.Shape.Box { size: geo.vec2(WIDE * 2.0, 200.0) }, geo.vec2(WIDE * 0.5, FLOOR + 114.0))
+        for i in 0..24u32 { me.pumpkins.push(me.space.add(flat.Shape.Ball { radius: PUMPKIN }, geo.vec2(1100.0 + i.to_f32() * 420.0, FLOOR - 32.0), heavy: 4.0, bounce: 0.55)) }
+        app.hints(true, way: "Walk")
+        me
+    }
+
+    fn turn(mut me: Stroll, mut app: bloodbit.App) {
+        let wish = app.input.way().x
+        me.at = geo.clamp(me.at + wish * 330.0 * app.seconds, 300.0, WIDE - 300.0)
+        if wish != 0.0 { me.left = wish < 0.0 }
+        for body in me.pumpkins { if std.f32.abs(me.space.at(body).x - me.at - wish * 60.0) < 40.0 && me.space.speed(body).length() < 200.0 { me.space.push(body, geo.vec2(wish * 2600.0, -1500.0), me.space.at(body)) } }
+        me.space.step(app.seconds)
+        me.walker.play(if wish == 0.0 { "stand" } else { "walk" }, speed: if wish == 0.0 { 1.0 } else { std.f32.abs(wish) })
+        me.walker.turn(app.seconds)
+        me.board.follow(geo.vec2(me.at, 540.0), app.seconds, geo.vec2(0.0, 0.0), geo.vec2(WIDE, 1080.0))
+        me.paint(mut app)
+    }
+}
+
+fn Stroll.paint(mut me: Stroll, mut app: bloodbit.App) {
+    me.board.on(0, 0.0, false)
+    me.board.disc(geo.vec2(420.0, 250.0), 90.0, colour: 0xffe9bd)
+    me.board.disc(geo.vec2(420.0, 250.0), 150.0, colour: 0xffe9bd, alpha: 0.2)
+    me.board.on(1, 0.15, false)
+    me.board.row(me.arts.get(mut app, "peaks"), geo.vec2(0.0, 620.0), size: 1.4, colour: 0xa79fc4)
+    me.board.on(2, 0.4)
+    me.board.row(me.arts.get(mut app, "hills"), geo.vec2(0.0, 790.0), size: 1.3)
+    me.board.on(3)
+    for (name, at, size) in me.trees { let art = me.arts.get(mut app, name); me.board.art(art, at.sub(geo.vec2(0.0, art.size.y * size * 0.5 - 8.0)), size: size) }
+    me.board.row(me.arts.get(mut app, "ground"), geo.vec2(0.0, FLOOR + 92.0))
+    let hand = me.walker.limb("lantern", geo.vec2(0.0, 60.0))
+    let feet = geo.vec2(me.at, FLOOR + 12.0)
+    for body in me.pumpkins { me.pumpkin(me.space.at(body), me.space.turn(body)) }
+    me.board.puppet(me.walker, feet, flip: me.left)
+    me.board.lamp(mut app, feet.add(geo.vec2(if me.left { -hand.x } else { hand.x }, hand.y)), reach: 620.0, energy: 1.4 + std.f32.sin(app.time * 9.0) * 0.08)
+    if app.input.mouse != geo.Vec2.ZERO { me.board.lamp(mut app, me.board.mouse(app), colour: 0x9ec8ff, reach: 460.0) }
+    me.drift(mut app)
+    me.board.show(mut app)
+}
+
+fn Stroll.pumpkin(mut me: Stroll, at: geo.Vec2, turn: f32) {
+    let up = geo.vec2(0.0, -1.0).rotated(turn)
+    me.board.line(at.add(up.scale(PUMPKIN - 6.0)), at.add(up.scale(PUMPKIN + 14.0)), 14.0, colour: 0x5d7a3a)
+    me.board.disc(at, PUMPKIN, colour: 0xe07b2a)
+    for wide in [1.25f32, 0.55] { me.board.box(at, geo.vec2(PUMPKIN * wide, PUMPKIN * 1.9), colour: 0xb85a1c, round: PUMPKIN, line: 5.0, turn: turn) }
+    me.board.disc(at, PUMPKIN, colour: 0x2a2233, line: 5.0)
+}
+
+/// The leaves fall and come back at the top. All of them are on the board, also those that nobody sees.
+fn Stroll.drift(mut me: Stroll, mut app: bloodbit.App) {
+    let kinds = [me.arts.get(mut app, "leaf-1"), me.arts.get(mut app, "leaf-2"), me.arts.get(mut app, "leaf-3")]
+    me.board.on(4)
+    for leaf in mut me.leaves {
+        leaf.at.y += 46.0 * leaf.size * app.seconds
+        if leaf.at.y > FLOOR + 130.0 { leaf.at.y = -200.0 }
+        leaf.turn += app.seconds * leaf.size
+        me.board.art(kinds[leaf.kind], geo.vec2(leaf.at.x + std.f32.sin(leaf.turn * 1.7) * 30.0, leaf.at.y), size: leaf.size, turn: leaf.turn)
+    }
+}
+
+fn any(mut app: bloodbit.App, low: f32, high: f32) -> f32 { low + (high - low) * app.chance.single() }
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Stroll>() } }

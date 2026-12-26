@@ -1,0 +1,244 @@
+/// Packs many pictures into one, with a file that says where each of them lies: `tools/bit add drawings --atlas hero`. The package `drawn` reads both.
+namespace bring
+
+/// Room between two pictures, so that a small copy for a far view does not mix them.
+const GAP: u32 = 4
+
+struct Piece { name: str, w: u32, h: u32, pixels: Vec<u8>, bumps: Vec<u8> = [], low: geo.Vec2i = geo.Vec2i.ZERO, size: geo.Vec2i = geo.Vec2i.ZERO, middle: geo.Vec2 = geo.Vec2.ZERO }
+
+/// The part of the picture that is not clear.
+fn Piece.trim(mut me: Piece) {
+    let (left, top, right, bottom) = (me.w, me.h, 0u32, 0u32)
+    for y in 0..me.h { for x in 0..me.w {
+        if me.pixels[((y * me.w + x) * 4 + 3).to_u64()] == 0 { continue }
+        left = std.num.min(left, x)
+        top = std.num.min(top, y)
+        right = std.num.max(right, x + 1)
+        bottom = std.num.max(bottom, y + 1)
+    } }
+    if right <= left { left = 0; top = 0; right = 1; bottom = 1 }
+    // One clear pixel round it stays, so that its edge is soft. A drawing that goes to the end of its file has none and can be laid beside itself.
+    if left > 0 { left -= 1 }
+    if top > 0 { top -= 1 }
+    right = std.num.min(right + 1, me.w)
+    bottom = std.num.min(bottom + 1, me.h)
+    me.low = geo.vec2i(left.to_i32(), top.to_i32())
+    me.size = geo.vec2i((right - left).to_i32(), (bottom - top).to_i32())
+}
+
+/// Puts boxes side by side on shelves, the high ones first. The answer is their corners and the height of all.
+fn on_shelves(sizes: [(u32, u32)], wide: u32) -> (Vec<(u32, u32)>, u32) {
+    let order: Vec<u64> = [i for i in 0..sizes.len]
+    order.sort_by_key { i => (0xffffffffu32 - sizes[i].1, i) }
+    let places: Vec<(u32, u32)> = [(0u32, 0u32) for _ in 0..sizes.len]
+    let (x, y, high) = (GAP, GAP, 0u32)
+    for i in order {
+        let (w, h) = sizes[i]
+        if x + w + GAP > wide { x = GAP; y += high + GAP; high = 0 }
+        places[i] = (x, y)
+        x += w + GAP
+        high = std.num.max(high, h)
+    }
+    (places, y + high + GAP)
+}
+
+/// The smallest picture that holds all, with sides of 2, 4, 8 and so on. `.None` when a card could not read it.
+fn packed(sizes: [(u32, u32)]) -> Option<(Vec<(u32, u32)>, u32, u32)> {
+    let best: Option<(Vec<(u32, u32)>, u32, u32)> = .None
+    let least_room: u64 = 0xffffffffffff
+    for step in 6..14 {
+        let wide = 1u32 << step.to_u32()
+        if sizes.any({ (one: (u32, u32)) -> bool => one.0 + GAP * 2 > wide }) { continue }
+        let (places, need) = on_shelves(sizes, wide)
+        let high: u32 = 64
+        while high < need { high *= 2 }
+        let room = wide.to_u64() * high.to_u64()
+        if high > 8192 || room > least_room || room == least_room && wide > high { continue }
+        least_room = room
+        best = .Some((places, wide, high))
+    }
+    best
+}
+
+/// Clear pixels take the colour of their neighbours, else a soft edge would be dark.
+fn spread_colours(mut pixels: Vec<u8>, wide: u32, high: u32) {
+    let known: Vec<bool> = [pixels[i * 4 + 3] > 0 for i in 0..(wide * high).to_u64()]
+    for _ in 0..GAP {
+        let next = known.clone()
+        for y in 0..high { for x in 0..wide {
+            let i = (y * wide + x).to_u64()
+            if known[i] { continue }
+            let (r, g, b, count) = (0u32, 0u32, 0u32, 0u32)
+            for (dx, dy) in [(0u32, 1u32), (2, 1), (1, 0), (1, 2)] {
+                if x + dx < 1 || y + dy < 1 || x + dx > wide || y + dy > high { continue }
+                let k = ((y + dy - 1) * wide + x + dx - 1).to_u64()
+                if !known[k] { continue }
+                r += pixels[k * 4].to_u32()
+                g += pixels[k * 4 + 1].to_u32()
+                b += pixels[k * 4 + 2].to_u32()
+                count += 1
+            }
+            if count == 0 { continue }
+            pixels[i * 4] = (r / count).to_u8()
+            pixels[i * 4 + 1] = (g / count).to_u8()
+            pixels[i * 4 + 2] = (b / count).to_u8()
+            next[i] = true
+        } }
+        known = next
+    }
+}
+
+/// Directions of a surface that swells from the edge of the drawing to its middle, for a drawing that has none. At the end of the file the drawing goes on.
+fn pillow(pixels: [u8], wide: u32, high: u32) -> Vec<u8> {
+    let (w, h) = (wide.to_u64(), high.to_u64())
+    let far: Vec<f32> = [if pixels[i * 4 + 3] > 127 { 1e6f32 } else { 0.0 } for i in 0..w * h]
+    // How far each pixel is from the edge, once from the top left and once from the bottom right.
+    for y in 0..h { for x in 0..w {
+        let left = if x > 0 { far[y * w + x - 1] } else { 1e6f32 }
+        let up = if y > 0 { far[(y - 1) * w + x] } else { 1e6f32 }
+        let corner = if x > 0 && y > 0 { far[(y - 1) * w + x - 1] } else { 1e6f32 }
+        far[y * w + x] = std.f32.min(far[y * w + x], std.f32.min(std.f32.min(left, up) + 1.0, corner + 1.414))
+    } }
+    for b in 0..h { for a in 0..w {
+        let (x, y) = (w - 1 - a, h - 1 - b)
+        let right = if a > 0 { far[y * w + x + 1] } else { 1e6f32 }
+        let down = if b > 0 { far[(y + 1) * w + x] } else { 1e6f32 }
+        let corner = if a > 0 && b > 0 { far[(y + 1) * w + x + 1] } else { 1e6f32 }
+        far[y * w + x] = std.f32.min(far[y * w + x], std.f32.min(std.f32.min(right, down) + 1.0, corner + 1.414))
+    } }
+    let round: f32 = 1.0
+    for one in far { round = std.f32.max(round, one) }
+    round = std.f32.min(round, 60.0)
+    for one in mut far { let part = 1.0 - std.f32.min(one / round, 1.0); one = std.f32.sqrt(1.0 - part * part) * round }
+    for _ in 0..3 { far = softer(far, w, h) }
+    let made: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h { for x in 0..w {
+        let across = far[y * w + std.num.min(x + 1, w - 1)] - far[y * w + if x > 0 { x - 1 } else { 0 }]
+        let down = far[std.num.min(y + 1, h - 1) * w + x] - far[if y > 0 { y - 1 } else { 0 } * w + x]
+        let way = geo.vec3(-across * 0.5, down * 0.5, 1.0).normalized()
+        for one in [way.x, way.y, way.z] { made.push(((one * 0.5 + 0.5) * 255.0 + 0.5).to_u8()) }
+        made.push(255)
+    } }
+    made
+}
+
+fn softer(from_: [f32], w: u64, h: u64) -> Vec<f32> {
+    let made: Vec<f32> = Vec.with_capacity(w * h)
+    for y in 0..h { for x in 0..w {
+        let (sum, count) = (0.0f32, 0.0f32)
+        for dy in 0u64..3 { for dx in 0u64..3 { if x + dx >= 1 && y + dy >= 1 && x + dx <= w && y + dy <= h { sum += from_[(y + dy - 1) * w + x + dx - 1]; count += 1.0 } } }
+        made.push(sum / count)
+    } }
+    made
+}
+
+fn read_pixels(path: str) -> (u32, u32, Vec<u8>) needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(path) ?? fail Trouble { message: "cannot read $path" }
+    let read = image.decode(bytes, image.Caps { max_pixels: 268435456 }) ?? fail Trouble { message: "$path is no picture that can be read" }
+    (read.w, read.h, move read.pixels)
+}
+
+/// The points that somebody set by hand in the file of before.
+fn old_middles(path: str) -> std.Map<str, (f32, f32)> needs { std.sys.Fs } {
+    let known: std.Map<str, (f32, f32)> = std.Map.new()
+    let bytes = std.sys.Fs.read(path) ?? return known
+    let name = ""
+    for line in (std.text.from_utf8(bytes) ?? "").split("\n") {
+        let words = line.trim().clone()
+        if words.starts_with("[pictures.") && words.ends_with("]") { name = words[10..words.len - 1].clone(); continue }
+        if name == "" || !words.starts_with("middle = [") || !words.ends_with("]") { continue }
+        let inner = words[10..words.len - 1].clone()
+        let parts = inner.split(",")
+        if parts.len() != 2 { continue }
+        let x = std.num.parse_f32(parts[0].trim()) ?? continue
+        let y = std.num.parse_f32(parts[1].trim()) ?? continue
+        let _ = known.insert(name.clone(), (x, y))
+    }
+    known
+}
+
+fn add_atlas(folder: str, order: Order, known: Source) -> Told needs { std.sys.Fs } fails { Trouble } {
+    let files = files_in(folder)?
+    files.retain({ (one: str) -> bool => kind_of(ending_of(one).0) == .Picture })
+    let pieces: Vec<Piece> = []
+    let bumped = false
+    for file in files {
+        let (_, stem) = ending_of(file)
+        if stem.ends_with(".normal") { continue }
+        let (w, h, pixels) = read_pixels(file)?
+        let piece = Piece { name: plain_name(stem), w, h, pixels, middle: geo.vec2(w.to_f32(), h.to_f32()).scale(0.5) }
+        for one in pieces { if one.name == piece.name { fail Trouble { message: "two pictures have the name ${piece.name}" } } }
+        let beside = "${file[0..file.len - ending_of(file).0.len - 1]}.normal.png"
+        if files.contains(beside) {
+            let (bw, bh, bumps) = read_pixels(beside)?
+            if (bw, bh) != (w, h) { fail Trouble { message: "$beside has another size than its picture" } }
+            piece.bumps = bumps
+            bumped = true
+        } else if order.bumps { piece.bumps = pillow(piece.pixels, w, h); bumped = true }
+        piece.trim()
+        pieces.push(piece)
+    }
+    if pieces.is_empty() { fail Trouble { message: "$folder has no pictures" } }
+    let (places, wide, high) = packed([(one.size.x.to_u32(), one.size.y.to_u32()) for one in pieces]) ?? fail Trouble { message: "the pictures do not fit into one of 8192 x 8192: make two atlases" }
+    let name = plain_name(order.atlas)
+    let path = "${order.folder}/$name"
+    let middles = old_middles("$path.toml")
+    let whole = std.Vec.filled((wide * high * 4).to_u64(), 0u8)
+    let bumps: Vec<u8> = []
+    if bumped { for _ in 0..wide * high { for one in [128u8, 128, 255, 255] { bumps.push(one) } } }
+    let text = "size = [$wide, $high]\nbumps = $bumped\n"
+    for i in 0..pieces.len() {
+        let piece = pieces[i].clone()
+        let (x, y) = places[i]
+        let (w, h) = (piece.size.x.to_u32(), piece.size.y.to_u32())
+        let half = GAP / 2
+        // The pixels of the edge are there again outside of it, else the picture beside it would shine in.
+        for row in 0..h + GAP { for column in 0..w + GAP {
+            let (inner_x, inner_y) = (std.num.min(if column > half { column - half } else { 0 }, w - 1), std.num.min(if row > half { row - half } else { 0 }, h - 1))
+            let from_ = (((inner_y + piece.low.y.to_u32()) * piece.w + inner_x + piece.low.x.to_u32()) * 4).to_u64()
+            let to = (((row + y - half) * wide + column + x - half) * 4).to_u64()
+            for k in 0u64..4 { whole[to + k] = piece.pixels[from_ + k]; if piece.bumps.len() > 0 { bumps[to + k] = piece.bumps[from_ + k] } }
+        } }
+        let middle = middles.lookup(piece.name) ?? (piece.middle.x - piece.low.x.to_f32(), piece.middle.y - piece.low.y.to_f32())
+        text = "$text\n[pictures.${piece.name}]\nat = [$x, $y]\nsize = [$w, $h]\nmiddle = [${middle.0}, ${middle.1}]\n"
+    }
+    spread_colours(mut whole, wide, high)
+    save("$path.png", image.png_encode(image.Image { w: wide, h: high, pixels: move whole }) ?? fail Trouble { message: "cannot write the picture" })?
+    if bumped { save("$path.normal.png", image.png_encode(image.Image { w: wide, h: high, pixels: move bumps }) ?? fail Trouble { message: "cannot write the bumps" })? }
+    save("$path.toml", std.bytes.of_str(text))?
+    let names: Vec<str> = [one.name.clone() for one in pieces]
+    Told { path: "$path.png", lines: ["${pieces.len()} pictures in one of $wide x $high${if bumped { ", with bumps" } else { "" }}", "names: ${listed(names, 40)}"], use_: "let arts = board.arts(mut app, \"$name\")", source: known.clone(), notes: [], kept: true }
+}
+
+test "pictures lie side by side and do not touch" {
+    let sizes: Vec<(u32, u32)> = [(100, 40), (30, 200), (64, 64), (5, 5), (90, 90), (120, 10)]
+    let (places, wide, high) = packed(sizes) ?? ([], 0u32, 0u32)
+    assert wide == 256 && high == 256
+    for i in 0..sizes.len() {
+        assert places[i].0 + sizes[i].0 + GAP <= wide && places[i].1 + sizes[i].1 + GAP <= high
+        for k in 0..i {
+            let apart = places[i].0 >= places[k].0 + sizes[k].0 + GAP || places[k].0 >= places[i].0 + sizes[i].0 + GAP || places[i].1 >= places[k].1 + sizes[k].1 + GAP || places[k].1 >= places[i].1 + sizes[i].1 + GAP
+            assert apart
+        }
+    }
+    assert packed([(9000u32, 4u32)]) is .None
+}
+
+test "clear edges are cut off and get the colour beside them" {
+    let pixels = std.Vec.filled(6 * 5 * 4, 0u8)
+    for (x, y) in [(2u64, 1u64), (3, 1), (3, 3)] { for (k, one) in [(0u64, 200u8), (1, 100), (2, 50), (3, 255)] { pixels[(y * 6 + x) * 4 + k] = one } }
+    let piece = Piece { name: "a", w: 6, h: 5, pixels }
+    piece.trim()
+    assert piece.low == geo.vec2i(1, 0) && piece.size == geo.vec2i(4, 5)
+    spread_colours(mut piece.pixels, 6, 5)
+    assert piece.pixels[(1 * 6 + 1) * 4] == 200 && piece.pixels[(1 * 6 + 1) * 4 + 3] == 0
+}
+
+test "a drawing without bumps swells" {
+    let pixels = Vec.filled(20 * 20 * 4, 0u8)
+    for y in 2u64..18 { for x in 2u64..18 { pixels[(y * 20 + x) * 4 + 3] = 255 } }
+    let made = pillow(pixels, 20, 20)
+    assert made[(10 * 20 + 3) * 4] < 100 && made[(10 * 20 + 16) * 4] > 155
+    assert made[(3 * 20 + 10) * 4 + 1] > 155 && made[(16 * 20 + 10) * 4 + 1] < 100
+    assert made[(10 * 20 + 10) * 4 + 2] > 250
+}

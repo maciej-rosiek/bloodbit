@@ -1,0 +1,70 @@
+/// Shapes with smooth edges. The card finds them from their measures, so that they are sharp at each size.
+namespace drawn
+
+/// The room round a shape for its soft edge.
+const EDGE: f32 = 4.0
+
+/// Rounded corners, and only the border in place of the whole shape.
+@derive(Copy, std.Show) pub struct Form {
+    pub colour: u32 = bloodbit.WHITE
+    pub alpha: f32 = 1.0
+    /// How round the corners of a box are.
+    pub round: f32 = 0.0
+    /// Not 0: only a border, so thick.
+    pub line: f32 = 0.0
+    pub turn: f32 = 0.0
+    pub over: f32 = 0.0
+}
+
+/// A box with its middle at `at`.
+pub fn Board.box(mut me: Board, at: geo.Vec2, size: geo.Vec2, form: Form = Form {}) {
+    let whole = size.add(geo.vec2(EDGE * 2.0, EDGE * 2.0))
+    let axes = Lay { turn: form.turn }.axes(at)
+    let round = geo.clamp(form.round, 0.0, std.f32.min(size.x, size.y) * 0.5)
+    me.put_place(0, geo.Transform2 { x: axes.x.scale(whole.x), y: axes.y.scale(whole.y), origin: at }, Lay { colour: form.colour, alpha: form.alpha, over: form.over }, geo.Vec4 { x: -1.0 - form.line, y: whole.x, z: whole.y, w: round })
+}
+
+pub fn Board.disc(mut me: Board, at: geo.Vec2, radius: f32, form: Form = Form {}) { me.box(at, geo.vec2(radius * 2.0, radius * 2.0), Form { round: radius, ..form }) }
+
+/// A line with round ends.
+pub fn Board.line(mut me: Board, from_: geo.Vec2, to: geo.Vec2, wide: f32, form: Form = Form {}) {
+    let way = to.sub(from_)
+    me.box(from_.add(to).scale(0.5), geo.vec2(way.length() + wide, wide), Form { round: wide * 0.5, line: 0.0, turn: way.angle(), ..form })
+}
+
+/// A shape with corners. It is filled; its corners may go in and out, but its sides must not cross.
+pub fn Board.shape(mut me: Board, corners: [geo.Vec2], form: Form = Form {}) {
+    let lay = Lay { colour: form.colour, alpha: form.alpha, over: form.over }
+    for (a, b, c) in triangles(corners) {
+        let (x, y) = (b.sub(a), c.sub(a))
+        me.put_place(0, geo.Transform2 { x, y, origin: a.add(x.scale(0.5)).add(y.scale(0.5)) }, lay, geo.Vec4 { x: -1.0, y: -1.0, z: 0.0, w: 0.0 })
+    }
+    if form.line > 0.0 { for i in 0..corners.len { me.line(corners[i], corners[(i + 1) % corners.len], form.line, form) } }
+}
+
+fn side_of(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> f32 { b.sub(a).cross(c.sub(a)) }
+
+/// Cuts one ear after the other from the shape.
+fn triangles(corners: [geo.Vec2]) -> Vec<(geo.Vec2, geo.Vec2, geo.Vec2)> {
+    let made: Vec<(geo.Vec2, geo.Vec2, geo.Vec2)> = []
+    let left = corners.to_vec()
+    let room: f32 = 0.0
+    for i in 0..left.len() { room += left[i].cross(left[(i + 1) % left.len()]) }
+    if room < 0.0 { left.reverse() }
+    while left.len() > 3 {
+        let count = left.len()
+        let ear: Option<u64> = .None
+        for i in 0..count {
+            let (a, b, c) = (left[(i + count - 1) % count], left[i], left[(i + 1) % count])
+            if side_of(a, b, c) <= 0.0 { continue }
+            let free = true
+            for k in 2..count - 1 { let p = left[(i + k) % count]; if side_of(a, b, p) >= 0.0 && side_of(b, c, p) >= 0.0 && side_of(c, a, p) >= 0.0 { free = false } }
+            if free { ear = .Some(i); break }
+        }
+        let i = ear ?? 0
+        made.push((left[(i + count - 1) % count], left[i], left[(i + 1) % count]))
+        let _ = left.remove(i) ?? geo.Vec2.ZERO
+    }
+    if left.len() == 3 { made.push((left[0], left[1], left[2])) }
+    made
+}

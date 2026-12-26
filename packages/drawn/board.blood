@@ -1,0 +1,234 @@
+/// The board on which a game puts its pictures again in each turn. The measures are those of `flat` and `pixel`: x is right and y is down.
+namespace drawn
+
+const METRE: f32 = 0.01
+const DEEP: f32 = 0.0002
+
+/// How a picture or a shape lies on the board.
+@derive(Copy, std.Show) pub struct Lay {
+    /// 2 is twice as large.
+    pub size: f32 = 1.0
+    /// Wider or higher, beside `size`.
+    pub stretch: geo.Vec2 = geo.Vec2 { x: 1.0, y: 1.0 }
+    /// In radians; more turns with the clock.
+    pub turn: f32 = 0.0
+    /// Looks the other way.
+    pub flip: bool = false
+    pub colour: u32 = bloodbit.WHITE
+    pub alpha: f32 = 1.0
+    /// What has more lies over what has less in the same layer; equal ones lie as the game put them. A game seen from above gives the y of the feet.
+    pub over: f32 = 0.0
+}
+
+/// A light on the board.
+@derive(Copy, std.Show) pub struct Glow {
+    pub reach: f32 = 400.0
+    pub colour: u32 = 0xffe2b0
+    /// White paper is white below a light of 1.
+    pub energy: f32 = 1.0
+    /// How high it is over the board, as a part of its reach. A low one shows the bumps of a picture more.
+    pub high: f32 = 0.3
+}
+
+struct Put { layer: i32, over: f32, sheet: u32, lit: bool, place: geo.Transform2, colour: geo.Colour, more: geo.Vec4 }
+
+pub struct Board {
+    /// The place of the world in the middle of the window. Move it before the first picture of a turn.
+    pub at: geo.Vec2 = geo.Vec2.ZERO
+    /// Where the board must be so that the layers with another pace lie as the game puts them.
+    pub home: geo.Vec2 = geo.Vec2.ZERO
+    /// How much of the world is on the window from top to bottom. A wide window sees more at its sides.
+    pub high: f32 = 1080.0
+    /// 2 shows everything twice as large.
+    pub zoom: f32 = 1.0
+    /// The light where no lamp shines. Without one, the board shows its pictures as they are and knows no lamps.
+    pub dark: Option<u32> = Option.None
+    /// How many pictures and shapes of the last turn are on the window, and in how many draws.
+    pub count: u64 = 0
+    pub draws: u32 = 0
+    layer: i32 = 0
+    pace: f32 = 1.0
+    lit: bool = true
+    shaking: f32 = 0.0
+    time: f32 = 0.0
+    window: geo.Vec2 = geo.Vec2 { x: 1280.0, y: 720.0 }
+    puts: Vec<Put> = []
+    camera: bloodbit.Node = bloodbit.Node.NONE
+    quad: bloodbit.Geometry
+    looks: Vec<(bloodbit.Material, bloodbit.Material)> = []
+    lamps: Vec<bloodbit.Node> = []
+    burning: u64 = 0
+    sheet: bloodbit.Sheet = bloodbit.Sheet {}
+}
+
+/// A board that shows `high` of the world from top to bottom, as large as it can be on the window. For `start`.
+pub fn board(mut app: bloodbit.App, high: f32 = 1080.0, colour: u32 = 0x20242c) -> Board {
+    app.scene.sky = .None
+    app.scene.tone = .Clip
+    app.scene.background = colour
+    let camera = app.scene.camera(at: .{ z: 10.0 }, flat: high * METRE)
+    let me = Board { high, camera, quad: app.scene.geometry(bloodbit.quad(1.0, 1.0)) }
+    let _ = me.new_look(mut app, bloodbit.Texture.NONE, bloodbit.Texture.NONE)
+    me.window = app.size()
+    me
+}
+
+fn Board.new_look(mut me: Board, mut app: bloodbit.App, picture: bloodbit.Texture, bumps: bloodbit.Texture) -> u32 {
+    let plain = app.scene.shader(look_of(false))
+    let lit = app.scene.shader(look_of(true))
+    for one in [plain, lit] { if picture != bloodbit.Texture.NONE { app.scene.give_texture(one, "picture", picture) } }
+    if bumps != bloodbit.Texture.NONE { app.scene.give_texture(lit, "bumps", bumps); app.scene.give(lit, "bumped", [1.0]) }
+    me.looks.push((plain, lit))
+    me.looks.len().to_u32() - 1
+}
+
+/// Where the next pictures go. A larger layer lies over a smaller one. `pace` is how fast it goes by when the board moves: 1 is the world, 0.3 are far hills,
+/// 0 stands still on the window. `lit: false` is for what shines by itself.
+pub fn Board.on(mut me: Board, layer: i32, pace: f32 = 1.0, lit: bool = true) { me.layer = layer; me.pace = pace; me.lit = lit }
+
+/// How much of the world the window shows.
+pub fn Board.size(me: Board) -> geo.Vec2 { let high = me.high / me.zoom; geo.vec2(high * me.window.x / me.window.y, high) }
+
+/// Brings a place of the world softly to the middle, but shows nothing outside of the world from `low` to `end`.
+pub fn Board.follow(mut me: Board, to: geo.Vec2, seconds: f32, low: geo.Vec2 = geo.Vec2 { x: -1e6, y: -1e6 }, end: geo.Vec2 = geo.Vec2 { x: 1e6, y: 1e6 }) {
+    let half = me.size().scale(0.5)
+    let next = me.at.lerp(to, if seconds <= 0.0 { 1.0 } else { 1.0 - std.f32.exp(-seconds * 8.0) })
+    me.at = geo.vec2(within(next.x, low.x + half.x, end.x - half.x), within(next.y, low.y + half.y, end.y - half.y))
+}
+
+fn within(value: f32, low: f32, high: f32) -> f32 { if low > high { (low + high) * 0.5 } else { geo.clamp(value, low, high) } }
+
+/// Shakes the picture by so much. It ends by itself.
+pub fn Board.shake(mut me: Board, hard: f32) { me.shaking = std.f32.max(me.shaking, hard) }
+
+/// The place of the world below the mouse or the last finger.
+pub fn Board.mouse(me: Board, app: bloodbit.App) -> geo.Vec2 { let points = app.size(); me.at.add(app.input.mouse.sub(points.scale(0.5)).scale(me.high / me.zoom / points.y)) }
+
+/// A lamp for this turn. `board.dark` must be set.
+pub fn Board.lamp(mut me: Board, mut app: bloodbit.App, at: geo.Vec2, glow: Glow = Glow {}) {
+    let high = std.f32.max(glow.high * glow.reach * METRE, 0.05)
+    let place = me.paced(at)
+    let light = bloodbit.Light { at: geo.vec3(place.x * METRE, -place.y * METRE, high), colour: glow.colour, energy: glow.energy * high * high, reach: glow.reach * METRE * std.f32.sqrt(1.0 + glow.high * glow.high), shadow: false }
+    if me.burning == me.lamps.len() { me.lamps.push(app.scene.lamp(light)) }
+    let node = me.lamps[me.burning]
+    app.scene.show(node, true)
+    app.scene.move_to(node, light.at)
+    app.scene.set_light(node, light)
+    me.burning += 1
+}
+
+fn Board.paced(me: Board, at: geo.Vec2) -> geo.Vec2 { at.add(me.at.sub(me.home).scale(1.0 - me.pace)) }
+
+fn Board.put_place(mut me: Board, sheet: u32, place: geo.Transform2, lay: Lay, more: geo.Vec4) {
+    let here = geo.Transform2 { x: place.x, y: place.y, origin: me.paced(place.origin) }
+    let colour = geo.hex(lay.colour).nearly_linear()
+    me.puts.push(Put { layer: me.layer, over: lay.over, sheet, lit: me.lit, place: here, colour: geo.Colour { r: colour.r, g: colour.g, b: colour.b, a: lay.alpha }, more })
+}
+
+/// The axes of something that lies on the board, before its own measures.
+fn Lay.axes(lay: Lay, at: geo.Vec2) -> geo.Transform2 {
+    let (cosine, sine) = (std.f32.cos(lay.turn), std.f32.sin(lay.turn))
+    let wide = lay.size * lay.stretch.x * if lay.flip { -1.0 } else { 1.0 }
+    let high = lay.size * lay.stretch.y
+    geo.Transform2 { x: geo.vec2(cosine * wide, sine * wide), y: geo.vec2(-sine * high, cosine * high), origin: at }
+}
+
+fn over(place: geo.Transform2, at: geo.Vec2) -> geo.Vec2 { place.origin.add(place.x.scale(at.x)).add(place.y.scale(at.y)) }
+
+/// Shows all that the turn put. The last call of a turn.
+pub fn Board.show(mut me: Board, mut app: bloodbit.App) {
+    me.window = app.size()
+    me.time += app.seconds
+    me.shaking = if me.shaking < 0.2 { 0.0 } else { me.shaking * std.f32.exp(-app.seconds * 9.0) }
+    let shake = geo.vec2(std.f32.sin(me.time * 71.0), std.f32.cos(me.time * 53.0)).scale(me.shaking)
+    let eye = me.at.add(shake)
+    app.scene.move_to(me.camera, geo.vec3(eye.x * METRE, -eye.y * METRE, 10.0))
+    app.scene.set_lens(me.camera, flat: me.high / me.zoom * METRE)
+    app.scene.ambient = me.dark ?? 0xffffff
+    for i in me.burning..me.lamps.len() { app.scene.show(me.lamps[i], false) }
+    me.burning = 0
+    let order: Vec<u32> = [i.to_u32() for i in 0..me.puts.len()]
+    let puts = std.mem.replace(mut me.puts, [])
+    let half = me.size().scale(0.5).add(geo.vec2(EDGE, EDGE))
+    // What nobody sees costs nothing more.
+    order.retain { i =>
+        let place = puts[i.to_u64()].place
+        let far = place.origin.sub(eye)
+        std.f32.abs(far.x) - (std.f32.abs(place.x.x) + std.f32.abs(place.y.x)) * 0.5 < half.x && std.f32.abs(far.y) - (std.f32.abs(place.x.y) + std.f32.abs(place.y.y)) * 0.5 < half.y
+    }
+    order.sort_by_key { i => (puts[i.to_u64()].layer, puts[i.to_u64()].over, i) }
+    let seen = order.len()
+    let draws: u32 = 0
+    let stamp = app.scene.stamp_of(me.quad, me.looks[0].0)
+    let last: (u32, bool) = (0xffffffff, false)
+    let depth: f32 = 0.0
+    for i in order {
+        let put = puts[i.to_u64()]
+        let lit = put.lit && me.dark is .Some(_)
+        // A shape needs no picture of its own, so it goes with the draw before it.
+        let sheet = if put.sheet == 0 && draws > 0 { last.0 } else { put.sheet }
+        if (sheet, lit) != last {
+            let look = me.looks[sheet.to_u64()]
+            draws += 1
+            depth += DEEP
+            stamp = bloodbit.Stamp { layer: draws, shadow: false, ..app.scene.stamp_of(me.quad, if lit { look.1 } else { look.0 }) }
+            last = (sheet, lit)
+        }
+        let (x, y, at) = (put.place.x, put.place.y, put.place.origin)
+        // The quad has its v from top to bottom, but its y up.
+        let place = geo.transform(geo.Basis { x: geo.vec3(x.x * METRE, -x.y * METRE, 0.0), y: geo.vec3(-y.x * METRE, y.y * METRE, 0.0), z: geo.vec3(0.0, 0.0, METRE) }, geo.vec3(at.x * METRE, -at.y * METRE, depth))
+        me.sheet.lay(stamp, place, put.colour, put.more)
+    }
+    me.count = seen
+    me.draws = draws
+    puts.clear()
+    me.puts = move puts
+    app.lay(mut me.sheet)
+    me.on(0)
+}
+
+fn look_of(lit: bool) -> str {
+    let modes = if lit { "" } else { ", unshaded" }
+    let bump = if lit { "    vec3 bump = bumped > 0.5 && cut.x >= 0.0 ? texture(bumps, UV).rgb * 2.0 - 1.0 : vec3(0.0, 0.0, 1.0);
+    NORMAL = normalize(side * bump.x + up * bump.y + vec3(0.0, 0.0, bump.z));
+    ROUGHNESS = 1.0;
+    SPECULAR = 0.0;
+" } else { "" }
+    let sum = if lit { "void light() { DIFFUSE_LIGHT += max(dot(NORMAL, LIGHT), 0.0) * ATTENUATION * LIGHT_COLOR / PI; }
+" } else { "" }
+    "shader_type spatial;
+render_mode cull_disabled, depth_draw_never, depth_test_disabled, fog_disabled, shadows_disabled$modes;
+uniform sampler2D picture : source_color, filter_linear_mipmap, repeat_disable;
+uniform sampler2D bumps : filter_linear_mipmap, repeat_disable;
+uniform float bumped;
+varying flat vec4 cut;
+varying flat vec3 side;
+varying flat vec3 up;
+void vertex() {
+    cut = INSTANCE_CUSTOM;
+    if (cut.x <= -1.0 && cut.y < 0.0 && UV.x > 0.5 && UV.y > 0.5) { VERTEX.x = -0.5; UV.x = 0.0; }
+    if (cut.x >= 0.0) UV = mix(cut.xy, cut.zw, UV);
+    side = normalize(MODELVIEW_MATRIX[0].xyz);
+    up = normalize(MODELVIEW_MATRIX[1].xyz);
+}
+float sharp(float far) { return clamp(0.5 - far / max(fwidth(far), 0.00001), 0.0, 1.0); }
+void fragment() {
+    vec4 paint = COLOR;
+    if (cut.x >= 0.0) paint *= texture(picture, UV);
+    else if (cut.y >= 0.0) {
+        vec2 out_of = abs((UV - 0.5) * cut.yz) - (cut.yz * 0.5 - EDGE) + cut.w;
+        float far = length(max(out_of, vec2(0.0))) + min(max(out_of.x, out_of.y), 0.0) - cut.w;
+        float line = -cut.x - 1.0;
+        if (line > 0.0) far = abs(far + line * 0.5) - line * 0.5;
+        paint.a *= sharp(far);
+    }
+    if (paint.a <= 0.0) discard;
+${bump}    ALBEDO = paint.rgb;
+    ALPHA = paint.a;
+}
+$sum".replace("EDGE", "4.0")
+}
+
+impl std.Show for Board {
+    fn show(me: Board, mut out: str) { out.push("Board { at: ${me.at}, zoom: ${me.zoom}, sees: ${me.size()}, pictures: ${me.count}, draws: ${me.draws}, lamps: ${me.lamps.len()} }") }
+}
