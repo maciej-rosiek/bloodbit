@@ -1,0 +1,142 @@
+namespace bring
+
+const GLTF_SAMPLES: str = "tools/reader/samples"
+
+fn gltf_sample(name: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("$GLTF_SAMPLES/$name") ?? [] }
+
+/// Why a file is refused, "" when it is read, and "packed" when another reader has to do it.
+fn refusal(bytes: [u8], folder: str = GLTF_SAMPLES) -> str needs { std.sys.Fs } {
+    try { if read_gltf(bytes, folder, 64)? is .Some(_) { "" } else { "packed" } } catch { assets.Broken { what } => what }
+}
+
+fn raw_of(text: str) -> Raw needs { std.sys.Fs } fails { assets.Broken } { read_gltf(std.bytes.of_str(text), GLTF_SAMPLES, 64)? ?? fail wrong("packed") }
+
+/// Four corners of a square, then the numbers 0 to 3 as bytes, then a place and a value for a sparse list.
+fn square_bytes() -> str {
+    let bytes: Vec<u8> = []
+    for value in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0] { for byte in bytes_of(value) { bytes.push(byte) } }
+    for byte in [0u8, 1, 2, 3, 3, 0, 0, 0] { bytes.push(byte) }
+    for value in [5.0f32, 6.0, 7.0] { for byte in bytes_of(value) { bytes.push(byte) } }
+    std.enc.base64_str(bytes, .Standard)
+}
+
+fn bytes_of(value: f32) -> [u8; 4] { let bits = std.f32.to_bits(value); [(bits & 255).to_u8(), (bits >> 8 & 255).to_u8(), (bits >> 16 & 255).to_u8(), (bits >> 24).to_u8()] }
+
+const SPARSE: str = "\"sparse\":{\"count\":1,\"indices\":{\"bufferView\":1,\"byteOffset\":4,\"componentType\":5121},\"values\":{\"bufferView\":2}},"
+
+fn square(piece: str = "", list: str = "", more: str = "") -> str {
+    "{\"asset\":{\"version\":\"2.0\"},$more\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{$piece\"attributes\":{\"POSITION\":0}}]}],\"buffers\":[{\"byteLength\":68,\"uri\":\"data:application/octet-stream;base64,${square_bytes()}\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":56,\"byteLength\":12}],\"accessors\":[{$list\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\"},{\"bufferView\":1,\"componentType\":5121,\"count\":4,\"type\":\"SCALAR\"}]}"
+}
+
+test "a GLB file comes in with its picture, bones, clip and shape" {
+    provide { std.sys.Host } {
+        let raw = try { read_gltf(gltf_sample("model.glb"), GLTF_SAMPLES, 1024)? ?? fail wrong("packed") } catch { _ => { assert false; return } }
+        assert raw.parts.len() == 1 && raw.parts[0].indices.len() == 84 && raw.parts[0].skinned && raw.parts[0].moves.names[0] == "thick"
+        assert raw.pictures.len() == 1 && raw.pictures[0].width == 16 && raw.materials[0].name == "bark" && raw.materials[0].layers.len() > 0
+        assert raw.skins.len() == 1 && raw.skins[0].bones.len() == 2 && raw.clips.len() == 1 && raw.clips[0].tracks.len() > 0
+    }
+}
+
+test "a file as text finds its bytes and its picture beside it" {
+    provide { std.sys.Host } {
+        let raw = try { read_gltf(gltf_sample("text.gltf"), GLTF_SAMPLES, 1024)? ?? fail wrong("packed") } catch { _ => { assert false; return } }
+        assert raw.parts[0].indices.len() == 84 && raw.pictures.len() == 1 && raw.notes.len() == 0 && raw.nodes.len() == 4
+        assert refusal(gltf_sample("text.gltf"), "$GLTF_SAMPLES/none") == "the .bin file that belongs to it is missing"
+    }
+}
+
+test "strips, fans and lists with other values for a few corners" {
+    provide { std.sys.Host } {
+        try {
+            assert raw_of(square("\"mode\":5,"))?.parts[0].indices == [0, 1, 2, 2, 1, 3]
+            assert raw_of(square("\"mode\":6,\"indices\":1,"))?.parts[0].indices == [0, 1, 2, 0, 2, 3]
+            assert raw_of(square("\"indices\":1,"))?.parts[0].indices == [0, 1, 2]
+            let other = raw_of(square("\"mode\":5,", SPARSE))?.parts[0].numbers.clone()
+            assert other[3 * RAW_CORNER] == 5.0 && other[3 * RAW_CORNER + 2] == 7.0 && other[RAW_CORNER] == 1.0
+        } catch { _ => assert false }
+        assert refusal(std.bytes.of_str(square("\"mode\":1,"))) == "no triangles in it"
+    }
+}
+
+test "what is packed goes to the other reader" {
+    provide { std.sys.Host } {
+        assert refusal(std.bytes.of_str(square("\"extensions\":{\"KHR_draco_mesh_compression\":{}},"))) == "packed"
+        assert refusal(std.bytes.of_str(square("", "", "\"textures\":[{\"extensions\":{\"KHR_texture_basisu\":{\"source\":0}}}],"))) == "packed"
+    }
+}
+
+test "a name in a file leads to nothing outside of its folder" {
+    provide { std.sys.Host } {
+        assert find_beside(GLTF_SAMPLES, "text.bin") is .Some(_) && find_beside("tools/reader", "text.bin") is .Some(_)
+        for name in ["../CMakeLists.txt", "/etc/hosts", "..\\CMakeLists.txt", "../../../AGENTS.md", "", "."] { assert find_beside(GLTF_SAMPLES, name) is .None }
+    }
+}
+
+test "a small file cannot ask for much" {
+    provide { std.sys.Host } {
+        let list = "\"asset\":{\"version\":\"2.0\"},\"nodes\":[{\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]"
+        for count in ["1000001", "4000000000", "1e15"] { assert refusal(std.bytes.of_str("{$list,\"accessors\":[{\"componentType\":5126,\"count\":$count,\"type\":\"VEC3\"}]}")) != "" }
+        let deep = "${std.text.join(["[" for _ in 0..200000], "")}"
+        assert refusal(std.bytes.of_str(deep)) != "" && refusal(std.bytes.of_str("{\"asset\":$deep")) != ""
+        let closed = "$deep${std.text.join(["]" for _ in 0..200000], "")}"
+        assert refusal(std.bytes.of_str("{\"asset\":{\"version\":\"2.0\"},\"extras\":$closed}")) != ""
+    }
+    let times: Vec<f32> = [i.to_f32() * 1000.0 for i in 0u32..10000]
+    let refused = try { let _ = straight(times, Vec.filled(30000, 0.0f32), 1)?; false } catch { _ => true }
+    assert refused
+}
+
+/// The file with some of its numbers and words changed, so that it is still JSON.
+fn twisted(text: str, mut chance: geo.Chance) -> str {
+    let bytes = std.bytes.of_str(text)
+    let places: Vec<(u64, u64)> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        if digit(bytes[at]) > 9 { at += 1; continue }
+        let from_ = at
+        while at < bytes.len() && digit(bytes[at]) < 10 { at += 1 }
+        places.push((from_, at))
+    }
+    let made = text.clone()
+    for _ in 0..1 + chance.below(2) {
+        let (from_, to) = places[chance.below(places.len().to_i32()).to_u64()]
+        if to > made.len() || made.len() != text.len() { break }
+        let other = ["0", "1", "2", "3", "5", "7", "47", "49", "1000", "65535", "5120", "5121", "5122", "5123", "5125", "5126", "4294967295", "1e30", "1e-40", "0.5", "18446744073709551615", "null", "\"a\"", "[]", "{}", "true"][chance.below(26).to_u64()].clone()
+        made = "${made[0..from_]}$other${made[to..made.len()]}"
+    }
+    made
+}
+
+
+test "thousands of broken files are told and do no harm" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (glb, text) = (gltf_sample("model.glb"), gltf_sample("text.gltf"))
+        let (inner, bin) = try { let (a, b) = chunks_of(glb)?; (a.to_vec(), b.to_vec()) } catch { _ => { assert false; return } }
+        let plain = std.text.from_utf8(inner.clone()) ?? ""
+        let other = std.text.from_utf8(text.clone()) ?? ""
+        assert plain != "" && other != ""
+        let chance = geo.Chance.new(5)
+        let (good, refused): (u64, u64) = (0, 0)
+        for i in 0u64..6000 {
+            let bytes: Vec<u8> = match i % 4 { 0 => chance.broken(glb), 1 => chance.broken(text), 2 => std.bytes.of_str(twisted(other, mut chance)), _ => glb_of(twisted(plain, mut chance), bin) }
+            try {
+                let raw = move read_gltf(bytes, GLTF_SAMPLES, 64)? ?? continue
+                let made = raw.finish(Wish {})?
+                assert made.model.bodies.len() < 100
+                good += 1
+            } catch { _ => refused += 1 }
+        }
+        assert good > 500 && refused > 2000
+    }
+}
+
+fn glb_of(text: str, bin: [u8]) -> Vec<u8> {
+    let made: Vec<u8> = std.bytes.of_str("glTF")
+    let whole = [2u64, 28 + text.len() + bin.len(), text.len()]
+    for number in whole { for k in 0u64..4 { made.push((number >> k * 8 & 255).to_u8()) } }
+    for byte in std.bytes.of_str("JSON$text") { made.push(byte) }
+    for k in 0u64..4 { made.push((bin.len() >> k * 8 & 255).to_u8()) }
+    for byte in std.bytes.of_str("BIN\0") { made.push(byte) }
+    for byte in bin { made.push(byte) }
+    made
+}

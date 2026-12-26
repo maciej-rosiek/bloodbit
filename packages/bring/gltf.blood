@@ -1,0 +1,265 @@
+/// glTF, GLB and VRM without another program. Files packed with Draco, meshopt or KTX2 go to `bloodbit-read`.
+namespace bring
+
+const MOST_CORNERS: u64 = 20000000
+const MOST_NODES: u64 = 100000
+const MOST_PICTURES: u64 = 512
+const MOST_KEYS: u64 = 20000000
+const MOST_MOVES: u64 = 60000000
+const MOST_FILE: u64 = 1073741824
+/// A list without bytes of its own is all zeros, so a small file could ask for any length.
+const MOST_ZEROS: u64 = 1000000
+
+/// What this reader understands, or leaves out with a better word than the name.
+const KNOWN: [str; 12] = ["KHR_texture_transform", "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_materials_pbrSpecularGlossiness", "KHR_draco_mesh_compression",
+    "EXT_meshopt_compression", "KHR_meshopt_compression", "KHR_mesh_quantization", "KHR_texture_basisu", "EXT_texture_webp", "KHR_materials_transmission", "KHR_lights_punctual"]
+
+fn wrong(what: str) -> assets.Broken { assets.Broken { what: what.clone() } }
+
+/// A number of the file; what is none counts as 0.
+fn finite(value: f32) -> f32 { if value.is_nan() || value.is_infinite() { 0.0 } else { value } }
+
+/// The text of the file as one flat list. A thing is a number in it, 0 is the whole file, and `below` and `next` lead to the things in it.
+struct Leaf { key: str = "", word: str = "", number: Option<f64> = .None, yes: bool = false, below: u32 = 0, next: u32 = 0 }
+
+struct Text { all: Vec<Leaf> = [] }
+
+fn Text.take(mut me: Text, node: std.json.DocNode, key: str) -> u32 {
+    let at = me.all.len()
+    me.all.push(Leaf { key: key.clone(), word: node.as_str() ?? "", number: node.as_f64(), yes: node.as_bool() ?? false })
+    let last: u64 = 0
+    if node.is_array() {
+        let each = node.elems()
+        while each.next(node) is .Some(one) { let made = me.take(one, ""); me.hang(at, last, made); last = made.to_u64() }
+    } else if node.is_object() {
+        let each = node.fields()
+        while each.next(node) is .Some(one) { let made = me.take(one.value, one.key_str()); me.hang(at, last, made); last = made.to_u64() }
+    }
+    at.to_u32()
+}
+
+fn Text.hang(mut me: Text, at: u64, last: u64, made: u32) { if last == 0 { me.all[at].below = made } else { me.all[last].next = made } }
+
+/// The things right below one.
+fn below_of(t: Text, node: u32) -> Vec<u32> {
+    let made: Vec<u32> = []
+    let at = t.all[node.to_u64()].below
+    while at != 0 { made.push(at); at = t.all[at.to_u64()].next }
+    made
+}
+
+fn get_of(t: Text, node: u32, name: str) -> Option<u32> {
+    let at = t.all[node.to_u64()].below
+    while at != 0 { if t.all[at.to_u64()].key == name { return .Some(at) }; at = t.all[at.to_u64()].next }
+    .None
+}
+
+fn things(t: Text, node: u32, name: str) -> Vec<u32> { below_of(t, get_of(t, node, name) ?? return []) }
+
+fn real_of(t: Text, node: u32, name: str, otherwise: f32) -> f32 { finite((t.all[(get_of(t, node, name) ?? return otherwise).to_u64()].number ?? return otherwise).to_f32()) }
+
+/// A whole number, also when a program wrote it as 3.0.
+fn whole_of(t: Text, node: u32) -> Option<u64> {
+    let number = t.all[node.to_u64()].number ?? return .None
+    if number < 0.0 || number > 1.0e15 { .None } else { .Some(number.to_u64()) }
+}
+
+/// The number of another thing in the file, which has to be there.
+fn part_of(t: Text, node: u32, name: str, count: u64) -> Option<u64> fails { assets.Broken } { .Some(known_place(t, get_of(t, node, name) ?? return .None, count)?) }
+
+fn known_place(t: Text, node: u32, count: u64) -> u64 fails { assets.Broken } {
+    let at = whole_of(t, node) ?? fail wrong("it names a part in a wrong way")
+    if at >= count { fail wrong("it names a part that is not there") }
+    at
+}
+
+fn count_of(t: Text, node: u32, name: str, otherwise: u64) -> u64 fails { assets.Broken } { whole_of(t, get_of(t, node, name) ?? return otherwise) ?? fail wrong("a size in it is none") }
+
+fn word_of(t: Text, node: u32, name: str) -> str { t.all[(get_of(t, node, name) ?? return "").to_u64()].word.clone() }
+fn yes_of(t: Text, node: u32, name: str) -> bool { t.all[(get_of(t, node, name) ?? return false).to_u64()].yes }
+fn more_of(t: Text, node: u32, name: str) -> Option<u32> { get_of(t, get_of(t, node, "extensions") ?? return .None, name) }
+fn named_or(name: str, otherwise: str) -> str { if name == "" { otherwise.clone() } else { name.clone() } }
+
+/// Writes the numbers of a list over the ones that are there.
+fn numbers_of(t: Text, node: u32, name: str, mut into: [f32]) fails { assets.Broken } {
+    let list = below_of(t, get_of(t, node, name) ?? return)
+    if list.len() != into.len() { fail wrong("a list in it has a wrong length") }
+    for i in 0..list.len() { into[i] = finite((t.all[list[i].to_u64()].number ?? fail wrong("a list in it has no numbers")).to_f32()) }
+}
+
+@derive(Copy) struct View { buffer: u64, from_: u64, size: u64, stride: u64 }
+
+/// Numbers that lie in a buffer: `wide` of them for each corner, key or bone. `sparse` holds other values for a few.
+@derive(Copy) struct Sparse { count: u64, places: u64, places_at: u64, places_kind: u64, values: u64, values_at: u64 }
+@derive(Copy) struct List { view: Option<u64>, at: u64, kind: u64, normal: bool, count: u64, wide: u64, sparse: Option<Sparse> }
+
+fn size_of_kind(kind: u64) -> u64 { match kind { 5120 | 5121 => 1, 5122 | 5123 => 2, 5125 | 5126 => 4, _ => 0 } }
+
+struct Buffers { all: Vec<Vec<u8>>, views: Vec<View>, lists: Vec<List> }
+
+/// One number at a place, as a fraction when it is a `normal` one.
+fn number_in(b: [u8], at: u64, kind: u64, normal: bool) -> f32 {
+    match kind {
+        5126 => finite(std.f32.from_bits(std.bytes.load_u32_le(b, at)))
+        5125 => std.bytes.load_u32_le(b, at).to_f32()
+        5123 => { let n = (b[at].to_u32() | b[at + 1].to_u32() << 8).to_f32(); if normal { n / 65535.0 } else { n } }
+        5122 => { let n = (b[at].to_u32() | b[at + 1].to_u32() << 8).to_i32(); let n = (if n > 32767 { n - 65536 } else { n }).to_f32(); if normal { n / 32767.0 } else { n } }
+        5121 => { let n = b[at].to_f32(); if normal { n / 255.0 } else { n } }
+        _ => { let n = b[at].to_i32(); let n = (if n > 127 { n - 256 } else { n }).to_f32(); if normal { n / 127.0 } else { n } }
+    }
+}
+
+fn whole_in(b: [u8], at: u64, kind: u64) -> u32 { match kind { 5125 => std.bytes.load_u32_le(b, at), 5123 => b[at].to_u32() | b[at + 1].to_u32() << 8, _ => b[at].to_u32() } }
+
+/// Where `count` things of `size` bytes lie in a view: the first byte and the step to the next.
+fn Buffers.span(me: Buffers, view: u64, at: u64, size: u64, count: u64, packed: bool) -> (u64, u64) fails { assets.Broken } {
+    let from_ = me.views[view]
+    let step = if packed || from_.stride == 0 { size } else { from_.stride }
+    if count > 0 && (count > MOST_FILE || step > MOST_FILE || at > from_.size || (count - 1) * step + size > from_.size - at) { fail wrong("a list in it is longer than its bytes") }
+    (from_.from_ + at, step)
+}
+
+/// The numbers of a list, one after the other.
+fn Buffers.numbers(me: Buffers, which: u64) -> Vec<f32> fails { assets.Broken } {
+    let list = me.lists[which]
+    let part = size_of_kind(list.kind)
+    let made: Vec<f32> = Vec.with_capacity(list.count * list.wide)
+    if list.view is .Some(view) {
+        let (from_, step) = me.span(view, list.at, part * list.wide, list.count, false)?
+        let b: [u8] = me.all[me.views[view].buffer]
+        for i in 0..list.count { for k in 0..list.wide { made.push(number_in(b, from_ + i * step + k * part, list.kind, list.normal)) } }
+    } else { for _ in 0..list.count * list.wide { made.push(0.0) } }
+    if list.sparse is .Some(other) {
+        let (places, step) = me.span(other.places, other.places_at, size_of_kind(other.places_kind), other.count, true)?
+        let (values, _) = me.span(other.values, other.values_at, part * list.wide, other.count, true)?
+        let (p, v): ([u8], [u8]) = (me.all[me.views[other.places].buffer], me.all[me.views[other.values].buffer])
+        for i in 0..other.count {
+            let place = whole_in(p, places + i * step, other.places_kind).to_u64()
+            if place >= list.count { fail wrong("a list in it changes a value that is not there") }
+            for k in 0..list.wide { made[place * list.wide + k] = number_in(v, values + (i * list.wide + k) * part, list.kind, list.normal) }
+        }
+    }
+    made
+}
+
+fn Buffers.indices(me: Buffers, which: u64) -> Vec<u32> fails { assets.Broken } {
+    let list = me.lists[which]
+    if list.count > MOST_CORNERS * 6 { fail wrong("too many triangles") }
+    if list.wide != 1 || !(list.kind == 5121 || list.kind == 5123 || list.kind == 5125) { fail wrong("its triangles are no whole numbers") }
+    if list.sparse is .Some(_) { return [one.to_u32() for one in me.numbers(which)?] }
+    let view = list.view ?? return Vec.filled(list.count, 0u32)
+    let (from_, step) = me.span(view, list.at, size_of_kind(list.kind), list.count, false)?
+    let b: [u8] = me.all[me.views[view].buffer]
+    let made: Vec<u32> = Vec.with_capacity(list.count)
+    for i in 0..list.count { made.push(whole_in(b, from_ + i * step, list.kind)) }
+    made
+}
+
+/// The text of a GLB file and the bytes behind it. A `.gltf` file is all text.
+fn chunks_of(bytes: [u8]) -> ([u8], [u8]) fails { assets.Broken } {
+    if !begins(bytes, "glTF") { return (bytes, bytes[0..0]) }
+    let short = wrong("it ends too early")
+    if bytes.len() < 20 { fail short }
+    if std.bytes.load_u32_le(bytes, 4) != 2 { fail wrong("this version of glTF has no reader") }
+    let end = std.bytes.load_u32_le(bytes, 8).to_u64()
+    let size = std.bytes.load_u32_le(bytes, 12).to_u64()
+    if end > bytes.len() || end < 20 || size > end - 20 { fail short }
+    if !begins(bytes, "JSON", 16) { fail wrong("it has no text") }
+    let text = bytes[20..20 + size]
+    while text.len() > 0 && (text[text.len() - 1] == 0 || text[text.len() - 1] == ' ') { text = text[0..text.len() - 1] }
+    let at = 20 + size
+    if end - at < 8 { return (text, bytes[0..0]) }
+    let rest = std.bytes.load_u32_le(bytes, at).to_u64()
+    if rest > end - at - 8 { fail short }
+    (text, if begins(bytes, "BIN", at + 4) { bytes[at + 8..at + 8 + rest] } else { bytes[0..0] })
+}
+
+/// The bytes in an address that begins with `data:`.
+fn data_of(address: str) -> Vec<u8> fails { assets.Broken } {
+    let comma = address.find(",") ?? fail wrong("it is not base64")
+    if !address[0..comma].ends_with(";base64") { fail wrong("it is not base64") }
+    std.enc.base64_decode_vec_with(std.bytes.of_str(address)[comma + 1..address.len()], .Standard, .Lenient) ?? fail wrong("its base64 is broken")
+}
+
+/// Finds a file that belongs to the asset: where its name says, or by its name alone somewhere below the folder. Nothing outside of it is read.
+fn find_beside(folder: str, name: str) -> Option<str> needs { std.sys.Fs } {
+    let name = name.replace("\\", "/")
+    let home = slashes(std.sys.Fs.resolve(folder) ?? return .None)
+    if stays_inside(name) {
+        let whole = "$folder/$name"
+        let there = try { std.sys.Fs.stat(whole)?.kind == .File } catch { _ => false }
+        if there && slashes(std.sys.Fs.resolve(whole) ?? "").starts_with("$home/") { return .Some(whole) }
+    }
+    let wanted = file_of(name).lower()
+    if wanted == "" { return .None }
+    let open: Vec<str> = [folder.clone()]
+    let best: Option<str> = .None
+    let tried: u64 = 0
+    while open.len() > 0 {
+        let here = open.pop() ?? break
+        for one in std.sys.Fs.list(here) ?? [] {
+            tried += 1
+            if tried > 20000 { return best }
+            let path = "$here/${one.name}"
+            if one.kind == .Dir { open.push(path) } else if one.kind == .File && one.name.lower() == wanted && path < (best ?? "$path ") { best = .Some(path) }
+        }
+    }
+    best
+}
+
+fn bytes_beside(folder: str, address: str) -> Vec<u8> needs { std.sys.Fs } fails { assets.Broken } {
+    let path = find_beside(folder, unquoted(address)) ?? fail wrong("the file is not there")
+    if (std.sys.Fs.stat(path) ?? fail wrong("the file is not there")).len > MOST_FILE { fail wrong("the file is larger than 1 GB") }
+    std.sys.Fs.read(path) ?? fail wrong("the file cannot be read")
+}
+
+fn read_list(t: Text, one: u32, views: u64) -> List fails { assets.Broken } {
+    let wide: u64 = match word_of(t, one, "type") { "SCALAR" => 1, "VEC2" => 2, "VEC3" => 3, "VEC4" => 4, "MAT4" => 16, "MAT2" => 4, "MAT3" => 9, _ => fail wrong("a list in it is of no known kind") }
+    let kind = count_of(t, one, "componentType", 0)?
+    if size_of_kind(kind) == 0 { fail wrong("a list in it is of no known kind") }
+    let made = List { view: part_of(t, one, "bufferView", views)?, at: count_of(t, one, "byteOffset", 0)?, kind, normal: yes_of(t, one, "normalized"), count: count_of(t, one, "count", 0)?, wide, sparse: .None }
+    if made.count > MOST_FILE { fail wrong("a list in it is too long") }
+    let other = get_of(t, one, "sparse") ?? return made
+    let (places, values) = (get_of(t, other, "indices") ?? fail wrong("a list in it is broken"), get_of(t, other, "values") ?? fail wrong("a list in it is broken"))
+    let kind = count_of(t, places, "componentType", 0)?
+    if !(kind == 5121 || kind == 5123 || kind == 5125) { fail wrong("a list in it is of no known kind") }
+    made.sparse = .Some(Sparse { count: count_of(t, other, "count", 0)?, places: part_of(t, places, "bufferView", views)? ?? fail wrong("a list in it is broken"), places_at: count_of(t, places, "byteOffset", 0)?, places_kind: kind,
+        values: part_of(t, values, "bufferView", views)? ?? fail wrong("a list in it is broken"), values_at: count_of(t, values, "byteOffset", 0)? })
+    made
+}
+
+fn Buffers.read(t: Text, file: u32, inside: [u8], folder: str) -> Buffers needs { std.sys.Fs } fails { assets.Broken } {
+    let made = Buffers { all: [], views: [], lists: [] }
+    let whole: u64 = 0
+    for one in things(t, file, "buffers") {
+        let size = count_of(t, one, "byteLength", 0)?
+        let address = word_of(t, one, "uri")
+        let bytes = if address.starts_with("data:") { data_of(address)? } else if address != "" {
+            try { bytes_beside(folder, address)? } catch { assets.Broken { what } => fail wrong(if what == "the file is not there" { "the .bin file that belongs to it is missing" } else { "its buffers cannot be read" }) }
+        } else if made.all.len() == 0 { inside.to_vec() } else { [] }
+        whole += bytes.len()
+        if bytes.len() < size || whole > MOST_FILE { fail wrong("its buffers cannot be read") }
+        made.all.push(move bytes)
+    }
+    for one in things(t, file, "bufferViews") {
+        let buffer = part_of(t, one, "buffer", made.all.len())? ?? fail wrong("it names a part that is not there")
+        let view = View { buffer, from_: count_of(t, one, "byteOffset", 0)?, size: count_of(t, one, "byteLength", 0)?, stride: count_of(t, one, "byteStride", 0)? }
+        let room = made.all[buffer].len()
+        if view.from_ > room || view.size > room - view.from_ { fail wrong("a part of its bytes is missing") }
+        made.views.push(view)
+    }
+    for one in things(t, file, "accessors") {
+        let list = read_list(t, one, made.views.len())?
+        if list.view is .Some(view) { let _ = made.span(view, list.at, size_of_kind(list.kind) * list.wide, list.count, false)? } else if list.count > MOST_ZEROS { fail wrong("a list in it is longer than its bytes") }
+        made.lists.push(list)
+    }
+    made
+}
+
+/// Whether a part of the file is packed in a way that only `bloodbit-read` knows.
+fn is_packed(t: Text, file: u32) -> bool {
+    for one in things(t, file, "bufferViews") { if more_of(t, one, "EXT_meshopt_compression") is .Some(_) || more_of(t, one, "KHR_meshopt_compression") is .Some(_) { return true } }
+    for one in things(t, file, "textures") { if more_of(t, one, "KHR_texture_basisu") is .Some(_) { return true } }
+    for mesh in things(t, file, "meshes") { for one in things(t, mesh, "primitives") { if more_of(t, one, "KHR_draco_mesh_compression") is .Some(_) { return true } } }
+    false
+}

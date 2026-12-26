@@ -13,6 +13,12 @@ fn own_picture(bytes: [u8]) -> bool {
 
 /// The picture with sides that are powers of two and not longer than `most`.
 fn take_picture(bytes: [u8], name: str, most: u32) -> RawPicture fails { assets.Broken } {
+    let picture = whole_picture(bytes, name)?
+    picture.fit(most)
+    picture
+}
+
+fn whole_picture(bytes: [u8], name: str) -> RawPicture fails { assets.Broken } {
     let read = if is_tga(bytes) { read_tga(bytes)? } else {
         try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch {
             image.Error.PixelLimit { .. } => fail assets.Broken { what: TOO_LARGE }
@@ -22,9 +28,7 @@ fn take_picture(bytes: [u8], name: str, most: u32) -> RawPicture fails { assets.
     }
     if read.w > MOST_SIDE || read.h > MOST_SIDE { fail assets.Broken { what: TOO_LARGE } }
     let (width, height) = (read.w, read.h)
-    let picture = RawPicture { name: name.clone(), width, height, first_width: width, first_height: height, wide_range: false, pixels: move read.pixels }
-    picture.fit(most)
-    picture
+    RawPicture { name: name.clone(), width, height, first_width: width, first_height: height, wide_range: false, pixels: move read.pixels }
 }
 
 fn good_side(side: u32, most: u32) -> u32 {
@@ -57,12 +61,13 @@ fn all_below(from_: u32, to: u32) -> Vec<Below> {
     } for i in 0..to]
 }
 
-/// The new pixels are means of the old ones, taken as light.
-fn RawPicture.fit(mut me: RawPicture, most: u32) {
+/// The new pixels are means of the old ones. Colours are taken as light; numbers, such as those of a normal map, stay as they are.
+fn RawPicture.fit(mut me: RawPicture, most: u32, colours: bool = true) {
     let (width, height) = (good_side(me.width, most).to_u64(), good_side(me.height, most).to_u64())
     let (wide, high) = (me.width.to_u64(), me.height.to_u64())
     if width == wide && height == high { return }
-    let light = [std.f32.pow(i.to_f32() / 255.0, 2.2) for i in 0u32..256]
+    let bend: f32 = if colours { 2.2 } else { 1.0 }
+    let light = [std.f32.pow(i.to_f32() / 255.0, bend) for i in 0u32..256]
     let across = all_below(me.width, width.to_u32())
     let rows: Vec<f32> = Vec.filled(width * high * 4, 0.0)
     for y in 0..high { for x in 0..width {
@@ -80,7 +85,7 @@ fn RawPicture.fit(mut me: RawPicture, most: u32) {
     for y in 0..height { for x in 0..width {
         let sum = [0.0f32; 4]
         for k in 0..down[y].parts.len() { for c in 0..4 { sum[c] += rows[((down[y].first + k) * width + x) * 4 + c] * down[y].parts[k] } }
-        for c in 0..4 { pixels[(y * width + x) * 4 + c] = geo.clamp((if c < 3 { std.f32.pow(sum[c], 1.0 / 2.2) } else { sum[c] }) * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+        for c in 0..4 { pixels[(y * width + x) * 4 + c] = geo.clamp((if c < 3 { std.f32.pow(sum[c], 1.0 / bend) } else { sum[c] }) * 255.0 + 0.5, 0.0, 255.0).to_u8() }
     } }
     me.pixels = move pixels
     me.width = width.to_u32()

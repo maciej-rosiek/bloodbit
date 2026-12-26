@@ -28,7 +28,7 @@ repository, and never in a game.
 
 | Work | Licence | For |
 | --- | --- | --- |
-| [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 | MIT | glTF, GLB |
+| [cgltf](https://github.com/jkuhlmann/cgltf) 1.15 | MIT | glTF and GLB that are packed |
 | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 | MIT or public domain | FBX, OBJ |
 | [Draco](https://github.com/google/draco) 1.5.9 | Apache 2.0 | packed meshes in glTF |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | packed meshes in glTF |

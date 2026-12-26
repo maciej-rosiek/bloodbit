@@ -1,0 +1,405 @@
+/// Makes the plain form of a model from the text and the buffers of a glTF file.
+namespace bring
+
+/// What is made so far. `pictures` and `parts` say where a picture or a piece of a mesh went, by its number in the file; `.None` was left out.
+struct Reading { raw: Raw, buffers: Buffers, folder: str, most: u32, colours: Vec<bool>, pictures: std.Map<u64, Option<u32>>, parts: std.Map<u64, Option<u32>>, corners: u64 = 0, triangles: u64 = 0, keys: u64 = 0, moves: u64 = 0, foreign: bool = false }
+
+/// Kinds of pictures that only `bloodbit-read` knows.
+fn foreign_picture(bytes: [u8]) -> bool {
+    for sign in ["DDS ", "#?", "GIF8", "8BPS", "v/1"] { if begins(bytes, sign) { return true } }
+    begins(bytes, "KTX", 1)
+}
+
+fn Reading.picture(mut me: Reading, t: Text, images: [u32], at: u64) -> Option<u32> needs { std.sys.Fs } fails { assets.Broken } {
+    if me.pictures.lookup(at) is .Some(old) { return old }
+    let image = images[at]
+    let address = word_of(t, image, "uri")
+    let inside = address.starts_with("data:")
+    let name = named_or(word_of(t, image, "name"), if address != "" && !inside { ending_of(file_of(address)).1 } else { "picture ${me.raw.pictures.len() + 1}" })
+    let made: Option<u32> = try {
+        let bytes = if part_of(t, image, "bufferView", me.buffers.views.len())? is .Some(view) {
+            let view = me.buffers.views[view]
+            me.buffers.all[view.buffer].view_of()[view.from_..view.from_ + view.size].to_vec()
+        } else if inside { data_of(address)? } else if address != "" { bytes_beside(me.folder, address)? } else { fail wrong("it has no bytes") }
+        if foreign_picture(bytes) { me.foreign = true }
+        if !own_picture(bytes) { fail wrong("this kind of picture has no reader") }
+        if me.raw.pictures.len() >= MOST_PICTURES { fail wrong("more than 512 pictures") }
+        let picture = whole_picture(bytes, name)?
+        picture.fit(me.most, me.colours[at])
+        me.raw.pictures.push(move picture)
+        .Some((me.raw.pictures.len() - 1).to_u32())
+    } catch { assets.Broken { what } => { me.raw.note("left out the picture \"$name\": $what"); .None } }
+    me.pictures.insert(at, made)
+    made
+}
+
+/// Which images hold colours, so that they shrink as light does.
+fn colours_of(t: Text, file: u32) -> Vec<bool> {
+    let (textures, images) = (things(t, file, "textures"), things(t, file, "images"))
+    let made: Vec<bool> = Vec.filled(images.len(), false)
+    for one in things(t, file, "materials") {
+        for from_ in [get_of(t, one, "pbrMetallicRoughness"), more_of(t, one, "KHR_materials_pbrSpecularGlossiness"), .Some(one)] { for name in ["baseColorTexture", "diffuseTexture", "emissiveTexture"] {
+            let at = whole_of(t, get_of(t, get_of(t, from_ ?? continue, name) ?? continue, "index") ?? continue) ?? continue
+            if at >= textures.len() { continue }
+            for source in [Option.Some(textures[at]), more_of(t, textures[at], "EXT_texture_webp")] {
+                let image = whole_of(t, get_of(t, source ?? continue, "source") ?? continue) ?? continue
+                if image < images.len() { made[image] = true }
+            }
+        } }
+    }
+    made
+}
+
+/// The texture of a material, for one of its values.
+fn Reading.layer(mut me: Reading, t: Text, file: u32, from_: u32, name: str, mut to: RawMaterial, slot: Slot, channel: u32 = 0, inverted: bool = false) -> bool needs { std.sys.Fs } fails { assets.Broken } {
+    let view = get_of(t, from_, name) ?? return false
+    let (textures, images) = (things(t, file, "textures"), things(t, file, "images"))
+    let texture = textures[part_of(t, view, "index", textures.len())? ?? return false]
+    let found: Option<u32> = .None
+    if more_of(t, texture, "EXT_texture_webp") is .Some(other) { if part_of(t, other, "source", images.len())? is .Some(at) { found = me.picture(t, images, at)? } }
+    if found is .None { if part_of(t, texture, "source", images.len())? is .Some(at) { found = me.picture(t, images, at)? } }
+    let layer = Layer { slot, picture: found ?? return true, channel, inverted, uv: std.num.min(count_of(t, view, "texCoord", 0)?, 9).to_u32() }
+    if more_of(t, view, "KHR_texture_transform") is .Some(moved) {
+        let (offset, scale) = ([0.0f32; 2], [1.0f32; 2])
+        numbers_of(t, moved, "offset", mut offset)?
+        numbers_of(t, moved, "scale", mut scale)?
+        layer.offset = geo.vec2(offset[0], offset[1])
+        layer.scale = geo.vec2(scale[0], scale[1])
+        layer.turn = real_of(t, moved, "rotation", 0.0)
+        layer.uv = std.num.min(count_of(t, moved, "texCoord", layer.uv.to_u64())?, 9).to_u32()
+    }
+    let samplers = things(t, file, "samplers")
+    if part_of(t, texture, "sampler", samplers.len())? is .Some(at) {
+        if count_of(t, samplers[at], "magFilter", 0)? == 9728 { to.sharp = true }
+        if count_of(t, samplers[at], "wrapS", 10497)? != 10497 || count_of(t, samplers[at], "wrapT", 10497)? != 10497 { me.raw.note("pictures that end at their edge repeat now") }
+    }
+    to.layers.push(layer)
+    true
+}
+
+fn Reading.material(mut me: Reading, t: Text, file: u32, one: u32) needs { std.sys.Fs } fails { assets.Broken } {
+    let to = RawMaterial { name: named_or(word_of(t, one, "name"), "material ${me.raw.materials.len() + 1}"), roughness: 1.0, metal: 1.0 }
+    let (colour, glow) = ([1.0f32; 4], [0.0f32; 3])
+    if get_of(t, one, "pbrMetallicRoughness") is .Some(now) {
+        numbers_of(t, now, "baseColorFactor", mut colour)?
+        to.roughness = real_of(t, now, "roughnessFactor", 1.0)
+        to.metal = real_of(t, now, "metallicFactor", 1.0)
+        let _ = me.layer(t, file, now, "baseColorTexture", mut to, .Colour)?
+        let _ = me.layer(t, file, now, "metallicRoughnessTexture", mut to, .Roughness, 1)?
+        let _ = me.layer(t, file, now, "metallicRoughnessTexture", mut to, .Metal, 2)?
+    } else if more_of(t, one, "KHR_materials_pbrSpecularGlossiness") is .Some(old) {
+        numbers_of(t, old, "diffuseFactor", mut colour)?
+        to.metal = 0.0
+        to.roughness = 1.0 - real_of(t, old, "glossinessFactor", 1.0)
+        let _ = me.layer(t, file, old, "diffuseTexture", mut to, .Colour)?
+        if me.layer(t, file, old, "specularGlossinessTexture", mut to, .Roughness, 3, true)? { to.roughness = 1.0 }
+        me.raw.note("the old kind of material with specular and glossiness became colour and roughness")
+    }
+    if me.layer(t, file, one, "normalTexture", mut to, .Normal)? { to.normal_depth = real_of(t, get_of(t, one, "normalTexture") ?? one, "scale", 1.0) }
+    let _ = me.layer(t, file, one, "occlusionTexture", mut to, .Occlusion)?
+    let _ = me.layer(t, file, one, "emissiveTexture", mut to, .Glow)?
+    numbers_of(t, one, "emissiveFactor", mut glow)?
+    to.emission = geo.rgb(glow[0], glow[1], glow[2])
+    if more_of(t, one, "KHR_materials_emissive_strength") is .Some(strong) { to.energy = real_of(t, strong, "emissiveStrength", 1.0) }
+    match word_of(t, one, "alphaMode") { "BLEND" => to.clear = true, "MASK" => to.cutoff = real_of(t, one, "alphaCutoff", 0.5), _ => {} }
+    if more_of(t, one, "KHR_materials_transmission") is .Some(glass) {
+        let through = real_of(t, glass, "transmissionFactor", 0.0)
+        if through > 0.0 {
+            to.clear = true
+            colour[3] = std.f32.min(colour[3], 1.0 - 0.75 * through)
+            me.raw.note("glass became a clear material")
+        }
+    }
+    to.colour = geo.rgba(colour[0], colour[1], colour[2], colour[3])
+    to.both_sides = yes_of(t, one, "doubleSided")
+    to.unlit = more_of(t, one, "KHR_materials_unlit") is .Some(_)
+    me.raw.materials.push(move to)
+}
+
+/// `TEXCOORD_1` is the second list of its kind.
+fn kind_of_list(name: str) -> (str, u64) {
+    let at = name.find("_") ?? return (name.clone(), 0)
+    (name[0..at].clone(), std.num.parse_u64(name[at + 1..name.len()]) ?? 0)
+}
+
+/// A list with one entry for each corner.
+fn Reading.corner_list(me: Reading, t: Text, node: u32, corners: u64) -> (Vec<f32>, u64) fails { assets.Broken } {
+    let which = known_place(t, node, me.buffers.lists.len())?
+    if me.buffers.lists[which].count != corners { fail wrong("the lists of corners have different lengths") }
+    (me.buffers.numbers(which)?, me.buffers.lists[which].wide)
+}
+
+fn put(from_: [f32], wide: u64, mut to: Vec<f32>, at: u64, most: u64) {
+    let many = std.num.min(wide, most)
+    for i in 0..from_.len() / wide { for k in 0..many { to[i * RAW_CORNER + at + k] = from_[i * wide + k] } }
+}
+
+/// The corners of the triangles, from a strip or a fan too.
+fn triangles_of(given: [u32], mode: u64) -> Vec<u32> {
+    let made: Vec<u32> = []
+    if mode == 4 { return given[0..given.len() / 3 * 3].to_vec() }
+    for i in 2..given.len() {
+        let (a, b, c) = (if mode == 6 { given[0] } else { given[i - 2] }, given[i - 1], given[i])
+        if mode == 5 && i % 2 == 1 { made.push(b); made.push(a) } else { made.push(a); made.push(b) }
+        made.push(c)
+    }
+    made
+}
+
+fn Reading.part(mut me: Reading, t: Text, mesh: u32, name: str, one: u32, materials: u64) -> Option<u32> fails { assets.Broken } {
+    let mode = count_of(t, one, "mode", 4)?
+    if mode < 4 || mode > 6 { me.raw.note("left out points and lines"); return .None }
+    let to = RawPart { name: name.clone() }
+    if part_of(t, one, "material", materials)? is .Some(at) { to.material = .Some(at.to_u32()) }
+    let lists = get_of(t, one, "attributes") ?? return .None
+    let corners = me.buffers.lists[part_of(t, lists, "POSITION", me.buffers.lists.len())? ?? return .None].count
+    if corners == 0 { return .None }
+    me.corners += corners
+    if me.corners > MOST_CORNERS { fail wrong("more than 20 million corners") }
+    to.numbers = Vec.filled(corners * RAW_CORNER, 0.0)
+    for i in 0..corners { for k in 10u64..14 { to.numbers[i * RAW_CORNER + k] = 1.0 } }
+    for list in below_of(t, lists) {
+        let (kind, number) = kind_of_list(t.all[list.to_u64()].key)
+        let (values, wide) = me.corner_list(t, list, corners)?
+        match (kind, number) {
+            ("POSITION", _) => put(values, wide, mut to.numbers, 0, 3)
+            ("NORMAL", _) => { put(values, wide, mut to.numbers, 3, 3); to.normals = true }
+            ("TEXCOORD", 0) => { put(values, wide, mut to.numbers, 6, 2); to.uvs = true }
+            ("TEXCOORD", 1) => put(values, wide, mut to.numbers, 8, 2)
+            ("COLOR", 0) => { put(values, wide, mut to.numbers, 10, 4); to.colours = true }
+            ("JOINTS", 0) => { put(values, wide, mut to.numbers, 14, 4); to.skinned = true }
+            ("JOINTS", _) => me.raw.note("only the first 4 bones move a corner")
+            ("WEIGHTS", 0) => put(values, wide, mut to.numbers, 18, 4)
+            _ => {}
+        }
+    }
+    let given = if part_of(t, one, "indices", me.buffers.lists.len())? is .Some(at) { me.buffers.indices(at)? } else { [i.to_u32() for i in 0..corners] }
+    to.indices = triangles_of(given, mode)
+    me.triangles += to.indices.len() / 3
+    if me.triangles > MOST_CORNERS * 6 { fail wrong("too many triangles") }
+    for index in to.indices { if index.to_u64() >= corners { fail wrong("a triangle names a corner that is not there") } }
+    me.shapes(t, mesh, things(t, one, "targets"), corners, mut to)?
+    me.raw.parts.push(move to)
+    .Some((me.raw.parts.len() - 1).to_u32())
+}
+
+/// What a mesh can change into. Only corners that move are kept.
+fn Reading.shapes(mut me: Reading, t: Text, mesh: u32, targets: [u32], corners: u64, mut to: RawPart) fails { assets.Broken } {
+    if targets.len() == 0 { return }
+    me.moves += targets.len() * corners * 6
+    if targets.len() > assets.MOST_SHAPES || me.moves > MOST_MOVES { me.raw.note("left out the shapes of a mesh: there are too many"); return }
+    let whole: Vec<f32> = Vec.filled(targets.len() * corners * 6, 0.0)
+    for s in 0..targets.len() {
+        for (name, first) in [("POSITION", 0u64), ("NORMAL", 3)] {
+            let (values, wide) = me.corner_list(t, get_of(t, targets[s], name) ?? continue, corners)?
+            if wide != 3 { fail wrong("a shape has lists that do not fit") }
+            for i in 0..corners { for k in 0u64..3 { whole[(s * corners + i) * 6 + first + k] = values[i * 3 + k] } }
+        }
+    }
+    for i in 0..corners {
+        let moves = false
+        for s in 0..targets.len() { for k in 0u64..6 { if std.f32.abs(whole[(s * corners + i) * 6 + k]) > 0.000001 { moves = true } } }
+        if moves { to.moved.push(i.to_u32()) }
+    }
+    if to.moved.len() == 0 { return }
+    to.moves.corners = to.moved.len().to_u32()
+    let names: Vec<u32> = if get_of(t, mesh, "extras") is .Some(extras) { things(t, extras, "targetNames") } else { [] }
+    for s in 0..targets.len() {
+        to.moves.names.push(named_or(if s < names.len() { t.all[names[s].to_u64()].word.clone() } else { "" }, "shape ${s + 1}"))
+        for i in to.moved { for k in 0u64..6 { to.moves.numbers.push(whole[(s * corners + i.to_u64()) * 6 + k]) } }
+    }
+}
+
+/// Which nodes the first scene shows, and which node carries each.
+fn wanted_nodes(t: Text, file: u32, nodes: [u32], mut raw: Raw) -> (Vec<bool>, Vec<Option<u32>>) fails { assets.Broken } {
+    let above: Vec<Option<u32>> = Vec.filled(nodes.len(), Option.None)
+    let below: Vec<Vec<u64>> = []
+    for i in 0..nodes.len() {
+        let list = [known_place(t, one, nodes.len())? for one in things(t, nodes[i], "children")]
+        for child in list {
+            if above[child] is .Some(_) { fail wrong("a node in it hangs on two others") }
+            above[child] = .Some(i.to_u32())
+        }
+        below.push(move list)
+    }
+    let roots: Vec<u64> = []
+    for i in 0..nodes.len() { if above[i] is .None { roots.push(i) } }
+    if reached(roots, below).1 != nodes.len() { fail wrong("a node in it carries itself") }
+    let scenes = things(t, file, "scenes")
+    if scenes.len() > 1 { raw.note("took only the first of ${scenes.len()} scenes") }
+    if scenes.len() > 0 {
+        roots = []
+        for one in things(t, scenes[part_of(t, file, "scene", scenes.len())? ?? 0], "nodes") { roots.push(known_place(t, one, nodes.len())?) }
+    }
+    (reached(roots, below).0, above)
+}
+
+fn reached(roots: [u64], below: [Vec<u64>]) -> (Vec<bool>, u64) {
+    let seen: Vec<bool> = Vec.filled(below.len(), false)
+    let count: u64 = 0
+    let open = roots.to_vec()
+    while open.len() > 0 {
+        let one = open.pop() ?? break
+        if seen[one] { continue }
+        seen[one] = true
+        count += 1
+        for child in below[one] { open.push(child) }
+    }
+    (seen, count)
+}
+
+fn stand_of(t: Text, node: u32, mut to: RawNode) fails { assets.Broken } {
+    if get_of(t, node, "matrix") is .Some(_) {
+        let m = [0.0f32; 16]
+        numbers_of(t, node, "matrix", mut m)?
+        let basis = geo.Basis { x: geo.vec3(m[0], m[1], m[2]), y: geo.vec3(m[4], m[5], m[6]), z: geo.vec3(m[8], m[9], m[10]) }
+        to.at = geo.vec3(m[12], m[13], m[14])
+        to.size = geo.vec3(finite(basis.x.length()), finite(basis.y.length()), finite(basis.z.length()))
+        if basis.determinant() < 0.0 { to.size.x = -to.size.x }
+        if to.size.x == 0.0 { basis.x = geo.Vec3.RIGHT }
+        if to.size.y == 0.0 { basis.y = geo.Vec3.UP }
+        if to.size.z == 0.0 { basis.z = geo.Vec3.BACK }
+        let turn = geo.Quat.of_basis(basis)
+        to.turn = geo.quat(finite(turn.x), finite(turn.y), finite(turn.z), finite(turn.w))
+        return
+    }
+    let (at, turn, size) = ([0.0f32; 3], [0.0f32, 0.0, 0.0, 1.0], [1.0f32; 3])
+    numbers_of(t, node, "translation", mut at)?
+    numbers_of(t, node, "rotation", mut turn)?
+    numbers_of(t, node, "scale", mut size)?
+    to.at = geo.vec3(at[0], at[1], at[2])
+    to.turn = geo.quat(turn[0], turn[1], turn[2], turn[3])
+    to.size = geo.vec3(size[0], size[1], size[2])
+}
+
+fn Reading.nodes(mut me: Reading, t: Text, file: u32, nodes: [u32], meshes: [u32]) fails { assets.Broken } {
+    let (wanted, above) = wanted_nodes(t, file, nodes, mut me.raw)?
+    let (skins, materials) = (things(t, file, "skins").len(), me.raw.materials.len())
+    for i in 0..nodes.len() {
+        let to = RawNode { name: word_of(t, nodes[i], "name"), parent: above[i] }
+        stand_of(t, nodes[i], mut to)?
+        if part_of(t, nodes[i], "skin", skins)? is .Some(at) { to.skin = .Some(at.to_u32()) }
+        if more_of(t, nodes[i], "EXT_mesh_gpu_instancing") is .Some(_) { me.raw.note("left out copies made by EXT_mesh_gpu_instancing") }
+        if part_of(t, nodes[i], "mesh", meshes.len())? is .Some(at) && wanted[i] {
+            let pieces = things(t, meshes[at], "primitives")
+            let name = named_or(word_of(t, meshes[at], "name"), "mesh ${at + 1}")
+            for k in 0..pieces.len() {
+                let key = at << 32 | k
+                if me.parts.lookup(key) is .None {
+                    let made = me.part(t, meshes[at], if pieces.len() > 1 { "$name ${k + 1}" } else { name.clone() }, pieces[k], materials)?
+                    me.parts.insert(key, made)
+                }
+                if (me.parts.lookup(key) ?? .None) is .Some(part) { to.parts.push(part) }
+            }
+        }
+        me.raw.nodes.push(move to)
+    }
+}
+
+fn Reading.skin(mut me: Reading, t: Text, one: u32, nodes: u64) fails { assets.Broken } {
+    let made = assets.Skeleton {}
+    let rest = part_of(t, one, "inverseBindMatrices", me.buffers.lists.len())?
+    let joints = things(t, one, "joints")
+    if rest is .Some(at) { if me.buffers.lists[at].wide != 16 || me.buffers.lists[at].kind != 5126 || me.buffers.lists[at].count < joints.len() || me.buffers.lists[at].count > nodes + 1024 { fail wrong("a skin has no places for its bones") } }
+    let numbers = if rest is .Some(at) { me.buffers.numbers(at)? } else { [] }
+    for i in 0..joints.len() {
+        made.bones.push(known_place(t, joints[i], nodes)?.to_u32())
+        if numbers.len() == 0 { made.rest.push(geo.transform(geo.Basis { x: geo.Vec3.RIGHT, y: geo.Vec3.UP, z: geo.Vec3.BACK }, geo.Vec3.ZERO)); continue }
+        let m = numbers.view_of()[i * 16..i * 16 + 16]
+        made.rest.push(geo.transform(geo.Basis { x: geo.vec3(m[0], m[1], m[2]), y: geo.vec3(m[4], m[5], m[6]), z: geo.vec3(m[8], m[9], m[10]) }, geo.vec3(m[12], m[13], m[14])))
+    }
+    me.raw.skins.push(move made)
+}
+
+/// A curve becomes straight pieces, 30 in a second.
+fn straight(times: [f32], values: [f32], wide: u64) -> (Vec<f32>, Vec<f32>) fails { assets.Broken } {
+    let (new_times, new_values): (Vec<f32>, Vec<f32>) = ([], [])
+    for at in 0..times.len() {
+        let last = at + 1 == times.len()
+        let span = if last { 0.0 } else { times[at + 1] - times[at] }
+        let pieces: u64 = if last { 1 } else { geo.clamp(std.f32.ceil(span * 30.0), 1.0, 1000.0).to_u64() }
+        let here = (at * 3 + 1) * wide
+        if new_times.len() + pieces > MOST_KEYS / 4 { fail wrong("an animation in it is too long") }
+        for piece in 0..pieces {
+            let t = piece.to_f32() / pieces.to_f32()
+            let (t2, t3) = (t * t, t * t * t)
+            new_times.push(finite(times[at] + span * t))
+            for c in here..here + wide {
+                if piece == 0 { new_values.push(values[c]); continue }
+                new_values.push(finite((2.0 * t3 - 3.0 * t2 + 1.0) * values[c] + (t3 - 2.0 * t2 + t) * span * values[c + wide] + (3.0 * t2 - 2.0 * t3) * values[c + 3 * wide] + (t3 - t2) * span * values[c + 2 * wide]))
+            }
+        }
+    }
+    (new_times, new_values)
+}
+
+/// How many shapes the first piece of the mesh of a node has.
+fn shapes_of(t: Text, node: u32, meshes: [u32]) -> u64 fails { assets.Broken } {
+    let pieces = things(t, meshes[part_of(t, node, "mesh", meshes.len())? ?? return 0], "primitives")
+    if pieces.len() == 0 { 0 } else { things(t, pieces[0], "targets").len() }
+}
+
+fn Reading.clip(mut me: Reading, t: Text, one: u32, number: u64, nodes: [u32], meshes: [u32]) fails { assets.Broken } {
+    let clip = assets.Clip { name: named_or(word_of(t, one, "name"), "clip $number") }
+    let samplers = things(t, one, "samplers")
+    let some = false
+    for channel in things(t, one, "channels") {
+        let target = get_of(t, channel, "target") ?? continue
+        let limb = part_of(t, target, "node", nodes.len())? ?? continue
+        let sampler = samplers[part_of(t, channel, "sampler", samplers.len())? ?? continue]
+        let lists = me.buffers.lists.len()
+        let from_ = part_of(t, sampler, "input", lists)? ?? fail wrong("an animation has lists that do not fit")
+        let to = part_of(t, sampler, "output", lists)? ?? fail wrong("an animation has lists that do not fit")
+        let path = word_of(t, target, "path")
+        let shapes = if path == "weights" { shapes_of(t, nodes[limb], meshes)? } else { 0 }
+        let wide: u64 = match path { "translation" | "scale" => 3, "rotation" => 4, "weights" => shapes, _ => continue }
+        if wide == 0 || wide > assets.MOST_SHAPES { continue }
+        let way = word_of(t, sampler, "interpolation")
+        let curved = way == "CUBICSPLINE"
+        let steps = way == "STEP"
+        let (input, output) = (me.buffers.lists[from_], me.buffers.lists[to])
+        if input.count == 0 { continue }
+        me.keys += input.count * std.num.max(shapes, 1)
+        if me.keys > MOST_KEYS || input.wide != 1 || output.wide != (if shapes > 0 { 1 } else { wide }) || output.count != input.count * (if curved { 3 } else { 1 }) * std.num.max(shapes, 1) { fail wrong("an animation has lists that do not fit") }
+        let (times, values) = (me.buffers.numbers(from_)?, me.buffers.numbers(to)?)
+        if curved { let made = straight(times, values, wide)?; times = made.0.clone(); values = made.1.clone(); me.keys += times.len() * wide }
+        some = true
+        clip.length = std.f32.max(clip.length, times[times.len() - 1])
+        for s in 0..shapes {
+            let face = assets.Face { limb: limb.to_u32(), shape: s.to_u32(), steps, times: times.clone(), values: [values[at * shapes + s] for at in 0..times.len()] }
+            if face.fits() { clip.faces.push(move face) }
+        }
+        if shapes > 0 { continue }
+        let track = assets.Track { limb: limb.to_u32(), path: match path { "translation" => .Place, "rotation" => .Turn, _ => .Size }, steps, times, values }
+        if track.fits() { clip.tracks.push(move track) } else { me.raw.note("left out a broken track of the clip \"${clip.name}\"") }
+    }
+    if some { me.raw.clips.push(move clip) }
+}
+
+fn facts_of(t: Text, file: u32, mut raw: Raw) fails { assets.Broken } {
+    let about = get_of(t, file, "asset") ?? fail wrong("this is no glTF file, or it is broken")
+    for (name, field) in [("copyright", "copyright"), ("made with", "generator")] { let word = word_of(t, about, field); if word != "" { raw.facts.push((name.clone(), word)) } }
+    if get_of(t, about, "extras") is .Some(extras) { for name in ["author", "license", "source", "title"] { let word = word_of(t, extras, name); if word != "" { raw.facts.push((name.clone(), word)) } } }
+    for one in things(t, file, "extensionsUsed") { let name = t.all[one.to_u64()].word.clone(); let known = false; for old in KNOWN { if old == name { known = true } }; if !known && name != "" { raw.note("left out what $name adds") } }
+}
+
+/// The model of a glTF file, with pictures not longer than `most`. `.None`: a part of it is packed in a way that needs `bloodbit-read`.
+fn read_gltf(bytes: [u8], folder: str, most: u32) -> Option<Raw> needs { std.sys.Fs } fails { assets.Broken } {
+    let (text, inside) = chunks_of(bytes)?
+    let doc = std.json.Doc.parse_bytes(text) ?? fail wrong("this is no glTF file, or it is broken")
+    let t = Text {}
+    let file = t.take(doc.root(), "")
+    let raw = Raw {}
+    facts_of(t, file, mut raw)?
+    if is_packed(t, file) { return .None }
+    let (nodes, meshes) = (things(t, file, "nodes"), things(t, file, "meshes"))
+    if nodes.len() > MOST_NODES { fail wrong("more than 100000 nodes") }
+    let me = Reading { raw: move raw, buffers: Buffers.read(t, file, inside, folder)?, folder: folder.clone(), most, colours: colours_of(t, file), pictures: std.Map.new(), parts: std.Map.new() }
+    for one in things(t, file, "materials") { me.material(t, file, one)?; if me.foreign { return .None } }
+    me.nodes(t, file, nodes, meshes)?
+    if me.triangles == 0 { fail wrong("no triangles in it") }
+    for one in things(t, file, "skins") { me.skin(t, one, nodes.len())? }
+    let number: u64 = 0
+    for one in things(t, file, "animations") { number += 1; me.clip(t, one, number, nodes, meshes)? }
+    .Some(move me.raw)
+}
