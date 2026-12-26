@@ -15,7 +15,7 @@ fi
 [ ! -e "$to" ] || rm -r "$to"
 mkdir -p "$program" "$data"
 blood build "$name.main" --release -o "$program/$name"
-sh "$bloodbit/tools/data.sh" "$name" "$data"
+sh "$bloodbit/tools/bit" data "$name" "$data"
 if [ "$(uname)" = Darwin ]; then
     cp "$bloodbit/packages/gpu/vendor/moltenvk/libMoltenVK.dylib" "$program/"
     cp "$bloodbit/packages/gpu/vendor/moltenvk/LICENSE" "$data/LICENSE-moltenvk.txt"

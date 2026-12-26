@@ -6,6 +6,7 @@
 #   tools\bloodbit.ps1 pack cube        makes a finished game in dist\cube-windows that starts on a computer without tools
 #   tools\bloodbit.ps1 check            compiles everything, looks for mistakes and runs the tests
 #   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
+#   tools\bloodbit.ps1 bit web cube     makes the page of a game for browsers in dist\cube-web; Rust must be there: winget install Rustlang.Rustup
 #   tools\bloodbit.ps1 bit add fox.glb  brings an asset into the game, `bit search fox` looks for one (see docs/assets.md)
 # Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
 #   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
@@ -160,17 +161,9 @@ function Build-Finished {
     if ($Name -eq "") { throw "Give the name of the package with the game." }
     $to = Join-Path $PWD "dist\$Name-windows"
     if (Test-Path -LiteralPath $to) { Remove-Item -Recurse -LiteralPath $to }
-    New-Item -ItemType Directory -Force -Path "$to\engine\render", "$to\engine\engine" | Out-Null
+    New-Item -ItemType Directory -Force -Path $to | Out-Null
     blood build "$Name.main" --release -o "$to\$Name.exe"; Stop-OnFailure "building $Name"
-    Copy-Item -Recurse "$root\packages\render\shaders" "$to\engine\render"
-    Copy-Item -Recurse "$root\packages\engine\theme" "$to\engine\engine"
-    Copy-Item "$root\LICENSE" "$to\LICENSE-bloodbit.txt"
-    Copy-Item "$root\THIRD_PARTY.md" $to
-    if (Test-Path "assets") { Copy-Item -Recurse "assets" $to }
-    if (Test-Path "examples\$Name") {
-        New-Item -ItemType Directory -Force -Path "$to\examples\$Name" | Out-Null
-        Get-ChildItem -File "examples\$Name" | Where-Object Extension -ne ".blood" | Copy-Item -Destination "$to\examples\$Name"
-    }
+    Start-Bit "data", $Name, $to; Stop-OnFailure "copying the files of the game"
     Copy-CRuntime $to
     $env:BLOODBIT_SHADERS = "$to\shaders"
     & "$to\$Name.exe"; Stop-OnFailure "compiling the shaders"

@@ -1,0 +1,140 @@
+/// `tools/bit web NAME...`: makes games for browsers. Each folder dist/NAME-web is a whole static site.
+/// A folder `web` in the package goes there as well: icons and the like, and `head.html` with the title and what else belongs into the head of the page.
+namespace bit
+
+const SERVICES: str = "std.Unsafe, bloodbit.Machine, web.Page, web.Files, web.Watch, web.Console, web.Address, web.Alone"
+
+/// Where bloodbit is, and what the called programs find in their environment. Empty: the same as here.
+struct Bench { bloodbit: str, given: Vec<str> }
+
+/// The package that is the page of one game: its `package.blood` and its code.
+fn page_entry(game: Game) -> (str, str) {
+    let name = "entry_${game.name}"
+    let deps = std.text.join([("Dep { name: \"$one\", allow_ffi: true }") for one in ["web", "bloodbit", game.name.clone()]], ", ")
+    ("Package {\n    name: \"$name\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [\"start\", \"step\"] }\n}\n",
+        "namespace $name\n\n@export(\"start\") pub fn start() -> u64 {\n    provide { $SERVICES } { web.start<${game.kind}>() }\n}\n\n@export(\"step\") pub fn step(at: u64) -> u32 {\n    provide { $SERVICES } { web.step<${game.kind}>(at) }\n}\n")
+}
+
+/// One program that knows the shaders of all these games, so that the engine compiles once for it.
+fn shaders_entry(games: [Game]) -> (str, str) {
+    let deps = "Dep { name: \"bloodbit\", allow_ffi: true }"
+    let lines = ""
+    for game in games {
+        deps.push(", Dep { name: \"${game.name}\", allow_ffi: true }")
+        lines.push("            \"${game.name}\" => bloodbit.web_shaders<${game.kind}>(words[1])\n")
+    }
+    ("Package {\n    name: \"entry_shaders\"\n    deps: [$deps]\n    ffi: Ffi { symbols: [] }\n}\n",
+        "namespace entry_shaders\n\npub fn main() -> u8 needs { std.sys.Host } {\n    let words = std.os.args()\n    provide { std.tasks.PoolTasks } {\n        match words[0] {\n$lines            _ => 2\n        }\n    }\n}\n")
+}
+
+/// The variables for a called program: one folder more on the PATH, and one more variable when it has a value.
+fn environment(now: [(str, str)], folder: str, name: str, value: str) -> Vec<str> {
+    let between_ = if std.os.target() is .Windows { ";" } else { ":" }
+    let given: Vec<str> = []
+    let found = false
+    for (key, old) in now {
+        if value != "" && key == name { continue }
+        if std.text.eq_ignore_ascii_case(key, "PATH") { given.push("$key=$folder$between_$old"); found = true } else { given.push("$key=$old") }
+    }
+    if !found { given.push("PATH=$folder") }
+    if value != "" { given.push("$name=$value") }
+    given
+}
+
+/// Runs a program to its end. A stop from outside ends it too, with all that it started.
+fn Bench.call(me: Bench, program: str, words: [str], stop: std.sys.SignalWatcher) needs { std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let command = std.sys.command(program)
+    command.args = words.to_vec()
+    if me.given.len() > 0 { command.env = .Some(me.given.clone()) }
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Inherit, stderr: .Inherit, own_group: true, reset_sigpipe: false }) ?? fail Trouble { message: "`$program` does not start" }
+    while true {
+        if (std.sys.IoChild.wait_within(mut child, 100000000) ?? break) is .Some(_) { break }
+        if (std.sys.Signals.try_recv(stop) ?? .None) is .None { continue }
+        std.sys.IoChild.abort(move child)
+        fail Trouble { message: "stopped" }
+    }
+    let end = std.sys.IoChild.close_exit(move child)?
+    if !(end is .Code { code: 0 }) { fail Trouble { message: "`$program ${std.text.join(words.to_vec(), " ")}` failed" } }
+}
+
+/// The folder of bloodbit, from the folder with the game.
+fn bloodbit_folder() -> str needs { std.sys.Fs } fails { Trouble } {
+    for folder in [".", "bloodbit"] { if is_folder("$folder/packages/web/page") && is_folder("$folder/tools") { return folder.clone() } }
+    fail Trouble { message: "there is no bloodbit here: run this in the folder of bloodbit or of your game" }
+}
+
+/// `tools/bit data NAME FOLDER`: copies what a finished game reads into a folder.
+fn data(words: [str]) -> u8 needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if words.len() != 2 { fail Trouble { message: "tools/bit data NAME FOLDER" } }
+    copy_data(bloodbit_folder()?, words[0], words[1])?
+    0
+}
+
+fn copy_data(bloodbit: str, name: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    copy_all("$bloodbit/packages/render/shaders", "$to/engine/render/shaders")?
+    copy_all("$bloodbit/packages/engine/theme", "$to/engine/engine/theme")?
+    let _ = std.sys.Fs.copy_file("$bloodbit/LICENSE", "$to/LICENSE-bloodbit.txt")?
+    let _ = std.sys.Fs.copy_file("$bloodbit/THIRD_PARTY.md", "$to/THIRD_PARTY.md")?
+    if is_folder("assets") { copy_all("assets", "$to/assets")? }
+    if !is_folder("examples/$name") { return }
+    std.sys.Fs.make_dir_all("$to/examples/$name")?
+    for file in names_in("examples/$name", "")? {
+        if !file.starts_with(".") && !file.ends_with(".blood") && !is_folder("examples/$name/$file") { let _ = std.sys.Fs.copy_file("examples/$name/$file", "$to/examples/$name/$file")? }
+    }
+}
+
+fn clear_entries(bloodbit: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in names_in("$bloodbit/packages", "")? { if name.starts_with("entry_") && name != "entry_all" { std.sys.Fs.remove_tree("$bloodbit/packages/$name")? } }
+}
+
+fn keep_entry(bloodbit: str, name: str, files: (str, str)) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "$bloodbit/packages/entry_$name"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/package.blood", files.0)?
+    std.sys.write_text("$folder/entry.blood", files.1)?
+}
+
+fn Bench.build(me: Bench, game: Game, shaders: str, stop: std.sys.SignalWatcher) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let to = "dist/${game.name}-web"
+    if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+    std.sys.Fs.make_dir_all(to)?
+    me.call("blood", ["build", "entry_${game.name}", "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", "$to/game.wasm"], stop)?
+    copy_data(me.bloodbit, game.name, to)?
+    copy_all("${me.bloodbit}/packages/web/page", to)?
+    if is_folder("${game.folder}/web") { copy_all("${game.folder}/web", to)? }
+    me.call(shaders, [game.name.clone(), "$to/shaders"], stop)?
+    let variables: Vec<str> = if is_folder("examples/${game.name}") { ["BLOODBIT_METER=1"] } else { [] }
+    page(to, variables)?
+    say("The game is in $to. Try it: tools/bit browser $to --serve")
+}
+
+fn web(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let bloodbit = bloodbit_folder()?
+    if !std.sys.Fs.exists("workspace.blood")? { fail Trouble { message: "no workspace.blood here: run this in the folder of bloodbit or of your game" } }
+    let work = Workshop.find()?
+    let games: Vec<Game> = []
+    for word in words {
+        let game = work.game_named(word) ?? fail Trouble { message: "no game `$word`; there are: ${std.text.join(work.names(), " ")}" }
+        let known = false
+        for one in games { if one.name == game.name { known = true } }
+        if !known { games.push(game) }
+    }
+    if games.len() == 0 { fail Trouble { message: "tools/bit web NAME...   the games are: ${std.text.join(work.names(), " ")}" } }
+    std.sys.Fs.make_dir_all("$bloodbit/.tools")?
+    let lock = std.sys.Fs.try_lock_path("$bloodbit/.tools/web")? ?? fail Trouble { message: "another `tools/bit web` runs in this checkout" }
+    defer std.sys.Fs.Lock.release(move lock)
+    clear_entries(bloodbit)?
+    let stop = std.sys.Signals.open([.Int, .Term])?
+    defer { std.sys.Signals.close(move stop) ?? {} }
+    let bench = Bench { bloodbit: bloodbit.clone(), given: [] }
+    let naga = bench.naga(stop)?
+    bench.given = environment(std.sys.Env.vars(), naga, "BLOOD_WASM_LD", wasm_linker() ?? "")
+    defer { clear_entries(bloodbit) ?? {} }
+    for game in games { keep_entry(bloodbit, game.name, page_entry(game))? }
+    keep_entry(bloodbit, "shaders", shaders_entry(games))?
+    let shaders = "dist/web-shaders${exe()}"
+    std.sys.Fs.make_dir_all("dist")?
+    bench.call("blood", ["build", "entry_shaders.main", "-o", shaders.clone()], stop)?
+    for game in games { bench.build(game, shaders, stop)? }
+    0
+}

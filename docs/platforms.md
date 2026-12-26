@@ -4,13 +4,13 @@
 | --- | --- | --- | --- | --- |
 | Draws with | Vulkan | Vulkan | Vulkan over Metal (MoltenVK) | WebGPU |
 | Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
-| Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on Linux or macOS, with `lld` and Rust |
-| Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `sh tools/web.sh cube`, then `tools/bit browser dist/cube-web --serve` |
-| Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/web.sh` is the whole site |
-| Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | not now |
+| Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on the system where you build it, with `wasm-ld` and Rust |
+| Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `tools/bit web cube`, then `tools/bit browser dist/cube-web --serve` |
+| Finished game | `sh tools/pack.sh cube` | `tools\bloodbit.ps1 pack cube` | `sh tools/pack.sh cube` | the folder of `tools/bit web` is the whole site |
+| Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome with SwiftShader: `cube`, built on Linux and on Windows |
 
 `.github/workflows/check.yml` does this on Linux, Windows and macOS after each push: build, tests, a picture of each example, a comparison
-with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. `site.yml` builds the
+with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. On Windows also a page, played in Chrome. `site.yml` builds the
 pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://bloodbit.maciej-rosiek.workers.dev).
 
 ## Real cards and software
@@ -42,7 +42,8 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 
 - The same Blood code runs as WebAssembly. `packages/web/page/gpu.js` gives the `gpu` package WebGPU in place of Vulkan, and
   `window.js` gives the page in place of SDL. The game itself does not change.
-- `tools/web.sh` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
+- `wasm-ld` comes with LLVM on Windows, with `apt install lld` on Ubuntu and with `brew install lld` on macOS. On Windows the command is `tools\bloodbit.ps1 bit web cube`.
+- `tools/bit web` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 1.5 to 2 MB for an
   example. A hash in each name lets browsers keep them for ever; `tools/bit site` writes this rule for Cloudflare. What `app.save` keeps goes into the IndexedDB of the browser.

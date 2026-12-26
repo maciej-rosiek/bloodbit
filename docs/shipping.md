@@ -4,7 +4,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 
 | What | How |
 | --- | --- |
-| A finished game | `sh tools/pack.sh coins`, on Windows `tools\bloodbit.ps1 pack coins`, for browsers `sh tools/web.sh coins` |
+| A finished game | `sh tools/pack.sh coins`, on Windows `tools\bloodbit.ps1 pack coins`, for browsers `tools/bit web coins` |
 | Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |

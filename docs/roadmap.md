@@ -178,10 +178,11 @@ and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
 
-1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `page`, so nobody needs Python for the engine any more.
+1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `web`, so nobody needs Python for the engine any more.
    The two tools for the web are Blood too: `tools/bit browser` plays a page in Chrome, and a game compiles its shaders for browsers itself (`bloodbit.web_shaders`), so nobody needs Node either.
+   `tools/bit web` makes the page of a game on Windows too, where the shell script before it could not.
    `bricks.py` goes when somebody paints that picture again.
-   - Small step: `tools/web.sh` as a command of `tools/bit`, so that Windows has it too.
+   - Small step: `tools/pack.sh` and its copy in `bloodbit.ps1` as one command of `tools/bit`. They already share `tools/bit data`, which copies the files of a game.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP, BMP and TGA have: progressive JPEG is now the same as in libjpeg, which it was not.
    WAV has too, with a writer for Ogg Vorbis: its files have about two thirds of the size of those before, with no more noise. Next is glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.

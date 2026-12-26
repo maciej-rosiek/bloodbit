@@ -1,0 +1,40 @@
+/// The programs beside Blood that a page needs: naga, which turns the shaders into those of browsers, and wasm-ld.
+namespace bit
+
+const NAGA: str = "31.0.1"
+
+fn exe() -> str { if std.os.target() is .Windows { ".exe" } else { "" } }
+
+/// Builds naga once into the folder `.tools/naga` of bloodbit and gives the folder of the program.
+fn Bench.naga(me: Bench, stop: std.sys.SignalWatcher) -> str needs { std.sys.Fs, std.sys.Env, std.sys.Stdio, std.sys.Clock, std.sys.Process, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let home = "${me.bloodbit}/.tools/naga"
+    if !std.sys.Fs.exists("$home/bin/naga${exe()}")? {
+        if std.sys.which("cargo", .BinaryOnly) is .None { fail Trouble { message: "a page needs naga, and Rust builds it: https://rustup.rs has the program `cargo`" } }
+        me.call("cargo", ["install", "naga-cli", "--version", NAGA, "--locked", "--root", home.clone()], stop)?
+    }
+    std.sys.Fs.resolve("$home/bin")?
+}
+
+/// The newest of the folders `llvm-18`, `llvm-9` ...
+fn newest_llvm(names: [str]) -> Option<str> {
+    let best: Option<str> = .None
+    let most: u64 = 0
+    for name in names {
+        if !name.starts_with("llvm-") { continue }
+        let number = std.num.parse_u64(name[5..name.len()]) ?? continue
+        if number >= most { most = number; best = .Some(name.clone()) }
+    }
+    best
+}
+
+/// Where wasm-ld is. `.None` leaves the search to Blood.
+fn wasm_linker() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    if std.sys.Env.var_non_empty("BLOOD_WASM_LD") is .Some(named) { return .Some(named) }
+    let places: Vec<str> = []
+    if std.sys.Env.var_non_empty("HOME") is .Some(home) { places.push("$home/.blood/lld/bin/wasm-ld") }
+    if std.sys.which("wasm-ld", .BinaryOnly) is .Some(found) { places.push(found) }
+    places.push("/opt/homebrew/opt/lld/bin/wasm-ld")
+    if newest_llvm(names_in("/usr/lib", "") ?? []) is .Some(name) { places.push("/usr/lib/$name/bin/wasm-ld") }
+    for place in places { if std.sys.Fs.exists(place) ?? false { return .Some(place.clone()) } }
+    .None
+}
