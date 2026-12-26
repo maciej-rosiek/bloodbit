@@ -20,6 +20,34 @@ fi
 blood build "$name.main" --release -o "$out/compiler"
 if [ "$(uname)" = Darwin ]; then export DYLD_LIBRARY_PATH="$bloodbit/packages/gpu/vendor/moltenvk"; fi
 BLOODBIT_RESOURCES="$out/assets/game" BLOODBIT_SHADERS="$out/assets/game/shaders" "$out/compiler"
+said() { sed -n "s/^$1 //p" "$out/assets/game/shaders/window"; }
+id=$(said id)
+id=${id:-org.bloodbit.$name}
+title=$(said title)
+version=$(said version)
+version=${version:-1.0}
+icon=$(said icon)
+for one in "assets/icon.png" "examples/$name/icon.png"; do if [ -z "$icon" ] && [ -f "$one" ]; then icon=$one; fi; done
+# Both stores refuse a number that they have seen, so it is the minute of the build.
+build=${BUILD:-$(($(date +%s) / 60))}
+echo "$id" | grep -qE '^[a-zA-Z][a-zA-Z0-9_-]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$' || { echo "The id of the game in bloodbit.Window is \`$id\`. It is like com.example.coins" >&2; exit 1; }
+case "$target $id" in
+    android*-*) echo "Google takes no - in an id: $id" >&2; exit 1 ;;
+    ios\ org.bloodbit.*) ;;
+    ios\ *_*) echo "Apple takes no _ in an id: $id" >&2; exit 1 ;;
+esac
+if [ -n "$icon" ]; then
+    [ -f "$icon" ] || { echo "There is no icon $icon, which bloodbit.Window names" >&2; exit 1; }
+    icon=$PWD/$icon
+fi
+if [ "$target" = android ] && [ -n "${SIGN:-}" ] && [ "$SIGN" != - ]; then
+    [ -f "$SIGN" ] || { echo "There is no key store $SIGN" >&2; exit 1; }
+    : "${SIGN_PASSWORD:?Set SIGN_PASSWORD to the password of the key store}"
+    store=$(cd "$(dirname "$SIGN")" && pwd)/$(basename "$SIGN")
+fi
+signed=debug
+[ -z "${SIGN:-}" ] || [ "$SIGN" = - ] || signed=upload
+printf 'id %s\ntitle %s\nversion %s\nbuild %s\nicon %s\nsigned %s\n' "$id" "$title" "$version" "$build" "$icon" "$signed" >"$out/app.txt"
 blood build "$name.main" --target "$target-arm64" --emit ir -o "$out/ir"
 cd "$out/obj"
 sed 's/@main(/@bloodbit_game(/g' ../ir/*-entry.ll >entry.ll

@@ -11,6 +11,7 @@ if [ "$target" = ios ] && [ "$(xcrun --sdk iphoneos --show-sdk-version | cut -d.
     echo "Apple takes only apps made with Xcode 26 or newer. xcode-select chooses one." >&2
     exit 1
 fi
+echo "$version" | grep -qE '^[0-9]+(\.[0-9]+){0,2}$' || { echo "Apple takes a version like 1.2.3, and bloodbit.Window has \`$version\`" >&2; exit 1; }
 SDKROOT=$(xcrun --sdk "$sdk" --show-sdk-path)
 export SDKROOT
 printf '%s\n' ../ir/*.ll entry.ll | xargs -P 4 -n 1 xcrun --sdk "$sdk" clang -target "$triple" -O1 -Wno-override-module -c
@@ -35,7 +36,7 @@ fi
 # All games share the build of SDL and NRI. Another SDK gets a build of its own.
 build=$root/build-$(xcrun --sdk "$sdk" --show-sdk-version)
 rm -rf "$build/$name.app"
-cmake -G Ninja -S "$bloodbit/tools/mobile" -B "$build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_BUILD_TYPE=Release -DROOT="$root" -DOUT="$out" -DGAME="$name"
+cmake -G Ninja -S "$bloodbit/tools/mobile" -B "$build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_BUILD_TYPE=Release -DROOT="$root" -DOUT="$out" -DGAME="$name" -DID="$id" -DTITLE="$title" -DVERSION="$version" -DBUILD="$build"
 cmake --build "$build" --target "$name"
 app="$out/build/$name.app"
 mkdir -p "$out/build"
@@ -47,6 +48,7 @@ cp MoltenVK/LICENSE "$app/game/LICENSE-moltenvk.txt"
 cp "$bloodbit/tools/mobile/PrivacyInfo.xcprivacy" "$app/"
 # Without a launch screen iOS shows the game small, between black bars. The store wants to know the devices, and on an iPad all four directions.
 info() { /usr/libexec/PlistBuddy -c "Add :$1" "$app/Info.plist"; }
+info "CFBundleDisplayName string $title"
 info "UILaunchScreen dict"
 info "UIApplicationSupportsIndirectInputEvents bool true"
 info "LSRequiresIPhoneOS bool true"
@@ -55,6 +57,11 @@ info "UIDeviceFamily array"; info "UIDeviceFamily: integer 1"; info "UIDeviceFam
 info "UIRequiredDeviceCapabilities array"; info "UIRequiredDeviceCapabilities: string arm64"; info "UIRequiredDeviceCapabilities: string metal"
 info "UISupportedInterfaceOrientations array"
 for way in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do info "UISupportedInterfaceOrientations: string UIInterfaceOrientation$way"; done
+if [ -n "$icon" ]; then
+    "$bloodbit/tools/bit" icon "$icon" ios "$out/Assets.xcassets"
+    xcrun actool "$out/Assets.xcassets" --compile "$app" --platform "$sdk" --minimum-deployment-target 17.4 --target-device iphone --target-device ipad --app-icon AppIcon --output-partial-info-plist "$out/icon.plist" >"$out/icon.txt" || { cat "$out/icon.txt" >&2; exit 1; }
+    /usr/libexec/PlistBuddy -c "Merge $out/icon.plist" "$app/Info.plist"
+fi
 if [ "$target" = ios-sim ]; then
     codesign --force --sign - "$app/Frameworks/MoltenVK.framework"
     codesign --force --sign - "$app"
@@ -83,9 +90,9 @@ if [ "$SIGN" != - ] || [ -n "${PROFILE:-}" ]; then
         rights=$out/rights.plist
         plutil -extract Entitlements xml1 -o "$rights" "$out/profile.plist"
         whole=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" "$rights")
-        case "$whole" in *'*') /usr/libexec/PlistBuddy -c "Set :application-identifier ${whole%%.*}.org.bloodbit.$name" "$rights" ;; esac
+        case "$whole" in *'*') /usr/libexec/PlistBuddy -c "Set :application-identifier ${whole%%.*}.$id" "$rights" ;; esac
         store=$(/usr/libexec/PlistBuddy -c "Print :$cloud" "$rights" 2>/dev/null) || store=
-        case "$store" in *'*') /usr/libexec/PlistBuddy -c "Set :$cloud ${store%%.*}.org.bloodbit.$name" "$rights" ;; esac
+        case "$store" in *'*') /usr/libexec/PlistBuddy -c "Set :$cloud ${store%%.*}.$id" "$rights" ;; esac
     fi
 fi
 # What the app may use of Game Center and iCloud, for packages/window/apple.m.

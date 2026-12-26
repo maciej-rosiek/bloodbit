@@ -47,6 +47,7 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     SDL_SetAppMetadata(name, NULL, NULL);
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
 #endif
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
@@ -142,6 +143,7 @@ static int64_t key_of(SDL_Keycode key) {
     if (key >= SDLK_F1 && key <= SDLK_F12) return 4194332 + (key - SDLK_F1);
     if (key >= SDLK_KP_1 && key <= SDLK_KP_9) return 4194439 + (key - SDLK_KP_1);
     switch (key) {
+        case SDLK_AC_BACK: // The back button of Android.
         case SDLK_ESCAPE: return 4194305;
         case SDLK_TAB: return 4194306;
         case SDLK_BACKSPACE: return 4194308;

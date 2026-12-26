@@ -1,0 +1,88 @@
+/// `tools/bit ship GAME play`: the bundle of an Android game goes to a track of Google Play, by the API for publishers. https://developers.google.com/android-publisher
+namespace bit
+
+const TRACKS: [str; 4] = ["internal", "alpha", "beta", "production"]
+const PUBLISHER: str = "https://androidpublisher.googleapis.com"
+/// Another address in place of it, for a test on this computer.
+const OTHER_PUBLISHER: str = "PLAY_API"
+const RIGHT: str = "https://www.googleapis.com/auth/androidpublisher"
+
+/// Why Google would refuse this app. `paper` is the file app.txt that `pack` left.
+fn play_faults(paper: str) -> Vec<str> {
+    let faults: Vec<str> = []
+    if said_in(paper, "signed") != "upload" { faults.push("it has the key for tests: `SIGN=upload.jks SIGN_PASSWORD=... tools/bit pack GAME android`") }
+    if said_in(paper, "icon") == "" { faults.push("it has no icon: assets/icon.png") }
+    if said_in(paper, "id").starts_with("org.bloodbit.") { faults.push("its id begins with org.bloodbit: `id` in bloodbit.Window, and it stays for ever") }
+    faults
+}
+
+/// Letters that can stand in an address.
+fn web_letters(bytes: [u8]) -> str { papers.sixty_four(bytes).replace("+", "-").replace("/", "_") }
+
+/// What the account asks Google for, before its signature.
+fn play_claim(mail: str, goal: str, now: i64) -> str {
+    let head = web_letters(std.bytes.of_str("{\"alg\":\"RS256\",\"typ\":\"JWT\"}"))
+    "$head.${web_letters(std.bytes.of_str("{\"iss\":\"$mail\",\"scope\":\"$RIGHT\",\"aud\":\"$goal\",\"iat\":$now,\"exp\":${now + 3000}}"))}"
+}
+
+fn release_paper(track: str, build: str, draft: bool) -> str { "{\"track\":\"$track\",\"releases\":[{\"versionCodes\":[\"$build\"],\"status\":\"${if draft { "draft" } else { "completed" }}\"}]}" }
+
+/// The way to Google for one upload. `folder` has the secret files, and nobody else can read it.
+struct Publisher { folder: str, app: str, root: str }
+
+/// Sends one question and reads the answer. The right to ask stands in a file, so that no list of programs shows it.
+fn Publisher.ask(me: Publisher, how: str, way: str, more: [str]) -> std.json.Value needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let words: Vec<str> = ["-sS", "--max-time", "600", "-X", how.clone(), "-H", "@${me.folder}/right"]
+    for one in more { words.push(one.clone()) }
+    words.push("${me.root}$way")
+    let said = std.json.Value.parse(answer_of("curl", words, [])?) ?? fail Trouble { message: "Google Play gave no answer that can be read" }
+    if text_in(said, ["error", "message"]) != "" { fail Trouble { message: "Google Play refuses it: ${text_in(said, ["error", "message"])}" } }
+    said
+}
+
+fn Publisher.enter(me: Publisher, key: str) needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Clock } fails { Trouble, std.sys.IoError } {
+    let account = std.json.Value.parse(std.sys.Fs.read_text(key) ?? "") ?? fail Trouble { message: "PLAY_KEY is no key of a service account: $key" }
+    let (mail, secret, goal) = (text_in(account, ["client_email"]), text_in(account, ["private_key"]), text_in(account, ["token_uri"]))
+    if mail == "" || secret == "" || goal == "" { fail Trouble { message: "PLAY_KEY is no key of a service account: $key" } }
+    let claim = play_claim(mail, goal, std.sys.Clock.wall().ns / 1000000000)
+    std.sys.write_text("${me.folder}/secret", secret)?
+    std.sys.write_text("${me.folder}/claim", claim)?
+    let _ = answer_of("openssl", ["dgst", "-sha256", "-sign", "${me.folder}/secret", "-out", "${me.folder}/signature", "${me.folder}/claim"], [])?
+    std.sys.write_text("${me.folder}/question", "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Ajwt-bearer&assertion=$claim.${web_letters(std.sys.Fs.read("${me.folder}/signature")?)}")?
+    let said = std.json.Value.parse(answer_of("curl", ["-sS", "--max-time", "60", "--data", "@${me.folder}/question", goal], [])?) ?? fail Trouble { message: "Google gave no answer that can be read" }
+    let right = text_in(said, ["access_token"])
+    if right == "" { fail Trouble { message: "Google does not let `$mail` in: ${text_in(said, ["error_description"])}" } }
+    std.sys.write_text("${me.folder}/right", "Authorization: Bearer $right\n")?
+}
+
+fn Publisher.send(me: Publisher, file: str, build: str, track: str, draft: bool) needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let apps = "/androidpublisher/v3/applications/${me.app}/edits"
+    let edit = text_in(me.ask("POST", apps, ["-H", "Content-Type: application/json", "--data", "{}"])?, ["id"])
+    if edit == "" { fail Trouble { message: "Google Play opened no edit for ${me.app}" } }
+    let _ = me.ask("POST", "/upload$apps/$edit/bundles?uploadType=media", ["-H", "Content-Type: application/octet-stream", "--data-binary", "@$file"])?
+    let _ = me.ask("PUT", "$apps/$edit/tracks/$track", ["-H", "Content-Type: application/json", "--data", release_paper(track, build, draft)])?
+    let _ = me.ask("POST", "$apps/$edit:commit", ["--data", ""])?
+}
+
+fn play_store(game: str, words: [str], now: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { Trouble, std.sys.IoError } {
+    let draft = words.to_vec().contains("draft")
+    let track = "internal"
+    for word in words { if word != "draft" { if !TRACKS.to_vec().contains(word) { fail Trouble { message: "`$word` is no track; there are: ${std.text.join(TRACKS.to_vec(), " ")}" } }; track = word.clone() } }
+    let (folder, file) = ("dist/$game-android", "dist/$game-android/$game.aab")
+    if !(std.sys.Fs.exists(file) ?? false) { fail Trouble { message: "there is no $file. `SIGN=upload.jks SIGN_PASSWORD=... tools/bit pack $game android` makes it, see docs/shipping.md" } }
+    let paper = std.sys.Fs.read_text("$folder/app.txt") ?? ""
+    let (app, build) = (said_in(paper, "id"), said_in(paper, "build"))
+    say("$file: $app, version ${said_in(paper, "version")}, build $build, for the track $track${if draft { " as a draft" } else { "" }}")
+    let faults = play_faults(paper)
+    for fault in faults { say("Google Play would refuse it: $fault") }
+    if !now { say("Nothing went out. The same with `now` sends it."); return 0 }
+    if faults.len() > 0 { return 1 }
+    let key = std.sys.Env.var_non_empty("PLAY_KEY") ?? fail Trouble { message: "put the path of the key of a service account (JSON) into PLAY_KEY, see docs/shipping.md" }
+    let hidden = answer_of("mktemp", ["-d"], [])?.trim().clone()
+    defer { std.sys.Fs.remove_tree(hidden) ?? {} }
+    let publisher = Publisher { folder: hidden.clone(), app, root: std.sys.Env.var_non_empty(OTHER_PUBLISHER) ?? PUBLISHER.clone() }
+    publisher.enter(key)?
+    publisher.send(file, build, track, draft)?
+    say("Google Play has it.")
+    0
+}

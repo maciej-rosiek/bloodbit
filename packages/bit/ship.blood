@@ -8,6 +8,7 @@ const SYSTEMS: [str; 4] = ["linux", "windows", "macos", "web"]
 const SHIP: str = r#"tools/bit ship GAME itch USER/PAGE [now]                       needs `butler`, after `butler login`
 tools/bit ship GAME steam APP linux=DEPOT windows=DEPOT [now]   needs `steamcmd`, and the account in STEAM_USER
 tools/bit ship GAME testflight [now]                            needs Xcode, and APPLE_KEY and APPLE_ISSUER of App Store Connect
+tools/bit ship GAME play [internal|alpha|beta|production] [draft] [now]   needs the key of a service account in PLAY_KEY
 
 Without `now` nothing goes out: it shows what would. Make the folders before: tools/bit pack, tools/bit web."#
 
@@ -92,11 +93,12 @@ fn testflight(game: str, now: bool) -> u8 needs { std.sys.Fs, std.sys.Process, s
     run_with("xcrun", ["altool", "--upload-app", "-f", file, "-t", "ios", "--api-key", key, "--api-issuer", issuer])?
 }
 
-fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock } fails { Trouble, std.sys.IoError } {
     let words = words.to_vec()
     let now = words.contains("now")
     words.retain({ (one: str) -> bool => one != "now" })
     if words.len() == 2 && words[1] == "testflight" { return testflight(words[0], now)? }
+    if words.len() >= 2 && words[1] == "play" { return play_store(words[0], words[2..words.len()], now)? }
     if words.len() < 3 { say(SHIP); return if words.len() == 0 { 0 } else { 1 } }
     let (game, shop, goal) = (words[0].clone(), words[1].clone(), words[2].clone())
     let all = parcels(game, "dist")
@@ -132,7 +134,7 @@ fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, st
             if account == "" { fail Trouble { message: "put the name of the account that may upload into STEAM_USER. `steamcmd` asks for its password itself." } }
             return run_with("steamcmd", ["+login", account, "+run_app_build", paper, "+quit"])?
         }
-        _ => fail Trouble { message: "`$shop` is no shop; there are: itch, steam, testflight" },
+        _ => fail Trouble { message: "`$shop` is no shop; there are: itch, steam, testflight, play" },
     }
     if !now { say("Nothing went out. The same with `now` sends it.") }
     0

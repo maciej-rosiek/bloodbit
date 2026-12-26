@@ -10,7 +10,8 @@ From the finished folder to the shop, and what comes back from the players. `exa
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
 | Signed programs | `SIGN=...` for `pack` |
-| Upload, small updates | `tools/bit ship coins itch USER/PAGE`, `tools/bit ship coins steam APP linux=DEPOT`, `tools/bit ship coins testflight` |
+| Name, ID, icon and version of an app | `bloodbit.Window { title: "Coins", id: "com.example.coins", version: "1.0" }`, `assets/icon.png` |
+| Upload, small updates | `tools/bit ship coins itch USER/PAGE`, `tools/bit ship coins steam APP linux=DEPOT`, `tools/bit ship coins testflight`, `tools/bit ship coins play` |
 
 ## Achievements
 
@@ -120,9 +121,37 @@ A game that comes through Steam needs no signature on Windows.
 
 - **itch.io:** get [butler](https://itch.io/docs/butler/), and `butler login` once. `tools/bit ship coins itch USER/PAGE now`. Players see it at once.
 - **Steam:** get [steamcmd](https://developer.valvesoftware.com/wiki/SteamCMD). `STEAM_USER=account tools/bit ship coins steam 480 linux=481 windows=482 now`. It asks for the password itself. The new build is not live until you say so on the page of the game.
+- **Google Play:** see [below](#google-play). It takes only `dist/coins-android/coins.aab`.
 - **TestFlight:** see [below](#testflight). It takes only `dist/coins-ios/coins.ipa`.
 
 itch.io and Steam get only the parts of files that changed, and players also load only these. So the engine has no updater of its own.
+
+## Name, ID, icon and version
+
+An app needs more than a title, and all of it stands in one place:
+
+```blood
+fn window() -> bloodbit.Window { bloodbit.Window { title: "Coins", id: "com.example.coins", version: "1.0" } }
+```
+
+- `id` begins with a domain of yours, turned round. It can never change after the first upload. Only letters, digits, `-` and `_`; Apple takes no `_`, Google no `-`. Without it the app is `org.bloodbit.NAME`, and no store should get that.
+- The icon is `assets/icon.png`, or the file that `icon` names: a square picture, best 1024 pixels, without round corners: each system cuts them itself. `pack` makes all sizes from it. Android shows it whole in the middle of its own shape, on the colour of the upper edge. Apple takes no clear pixels, so they become white.
+- `version` is for players: `1.2.3`. The stores also want a number of the build that is higher each time. `pack` takes the minutes since 1970, and `BUILD=17` says another one.
+
+`tools/bit pack` leaves what the app says of itself in `dist/coins-android/app.txt`.
+
+## Google Play
+
+You need an account of the [Play Console](https://play.google.com/console), once 25 dollars, and the tools of [Android](platforms.md#phones).
+
+1. Make a key, and keep it with its password in two safe places: `keytool -genkeypair -keystore upload.jks -alias upload -keyalg RSA -keysize 2048 -validity 10000`
+2. `SIGN=upload.jks SIGN_PASSWORD=... tools/bit pack coins android` makes `dist/coins-android/coins.aab`. `SIGN_KEY` names a key that is not `upload`, and `SIGN_KEY_PASSWORD` a password of its own. `SIGN=-` tries the bundle with the key for tests.
+3. In the Play Console: a new app, and the first bundle **by hand** in Testing, Internal testing. Google learns the ID of the app from it.
+4. For all later ones: a service account in the Google Cloud Console with a key as JSON, and "Google Play Android Developer API" switched on there. In the Play Console, Users and permissions: invite its address, with the right to release to test tracks.
+5. `tools/bit ship coins play` shows the ID, the version and what Google would refuse. `PLAY_KEY=key.json tools/bit ship coins play now` sends it to the internal test; `alpha`, `beta` and `production` name another track. As long as the app was never public, Google wants the word `draft` too, and you press the button in the console.
+
+- **A personal account made after 13 November 2023** may publish only after a closed test with [12 testers for 14 days](https://support.google.com/googleplay/android-developer/answer/14151465). Begin it early. An account of a company needs none.
+- The app targets Android 16 (API 36), which [Google asks for](https://developer.android.com/google/play/requirements/target-sdk) since 31 August 2026, and runs from Android 9 on.
 
 ## TestFlight
 
@@ -134,8 +163,8 @@ For the iPhone and the App Store. You need Xcode 26 or newer, which Apple asks f
 4. `tools/bit ship coins testflight` shows the ID, the version and what Apple would refuse.
 5. `APPLE_KEY=... APPLE_ISSUER=... tools/bit ship coins testflight now` sends it. After some minutes it stands in TestFlight.
 
-The app says that it collects nothing (`tools/mobile/PrivacyInfo.xcprivacy`). A game that sends reports or statistics must say more. **Still missing:** the name, the icon and the version of a game ([#96](https://github.com/maciej-rosiek/bloodbit/issues/96)). Apple takes no app without an icon, so `now` stops until then.
+The app says that it collects nothing (`tools/mobile/PrivacyInfo.xcprivacy`). A game that sends reports or statistics must say more. Apple takes no app without an [icon](#name-id-icon-and-version), so `now` stops without one.
 
 ## Not tried
 
-This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, with TestFlight, with a purchase, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.
+This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, with TestFlight, with Google Play (its answers came from a server on this computer), with a purchase, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.

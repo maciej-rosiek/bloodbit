@@ -1,23 +1,24 @@
 /// `tools/bit GAME phone`: puts a game on a phone, starts it there, and answers with a picture, the times of its frames and what it wrote.
 namespace bit
 
-const PHONE: str = r#"tools/bit GAME phone [ios-sim|ios] [for 6]
-ios-sim   the iPhone simulator that is open, or the first one that there is. Without a word it is this one
+const PHONE: str = r#"tools/bit GAME phone [android|ios-sim|ios] [for 6]
+android   a connected phone or an open emulator. PHONE chooses one of several. On Linux it is this one without a word
+ios-sim   the iPhone simulator that is open, or the first one that there is. On a Mac it is this one without a word
 ios       a connected iPhone, signed with PROFILE, SIGN and ENTITLEMENTS (docs/platforms.md)
 for 6     so many seconds pass before the picture"#
 /// The answer has a picture of this height, which is enough to read its words.
-const SHOWN_HEIGHT: str = "1100"
+const SHOWN_HEIGHT: u32 = 1100
 const LINES_SHOWN: u64 = 30
+const APPLE_NOTES: str = "the system wrote why into ~/Library/Logs/DiagnosticReports"
 
-struct Call { target: str = "ios-sim", seconds: u64 = 6 }
+struct Call { target: str, seconds: u64 = 6 }
 
-fn Call.read(words: [str]) -> Call fails { Trouble } {
-    let call = Call {}
+fn Call.read(words: [str], system: std.os.Os) -> Call fails { Trouble } {
+    let call = Call { target: if system is .MacOs { "ios-sim" } else { "android" } }
     let at: u64 = 0
     while at < words.len() {
         match words[at] {
-            "ios-sim" | "ios" => call.target = words[at].clone(),
-            "android" => fail Trouble { message: "Android comes with https://github.com/maciej-rosiek/bloodbit/issues/90; docs/platforms.md has its commands by hand" },
+            "android" | "ios-sim" | "ios" => call.target = words[at].clone(),
             "for" => {
                 at += 1
                 let wanted = if at < words.len() { std.num.parse_u64(words[at]) ?? 0 } else { 0 }
@@ -105,22 +106,23 @@ fn answer_of(program: str, words: [str], given: [(str, str)]) -> str needs { std
     "${out.stdout}"
 }
 
-/// Whether something that goes into the app is newer than the app.
-fn stale_app(app: str, game: Game, bloodbit: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble, std.sys.IoError } {
-    if !std.sys.Fs.exists("$app/Info.plist")? { return true }
+/// Whether something that goes into the app is newer than `made`, a file of the app.
+fn stale_app(made: str, game: Game, bloodbit: str) -> bool needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    if !std.sys.Fs.exists(made)? { return true }
     let places: Vec<str> = ["$bloodbit/packages", "$bloodbit/tools/mobile", game.folder.clone()]
     if is_folder("assets") { places.push("assets") }
-    for one in ["-newer", "$app/Info.plist", "-type", "f", "-not", "-path", "*/vendor/*", "-not", "-path", "*/packages/bit/*", "-print", "-quit"] { places.push(one.clone()) }
+    for one in ["-newer", made.clone(), "-type", "f", "-not", "-path", "*/vendor/*", "-not", "-path", "*/packages/bit/*", "-print", "-quit"] { places.push(one.clone()) }
     answer_of("find", places, [])?.trim() != ""
 }
 
 fn phone(game: Game, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Trouble, std.sys.IoError } {
-    let call = Call.read(words)?
+    let call = Call.read(words, std.os.target())?
+    if call.target == "android" { return on_android(game, call.seconds)? }
     if !(std.os.target() is .MacOs) { fail Trouble { message: "an iPhone needs a Mac with Xcode" } }
     let name = game.name.clone()
     let app = "dist/$name-${call.target}/build/$name.app"
     let bloodbit = bloodbit_folder()?
-    if stale_app(app, game, bloodbit)? { let _ = answer_of("sh", ["$bloodbit/tools/mobile/pack.sh", name.clone(), call.target.clone()], [])? }
+    if stale_app("$app/Info.plist", game, bloodbit)? { let _ = answer_of("sh", ["$bloodbit/tools/mobile/pack.sh", name.clone(), call.target.clone()], [])? }
     std.sys.Fs.make_dir_all("dist/phones")?
     let folder = std.sys.Fs.resolve("dist/phones")?
     let log = "$folder/$name.txt"
@@ -131,7 +133,7 @@ fn phone(game: Game, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.
     if !open { let _ = answer_of("xcrun", ["simctl", "boot", device.clone()], [])? }
     let _ = answer_of("xcrun", ["simctl", "bootstatus", device.clone(), "-b"], [])?
     let _ = answer_of("xcrun", ["simctl", "install", device.clone(), app], [])?
-    let id = "org.bloodbit.$name"
+    let id = app_id(name, call.target)
     let said = answer_of("xcrun", ["simctl", "launch", "--terminate-running-process", "--stdout=$log", "--stderr=$log", device.clone(), id.clone()], [("SIMCTL_CHILD_BLOODBIT_MEASURE", "1")])?
     let pid = std.num.parse_u64(said[(said.rfind(":") ?? 0) + 1..said.len()].trim()) ?? fail Trouble { message: "the simulator did not start the game: $said" }
     std.sys.Clock.sleep(std.time.millis(call.seconds.to_i64() * 1000))
@@ -139,11 +141,11 @@ fn phone(game: Game, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.
     let lives = alive(pid)
     if lives {
         let _ = answer_of("xcrun", ["simctl", "io", device.clone(), "screenshot", picture.clone()], [])?
-        let _ = answer_of("sips", ["-Z", SHOWN_HEIGHT.clone(), picture.clone()], [])?
+        let _ = answer_of("sips", ["-Z", "$SHOWN_HEIGHT", picture.clone()], [])?
         lives = alive(pid)
         let _ = answer_of("xcrun", ["simctl", "terminate", device, id], []) ?? ""
     }
-    answer(log, lives, "picture: dist/phones/$name.png")
+    answer(log, lives, "picture: dist/phones/$name.png", APPLE_NOTES)
 }
 
 /// `devicectl` stays with the game as long as it runs, and has no word for a picture.
@@ -151,16 +153,16 @@ fn on_iphone(name: str, app: str, seconds: u64, log: str) -> u8 needs { std.sys.
     let device = std.sys.Env.var_non_empty("PHONE") ?? fail Trouble { message: "put the name of the iPhone into PHONE. `xcrun devicectl list devices` has it" }
     let _ = answer_of("xcrun", ["devicectl", "device", "install", "app", "--device", device.clone(), app.clone()], [])?
     let command = std.sys.command("xcrun")
-    command.args = ["devicectl", "device", "process", "launch", "--console", "--terminate-existing", "--environment-variables", "{\"BLOODBIT_MEASURE\":\"1\"}", "--device", device, "org.bloodbit.$name"]
+    command.args = ["devicectl", "device", "process", "launch", "--console", "--terminate-existing", "--environment-variables", "{\"BLOODBIT_MEASURE\":\"1\"}", "--device", device, app_id(name, "ios")]
     let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: log.clone(), append: true }, stderr: .File { path: log.clone(), append: true }, own_group: true, reset_sigpipe: false }) ?? fail Trouble { message: "`xcrun` does not start" }
     let ended = (std.sys.IoChild.wait_within(mut child, seconds * 1000000000) ?? .None) is .Some(_)
     std.sys.IoChild.abort(move child)
-    answer(log, !ended, "no picture: Xcode takes one of a connected iPhone (Window, Devices and Simulators)")
+    answer(log, !ended, "no picture: Xcode takes one of a connected iPhone (Window, Devices and Simulators)", APPLE_NOTES)
 }
 
-fn answer(log: str, lives: bool, picture: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
+fn answer(log: str, lives: bool, picture: str, notes: str) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env } {
     let text = std.sys.Fs.read_text(log) ?? ""
-    let end = if lives { "$picture\n${times_told(text)}" } else { "the game ended by itself; the system wrote why into ~/Library/Logs/DiagnosticReports" }
+    let end = if lives { "$picture\n${times_told(text)}" } else { "the game ended by itself; $notes" }
     tell("$end\nlog: ${words_told(text)}", lives)
     if lives { 0 } else { 1 }
 }

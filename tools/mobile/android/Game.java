@@ -1,5 +1,6 @@
 package org.bloodbit;
 
+import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 import java.io.*;
 import org.libsdl.app.SDLActivity;
@@ -21,6 +22,16 @@ public final class Game extends SDLActivity {
         }
     }
 
+    /** `adb shell am start --es BLOODBIT_MEASURE 1` is an environment variable of the game. Other apps can start this one too, so an app for players does not listen. */
+    private void takeVariables() {
+        Bundle given = getIntent().getExtras();
+        if (given == null || (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) == 0) return;
+        for (String name : given.keySet()) {
+            String value = given.getString(name);
+            if (name.startsWith("BLOODBIT_") && value != null) nativeSetenv(name, value);
+        }
+    }
+
     @Override protected void onCreate(Bundle state) {
         try {
             unpack("game");
@@ -28,5 +39,6 @@ public final class Game extends SDLActivity {
             throw new IllegalStateException("Cannot unpack game", error);
         }
         super.onCreate(state);
+        takeVariables();
     }
 }

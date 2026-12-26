@@ -112,7 +112,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/macie
 ## A finished game
 
 - `tools/bit pack NAME` (Windows: `tools\bloodbit.ps1 bit pack NAME`) makes a finished game in `dist` that starts on a computer without tools, with its shaders compiled.
-- `tools/bit NAME phone` (Mac) plays it in the iPhone simulator, and answers with a picture, the times of its frames and its log: [phones](platforms.md#phones).
+- `tools/bit NAME phone` plays it on an Android phone or its emulator, on a Mac in the iPhone simulator, and answers with a picture, the times of its frames and its log: [phones](platforms.md#phones).
 - `tools/bit web NAME` makes its web page. In a game of your own, call the tools from its folder: `bloodbit/tools/bit web game`, `bloodbit\tools\bloodbit.ps1 run game`.
 - `BLOODBIT_HOME` names the folder of bloodbit when a game does not find it.
 - Shops, achievements, reports of players: [shipping.md](shipping.md).

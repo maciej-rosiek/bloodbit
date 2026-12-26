@@ -68,24 +68,38 @@ The native port is in progress in [#61](https://github.com/maciej-rosiek/bloodbi
 
 ### Android from Linux x86-64
 
-Run the usual setup first. Set `ANDROID_HOME` to the SDK. Install JDK 21, zip, Clang with ARM64 support and these packages with the SDK manager.
+Run the usual setup first. Install JDK 21 (or 17), zip, unzip, Clang with ARM64 support, and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK, and get these packages with its `sdkmanager`. Gradle comes by itself at a fixed version.
 
 ```sh
-sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' emulator 'system-images;android-35;google_apis;x86_64'
+sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.2.12479018'
+```
+
+**A phone:** in Settings, About, press the build number seven times. Then Developer options, USB debugging. Connect it and accept the question on the phone. **Without a phone**, an emulator:
+
+```sh
+sdkmanager emulator 'system-images;android-35;google_apis;x86_64'
 avdmanager create avd -n bloodbit35 -d pixel_6 -k 'system-images;android-35;google_apis;x86_64'
 emulator -avd bloodbit35 -gpu lavapipe -no-snapshot -no-window
 ```
 
-In another shell, after Android starts, run the following. Substitute `cube` for `coins` throughout for the smaller example.
+Then one command builds, installs, starts, waits 6 seconds and answers:
 
 ```sh
-tools/bit pack coins android
-adb install -r dist/coins-android/coins.apk
-adb shell am start -W -n org.bloodbit.coins/org.bloodbit.Game
-adb exec-out screencap -p >dist/coins-phone.png
+tools/bit coins phone
+tools/bit coins phone for 20      # waits longer
+PHONE=R5CT... tools/bit coins phone   # one of several; `adb devices` has the names
 ```
 
-This makes a debug-signed ARM64 APK. Keep the key in `.tools/android/debug.jks` to update an installed game. The Google APIs image above translates ARM64. The game needs Vulkan 1.2 and the extensions required by NRI. On the Android 15 emulator with Lavapipe, cube and coins drew pictures, a swipe collected a coin, the pause button opened the menu returning from Home kept the score, and the subtitle setting survived a force-stop. SwiftShader gave a black picture on the same host. No physical phone has been checked.
+The answer is a picture (`dist/phones/coins.png`), the memory, the heat (0 to 6; from 3 on the system slows the phone down) and the temperature of the battery, the mean and the slowest time of a frame, and what the game wrote. When nothing changed it takes about 10 seconds, after a change of the code about a minute. When the game ended by itself, `dist/phones/coins-system.txt` has the log of the whole phone.
+
+- `tools/bit pack coins android` alone makes `dist/coins-android/coins.apk` with a key for tests. Keep `.tools/android/debug.jks`: with another key the phone refuses the update. [Google Play](shipping.md#google-play) gets a bundle with a key of your own.
+- All variables of [a run without a window](engine.md#run-without-a-window) work: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_METER 1`. An app for players does not listen to them.
+- What a game writes stands in the log of Android under the name `bloodbit`: `adb logcat -s bloodbit`.
+- The back button of the phone is Escape for the game, so it opens the pause menu.
+- A phone without Vulkan 1.2 gets the words "This phone cannot run the game", and Google Play does not offer the game there.
+- The image `google_apis` translates ARM64. Its times say nothing about a phone, because the processor paints. SwiftShader gave a black picture here, Lavapipe a right one.
+
+**Tried on the emulator** with Android 15: cube and coins draw, a swipe collects a coin, the pause menu opens, the count stays after Home and back, and a setting stays after a full stop. **Nobody has tried it on a true phone yet**, so its speed, heat and sound are not known.
 
 ### iOS from an Apple silicon Mac
 

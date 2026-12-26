@@ -1,0 +1,112 @@
+/// A game on an Android phone or in the emulator, with `adb` of the Android SDK.
+namespace bit
+
+const NO_PHONE: str = "no Android phone is ready. Connect one with USB debugging, or open the emulator (docs/platforms.md has both)"
+const ANDROID_NOTES: str = "the log says why"
+/// The name of the lines of a game in the log, from mobile.c.
+const SPOKEN: str = "bloodbit"
+
+/// The phones that `adb devices` can use.
+fn ready_phones(list: str) -> Vec<str> { [line.split("\t")[0].clone() for line in list.lines() if line.ends_with("\tdevice")] }
+
+/// One line of the file app.txt, which `pack` leaves beside an app.
+fn said_in(paper: str, name: str) -> str { for line in paper.lines() { if line.starts_with("$name ") { return line[name.len() + 1..line.len()].trim().clone() } }; "" }
+
+/// The name of a packed app for its system.
+fn app_id(name: str, target: str) -> str needs { std.sys.Fs } { said_in(std.sys.Fs.read_text("dist/$name-$target/app.txt") ?? "", "id") }
+
+fn number_after(text: str, words: str) -> Option<u64> {
+    let at = text.find(words) ?? return .None
+    let rest = text[at + words.len()..text.len()].trim()
+    let end: u64 = 0
+    while end < rest.len() && rest.byte(end) >= '0' && rest.byte(end) <= '9' { end += 1 }
+    .Some(std.num.parse_u64(rest[0..end]) ?? return .None)
+}
+
+/// From `dumpsys meminfo`.
+fn memory_in(text: str) -> str {
+    if number_after(text, "TOTAL PSS:") is .Some(much) { "${(much + 512) / 1024} MB of memory" } else { "the memory is not known" }
+}
+
+/// From `dumpsys thermalservice` and `dumpsys battery`. 0 is cool; from 3 on the system makes the phone slower.
+fn heat_in(thermal: str, battery: str) -> str {
+    let heat = if number_after(thermal, "Thermal Status:") is .Some(step) { "heat $step of 6" } else { "the heat is not known" }
+    if number_after(battery, "temperature:") is .Some(tenths) { "$heat, battery ${digits(tenths.to_f64() / 10.0, 1)} degrees" } else { heat }
+}
+
+/// What the game wrote, from `logcat -v brief`.
+fn spoken_in(log: str) -> str {
+    let lines = ""
+    for line in log.lines() {
+        if !line.contains("/$SPOKEN(") { continue }
+        let at = line.find("): ") ?? continue
+        lines.push("${line[at + 3..line.len()]}\n")
+    }
+    lines
+}
+
+fn adb() -> str needs { std.sys.Env, std.sys.Fs } {
+    let sdk = std.sys.Env.var_non_empty("ANDROID_HOME") ?? return "adb"
+    if std.sys.Fs.exists("$sdk/platform-tools/adb") ?? false { "$sdk/platform-tools/adb" } else { "adb" }
+}
+
+fn chosen_phone(tool: str) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let ready = ready_phones(answer_of(tool, ["devices"], [])?)
+    if std.sys.Env.var_non_empty("PHONE") is .Some(wish) {
+        if !ready.contains(wish) { fail Trouble { message: "the phone `$wish` is not ready; there are: ${std.text.join(ready, " ")}" } }
+        return wish
+    }
+    if ready.len() == 0 { fail Trouble { message: NO_PHONE.clone() } }
+    if ready.len() > 1 { fail Trouble { message: "several phones are ready. Put one into PHONE: ${std.text.join(ready, " ")}" } }
+    ready[0].clone()
+}
+
+/// A phone, and the program that speaks with it.
+struct Phone { tool: str, device: str }
+
+fn Phone.ask(me: Phone, words: [str]) -> str needs { std.sys.Process, std.sys.Env } fails { Trouble } {
+    let all: Vec<str> = ["-s", me.device.clone()]
+    for one in words { all.push(one.clone()) }
+    answer_of(me.tool, all, [])?
+}
+
+fn on_android(game: Game, seconds: u64) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let name = game.name.clone()
+    let bloodbit = bloodbit_folder()?
+    let tool = adb()
+    let device = chosen_phone(tool)?
+    let app = "dist/$name-android/$name.apk"
+    if stale_app(app, game, bloodbit)? { let _ = answer_of("sh", ["$bloodbit/tools/mobile/pack.sh", name.clone(), "android"], [("SIGN", "")])? }
+    let id = app_id(name, "android")
+    let phone = Phone { tool, device }
+    std.sys.Fs.make_dir_all("dist/phones")?
+    let _ = phone.ask(["install", "-r", app])?
+    let _ = phone.ask(["shell", "am", "force-stop", id.clone()])?
+    let _ = phone.ask(["logcat", "-c"])?
+    let _ = phone.ask(["shell", "input", "keyevent", "KEYCODE_WAKEUP"])?
+    let _ = phone.ask(["shell", "am", "start", "-W", "-n", "$id/org.bloodbit.Game", "--es", "BLOODBIT_MEASURE", "1"])?
+    std.sys.Clock.sleep(std.time.millis(seconds.to_i64() * 1000))
+    let pid = (phone.ask(["shell", "pidof", id.clone()]) ?? "").trim().clone()
+    let lives = pid != ""
+    let facts = ""
+    if lives {
+        let shot = "/data/local/tmp/bloodbit.png"
+        let _ = phone.ask(["shell", "screencap", "-p", shot.clone()])?
+        let _ = phone.ask(["pull", shot, "dist/phones/$name.png"])?
+        smaller_picture("dist/phones/$name.png", SHOWN_HEIGHT)?
+        facts = "\n${memory_in(phone.ask(["shell", "dumpsys", "meminfo", pid])?)}, ${heat_in(phone.ask(["shell", "dumpsys", "thermalservice"])?, phone.ask(["shell", "dumpsys", "battery"])?)}"
+    }
+    let whole = phone.ask(["logcat", "-d", "-v", "brief"])?
+    let spoken = spoken_in(whole)
+    let log = "dist/phones/$name.txt"
+    std.sys.write_text(log, spoken)?
+    if !lives { std.sys.write_text("dist/phones/$name-system.txt", whole)? }
+    let _ = phone.ask(["shell", "am", "force-stop", id])?
+    answer(log, lives, "picture: dist/phones/$name.png$facts", "$ANDROID_NOTES, and dist/phones/$name-system.txt has that of the whole phone")
+}
+
+fn smaller_picture(path: str, height: u32) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let first = read_picture(std.sys.Fs.read(path)?) ?? fail Trouble { message: "the phone gave no picture" }
+    if first.h <= height { return }
+    write_picture(path, sized(first, (first.w.to_u64() * height.to_u64() / first.h.to_u64()).to_u32(), height))?
+}

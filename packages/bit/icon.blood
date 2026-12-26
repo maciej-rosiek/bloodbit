@@ -1,0 +1,96 @@
+/// `tools/bit icon PICTURE android|ios FOLDER`: makes all icons of an app from one square picture.
+namespace bit
+
+const ICON: str = "tools/bit icon PICTURE android|ios FOLDER"
+const LARGEST_ICON: u32 = 1024
+/// The sides of an icon on Android for each density of a screen: the whole one, and the front of one that the launcher cuts into its own shape.
+const DENSITIES: [(str, u32, u32); 5] = [("mdpi", 48, 108), ("hdpi", 72, 162), ("xhdpi", 96, 216), ("xxhdpi", 144, 324), ("xxxhdpi", 192, 432)]
+/// A launcher shows only the middle 72 of 108 points.
+const SEEN: f32 = 0.6667
+
+/// The picture in another size: each new pixel is the mean of those below it. Clear pixels lend no colour.
+fn sized(from_: image.Image, wide: u32, high: u32) -> image.Image {
+    let (width, height, across, down) = (from_.w.to_u64(), from_.h.to_u64(), wide.to_u64(), high.to_u64())
+    let pixels: Vec<u8> = Vec.filled(across * down * 4, 0)
+    for y in 0..down {
+        let (top, bottom) = (y * height / down, std.num.max((y + 1) * height / down, y * height / down + 1))
+        for x in 0..across {
+            let (left, right) = (x * width / across, std.num.max((x + 1) * width / across, x * width / across + 1))
+            let sum: [u64; 4] = [0, 0, 0, 0]
+            for row in top..bottom {
+                for column in left..right {
+                    let at = (row * width + column) * 4
+                    let cover = from_.pixels[at + 3].to_u64()
+                    for i in 0..3 { sum[i] += from_.pixels[at + i].to_u64() * cover }
+                    sum[3] += cover
+                }
+            }
+            let to = (y * across + x) * 4
+            if sum[3] > 0 { for i in 0..3 { pixels[to + i] = ((sum[i] + sum[3] / 2) / sum[3]).to_u8() } }
+            pixels[to + 3] = (sum[3] / ((bottom - top) * (right - left))).to_u8()
+        }
+    }
+    image.Image { w: wide, h: high, pixels }
+}
+
+/// The picture in the middle of a larger one that is clear.
+fn framed(from_: image.Image, side: u32) -> image.Image {
+    let whole = side.to_u64()
+    let inside = (side.to_f32() * SEEN).to_u32()
+    let small = sized(from_, inside, inside)
+    let inner = small.w.to_u64()
+    let edge = (whole - inner) / 2
+    let pixels: Vec<u8> = Vec.filled(whole * whole * 4, 0)
+    for y in 0..inner { for i in 0..inner * 4 { pixels[((y + edge) * whole + edge) * 4 + i] = small.pixels[y * inner * 4 + i] } }
+    image.Image { w: side, h: side, pixels }
+}
+
+/// Apple refuses a clear pixel.
+fn covered(move from_: image.Image) -> image.Image {
+    let at: u64 = 0
+    while at < from_.pixels.len() {
+        let cover = from_.pixels[at + 3].to_u32()
+        for i in 0..3 { from_.pixels[at + i] = ((from_.pixels[at + i].to_u32() * cover + 255 * (255 - cover)) / 255).to_u8() }
+        from_.pixels[at + 3] = 255
+        at += 4
+    }
+    from_
+}
+
+/// The colour behind the picture: that of its upper edge in the middle, or white where it is clear.
+fn ground_of(from_: image.Image) -> str {
+    let at = from_.w.to_u64() / 2 * 4
+    if from_.pixels[at + 3] < 255 { return "#ffffff" }
+    let letters = std.bytes.of_str("0123456789abcdef")
+    let text = std.bytes.of_str("#")
+    for i in 0..3 { let one = from_.pixels[at + i].to_u64(); text.push_byte(letters[one / 16]); text.push_byte(letters[one % 16]) }
+    text.to_str() ?? "#ffffff"
+}
+
+fn write_picture(path: str, picture: image.Image) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    std.sys.Fs.write(path, image.png_encode(picture) ?? fail Trouble { message: "cannot make the picture $path" })?
+}
+
+fn icon(words: [str]) -> u8 needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if words.len() != 3 || words[1] != "android" && words[1] != "ios" { fail Trouble { message: ICON } }
+    let (path, to) = (words[0].clone(), words[2].clone())
+    let first = read_picture(std.sys.Fs.read(path)?) ?? fail Trouble { message: "$path is no picture that has a reader" }
+    if first.w != first.h || first.w < 512 { fail Trouble { message: "$path has ${first.w} x ${first.h} pixels. An icon is square, best $LARGEST_ICON" } }
+    if words[1] == "ios" {
+        let folder = "$to/AppIcon.appiconset"
+        std.sys.Fs.make_dir_all(folder)?
+        write_picture("$folder/icon.png", covered(sized(first, LARGEST_ICON, LARGEST_ICON)))?
+        std.sys.write_text("$folder/Contents.json", "{ \"images\": [{ \"filename\": \"icon.png\", \"idiom\": \"universal\", \"platform\": \"ios\", \"size\": \"1024x1024\" }], \"info\": { \"author\": \"xcode\", \"version\": 1 } }\n")?
+        return 0
+    }
+    for (density, whole, front) in DENSITIES {
+        std.sys.Fs.make_dir_all("$to/mipmap-$density")?
+        write_picture("$to/mipmap-$density/icon.png", sized(first, whole, whole))?
+        write_picture("$to/mipmap-$density/icon_front.png", framed(first, front))?
+    }
+    std.sys.Fs.make_dir_all("$to/mipmap-anydpi-v26")?
+    std.sys.write_text("$to/mipmap-anydpi-v26/icon.xml", "<adaptive-icon xmlns:android=\"http://schemas.android.com/apk/res/android\"><background android:drawable=\"@color/icon_ground\"/><foreground android:drawable=\"@mipmap/icon_front\"/></adaptive-icon>\n")?
+    std.sys.Fs.make_dir_all("$to/values")?
+    std.sys.write_text("$to/values/icon.xml", "<resources><color name=\"icon_ground\">${ground_of(first)}</color></resources>\n")?
+    0
+}
