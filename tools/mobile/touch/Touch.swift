@@ -23,6 +23,12 @@ final class Touch: XCTestCase {
         XCTAssertEqual(game.state, .runningForeground, name)
     }
 
+    /// A slow computer says late that the game sleeps or wakes.
+    func waitUntil(open: Bool) {
+        for _ in 0..<60 where (game.state == .runningForeground) != open { usleep(500_000) }
+        XCTAssertEqual(game.state == .runningForeground, open, open ? "the game does not wake" : "the game does not sleep")
+    }
+
     func testFingersSleepAndSaves() throws {
         game.launch()
         sleep(6)
@@ -33,9 +39,10 @@ final class Touch: XCTestCase {
         sleep(1)
         try keep("touch-2-moved")
         XCUIDevice.shared.press(.home)
+        waitUntil(open: false)
         sleep(4)
-        XCTAssertNotEqual(game.state, .runningForeground)
         game.activate()
+        waitUntil(open: true)
         sleep(3)
         try keep("touch-3-woken")
         XCUIDevice.shared.orientation = .landscapeLeft

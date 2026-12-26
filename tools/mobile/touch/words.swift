@@ -11,7 +11,8 @@ func words(_ image: CIImage) throws -> [String] {
 }
 
 guard let picture = CIImage(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1]), options: [.applyOrientationProperty: true]) else { exit(1) }
-// The words of a game are small, so the corner with the count is read once more, larger.
-let corner = picture.cropped(to: CGRect(x: picture.extent.minX, y: picture.extent.maxY - 110, width: 300, height: 110))
-let large = corner.transformed(by: CGAffineTransform(scaleX: 4, y: 4))
-print((try words(large) + words(picture)).joined(separator: " | "))
+// The words of a game are small, so the corner with the count and the menu in the middle are read once more, larger.
+let all = picture.extent
+let corner = picture.cropped(to: CGRect(x: all.minX, y: all.maxY - 110, width: 300, height: 110)).transformed(by: CGAffineTransform(scaleX: 4, y: 4))
+let menu = picture.cropped(to: CGRect(x: all.midX - 180, y: all.midY - 200, width: 360, height: 400)).transformed(by: CGAffineTransform(scaleX: 3, y: 3))
+print((try words(corner) + words(menu) + words(picture)).joined(separator: " | "))
