@@ -1,0 +1,120 @@
+/// The documents of the site: which pages there are, their menu, and the words to search in.
+namespace bit
+
+struct Paper { file: str, label: str }
+struct Shelf { title: str, papers: Vec<Paper> }
+
+/// Pages for work on the engine itself. They stay on GitHub.
+const NOT_ONLINE: [str; 5] = ["engine", "ideas", "newcomers", "release", "roadmap"]
+/// The page of the tasks is the first one of the documents, and the page `start` comes from the README.
+const FIRST: str = "tasks"
+const BEGIN: str = "start"
+
+fn shelf(title: str, papers: [(str, str)]) -> Shelf { Shelf { title: title.clone(), papers: [(Paper { file: one.0.clone(), label: one.1.clone() }) for one in papers] } }
+
+fn shelves() -> Vec<Shelf> {
+    [
+        shelf("Start", [(FIRST, "What do you want to do?"), (BEGIN, "Get started"), ("games", "Make a game"), ("assets", "Models, sounds and fonts"), ("judge", "Is it good?"), ("shipping", "Release to players"), ("platforms", "Platforms")])
+        shelf("The engine", [("api", "What a game can call"), ("bump", "Bodies and weight"), ("ways", "Ways for walkers"), ("menus", "Menus"), ("sound", "Sound"), ("cameras", "Cameras"), ("saving", "Saving"), ("building", "Levels from parts"), ("content", "Content files"), ("ecs", "Entities"), ("drawing", "Large scenes"), ("people", "Languages and people"), ("messages", "Messages"), ("sizes", "How long a game is")])
+        shelf("Two dimensions", [("pixel", "Games of pixels"), ("drawn", "Sharp pictures"), ("retro", "Old computers")])
+        shelf("Optional packages", [("packages", "What a package is"), ("voxel", "Voxels"), ("land", "Large lands"), ("story", "Stories"), ("rules", "Rules as data"), ("plans", "Build tools"), ("roads", "Roads and rails"), ("goods", "Goods"), ("folk", "People with a day"), ("orders", "Orders"), ("records", "A world that remembers"), ("peers", "Playing together")])
+    ]
+}
+
+/// The place of a document below the site.
+fn address_of(file: str) -> str { if file == FIRST { "docs/" } else { "docs/$file/" } }
+
+fn all_papers() -> Vec<Paper> {
+    let all: Vec<Paper> = []
+    for one in shelves() { for paper in one.papers { all.push(Paper { file: paper.file.clone(), label: paper.label.clone() }) } }
+    all
+}
+
+/// A document that is neither in the menu of the site nor stays on GitHub.
+fn shelf_faults(files: [str]) -> Vec<str> {
+    let known = [(one.file.clone()) for one in all_papers()]
+    let faults: Vec<str> = []
+    for file in files {
+        let name = file.replace(".md", "")
+        if !known.contains(name) && !NOT_ONLINE.to_vec().contains(name) { faults.push("docs/$file: name it in packages/bit/shelf.blood, in the menu of the site or under NOT_ONLINE.") }
+    }
+    faults
+}
+
+/// The text between a heading and the next one of the same depth.
+fn part_of(text: str, heading: str) -> str {
+    let lines: Vec<str> = []
+    let inside = false
+    for line in text.lines() {
+        if inside && line.starts_with("## ") { break }
+        if inside { lines.push(line.clone()) }
+        if line == heading { inside = true }
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The source of a document.
+fn source_text(file: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    if file == BEGIN { "# Get started\n\n${part_of(text_of("README.md")?, "## Start")}" } else { text_of("docs/$file.md")? }
+}
+
+struct Task { name: str, id: str, body: str, all: str }
+struct TaskGroup { title: str, tasks: Vec<Task> }
+
+fn task_groups(text: str) -> Vec<TaskGroup> {
+    let groups: Vec<TaskGroup> = []
+    for line in text.lines() {
+        if line.starts_with("## ") { groups.push(TaskGroup { title: line[3..line.len()].clone(), tasks: [] }) }
+        if !is_task(line) || groups.len() == 0 { continue }
+        let end = line.find_from("**", 4) ?? continue
+        let body = if next_of(line, "): ", end) is .Some(at) { if line[end..line.len()].starts_with("** (") { at + 3 } else { end + 4 } } else { end + 4 }
+        let name = bare(line[4..end])
+        groups[groups.len() - 1].tasks.push(Task { id: slug(name), name, body: line[std.num.min(body, line.len())..line.len()].clone(), all: bare(line) })
+    }
+    groups
+}
+
+/// The document that explains what an example shows: the last one that its task names before it, or the first that speaks of it.
+fn paper_about(name: str, tasks: str, papers: [(str, str)], known: [str]) -> str {
+    for line in tasks.lines() {
+        let at = line.find("](../examples/$name/") ?? continue
+        let found = ""
+        for link in links_in(line[0..at].clone()) { let file = link.replace(".md", ""); if link.ends_with(".md") && known.to_vec().contains(file) { found = file } }
+        if found != "" { return found }
+    }
+    for (file, text) in papers { if file != "api" && text.contains("examples/$name") { return file.clone() } }
+    ""
+}
+
+/// The examples that a document names, in its order.
+fn examples_in(text: str, examples: [str]) -> Vec<str> {
+    let found: Vec<str> = []
+    let at: u64 = 0
+    while true {
+        let start = text.find_from("examples/", at) ?? break
+        at = start + 9
+        let name = word_at(text, at)
+        if examples.to_vec().contains(name) && !found.contains(name) { found.push(name) }
+    }
+    found
+}
+
+@derive(std.Json) struct Found { title: str, page: str, link: str, words: str }
+
+/// Each part of a document with its words, for the search of the site.
+fn found_in(file: str, label: str, text: str) -> Vec<Found> {
+    let all: Vec<Found> = []
+    let words: Vec<str> = []
+    let (title, link, code) = (label.clone(), address_of(file), false)
+    for line in text.lines() {
+        if line.starts_with("```") { code = !code }
+        let depth = depth_of(line)
+        if code || depth < 2 { words.push(line.clone()); continue }
+        all.push(Found { title: title.clone(), page: label.clone(), link: link.clone(), words: lower(bare(std.text.join(words, " "))) })
+        words = []
+        title = bare(line[depth + 1..line.len()])
+        link = "${address_of(file)}#${slug(title)}"
+    }
+    all.push(Found { title, page: label.clone(), link, words: lower(bare(std.text.join(words, " "))) })
+    all
+}

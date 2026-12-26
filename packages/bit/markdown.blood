@@ -1,0 +1,250 @@
+/// The documents as pages: the part of Markdown that `docs` uses, as HTML.
+namespace bit
+
+/// Where a document stands, so that its links lead to the right page of the site.
+struct Place { folder: str, up: str, known: Vec<str> }
+struct Heading { id: str, title: str, depth: u64 }
+struct Reader { place: Place, title: str = "", headings: Vec<Heading> = [] }
+
+/// The words of a heading as the address of its part, as GitHub makes it.
+fn slug(title: str) -> str {
+    let made = std.bytes.Bytes.new()
+    for letter in std.bytes.of_str(lower(title)) {
+        if letter == ' ' { made.push_byte('-') } else if letter == '-' || letter >= 128 || in_word(letter) { made.push_byte(letter) }
+    }
+    made.to_str() ?? ""
+}
+
+/// The text without the signs of Markdown.
+fn bare(text: str) -> str {
+    let made = ""
+    let at: u64 = 0
+    while true {
+        let start = text.find_from("](", at) ?? break
+        let end = text.find_from(")", start) ?? break
+        made.push(text[at..start])
+        at = end + 1
+    }
+    made.push(text[at..text.len()])
+    made.replace("**", "").replace("`", "").replace("![", "").replace("[", "")
+}
+
+fn Place.target(me: Place, link: str) -> str {
+    if link.starts_with("#") { return link.clone() }
+    if link.starts_with("$ONLINE/") { return "${me.up}${link[ONLINE.len() + 1..link.len()]}" }
+    if link.contains("://") || link.starts_with("mailto:") { return link.clone() }
+    let cut = link.find("#") ?? link.len()
+    let path = std.path.normalize("${me.folder}/${link[0..cut]}")
+    if path.starts_with("docs/") && path.ends_with(".png") { let names = path.split("/"); return "${me.up}pictures/${names[names.len() - 1]}" }
+    if path.starts_with("docs/") && path.ends_with(".md") {
+        let file = path[5..path.len() - 3].clone()
+        if me.known.contains(file) { return "${me.up}${address_of(file)}${link[cut..link.len()]}" }
+    }
+    "$SOURCE/blob/main/$path${link[cut..link.len()]}"
+}
+
+fn next_of(text: str, sign: str, from_: u64) -> Option<u64> { .Some(text.find_from(sign, from_) ?? return .None) }
+
+/// The end of `[words](` or `(link)`: the sign that closes the one at `from_`.
+fn closing(text: str, from_: u64, open: u8, shut: u8) -> Option<u64> {
+    let deep: u64 = 0
+    for at in from_..text.len() {
+        if text.byte(at) == open { deep += 1 }
+        if text.byte(at) == shut { deep -= 1; if deep == 0 { return .Some(at) } }
+    }
+    .None
+}
+
+/// The name in the menu for a link that only shows its file.
+fn Place.named(me: Place, words: str) -> str {
+    if words.ends_with(".md") { for one in all_papers() { if me.known.contains(one.file) && words.replace("docs/", "") == "${one.file}.md" { return one.label.clone() } } }
+    words.clone()
+}
+
+/// The words of a line: code, strong words, links and pictures.
+fn Place.words(me: Place, text: str) -> str {
+    let made = ""
+    let strong = false
+    let (from_, at) = (0u64, 0u64)
+    while at < text.len() {
+        if !text.is_char_boundary(at) { at += 1; continue }
+        let rest: view str = text[at..text.len()]
+        let (piece, end) = ("", at)
+        if rest.starts_with("`") {
+            let sign = if rest.starts_with("``") { "``" } else { "`" }
+            if next_of(text, sign, at + sign.len()) is .Some(shut) { piece = "<code>${escaped(text[at + sign.len()..shut].trim())}</code>"; end = shut + sign.len() }
+        } else if rest.starts_with("**") {
+            strong = !strong
+            piece = if strong { "<strong>" } else { "</strong>" }
+            end = at + 2
+        } else if rest.starts_with("[") || rest.starts_with("![") {
+            let picture = rest.starts_with("!")
+            let open = if picture { at + 1 } else { at }
+            if closing(text, open, '[', ']') is .Some(middle) { if middle + 1 < text.len() && text.byte(middle + 1) == '(' { if closing(text, middle + 1, '(', ')') is .Some(shut) {
+                let (words, link) = (me.named(text[open + 1..middle].clone()), me.target(text[middle + 2..shut].clone()))
+                piece = if picture { "<img src=\"${escaped(link)}\" alt=\"${escaped(words)}\" loading=\"lazy\">" } else { "<a href=\"${escaped(link)}\">${me.words(words)}</a>" }
+                end = shut + 1
+            } } }
+        } else if rest.starts_with("https://") {
+            end = at
+            while end < text.len() && !" )|,".contains("${text[end..text.floor_char_boundary(end + 1)]}") { end += 1 }
+            if text.byte(end - 1) == '.' { end -= 1 }
+            let link = escaped(text[at..end].clone())
+            piece = "<a href=\"$link\">$link</a>"
+        }
+        if end == at { at += 1; continue }
+        made.push(escaped(text[from_..at].clone()))
+        made.push(piece)
+        at = end
+        from_ = at
+    }
+    made.push(escaped(text[from_..text.len()].clone()))
+    if strong { made.push("</strong>") }
+    made
+}
+
+/// How far the text of a list item stands from the left, or 0 when the line begins none.
+fn item_width(line: str) -> u64 {
+    if line.starts_with("- ") || line.starts_with("* ") { return 2 }
+    let digits: u64 = 0
+    while digits < line.len() && line.byte(digits) >= '0' && line.byte(digits) <= '9' { digits += 1 }
+    if digits > 0 && line[digits..line.len()].starts_with(". ") { digits + 2 } else { 0 }
+}
+
+fn spaces_before(line: str) -> u64 {
+    let count: u64 = 0
+    while count < line.len() && line.byte(count) == ' ' { count += 1 }
+    count
+}
+
+fn depth_of(line: str) -> u64 {
+    let depth: u64 = 0
+    while depth < line.len() && line.byte(depth) == '#' { depth += 1 }
+    if depth > 0 && depth < line.len() && line.byte(depth) == ' ' { depth } else { 0 }
+}
+
+fn begins_part(line: str) -> bool { line.trim() == "" || line.starts_with("```") || line.starts_with("|") || depth_of(line) > 0 || item_width(line) > 0 }
+
+fn cells_in(line: str) -> Vec<str> {
+    let row = line.trim().replace("\\|", "\u{1}")
+    let inside = row[1..if row.ends_with("|") && row.len() > 1 { row.len() - 1 } else { row.len() }].clone()
+    [(cell.trim().replace("\u{1}", "|")) for cell in inside.split("|")]
+}
+
+fn Place.table(me: Place, lines: [str]) -> str {
+    let ends = [(cell.ends_with(":")) for cell in cells_in(lines[1])]
+    let made = "<div class=\"table\" tabindex=\"0\"><table>"
+    for i in 0..lines.len() {
+        if i == 1 { continue }
+        let kind = if i == 0 { "th" } else { "td" }
+        let cells = cells_in(lines[i])
+        if i == 0 && std.text.join(cells, "") == "" { continue }
+        made.push("<tr>")
+        for column in 0..cells.len() { made.push("<$kind${if column < ends.len() && ends[column] { " class=\"number\"" } else { "" }}>${me.words(cells[column])}</$kind>") }
+        made.push("</tr>")
+    }
+    made.push("</table></div>\n")
+    made
+}
+
+/// The parts of a document. In a tight list the words of an item are no paragraph.
+fn Reader.parts(mut me: Reader, lines: [str], tight: bool) -> str {
+    let made = ""
+    let at: u64 = 0
+    while at < lines.len() {
+        let line = lines[at].clone()
+        let from_ = at
+        at += 1
+        if line.trim() == "" { continue }
+        if line.starts_with("```") {
+            while at < lines.len() && !lines[at].starts_with("```") { at += 1 }
+            made.push("<pre tabindex=\"0\"><code>${coloured(std.text.join(lines[from_ + 1..at].to_vec(), "\n"), line[3..line.len()].trim())}</code></pre>\n")
+            at += 1
+            continue
+        }
+        let depth = depth_of(line)
+        if depth > 0 {
+            let words = line[depth + 1..line.len()].trim().clone()
+            if depth == 1 { me.title = words; continue }
+            let id = slug(bare(words))
+            let same: u64 = 0
+            for one in me.headings { if one.id == id || one.id.starts_with("$id-") && one.title == bare(words) { same += 1 } }
+            if same > 0 { id = "$id-$same" }
+            made.push("<h$depth id=\"$id\">${me.place.words(words)}</h$depth>\n")
+            me.headings.push(Heading { id, title: bare(words), depth })
+            continue
+        }
+        if line.starts_with("|") && at < lines.len() && lines[at].starts_with("|") {
+            while at < lines.len() && lines[at].starts_with("|") { at += 1 }
+            made.push(me.place.table(lines[from_..at]))
+            continue
+        }
+        if item_width(line) > 0 { at = me.list(lines, from_, mut made); continue }
+        while at < lines.len() && !begins_part(lines[at]) { at += 1 }
+        let words = me.place.words(std.text.join([(one.trim().clone()) for one in lines[from_..at]], "\n"))
+        made.push(if tight { "$words\n" } else { "<p>$words</p>\n" })
+    }
+    made
+}
+
+/// A list from this line, and the first line behind it.
+fn Reader.list(mut me: Reader, lines: [str], from_: u64, mut made: str) -> u64 {
+    let ordered = !lines[from_].starts_with("- ") && !lines[from_].starts_with("* ")
+    let kind = if ordered { "ol" } else { "ul" }
+    made.push("<$kind>\n")
+    let at = from_
+    while at < lines.len() && item_width(lines[at]) > 0 {
+        let width = item_width(lines[at])
+        let own: Vec<str> = [lines[at][width..lines[at].len()].clone()]
+        let tight = true
+        at += 1
+        while at < lines.len() {
+            let line = lines[at].clone()
+            if line.trim() == "" {
+                if at + 1 >= lines.len() || spaces_before(lines[at + 1]) < 2 || lines[at + 1].trim() == "" { break }
+                tight = false
+            } else if spaces_before(line) < 2 && begins_part(line) { break }
+            own.push(line[std.num.min(spaces_before(line), width)..line.len()].clone())
+            at += 1
+        }
+        made.push("<li>${me.parts(own, tight).trim()}</li>\n")
+        if at + 1 < lines.len() && lines[at].trim() == "" && item_width(lines[at + 1]) > 0 { at += 1 }
+    }
+    made.push("</$kind>\n")
+    at
+}
+
+const KEYWORDS: [str; 44] = ["fn", "let", "mut", "move", "view", "struct", "enum", "impl", "trait", "for", "in", "while", "if", "else", "match", "is", "return", "break", "continue", "namespace", "pub", "const", "needs", "fails", "fail", "provide", "test", "assert", "true", "false", "try", "catch", "import", "from", "function", "await", "new", "void", "uniform", "vec2", "vec3", "vec4", "float", "linear"]
+
+/// A program with colours for its words, numbers, texts and comments. The language is that of the block.
+fn coloured(code: str, language: str) -> str {
+    if language == "" { return escaped(code) }
+    let program = ["blood", "glsl", "js"].to_vec().contains(language)
+    let comment = if program { "//" } else { "#" }
+    let made = ""
+    let (from_, at) = (0u64, 0u64)
+    while at < code.len() {
+        if !code.is_char_boundary(at) { at += 1; continue }
+        let letter = code.byte(at)
+        let (kind, end) = ("", at + 1)
+        if code[at..code.len()].starts_with(comment) && (at == 0 || code.byte(at - 1) == ' ' || code.byte(at - 1) == '\n') { kind = "comment"; end = code.find_from("\n", at) ?? code.len() }
+        else if letter == '"' {
+            while end < code.len() && code.byte(end) != '"' && code.byte(end) != '\n' { end += if code.byte(end) == '\\' { 2 } else { 1 } }
+            end = std.num.min(end + 1, code.len())
+            kind = "text"
+        } else if in_word(letter) {
+            let word = word_at(code, at)
+            end = at + word.len()
+            if letter >= '0' && letter <= '9' { if end + 1 < code.len() && code.byte(end) == '.' && code.byte(end + 1) >= '0' && code.byte(end + 1) <= '9' { end += 1 + word_at(code, end + 1).len() }; kind = "number" }
+            else if program && KEYWORDS.to_vec().contains(word) { kind = "key" }
+        } else { at += 1; continue }
+        if kind != "" {
+            made.push(escaped(code[from_..at].clone()))
+            made.push("<span class=\"$kind\">${escaped(code[at..end].clone())}</span>")
+            from_ = end
+        }
+        at = end
+    }
+    made.push(escaped(code[from_..code.len()].clone()))
+    made
+}

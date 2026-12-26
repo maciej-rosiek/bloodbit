@@ -34,13 +34,13 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 | System | State |
 | --- | --- |
 | Linux (Wayland, X11) | works, tested before each push |
-| Web (WebGPU) | works, checked by the CI: [all examples](https://bloodbit.maciej-rosiek.workers.dev) |
+| Web (WebGPU) | works, checked by the CI: [all examples](https://bloodbit.maciej-rosiek.workers.dev/examples/) |
 | macOS | works [on an Apple M4 Pro](docs/platforms.md) |
 | Windows | tested in the CI, but not yet tried [on a real graphics card](docs/platforms.md) |
 
 ## Examples
 
-**[Play them in your browser](https://bloodbit.maciej-rosiek.workers.dev)** (Chrome or another browser with WebGPU): click a picture.
+**[Play them in your browser](https://bloodbit.maciej-rosiek.workers.dev/examples/)** (Chrome or another browser with WebGPU): click a picture.
 
 ### Games
 

@@ -111,15 +111,248 @@ fn add_page(name: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble, st
         page = page.replace("\"$pack\"", "\"../packs/$pack\"")
     }
     let (technique, how) = shown_in(name)?
-    let footer = "<footer><details open><summary>Shows: $technique</summary>$how</details><script>if (matchMedia(\"(pointer: coarse)\").matches) document.querySelector(\"footer details\").open = false;</script>${without_keys(about_example(name)?)} <a href=\"../\">All examples</a>, ${source_of(name)}</footer>"
+    let footer = "<footer><details open><summary>Shows: $technique</summary>$how</details><script>if (matchMedia(\"(pointer: coarse)\").matches) document.querySelector(\"footer details\").open = false;</script>${without_keys(about_example(name)?)} <a href=\"../examples/#$name\">All examples</a>, ${source_of(name)}</footer>"
     std.sys.write_text("$to/index.html", replaced_once(page, "<footer></footer>", footer))?
     std.sys.write_text("$to/version.txt", "${tree_of("examples/$name")?} ${tree_of("packages")?}\n")?
 }
 
-fn card(name: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
-    let _ = std.sys.Fs.copy_file("docs/pictures/$name.png", "$SITE/$name.png")?
+/// The site online. Links of the documents to it stay inside the site.
+const ONLINE: str = "https://bloodbit.maciej-rosiek.workers.dev"
+/// Templates, styles, letters and the script of the pages.
+const PARTS: str = "packages/bit/site"
+const SHOWN_FIRST: str = "shore"
+const HOME_GAMES: [str; 6] = ["tarn", "cave", "underbough", "golf", "drive", "stroll"]
+const HOME_SIZES: [str; 6] = ["cube", "tweens", "hero", "lights", "mist", "coins"]
+const RECIPES: [(str, str); 5] = [("platformer", "Jump and run in 2D"), ("shooter", "First person, a yard with cover"), ("defence", "Towers beside a path"), ("puzzle", "Lamps to switch"), ("adventure", "A figure in third person")]
+/// The width of a picture on the wall of examples, and of one on a card, for screens with two pixels for each point.
+const WIDTHS: [(str, u32); 2] = [("small", 240), ("middle", 640)]
+const OLD: str = "<p class=\"old\" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>"
+
+struct Example { name: str, technique: str, how: str, about: str }
+
+fn example_of(name: str) -> Example needs { std.sys.Fs } fails { Trouble } {
     let (technique, how) = shown_in(name)?
-    "<li><a href=\"$name/\"><img src=\"$name.png\" alt=\"\" width=\"1280\" height=\"720\" loading=\"lazy\"><b>$name</b></a><p><strong>$technique</strong><br>$how</p><p>${about_example(name)?}</p>${source_of(name)}</li>"
+    Example { name: name.clone(), technique, how, about: without_keys(about_example(name)?) }
+}
+
+fn filled(template: str, slots: [(str, str)]) -> str {
+    let made = ""
+    let at: u64 = 0
+    while true {
+        let start = template.find_from("{{", at) ?? break
+        let end = template.find_from("}}", start) ?? break
+        made.push(template[at..start])
+        for (name, value) in slots { if template[start + 2..end] == name { made.push(value) } }
+        at = end + 2
+    }
+    made.push(template[at..template.len()])
+    made
+}
+
+fn part(name: str) -> str needs { std.sys.Fs } fails { Trouble } { text_of("$PARTS/$name.html")? }
+
+/// A whole page round its middle. `up` leads from it to the first page.
+fn whole_page(title: str, about: str, up: str, body: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let theme = part("theme")?.trim().clone()
+    "${filled(part("head")?, [("title", title.clone()), ("about", about.clone()), ("up", up.clone())])}$body${filled(part("end")?, [("theme", theme)])}"
+}
+
+fn marked(here: bool) -> str { if here { " aria-current=\"true\"" } else { "" } }
+
+fn top(up: str, here: str, search: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    filled(part("top")?, [("up", up.clone()), ("in-examples", marked(here == "examples")), ("in-docs", marked(here == "docs")), ("search", search.clone()), ("theme", part("theme")?.trim().clone())])
+}
+
+fn picture(up: str, name: str, size: str, words: str) -> str {
+    let (folder, wide, high): (str, u32, u32) = match size { "small" => ("small/", 240, 135), "middle" => ("middle/", 640, 360), _ => ("", 1280, 720) }
+    "<img src=\"${up}pictures/$folder$name.png\" width=\"$wide\" height=\"$high\" alt=\"$words\" loading=\"lazy\">"
+}
+
+fn card(up: str, one: Example) -> str { "<li><a href=\"$up${one.name}/\">${picture(up, one.name, "middle", "")}<b>${one.name}</b><span>${one.technique}</span></a></li>" }
+
+fn found_example(all: [Example], name: str) -> Option<Example> {
+    for one in all { if one.name == name { return .Some(Example { name: one.name.clone(), technique: one.technique.clone(), how: one.how.clone(), about: one.about.clone() }) } }
+    .None
+}
+
+fn cards(up: str, names: [str], all: [Example]) -> str {
+    let made = ""
+    for name in names { if found_example(all, name) is .Some(one) { made.push(card(up, one)) } }
+    "<ul class=\"cards\">$made</ul>"
+}
+
+/// The lengths of `docs/sizes.md` as bars.
+fn bars(table: str) -> str {
+    let made = ""
+    for name in HOME_SIZES { for line in table.lines() {
+        if !line.starts_with("| $name | ") { continue }
+        let cells = cells_in(line)
+        let part = cells[3].replace(" ", "")
+        made.push("<tr><td>$name</td><td><i style=\"--part:$part\"></i></td><td>${cells[3]}</td><td>${cells[1]}</td><td>${cells[2]}</td></tr>")
+    } }
+    made
+}
+
+/// The lines of the first block of code behind these words.
+fn code_behind(text: str, words: str) -> str {
+    let from_ = (text.find(words) ?? 0)
+    let start = text.find_from("```", from_) ?? return ""
+    let first = (text.find_from("\n", start) ?? return "") + 1
+    text[first..text.find_from("\n```", first) ?? return ""].clone()
+}
+
+fn home_page(groups: [Group], all: [Example]) -> str needs { std.sys.Fs } fails { Trouble } {
+    let (tabs, panels) = ("", "")
+    for group in groups {
+        let id = group.id()
+        tabs.push("<button type=\"button\" role=\"tab\" id=\"tab-$id\" aria-controls=\"$id\">${upper(group.title)} ${group.names.len()}</button>")
+        let names = if group.title == "Games" { HOME_GAMES.to_vec() } else { group.names[0..std.num.min(group.names.len(), 6)].to_vec() }
+        panels.push("<div id=\"$id\" role=\"tabpanel\" aria-labelledby=\"tab-$id\">${cards("", names, all)}</div>")
+    }
+    let begin = part_of(text_of("README.md")?, "## Start")
+    let systems = [(line.clone()) for line in begin.lines() if line.starts_with("|")]
+    let sizes = text_of(TABLE)?
+    let rows = [(cells_in(line)) for line in sizes.lines() if line.starts_with("| ")]
+    let recipes = ""
+    for (name, words) in RECIPES { recipes.push("<li><div><img src=\"page/$name.png\" width=\"640\" height=\"360\" alt=\"\" loading=\"lazy\"><b>$name</b><span>$words</span></div></li>") }
+    let code = text_of("examples/cube/cube.blood")?
+    let body = filled(part("home")?, [
+        ("theme", part("theme")?.trim().clone()), ("count", "${all.len()}"), ("old", OLD.clone())
+        ("terminal", coloured(code_behind(begin, "itself."), "sh")), ("groups", "<div role=\"tablist\" aria-label=\"Groups of examples\">$tabs</div>$panels")
+        ("cube", coloured(code[(code.find("namespace") ?? 0)..code.len()].trim(), "blood"))
+        ("part", rows[rows.len() - 1][3].clone()), ("twins", "${rows.len() - 3}"), ("bars", bars(sizes))
+        ("systems", place_of("", ".").table(systems)), ("recipes", "<ul class=\"cards\">$recipes</ul>")
+    ])
+    whole_page("bloodbit, a small game engine made for agents", "A small game engine in Blood for 3D and for games of pixels, made for agents. Play ${all.len()} examples in the browser.", "", body)?
+}
+
+fn upper(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() { if bytes[i] >= 97 && bytes[i] <= 122 { bytes[i] -= 32 } }
+    std.text.from_utf8(bytes) ?? text.clone()
+}
+
+/// All examples as small pictures, beside a large one with its words.
+fn examples_page(groups: [Group], all: [Example], papers: [(str, str)]) -> str needs { std.sys.Fs } fails { Trouble } {
+    let up = "../"
+    let (stage, wall) = ("", "")
+    let tasks = text_of(TASKS)?
+    let known = [(one.file.clone()) for one in all_papers()]
+    for group in groups {
+        wall.push("<section aria-labelledby=\"${group.id()}\"><h2 id=\"${group.id()}\">${upper(group.title)} <span>${group.names.len()}</span></h2><ul>")
+        for name in group.names {
+            let one = found_example(all, name) ?? continue
+            let words = lower("$name ${group.title} ${one.technique} ${one.how} ${one.about}").replace("<span class=\"keys\">", "").replace("</span>", "")
+            let first = name == SHOWN_FIRST
+            wall.push("<li><a href=\"$up$name/\" data-name=\"$name\" data-words=\"$words\"${marked(first)}>${picture(up, name, "small", "")}$name</a></li>")
+            let paper = paper_about(name, tasks, papers, known)
+            let read = if paper == "" { "" } else { "<a href=\"$up${address_of(paper)}\">read how it works</a>" }
+            stage.push("<article data-name=\"$name\"${if first { "" } else { " hidden" }}><a class=\"large-picture\" href=\"$up$name/\" aria-label=\"Play $name\">${picture(up, name, "large", "")}</a><h2>$name</h2><p class=\"shows\">${one.technique}</p><p class=\"how\">${one.how}</p><p class=\"what\">${one.about}</p><p class=\"ways\"><a class=\"play\" href=\"$up$name/\">play</a><a href=\"$SOURCE/blob/main/examples/$name/$name.blood\">code</a>$read</p></article>\n")
+        }
+        wall.push("</ul></section>\n")
+    }
+    let search = "<div class=\"search\"><input type=\"search\" aria-label=\"Search ${all.len()} examples\" placeholder=\"Search ${all.len()} examples\"></div>"
+    let body = filled(part("examples")?, [("stage", stage), ("wall", wall), ("count", "${all.len()}"), ("old", OLD.clone())])
+    whole_page("Examples of bloodbit", "${all.len()} examples of the game engine bloodbit. Each one shows one technique and runs in the browser.", up, "${top(up, "examples", search)?}$body")?
+}
+
+fn place_of(up: str, folder: str) -> Place { Place { folder: folder.clone(), up: up.clone(), known: [(one.file.clone()) for one in all_papers()] } }
+
+fn menu(up: str, here: str) -> str {
+    let made = ""
+    for one in shelves() {
+        made.push("<div><b>${one.title}</b>")
+        for paper in one.papers { made.push("<a href=\"$up${address_of(paper.file)}\"${marked(paper.file == here)}>${paper.label}</a>") }
+        made.push("</div>")
+    }
+    made
+}
+
+fn search_box(up: str, words: str, big: bool) -> str {
+    "<div class=\"search${if big { " big" } else { "" }}\" role=\"search\" data-index=\"${up}docs/search.json\" data-up=\"$up\"><input type=\"search\" aria-label=\"Search documents\" placeholder=\"$words\"></div>"
+}
+
+fn tasks_page(text: str) -> str needs { std.sys.Fs } fails { Trouble } {
+    let up = "../"
+    let place = place_of(up, "docs")
+    let (made, count) = ("", 0u64)
+    for group in task_groups(text) {
+        if group.tasks.len() == 0 { continue }
+        made.push("<section><h2 id=\"${slug(group.title)}\">${escaped(group.title)}</h2>")
+        for task in group.tasks { count += 1; made.push("<details id=\"${task.id}\"><summary>${escaped(task.name)}</summary><p>${place.words(task.body)}</p></details>") }
+        made.push("</section>\n")
+    }
+    let article = "<article><h1>What do you want to do?</h1><p>$count tasks of a game. Each one leads to the ready part, its page and an example.</p>${search_box(up, "In your own words: enemy sees the player", true)}<p>An agent asks the same list with <code>tools/bit how enemy sees the player</code>.</p><div class=\"task-groups\">$made</div></article>"
+    let body = filled(part("paper")?, [("menu", menu(up, FIRST)), ("article", article), ("aside", "")]).replace("class=\"columns\"", "class=\"columns tasks\"")
+    whole_page("Documents of bloodbit", "$count tasks of a game, and the part of the engine bloodbit that does each one.", up, "${top(up, "docs", "")?}$body")?
+}
+
+/// The title with the name of its package in small letters.
+fn title_of(place: Place, title: str) -> str {
+    let at = title.find(" (package") ?? return place.words(title)
+    "${place.words(title[0..at].clone())} <small>${place.words(title[at + 2..title.len() - 1].clone())}</small>"
+}
+
+fn beside(up: str, paper: Paper, words: str) -> str { "<a href=\"$up${address_of(paper.file)}\"><span>$words</span>${paper.label}</a>" }
+
+fn paper_page(number: u64, papers: [Paper], text: str, folder: str, all: [Example]) -> str needs { std.sys.Fs } fails { Trouble } {
+    let paper = papers[number]
+    let up = "../../"
+    let reader = Reader { place: place_of(up, folder) }
+    let lines = text.lines()
+    let html = reader.parts(lines, false)
+    let names = if paper.file == "api" { [] } else { examples_in(text, [(one.name.clone()) for one in all]) }
+    let words_end = (html.find("</p>\n") ?? 0) + (if html.contains("</p>\n") { 5u64 } else { 0 })
+    let figure = ""
+    if names.len() > 0 && html.starts_with("<p>") && !html[0..html.find("<h2") ?? html.len()].contains("<img") { if found_example(all, names[0]) is .Some(one) {
+        figure = "<figure><a href=\"$up${one.name}/\" aria-label=\"Play ${one.name}\">${picture(up, one.name, "large", "")}</a><figcaption><span>${one.name}. ${one.technique}</span><span><a href=\"$up${one.name}/\">play</a>${source_of(one.name).replace(">source<", ">code<")}</span></figcaption></figure>\n"
+    } }
+    let ways = "${if number > 0 { beside(up, papers[number - 1], "Before") } else { "" }}${if number + 1 < papers.len() { beside(up, papers[number + 1], "Next") } else { "" }}"
+    let article = "<article><h1>${title_of(place_of(up, folder), reader.title)}</h1>\n${html[0..words_end]}$figure${html[words_end..html.len()]}<nav class=\"beside\" aria-label=\"Pages beside this one\">$ways</nav></article>"
+    let aside = ""
+    let parts = [("<a class=\"part\" href=\"#${one.id}\">${escaped(one.title)}</a>") for one in reader.headings if one.depth == 2]
+    if parts.len() > 1 { aside.push("<nav class=\"contents\" aria-label=\"On this page\"><b>On this page</b>${std.text.join(parts, "")}</nav>") }
+    let others = if figure == "" { names } else { names[1..names.len()].to_vec() }
+    if others.len() > 0 { aside.push("<div><b>Also uses this</b>${cards(up, others[0..std.num.min(others.len(), 3)], all)}</div>") }
+    let file = if paper.file == BEGIN { "README.md" } else { "docs/${paper.file}.md" }
+    aside.push("<p><a href=\"$SOURCE/edit/main/$file\">Change this page on GitHub</a></p>")
+    let body = filled(part("paper")?, [("menu", menu(up, paper.file)), ("article", article), ("aside", "<aside class=\"aside\">$aside</aside>")])
+    whole_page("${paper.label}, bloodbit", "${escaped(bare(reader.title))}: a document of the game engine bloodbit.", up, "${top(up, "docs", search_box(up, "Search documents", false))?}$body")?
+}
+
+/// All documents, each in a folder of its own, and the list for the search.
+fn write_papers(texts: [(str, str)], all: [Example]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let papers = all_papers()
+    let found: Vec<Found> = []
+    if std.sys.Fs.exists("$SITE/docs")? { std.sys.Fs.remove_tree("$SITE/docs")? }
+    for i in 0..papers.len() {
+        let paper = papers[i]
+        let text = texts[i].1
+        std.sys.Fs.make_dir_all("$SITE/${address_of(paper.file)}")?
+        let page = if paper.file == FIRST { tasks_page(text)? } else { paper_page(i, papers, text, if paper.file == BEGIN { "." } else { "docs" }, all)? }
+        std.sys.write_text("$SITE/${address_of(paper.file)}index.html", page)?
+        if paper.file == FIRST {
+            for group in task_groups(text) { for task in group.tasks { found.push(Found { title: task.name.clone(), page: "Task: ${group.title}", link: "docs/#${task.id}", words: lower(task.all) }) } }
+        } else { for one in found_in(paper.file, paper.label, text) { found.push(Found { title: one.title.clone(), page: one.page.clone(), link: one.link.clone(), words: one.words.clone() }) } }
+    }
+    std.sys.write_text("$SITE/docs/search.json", std.json.encode(found))?
+}
+
+/// The pictures of the examples in three sizes, and the files that all pages share.
+fn write_pictures(names: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    for name in names_in(SITE, ".png")? { std.sys.Fs.remove("$SITE/$name")? }
+    if std.sys.Fs.exists("$SITE/pictures")? { std.sys.Fs.remove_tree("$SITE/pictures")? }
+    for (folder, _) in WIDTHS { std.sys.Fs.make_dir_all("$SITE/pictures/$folder")? }
+    let _ = std.sys.Fs.copy_file("docs/people.png", "$SITE/pictures/people.png")?
+    for name in names {
+        let bytes = std.sys.Fs.read("docs/pictures/$name.png")?
+        let whole = read_picture(bytes) ?? fail Trouble { message: "docs/pictures/$name.png is no picture" }
+        for (folder, wide) in WIDTHS { write_picture("$SITE/pictures/$folder/$name.png", sized(whole, wide, wide * 9 / 16))? }
+        std.sys.Fs.write("$SITE/pictures/$name.png", bytes)?
+    }
+    if std.sys.Fs.exists("$SITE/page")? { std.sys.Fs.remove_tree("$SITE/page")? }
+    std.sys.Fs.make_dir_all("$SITE/page")?
+    for file in names_in(PARTS, "")? { if !file.ends_with(".html") { let _ = std.sys.Fs.copy_file("$PARTS/$file", "$SITE/page/$file")? } }
 }
 
 fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
@@ -132,32 +365,6 @@ fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.Io
     }
 }
 
-const TOP: str = r#"<!doctype html>
-<html lang="en">
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>bloodbit examples</title>
-<style>
-    :root { color-scheme: light dark; --line: light-dark(#e4e4e7, #3f3f46); --quiet: light-dark(#52525b, #a1a1aa); }
-    body { max-width: 72rem; margin: 0 auto; padding: 2rem 1rem; font: 16px/1.5 system-ui, sans-serif; background: light-dark(#fff, #18181b); color: light-dark(#18181b, #fafafa); }
-    h1 { margin: 0; font-size: 1.75rem; }
-    h2 { margin: 2.5rem 0 0; font-size: 1.25rem; }
-    nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
-    p { margin: .25rem 0; color: var(--quiet); }
-    strong { color: light-dark(#18181b, #fafafa); font-weight: 600; }
-    a { color: inherit; }
-    ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem; margin: 1rem 0; padding: 0; list-style: none; }
-    li { overflow: hidden; border: 1px solid var(--line); border-radius: .75rem; padding-bottom: .75rem; }
-    li > :not(:first-child) { margin: .25rem 1rem; }
-    li > a:first-child { display: block; text-decoration: none; }
-    img { display: block; width: 100%; height: auto; }
-    b { display: block; margin: .75rem 1rem 0; }
-</style>
-<h1>bloodbit</h1>
-"#
-
-const END: str = "<script>document.querySelector(\"#old\").hidden = \"gpu\" in navigator;</script>\n</html>\n"
-
 fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Trouble, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$SITE/packs")?
     std.sys.write_text("$SITE/_headers", "/packs/*\n  Cache-Control: public, max-age=31536000, immutable\n")?
@@ -165,17 +372,16 @@ fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
     let pages: Vec<str> = []
     for name in names_in("examples", "")? { if std.sys.Fs.exists("$SITE/$name/index.html")? { pages.push(name.clone()) } }
     drop_old_packs(pages)?
-    let ways = ""
-    let sections: Vec<str> = []
-    for group in groups_of(text_of("README.md")?, pages) {
-        ways.push("<a href=\"#${group.id()}\">${group.title}</a>")
-        let cards: Vec<str> = []
-        for name in group.names { cards.push(card(name)?) }
-        sections.push("<h2 id=\"${group.id()}\">${group.title}</h2>\n<ul>\n${std.text.join(cards, "\n")}\n</ul>")
-    }
-    let about = "<p>A small 3D game engine in Blood. Each example tells what technique it shows. Click a picture to play it here. <a href=\"$SOURCE\">Source and documents</a></p>
-<p id=\"old\" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>"
-    std.sys.write_text("$SITE/index.html", "$TOP$about\n<nav>$ways</nav>\n${std.text.join(sections, "\n")}\n$END")?
+    write_pictures(pages)?
+    let groups = groups_of(text_of("README.md")?, pages)
+    let all: Vec<Example> = []
+    for name in pages { all.push(example_of(name)?) }
+    let texts: Vec<(str, str)> = []
+    for paper in all_papers() { texts.push((paper.file.clone(), source_text(paper.file)?)) }
+    std.sys.write_text("$SITE/index.html", home_page(groups, all)?)?
+    std.sys.Fs.make_dir_all("$SITE/examples")?
+    std.sys.write_text("$SITE/examples/index.html", examples_page(groups, all, texts)?)?
+    write_papers(texts, all)?
     say("The site is in $SITE. Look at it: tools/bit browser $SITE --serve")
     0
 }
