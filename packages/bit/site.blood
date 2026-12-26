@@ -96,21 +96,19 @@ fn copy_all(from_: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } 
     }
 }
 
-/// One page. Its packs go into the folder that all pages share.
-fn add_page(name: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
+/// One game, in the folder `game` below its page. Its packs go into the folder that all games share.
+fn add_game(name: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
     let from_ = "dist/$name-web"
-    let to = "$SITE/$name"
+    let to = "$SITE/$name/game"
     if !is_folder(from_) { fail Trouble { message: "there is no $from_: tools/bit web $name" } }
-    if std.sys.Fs.exists(to)? { std.sys.Fs.remove_tree(to)? }
+    if std.sys.Fs.exists("$SITE/$name")? { std.sys.Fs.remove_tree("$SITE/$name")? }
     copy_all(from_, to)?
     let page = text_of("$to/index.html")?
     for pack in names_in(to, ".pack")? {
         std.sys.Fs.rename("$to/$pack", "$SITE/packs/$pack")?
-        page = page.replace("\"$pack\"", "\"../packs/$pack\"")
+        page = page.replace("\"$pack\"", "\"../../packs/$pack\"")
     }
-    let (technique, how) = shown_in(name)?
-    let footer = "<footer><details open><summary>Shows: $technique</summary>$how</details><script>if (matchMedia(\"(pointer: coarse)\").matches) document.querySelector(\"footer details\").open = false;</script>${without_keys(about_example(name)?)} <a href=\"../examples/#$name\">All examples</a>, ${source_of(name)}</footer>"
-    std.sys.write_text("$to/index.html", replaced_once(page, "<footer></footer>", footer))?
+    std.sys.write_text("$to/index.html", page)?
     std.sys.write_text("$to/version.txt", "${version_of(name)?}\n")?
 }
 
@@ -254,6 +252,32 @@ fn examples_page(groups: [Group], all: [Example], papers: [(str, str)]) -> str n
     whole_page("Examples of bloodbit", "${all.len()} examples of the game engine bloodbit. Each one shows one technique and runs in the browser.", up, "${top(up, "examples", search)?}$body")?
 }
 
+/// The page of an example: the game in a frame below the menu of the site, its words, and the way to the others.
+fn player_page(group: Group, number: u64, all: [Example], papers: [(str, str)], tasks: str, known: [str]) -> str needs { std.sys.Fs } fails { Trouble } {
+    let up = "../"
+    let count = group.names.len()
+    let name = group.names[number]
+    let one = found_example(all, name) ?? fail Trouble { message: "no example $name" }
+    let paper = paper_about(name, tasks, papers, known)
+    let read = if paper == "" { "" } else { "<a href=\"$up${address_of(paper)}\">read how it works</a>" }
+    let ways = "${if number > 0 { player_beside(group.names[number - 1], "Before") } else { "<i></i>" }}${if number + 1 < count { player_beside(group.names[number + 1], "Next") } else { "" }}"
+    let more: Vec<str> = []
+    for step in 1..std.num.min(count, 5) { more.push(group.names[(number + step) % count].clone()) }
+    let body = filled(part("player")?, [
+        ("top", top(up, "examples", "")?), ("name", name.clone()), ("technique", one.technique.clone()), ("how", one.how.clone()), ("about", one.about.clone())
+        ("code", "$SOURCE/blob/main/examples/$name/$name.blood"), ("read", read), ("old", OLD.clone()), ("beside", ways), ("group", lower(group.title)), ("more", cards(up, more, all))
+    ])
+    whole_page("$name, an example of bloodbit", "${one.technique}: play it in the browser.", up, body)?
+}
+
+fn player_beside(name: str, words: str) -> str { "<a href=\"../$name/\"><span>$words</span>$name</a>" }
+
+fn write_players(groups: [Group], all: [Example], papers: [(str, str)]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let tasks = text_of(TASKS)?
+    let known = [(one.file.clone()) for one in all_papers()]
+    for group in groups { for i in 0..group.names.len() { std.sys.write_text("$SITE/${group.names[i]}/index.html", player_page(group, i, all, papers, tasks, known)?)? } }
+}
+
 fn place_of(up: str, folder: str) -> Place { Place { folder: folder.clone(), up: up.clone(), known: [(one.file.clone()) for one in all_papers()] } }
 
 fn menu(up: str, here: str) -> str {
@@ -355,7 +379,7 @@ fn write_pictures(names: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.Io
 
 fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
     let texts: Vec<str> = []
-    for name in pages { texts.push(text_of("$SITE/$name/index.html")?) }
+    for name in pages { texts.push(text_of("$SITE/$name/game/index.html")?) }
     for pack in names_in("$SITE/packs", "")? {
         let used = false
         for text in texts { if text.contains(pack) { used = true; break } }
@@ -365,9 +389,9 @@ fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.Io
 
 fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Trouble, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$SITE/packs")?
-    for name in words { add_page(name)? }
+    for name in words { add_game(name)? }
     let pages: Vec<str> = []
-    for name in names_in("examples", "")? { if std.sys.Fs.exists("$SITE/$name/index.html")? { pages.push(name.clone()) } }
+    for name in names_in("examples", "")? { if std.sys.Fs.exists("$SITE/$name/game/index.html")? { pages.push(name.clone()) } }
     drop_old_packs(pages)?
     write_pictures(pages)?
     let groups = groups_of(text_of("docs/examples.md")?, pages)
@@ -378,6 +402,7 @@ fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
     std.sys.write_text("$SITE/index.html", home_page(groups, all)?)?
     std.sys.Fs.make_dir_all("$SITE/examples")?
     std.sys.write_text("$SITE/examples/index.html", examples_page(groups, all, texts)?)?
+    write_players(groups, all, texts)?
     write_papers(texts, all)?
     say("The site is in $SITE. Look at it: tools/bit browser $SITE --serve")
     0

@@ -41,7 +41,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
-- `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this. It also writes the first page, the page of all examples and the
+- `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this. The game goes to `NAME/game/`, and `NAME/` is the player round it. It also writes the first page, the page of all examples, the players and the
   documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
 - `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.

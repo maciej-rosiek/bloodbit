@@ -131,3 +131,12 @@ const openTask = () => {
 };
 addEventListener("hashchange", openTask);
 openTask();
+
+const game = document.querySelector("iframe[data-game]");
+if (game) {
+    game.addEventListener("load", () => game.contentWindow.focus());
+    game.src = game.dataset.game + location.search;
+    document.querySelector("[data-full]").addEventListener("click", async () => {
+        try { await game.requestFullscreen(); game.contentWindow.focus(); } catch { location.href = game.src; }
+    });
+}
