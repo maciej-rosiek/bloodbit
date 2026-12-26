@@ -344,6 +344,7 @@ export function windowCalls({ memory, canvas }) {
         window_trouble: () => 0n,
         window_close() {},
         window_run_library: () => -1,
+        window_surface: () => 0n,
         window_size(width, height, dense) {
             memory.put(width, "u32", canvas.width);
             memory.put(height, "u32", canvas.height);

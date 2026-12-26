@@ -61,3 +61,40 @@ From the [targets of Blood 0.0.23](https://github.com/anomalyco/blood/blob/v0.0.
 | `wasm32-unknown-unknown` | tested in its CI, one thread |
 | `linux-arm64` | has a release |
 | `macos-x64`, Windows on ARM | only compiled from another system |
+
+## Phones
+
+The native port is in progress in [#61](https://github.com/maciej-rosiek/bloodbit/issues/61). Games keep the same entry point, assets, actions and saves. The packer compiles the shaders on the host. SDL calls the game with the files in the app and a separate writable folder. Use `app.action`, `app.touch` and `app.fingers()` as on the web.
+
+### Android from Linux x86-64
+
+Run the usual setup first. Set `ANDROID_HOME` to the SDK. Install JDK 21, zip, Clang with ARM64 support and these packages with the SDK manager.
+
+```sh
+sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' emulator 'system-images;android-35;google_apis;x86_64'
+avdmanager create avd -n bloodbit35 -d pixel_6 -k 'system-images;android-35;google_apis;x86_64'
+emulator -avd bloodbit35 -gpu lavapipe -no-snapshot -no-window
+```
+
+In another shell, after Android starts, run the following. Substitute `cube` for `coins` throughout for the smaller example.
+
+```sh
+sh tools/pack.sh coins android
+adb install -r dist/coins-android/coins.apk
+adb shell am start -W -n org.bloodbit.coins/org.bloodbit.Game
+adb exec-out screencap -p >dist/coins-phone.png
+```
+
+This makes a debug-signed ARM64 APK. Keep the key in `.tools/android/debug.jks` to update an installed game. The Google APIs image above translates ARM64. The game needs Vulkan 1.2 and the extensions required by NRI. On the Android 15 emulator with Lavapipe, cube and coins drew pictures, a swipe collected a coin, the pause button opened the menu returning from Home kept the score, and the subtitle setting survived a force-stop. SwiftShader gave a black picture on the same host. No physical phone has been checked.
+
+### iOS from an Apple silicon Mac
+
+The experimental target needs Xcode, an installed iOS Simulator runtime, CMake and Ninja. After setup and booting an iPhone simulator, run the following.
+
+```sh
+sh tools/pack.sh cube ios-sim
+xcrun simctl install booted dist/cube-ios-sim/build/cube.app
+xcrun simctl launch booted org.bloodbit.cube
+```
+
+The `phones` workflow boots a simulator and takes pictures. For an iPhone build, `sh tools/pack.sh cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.

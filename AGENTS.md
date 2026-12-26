@@ -116,7 +116,7 @@ A change must work on Linux and the web: test both here. The CI tests Windows an
 
 ## Ready for phones and consoles
 
-Apps for Android and iOS ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) and consoles ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)) come later. Today they have no build and no tests: only keep the way open. For each change of the engine:
+Phone apps ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) are in progress. See [the emulator commands](docs/platforms.md#phones). Consoles ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)) come later. For each change of the engine:
 
 - **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. Files, time and threads go through the capabilities of Blood (`needs`).
 - **Shaders**: each one is known when `tools/pack.sh` runs, so that a finished game starts without a compiler.

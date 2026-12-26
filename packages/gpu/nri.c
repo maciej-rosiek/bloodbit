@@ -12,7 +12,7 @@
 #include "Extensions/NRISwapChain.h"
 #include "Extensions/NRIUpscaler.h"
 
-enum { X11, WAYLAND, WINDOWS, MACOS };
+enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
 
 static NriCoreInterface core;
 static NriRayTracingInterface rt;
@@ -213,6 +213,7 @@ int32_t gpu_chain(NriDevice* device, const NriQueue* queue, uint32_t system, voi
             desc.window.wayland.surface = (void*)window;
             break;
         case WINDOWS: desc.window.windows.hwnd = (void*)window; break;
+        case ANDROID_NATIVE: desc.window.android.nativeWindow = (void*)window; break;
         case MACOS: desc.window.metal.caMetalLayer = (void*)window; break;
         default:
             desc.window.x11.dpy = display;

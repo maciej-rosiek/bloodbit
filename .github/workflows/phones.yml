@@ -1,0 +1,54 @@
+name: phones
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['tools/mobile/**', 'packages/window/mobile.c', '.github/workflows/phones.yml']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          command -v ninja || brew install ninja
+          sh tools/setup.sh
+      - name: Boot an iPhone and play both games
+        run: |
+          device=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone.*Shutdown/ {print $(NF-3); exit}')
+          test -n "$device"
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          mkdir -p dist/phones
+          for game in cube coins; do
+            sh tools/pack.sh "$game" ios-sim
+            xcrun simctl install "$device" "dist/$game-ios-sim/build/$game.app"
+            pid=$(xcrun simctl launch "$device" "org.bloodbit.$game" | awk '{print $NF}')
+            sleep 12
+            kill -0 "$pid"
+            xcrun simctl io "$device" screenshot "dist/phones/$game.png"
+            xcrun simctl terminate "$device" "org.bloodbit.$game"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: iphone
+          path: dist/phones
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy ninja-build libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libasound2-dev libx11-dev
+          sdkmanager 'ndk;27.2.12479018' 'platforms;android-35' 'build-tools;35.0.0'
+          sh tools/setup.sh
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/27.2.12479018"
+          sh tools/pack.sh cube android
+          sh tools/pack.sh coins android
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android
+          path: dist/*-android/*.apk

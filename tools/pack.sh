@@ -6,6 +6,7 @@
 set -e
 . "$(dirname "$0")/env.sh"
 name="$1"
+case "$2" in android|ios|ios-sim) . "$bloodbit/tools/mobile/pack.sh"; exit;; esac
 [ -n "$name" ] || { echo "Give the name of the package with the game." >&2; exit 1; }
 if [ "$(uname)" = Darwin ]; then
     to="dist/$name-macos/$name.app/Contents"; data="$to/Resources"; program="$to/MacOS"

@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { X11, WAYLAND, WINDOWS, MACOS };
+enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
 enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT };
 
 typedef struct {
@@ -13,18 +13,22 @@ typedef struct {
 } Happening;
 
 static SDL_Window* window;
-#if defined(SDL_PLATFORM_MACOS)
+#if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
 static SDL_MetalView metal;
 #endif
 static char typed[256];
 static float wheel_x, wheel_y;
-static Happening waiting[8];
+static Happening waiting[64];
 static int waiting_count;
 
 int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* system, void** display, void** surface) {
     char name[128] = {0};
     memcpy(name, title, length < 127 ? length : 127);
     SDL_SetAppMetadata(name, NULL, NULL);
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
+#endif
     if (!SDL_Init(SDL_INIT_VIDEO)) return 1;
     if (!SDL_InitSubSystem(SDL_INIT_GAMEPAD)) SDL_Log("no gamepads: %s", SDL_GetError());
     SDL_PropertiesID wish = SDL_CreateProperties();
@@ -33,10 +37,13 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     SDL_SetNumberProperty(wish, SDL_PROP_WINDOW_CREATE_HEIGHT_NUMBER, height);
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_RESIZABLE_BOOLEAN, true);
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_HIGH_PIXEL_DENSITY_BOOLEAN, true);
-#if defined(SDL_PLATFORM_MACOS)
+#if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_METAL_BOOLEAN, true);
 #else
     SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_EXTERNAL_GRAPHICS_CONTEXT_BOOLEAN, true);
+#endif
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    SDL_SetBooleanProperty(wish, SDL_PROP_WINDOW_CREATE_FULLSCREEN_BOOLEAN, true);
 #endif
     window = SDL_CreateWindowWithProperties(wish);
     SDL_DestroyProperties(wish);
@@ -46,7 +53,10 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
 #if defined(SDL_PLATFORM_WINDOWS)
     *system = WINDOWS;
     *surface = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_WIN32_HWND_POINTER, NULL);
-#elif defined(SDL_PLATFORM_MACOS)
+#elif defined(SDL_PLATFORM_ANDROID)
+    *system = ANDROID_NATIVE;
+    *surface = SDL_GetPointerProperty(held, SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
+#elif defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
     *system = MACOS;
     metal = SDL_Metal_CreateView(window);
     *surface = metal ? SDL_Metal_GetLayer(metal) : NULL;
@@ -61,7 +71,7 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     }
 #endif
     if (!*surface) return 3;
-    SDL_StartTextInput(window);
+    if (!SDL_HasScreenKeyboardSupport()) SDL_StartTextInput(window);
     return 0;
 }
 
@@ -84,10 +94,18 @@ int32_t window_run_library(const uint8_t* path, uint64_t length, uint64_t* state
 }
 
 void window_close(void) {
-#if defined(SDL_PLATFORM_MACOS)
+#if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS)
     SDL_Metal_DestroyView(metal);
 #endif
     SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
+uint64_t window_surface(void) {
+#if defined(SDL_PLATFORM_ANDROID)
+    return (uintptr_t)SDL_GetPointerProperty(SDL_GetWindowProperties(window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, NULL);
+#else
+    return 0;
+#endif
 }
 
 void window_size(uint32_t* width, uint32_t* height, float* density) {
@@ -192,11 +210,72 @@ static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
     return seat >= 0;
 }
 
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+typedef struct {
+    unsigned button;
+    float x, y, w, h;
+    SDL_FingerID finger;
+} Pane;
+static Pane panes[32];
+static int pane_count;
+static SDL_FingerID pointer;
+
+static void finger_event(SDL_TouchFingerEvent finger) {
+    int w, h;
+    SDL_GetWindowSizeInPixels(window, &w, &h);
+    float scale = SDL_GetWindowDisplayScale(window);
+    float x = finger.x * w / scale, y = finger.y * h / scale;
+    bool down = finger.type == SDL_EVENT_FINGER_DOWN;
+    bool up = finger.type == SDL_EVENT_FINGER_UP || finger.type == SDL_EVENT_FINGER_CANCELED;
+    for (int i = 0; i < pane_count; ++i) {
+        Pane *p = &panes[i];
+        if (down && !p->finger && x >= p->x && y >= p->y && x < p->x + p->w && y < p->y + p->h) p->finger = finger.fingerID;
+        if (p->finger != finger.fingerID) continue;
+        if (up) p->finger = 0;
+        if (p->button == 99) {
+            float a = 2 * (x - p->x) / p->w - 1, b = 2 * (y - p->y) / p->h - 1;
+            float length = SDL_max(1.0f, SDL_sqrtf(a*a + b*b));
+            waiting[waiting_count++] = (Happening){.kind=STICK, .x=up ? 0 : a/length};
+            waiting[waiting_count++] = (Happening){.kind=STICK, .button=1, .x=up ? 0 : b/length};
+        } else if (down || up) {
+            waiting[waiting_count++] = (Happening){.kind=PAD, .button=p->button, .pressed=down};
+        }
+        return;
+    }
+    if (down && !pointer) pointer = finger.fingerID;
+    if (pointer != finger.fingerID) return;
+    waiting[waiting_count++] = (Happening){.kind=down || up ? BUTTON : MOTION, .button=1, .buttons=!up, .pressed=down, .clicks=1,
+        .x=finger.x*w, .y=finger.y*h, .across=finger.dx*w, .down=finger.dy*h};
+    if (up) pointer = 0;
+}
+
+uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
+    char *lines = SDL_strndup((const char *)pieces, length);
+    if (!lines) return 0;
+    for (int i = 0; i < pane_count; i++) {
+        if (!panes[i].finger) continue;
+        if (panes[i].button == 99) {
+            waiting[waiting_count++] = (Happening){.kind=STICK};
+            waiting[waiting_count++] = (Happening){.kind=STICK, .button=1};
+        } else waiting[waiting_count++] = (Happening){.kind=PAD, .button=panes[i].button};
+    }
+    pane_count = 0;
+    for (char *line = lines; line && *line && pane_count < 32;) {
+        Pane p = {0};
+        if (SDL_sscanf(line, "%u %f %f %f %f", &p.button, &p.x, &p.y, &p.w, &p.h) == 5 && p.w > 0 && p.h > 0) panes[pane_count++] = p;
+        line = strchr(line, '\n');
+        if (line) ++line;
+    }
+    SDL_free(lines);
+    return 1;
+}
+#else
 uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
     (void)pieces, (void)length;
     return 0;
 }
 
+#endif
 void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
 
 uint64_t window_languages(uint8_t* text, uint64_t room) {
@@ -235,6 +314,19 @@ int32_t window_next(Happening* to) {
         made.shift = (held & SDL_KMOD_SHIFT) != 0;
         made.buttons = buttons_of(SDL_GetMouseState(&made.x, &made.y));
         switch (event.type) {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+            case SDL_EVENT_FINGER_DOWN:
+            case SDL_EVENT_FINGER_MOTION:
+            case SDL_EVENT_FINGER_UP:
+            case SDL_EVENT_FINGER_CANCELED:
+                finger_event(event.tfinger);
+                continue;
+            case SDL_EVENT_WILL_ENTER_BACKGROUND:
+                pointer = 0;
+                for (int i = 0; i < pane_count; i++) panes[i].finger = 0;
+                made.kind = AWAY;
+                break;
+#endif
             case SDL_EVENT_QUIT:
                 made.kind = QUIT;
                 break;

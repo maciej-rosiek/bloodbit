@@ -114,6 +114,7 @@ pub fn Host.meet(mut host: Host, mut e: engine.Engine) needs { engine.Os, gpu.Na
             .Wayland => gpu.WindowHandle.Wayland(frame.display, frame.surface),
             .Windows => gpu.WindowHandle.Windows(frame.surface),
             .Macos => gpu.WindowHandle.Macos(frame.surface),
+            .Android => gpu.WindowHandle.Android(frame.surface),
             .Web => gpu.WindowHandle.Web,
         }
         host.screens.push(host.renderer.device.screen(handle, e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), e.screen.wait)?)
@@ -250,7 +251,17 @@ pub fn Host.set_stage(mut host: Host, seconds: f64, mut e: engine.Engine) -> sta
 pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     if host.frame is .Some(frame) {
         if !frame.seen() { std.sys.Clock.sleep(std.time.nanos(UNSEEN_TURN)); return true }
-        if fit(frame, mut e) || host.waited != e.screen.wait || std.mem.replace(mut host.stale, false) {
+        if frame.system == .Android {
+            let surface = frame.current_surface()
+            if surface == 0 { std.sys.Clock.sleep(std.time.nanos(UNSEEN_TURN)); return true }
+            if surface != frame.surface {
+                host.frame = .Some(window.Window { system: .Android, display: 0, surface })
+                host.screens[0].handle = .Android(surface)
+                host.stale = true
+            }
+        }
+        let stale = std.mem.replace(mut host.stale, false)
+        if fit(frame, mut e) || host.waited != e.screen.wait || stale {
             host.waited = e.screen.wait
             host.renderer.device.resize(mut host.screens[0], e.screen.size.x.to_u32(), e.screen.size.y.to_u32(), host.waited)?
             return false

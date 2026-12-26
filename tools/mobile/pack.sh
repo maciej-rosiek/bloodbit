@@ -1,0 +1,21 @@
+set -e
+target=$2
+case "$name" in ''|*[!a-zA-Z0-9_]*) echo "Use a package name with letters, digits and underscores" >&2; exit 1;; esac
+out="$PWD/dist/$name-$target"
+rm -rf "$out"
+mkdir -p "$out/obj" "$out/assets/game"
+sh "$bloodbit/tools/bit" data "$name" "$out/assets/game"
+blood build "$name.main" --release -o "$out/compiler"
+if [ "$(uname)" = Darwin ]; then export DYLD_LIBRARY_PATH="$bloodbit/packages/gpu/vendor/moltenvk"; fi
+BLOODBIT_SHADERS="$out/assets/game/shaders" "$out/compiler"
+blood build "$name.main" --target "$target-arm64" --emit ir -o "$out/ir"
+cd "$out/obj"
+sed 's/@main(/@bloodbit_game(/g' ../ir/*-entry.ll >entry.ll
+rm ../ir/*-entry.ll
+if [ "$target" != android ]; then . "$bloodbit/tools/mobile/ios.sh"; exit; fi
+# Blood 0.0.23 uses the x64 futex number for timed waits on Android ARM64.
+for shard in ../ir/*-shard_std_*.ll; do
+    sed -i 's/@syscall(i64 %[^,]*, \(i64 %[^,]*, i32 128,\)/@syscall(i64 98, \1/' "$shard"
+done
+printf '%s\n' ../ir/*.ll entry.ll | xargs -P 6 -n 1 "${BLOOD_CC:-clang}" -target aarch64-linux-android28 -O1 -fPIC -c
+. "$bloodbit/tools/mobile/android.sh"

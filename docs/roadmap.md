@@ -216,7 +216,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - a step on many threads.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
-- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
+- **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. [Native apps](platforms.md#phones) are in progress ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)). Android runs cube and coins on the emulator. Check the same games on the iOS Simulator, then phones.
 - **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
 - **Voxels**, most of it found while `tarn` was made:
@@ -363,8 +363,7 @@ Factories for assets, worlds with proof, characters that think, and a video mode
 
 ## Later
 
-- **Apps for Android and iOS** ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) and **consoles** ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)). Now we only keep the way open, by the [rules in AGENTS.md](../AGENTS.md#ready-for-phones-and-consoles): no build, no port and no tests on them.
-  Blood, NRI and SDL name Android and iOS as systems that they support; nobody tried it here. Consoles also need a contract with each maker and a target in Blood.
+- **Consoles** ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)). Keep the way open by the [rules in AGENTS.md](../AGENTS.md#ready-for-phones-and-consoles). Each needs a contract with its maker and a target in Blood.
 - **Tests of macOS at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). It works on a true Mac, and the CI tests it.
 
 ## Not planned
