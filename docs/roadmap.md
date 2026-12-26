@@ -107,6 +107,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
 | Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
 | Words in many languages from a file, with the forms of words for numbers; a change while the game runs; larger words, subtitles with an arrow to the side of the sound, buttons of the gamepad in the settings; a check for missing words, words that do not fit, pale words and colours that some eyes cannot tell apart; a screen reader in the browser | (own code) | `app.languages`, `app.tell`, `app.subtitle`, `tools/bit GAME check words colours`, `examples/coins`, [people.md](people.md) |
+| The program that reads files of other tools comes ready for Linux, Windows and macOS, with a checksum in the repository; no C++ compiler for `tools/bit add` | | `tools/reader.sh`, `tools/reader/ready.txt`, [assets.md](assets.md) |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -148,8 +149,7 @@ formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another animal**: `--onto` knows persons only.
 2. **Small packed pictures for phones**: a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
-3. **`bloodbit-read` ready to download** ([#32](https://github.com/maciej-rosiek/bloodbit/issues/32)), so that `add` needs no C++ compiler. It was built on Linux only.
-4. **Poly Pizza**: its API needs a key, and a person must read its terms first.
+3. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows without a computer with Windows
 
