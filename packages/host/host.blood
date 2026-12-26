@@ -5,6 +5,11 @@ namespace host
 const RECORDED_TURN: f64 = 1.0 / 60.0
 /// How long a turn takes, in nanoseconds, when the window is small or covered and nothing is painted.
 const UNSEEN_TURN: u64 = 16000000
+/// The frames a second of a picture that stands still, and of a phone so hot that the system makes it slower.
+const RESTING: i32 = 15
+const HOT: i32 = 30
+/// So many seconds in a row must be cooler before the engine believes it, so that it does not go to and fro.
+const COOL: u32 = 20
 const HIDDEN_SEED: i32 = 1
 
 /// The frame that `NAME_PICTURE` keeps when nobody says which one.
@@ -68,6 +73,8 @@ pub struct Host {
     second: u64 = 0
     shown: u64 = 0
     next_frame: u64 = 0
+    paced: i32 = 0
+    warmth: Warmth = Warmth {}
     /// The paths of the pictures that the hand wants of this frame.
     pub shots: Vec<str> = []
     /// How long the last frame waited for the graphics card, and for the window to take the picture, in nanoseconds.
@@ -140,8 +147,9 @@ pub fn Host.start_clock(mut host: Host) needs { std.sys.Clock } {
 }
 
 /// Begins a frame; waits when the player wants fewer of them.
-pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn needs { std.sys.Clock, std.sys.Stdio } {
-    if !host.hidden { host.next_frame = hold_back(e.screen.most_frames, host.next_frame) }
+/// `still`: the picture stays the same, so few frames are enough until the player does something.
+pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine, still: bool = false) -> Turn needs { std.sys.Clock, std.sys.Stdio, window.Sdl } {
+    if !host.hidden && !(std.os.target() is .Wasm) { host.hold(e.screen, still) }
     let now = std.sys.Clock.now()
     let passed = std.f64.min((now - host.before).to_f64() / 1000000000.0, 0.1)
     host.took = (now - host.before).to_f64() / 1000000.0
@@ -149,9 +157,10 @@ pub fn Host.next(mut host: Host, lines: Lines, mut e: engine.Engine) -> Turn nee
     host.shown += 1
     if now - host.second >= 1000000000 {
         e.screen.frames_per_second = host.shown.to_f64() * 1000000000.0 / (now - host.second).to_f64()
-        if host.measure is .Some(_) { std.sys.Stdio.eprintln("${e.screen.frames_per_second} frames a second, ${host.renderer.drawn_calls} draws, ${host.renderer.drawn_triangles} triangles, sound ${lines.mixed.swap(0, .Relaxed) / 1000} us") }
+        if host.measure is .Some(_) { std.sys.Stdio.eprintln("${e.screen.frames_per_second} frames a second, ${host.renderer.drawn_calls} draws, ${host.renderer.drawn_triangles} triangles, sound ${lines.mixed.swap(0, .Relaxed) / 1000} us${if e.screen.heat > 0 { ", heat ${e.screen.heat}, ${e.screen.sharpness} of the pixels each way" } else { "" }}") }
         host.second = now
         host.shown = 0
+        if host.frame is .Some(_) { host.warmth.feel(window.heat()); e.screen.heat = host.warmth.felt }
     }
     Turn { passed, seconds: host.even ?? passed }
 }
@@ -365,12 +374,41 @@ fn shape_of(number: i64) -> window.Pointer { match number { 1 => .Text, 2 => .Ha
 
 fn quality_of(screen: engine.Screen) -> render.Quality { render.Quality { samples: screen.samples, smooth: screen.smooth, scale: screen.sharpness, growth: screen.growth, shadow_size: screen.shadow_size, soft_shadow: screen.soft_shadow, sieve: screen.sieve, hide: screen.hide } }
 
-/// Waits when the player wants fewer frames a second. Gives when the next frame may start.
-fn hold_back(most: i32, next: u64) -> u64 needs { std.sys.Clock } {
+/// How hot the phone is for the engine: hotter counts at once, cooler only when it lasts.
+struct Warmth { felt: u32 = 0, cool: u32 = 0 }
+
+/// Once a second.
+fn Warmth.feel(mut me: Warmth, now: u32) {
+    me.cool = if now < me.felt { me.cool + 1 } else { 0 }
+    if now > me.felt || me.cool >= COOL { me.felt = now; me.cool = 0 }
+}
+
+/// The limit for the frames a second at the moment: that of the game, or a lower one for a very hot phone. 0 is none.
+pub fn frame_limit(screen: engine.Screen) -> i32 { let most = std.num.max(screen.most_frames, 0); if screen.heat < 3 { most } else if most == 0 { HOT } else { std.num.min(most, HOT) } }
+
+/// When the frame starts that was planned for `next`, and when the one after it: always so far apart, also when one was late.
+/// A screen with the same pace as the limit gives its own beat, so a little too early is right.
+fn beat(most: i32, next: u64, now: u64) -> (u64, u64) {
+    if most <= 0 { return (now, now) }
+    let long = 1000000000 / most.to_u64()
+    if now + long / 8 >= next && now < next || now > next + long { return (now, now + long) }
+    (std.num.max(next, now), next + long)
+}
+
+/// Waits when the game wants fewer frames than the window shows.
+fn Host.hold(mut host: Host, screen: engine.Screen, still: bool) needs { std.sys.Clock, window.Sdl } {
+    let most = frame_limit(screen)
+    if most != host.paced { host.paced = most; window.pace(most.to_f32()) }
     let now = std.sys.Clock.now()
-    if most <= 0 { return now }
-    if next > now { std.sys.Clock.sleep(std.time.nanos(next - now)) }
-    std.num.max(next, now) + 1000000000 / most.to_u64()
+    if still && (most == 0 || most > RESTING) {
+        let next = host.before + 1000000000 / RESTING.to_u64()
+        if next > now { window.rest((next - now).to_f64() / 1000000000.0) }
+        host.next_frame = std.sys.Clock.now()
+        return
+    }
+    let (start, next) = beat(most, host.next_frame, now)
+    if start > now { std.sys.Clock.sleep(std.time.nanos(start - now)) }
+    host.next_frame = next
 }
 
 /// Whether the game can ask for the picture of the window after this event, for a screenshot.

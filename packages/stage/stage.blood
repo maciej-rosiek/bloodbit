@@ -63,7 +63,7 @@ fn room_between(n: [f32], mesh: Mesh, first: u64, end: u64) -> geo.Aabb {
     geo.Aabb { at: low, size: high.sub(low) }
 }
 
-@derive(Copy) pub struct Camera {
+@derive(Copy, Eq) pub struct Camera {
     pub place: geo.Transform = geo.Transform {}
     pub perspective: bool = false
     /// Metres of view height, or the angle of the view in degrees in perspective.
@@ -102,7 +102,7 @@ pub struct Side {
     pub sharp: f32 = 1.0
 }
 
-@derive(Copy) pub struct Sun {
+@derive(Copy, Eq) pub struct Sun {
     /// Towards the sun.
     pub way: geo.Vec3 = geo.Vec3.UP
     pub colour: geo.Colour = geo.Colour.WHITE
@@ -118,7 +118,7 @@ pub struct Side {
 @derive(Copy, Eq) pub enum LampKind { Way, Point, Spot }
 
 /// A light beside the sun. `Way` shines everywhere in one direction.
-@derive(Copy) pub struct Lamp {
+@derive(Copy, Eq) pub struct Lamp {
     pub kind: LampKind = LampKind.Point
     pub at: geo.Vec3 = geo.Vec3.ZERO
     /// Where it shines to.
@@ -154,13 +154,16 @@ pub const LAMP_VIEWS: u64 = 24
     pub version: u32 = 0
 }
 
-@derive(Copy) pub struct Sky { pub top: geo.Colour, pub middle: geo.Colour, pub ground: geo.Colour, pub energy: f32 = 1.0 }
+@derive(Copy, Eq) pub struct Sky { pub top: geo.Colour, pub middle: geo.Colour, pub ground: geo.Colour, pub energy: f32 = 1.0 }
 
 /// How light becomes a colour of the screen. `Clip` cuts off what is too bright, `Neutral` keeps the colours, `Filmic` has more contrast.
 @derive(Copy, Eq) pub enum Tone { Clip, Neutral, Filmic }
 
 /// How a picture that is smaller than the window gets as large. `Stretched` has soft steps, `Sharpened` finds the edges in this one picture (FSR 1), `Gathered` puts many pictures together, and `Learned` lets a trained network do it (NVIDIA DLSS); without its library or its card it is the same as `Gathered`.
 @derive(Copy, Eq) pub enum Growth { Stretched, Sharpened, Gathered, Learned }
+
+/// What the whole picture depends on, beside the places of things. Two that are the same give the same picture.
+@derive(Eq) pub struct Air { camera: Camera, area: Option<Area>, sun: Sun, lamps: Vec<Lamp>, sampled_lights: Vec<Lamp>, sky: Option<Sky>, around: Option<Around>, tone: Tone, exposure: f32, effects: Effects, filters: Vec<Veil>, grade: (u32, f32), background: geo.Colour, ambient: geo.Colour, versions: u64 }
 
 /// Whether it puts many pictures of a moving camera together.
 pub fn Growth.gathers(growth: Growth) -> bool { growth == .Gathered || growth == .Learned }
@@ -169,7 +172,7 @@ pub fn Growth.gathers(growth: Growth) -> bool { growth == .Gathered || growth ==
 @derive(Copy, Eq) pub enum View { Picture, Depth, Normal, Motion, Light }
 
 /// What is done to the picture after the things are drawn. All of it is off until somebody turns it on.
-@derive(Copy) pub struct Effects {
+@derive(Copy, Eq) pub struct Effects {
     pub view: View = View.Picture
     /// How long the shutter is open, as a part of a frame; 0 blurs nothing.
     pub motion_blur: f32 = 0.0
@@ -182,10 +185,10 @@ pub fn Growth.gathers(growth: Growth) -> bool { growth == .Gathered || growth ==
 }
 
 /// A change of the whole picture with a shader of its own: `text` is a number of `Stage.filter`. Before the tone it sees light, after it the colours of the screen.
-pub struct Veil { pub text: u32, pub light: bool = false, pub values: Vec<f32> = [] }
+@derive(Eq) pub struct Veil { pub text: u32, pub light: bool = false, pub values: Vec<f32> = [] }
 
 /// Air that hides what is far.
-@derive(Copy) pub struct Fog {
+@derive(Copy, Eq) pub struct Fog {
     pub colour: geo.Colour
     /// How much of the light one metre takes, at the height `ground`.
     pub density: f32
@@ -197,19 +200,19 @@ pub struct Veil { pub text: u32, pub light: bool = false, pub values: Vec<f32> =
 }
 
 /// What is brighter than `threshold` shines over its rim.
-@derive(Copy) pub struct Bloom { pub strength: f32, pub threshold: f32, pub radius: f32 }
+@derive(Copy, Eq) pub struct Bloom { pub strength: f32, pub threshold: f32, pub radius: f32 }
 
 /// Corners get less of the light that comes from everywhere. `radius`: how far things darken each other, in metres.
-@derive(Copy) pub struct Occlusion { pub radius: f32, pub strength: f32 }
+@derive(Copy, Eq) pub struct Occlusion { pub radius: f32, pub strength: f32 }
 
 /// Short shadows of the sun where things touch. `length`: how far they reach, in metres.
-@derive(Copy) pub struct Contact { pub length: f32, pub strength: f32 }
+@derive(Copy, Eq) pub struct Contact { pub length: f32, pub strength: f32 }
 
 /// What is `metres` away is sharp, and `depth` metres before and behind it. `blur`: the widest spot, as a part of the height of the picture.
-@derive(Copy) pub struct Focus { pub metres: f32, pub depth: f32, pub blur: f32, pub near: bool }
+@derive(Copy, Eq) pub struct Focus { pub metres: f32, pub depth: f32, pub blur: f32, pub near: bool }
 
 /// The picture gets as bright as `key`, at least `least` and at most `most` times as bright as it is, and is nearly there after `seconds`.
-@derive(Copy) pub struct Adapt { pub key: f32, pub least: f32, pub most: f32, pub seconds: f32 }
+@derive(Copy, Eq) pub struct Adapt { pub key: f32, pub least: f32, pub most: f32, pub seconds: f32 }
 
 /// A table of `size` x `size` x `size` colours for the finished picture, four bytes each: red goes fastest, then green, then blue.
 pub struct Grade { pub size: u32 = 0, pub colours: Vec<u8> = [], pub version: u32 = 0, pub strength: f32 = 0.0 }
@@ -361,6 +364,20 @@ pub fn Stage.drop_picture(mut me: Stage, picture: u32) {
 }
 
 /// Takes away what the card has now.
+pub fn Stage.air(me: Stage) -> Air {
+    let versions: u64 = 0
+    for one in me.materials { versions += one.version.to_u64() }
+    for one in me.pictures { versions += one.version.to_u64() }
+    Air { camera: me.camera, area: me.area, sun: me.sun, lamps: me.lamps.clone(), sampled_lights: me.sampled_lights.clone(), sky: me.sky, around: me.around, tone: me.tone, exposure: me.exposure, effects: me.effects, filters: [Veil { text: one.text, light: one.light, values: one.values.clone() } for one in me.filters], grade: (me.grade.version, me.grade.strength), background: me.background, ambient: me.ambient, versions }
+}
+
+/// A shader of the game reads the time, so its things move by themselves.
+pub fn Stage.reads_time(me: Stage) -> bool {
+    for one in me.looks { if one.code.contains("TIME") { return true } }
+    for one in me.filter_texts { if one.contains("TIME") { return true } }
+    false
+}
+
 pub fn Stage.came(mut me: Stage, ready: Vec<Coming>) { if ready.len() > 0 { me.coming = [one for one in me.coming if !ready.contains(one)] } }
 
 /// Forgets the bytes of all pictures and the corners of these meshes, once the card has them. Who needs the corners later finds them in the scene.

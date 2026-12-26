@@ -342,6 +342,17 @@ static void send(NSString* address, NSString* report, NSString* answer) {
     }] resume];
 }
 
+// The numbers of Android: its 3 and Apple's "serious" are where the system makes the phone slower.
+uint32_t phone_heat(void) {
+    switch (NSProcessInfo.processInfo.thermalState) {
+        case NSProcessInfoThermalStateNominal: return 0;
+        case NSProcessInfoThermalStateFair: return 1;
+        case NSProcessInfoThermalStateSerious: return 3;
+        case NSProcessInfoThermalStateCritical: return 4;
+    }
+    return 0;
+}
+
 uint32_t phone_ask(uint32_t what, const char* name, const char* title, const char* words, double seconds) {
     enum { SHARE = 1, REVIEW, REMIND, FORGET, SEND };
     @autoreleasepool {

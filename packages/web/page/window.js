@@ -401,6 +401,10 @@ export function windowCalls({ memory, canvas }) {
             while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
         },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
+        // A browser tells no heat, and it chooses the pace itself.
+        window_heat: () => 0,
+        window_pace() {},
+        window_rest() {},
         window_rumble(seat, low, high, seconds) {
             const pad = navigator.getGamepads?.()[seat];
             pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});

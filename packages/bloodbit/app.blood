@@ -158,10 +158,21 @@ pub struct Play<G> {
     /// What the mixer was told in the last turn, when somebody wants to measure it.
     pub listens: bool = false
     pub ordered: Vec<sound.Order> = []
+    /// The menus of the last picture, and for how many seconds nothing moved.
+    paper: stage.Paper = stage.Paper {}
+    still: f64 = 0.0
 }
 
+/// After so many seconds without a change the engine draws fewer pictures.
+const STILL: f64 = 1.0
+
+/// The limit for the frames a second of a phone, until the game says another one.
+const PHONE_FRAMES: i32 = 60
+
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os } {
-    App { place: place.clone(), reports: Reports { wished: wish.reports != "" }, menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
+    let app = App { place: place.clone(), reports: Reports { wished: wish.reports != "" }, menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
+    if place.on_a_phone() { app.menu.ui.screen.most_frames = PHONE_FRAMES }
+    app
 }
 
 fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
@@ -191,7 +202,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
 
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
-    let time = play.machine.next(lines, mut play.app.menu.ui)
+    let time = play.machine.next(lines, mut play.app.menu.ui, play.still > STILL)
     let more = play.machine.messages(lines)
     if play.told > 0 { for event in play.app.chance_keys(play.app.menu.ui.screen.frames) { more.push(event.clone()) } }
     let events = play.machine.events(more, play.app.menu.ui)
@@ -200,6 +211,7 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
     play.turn_with(events, time.seconds, lines, turn)?
     let turns = play.app.menu.ui.screen.frames + 1
     if play.told > 0 && turns % play.told == 0 { std.sys.Stdio.eprintln("turn $turns: state ${play.app.scene.state()}") }
+    if events.len() > 0 || play.app.beside.resting.len() > 0 || play.app.beside.out.len() > 0 { play.still = 0.0 }
     let painted = play.paint(time.seconds)?
     play.machine.end_work()
     if !painted { return play.app.menu.ui.closing is .None }
@@ -302,7 +314,15 @@ pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os,
     play.laps.end("menus to stage")
     let drawn = play.machine.draw(paper, mut play.app.menu.ui)?
     play.laps.end("drawing")
+    play.watch_still(move paper, seconds)
     drawn
+}
+
+/// Nobody can see a difference between this picture and the last one, so the next one may come later.
+fn Play.watch_still<G>(mut play: Play<G>, move paper: stage.Paper, seconds: f64) {
+    let moves = play.app.shown.moves || play.app.seconds > 0.0 && play.app.menu.ui.stage.reads_time()
+    play.still = if moves || paper.sheets != play.paper.sheets || paper.ink != play.paper.ink { 0.0 } else { play.still + seconds }
+    play.paper = move paper
 }
 
 fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {

@@ -86,6 +86,20 @@ The native port is in progress in [#61](https://github.com/anything-that-has-blo
 
 **Tried on the emulator:** the phone shakes for 80 ms, the sheet shows the words and the picture, the page opens, the question for the right comes, and the notification comes after a minute with the game in the background. The question for a review reaches the library of Google, but the emulator has no Google Play. **Not tried:** a true phone.
 
+### Heat and battery
+
+The engine does this by itself in each game with a window:
+
+- **A limit for frames.** A phone starts with 60 a second, other computers with as many as the screen shows. A calm game takes less: `app.menu.ui.screen.most_frames = 30` in `start`; 0 is no limit. On a screen with 90 or 120 pictures a second Android gets the wish for a fitting pace, so that the frames come evenly.
+- **Fewer pixels when the phone gets hot.** Once a second the engine asks the system (`app.menu.ui.screen.heat`, 0 to 6). At 1, 2 and 3 the world has 85, 70 and 55 % of its pixels each way, and from 3 on, where the system itself makes the phone slower, at most 30 frames come. Menus keep all pixels. After 20 cooler seconds the engine goes back. It multiplies what the game and the setting "Picture" chose.
+- **A picture that stands still costs less.** When for one second nothing moves and the player does nothing, 15 frames a second come: a pause menu, a board game that waits. The next touch or key ends it at once. A game with a shader that reads `TIME` counts as moving until it is paused, and so does one that gives a node a place in each turn, also when the place is the same.
+
+`tools/bit GAME report` and the panel behind `debug` (`BLOODBIT_METER=1`) say what the limit is: the frames a second, the heat, the card or the processor. A browser chooses its pace itself and tells no heat, so the engine does none of this there.
+
+To try heat on the emulator: `adb shell cmd thermalservice override-status 3`, then `reset`. With `BLOODBIT_MEASURE=1` the log has the frames, the heat and the pixels.
+
+**Tried on the emulator** with coins: at heat 2 it draws 70 % of the pixels each way, at 4 55 %, and all of them again 20 seconds after the heat went away; the pause menu runs with 15 frames. **Not tried:** a true phone, so how much cooler it stays is not known.
+
 ### Android from Linux x86-64
 
 Run the usual setup first. Install JDK 21 (or 17), zip, unzip, Clang with ARM64 support, and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK, and get these packages with its `sdkmanager`. Gradle comes by itself at a fixed version.

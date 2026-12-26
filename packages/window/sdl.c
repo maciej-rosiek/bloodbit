@@ -372,6 +372,42 @@ void window_rumble(uint32_t seat, float low, float high, float seconds) {
     if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
 }
 
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+uint32_t phone_heat(void);
+#endif
+#if defined(SDL_PLATFORM_ANDROID)
+void phone_pace(void* surface, float frames);
+#endif
+
+uint32_t window_heat(void) {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    return phone_heat();
+#else
+    return 0;
+#endif
+}
+
+void window_pace(float frames) {
+#if defined(SDL_PLATFORM_ANDROID)
+    phone_pace((void*)(uintptr_t)window_surface(), frames);
+#else
+    (void)frames;
+#endif
+}
+
+void window_rest(double seconds) {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    // SDL's own wait would let the system stop the game before its last turn.
+    const Uint64 end = SDL_GetTicks() + (Uint64)(seconds * 1000);
+    while (rest == AWAKE && waiting_count == 0 && !slept && !SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST) && SDL_GetTicks() < end) {
+        SDL_Delay(4);
+        SDL_PumpEvents();
+    }
+#else
+    SDL_WaitEventTimeout(NULL, (Sint32)(seconds * 1000));
+#endif
+}
+
 int32_t window_next(Happening* to) {
     for (;;) {
         if (waiting_count > 0) {

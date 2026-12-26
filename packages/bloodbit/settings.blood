@@ -41,6 +41,9 @@ struct Settings {
     waits: str = ""
     /// The fineness that the game itself chose.
     own: Option<(f32, stage.Growth)> = .None
+    /// What the engine made of it for the level and the heat.
+    given: Option<(f32, stage.Growth)> = .None
+    heat: u32 = 0
 }
 
 const SETTINGS: str = "bloodbit settings"
@@ -151,13 +154,34 @@ fn App.own_key(mut app: App, name: str) {
 
 fn App.settle_sound(mut app: App) { app.sounds.loudness = app.settings.chosen.sound; app.sounds.settled = false }
 
+/// The pixels for the level of the player and for the heat of the phone, each as a part of what the game itself chose.
+const LEVELS: [f32; 3] = [1.0, 0.75, 0.5]
+const HEATS: [f32; 4] = [1.0, 0.85, 0.7, 0.55]
+const LEAST_SHARP: f32 = 0.34
+
+fn part_of_pixels(own: f32, level: u32, heat: u32) -> f32 {
+    let part = LEVELS[level.to_u64()] * HEATS[std.num.min(heat, 3).to_u64()]
+    if part == 1.0 { own } else { std.f32.max(own * part, std.f32.min(own, LEAST_SHARP)) }
+}
+
 fn App.settle_picture(mut app: App) {
     let level = app.settings.chosen.level
-    let own = app.settings.own ?? { if level == 0 { return }; (app.menu.ui.screen.sharpness, app.menu.ui.screen.growth) }
+    let now = (app.menu.ui.screen.sharpness, app.menu.ui.screen.growth)
+    let own = app.settings.own ?? now
+    if app.settings.given is .Some(given) && now != given { own = now }
+    if level == 0 && app.settings.heat == 0 && app.settings.own is .None { return }
     app.settings.own = .Some(own)
-    if level == 0 { app.menu.ui.screen.sharpness = own.0; app.menu.ui.screen.growth = own.1; return }
-    app.menu.ui.screen.sharpness = std.f32.max(own.0 * (if level == 1 { 0.75 } else { 0.5 }), 0.34)
-    if own.0 == 1.0 { app.menu.ui.screen.growth = .Gathered }
+    let given: (f32, stage.Growth) = (part_of_pixels(own.0, level, app.settings.heat), if level > 0 && own.0 == 1.0 { .Gathered } else { own.1 })
+    app.settings.given = .Some(given)
+    app.menu.ui.screen.sharpness = given.0
+    app.menu.ui.screen.growth = given.1
+}
+
+/// A hot phone draws fewer pixels, before the system makes it slower.
+fn App.work_heat(mut app: App) {
+    if app.menu.ui.screen.heat == app.settings.heat { return }
+    app.settings.heat = app.menu.ui.screen.heat
+    app.settle_picture()
 }
 
 /// Gives an action the key that the player pressed. An action that had this key gets the old one.
@@ -190,6 +214,7 @@ fn App.change_button(mut app: App, name: str, button: PadButton) {
 
 /// Does what the player chose in the settings since the last turn.
 fn App.work_settings(mut app: App) {
+    app.work_heat()
     if !app.settings.read { return }
     if app.settings.own is .None { app.settle_picture() }
     if !app.menu.lives(app.settings.column) { app.settings.waits = ""; return }

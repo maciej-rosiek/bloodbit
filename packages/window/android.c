@@ -1,5 +1,6 @@
 // The way from the game to `Asks.java`, and to `Shop.java` in place of the library of Steam in shop.c: only Java reaches these parts of Android.
 #include <SDL3/SDL.h>
+#include <dlfcn.h>
 #include <jni.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -42,6 +43,25 @@ uint32_t phone_ask(uint32_t what, const char* name, const char* title, const cha
     const uint32_t done = ask && (*env)->CallStaticBooleanMethod(env, asks, ask, (jint)what, word_of(env, name), word_of(env, title), word_of(env, words), (jdouble)seconds);
     leave(env);
     return done;
+}
+
+// Android 11 is the first with these two, and the app starts on Android 9 too.
+uint32_t phone_heat(void) {
+    static void* (*open)(void);
+    static int32_t (*status)(void*);
+    static void* thermal;
+    if (!open) {
+        open = (void* (*)(void))dlsym(RTLD_DEFAULT, "AThermal_acquireManager");
+        status = (int32_t (*)(void*))dlsym(RTLD_DEFAULT, "AThermal_getCurrentThermalStatus");
+        if (open && status) thermal = open();
+    }
+    const int32_t heat = thermal ? status(thermal) : 0;
+    return heat > 0 ? (uint32_t)heat : 0;
+}
+
+void phone_pace(void* surface, float frames) {
+    int32_t (*set)(void*, float, int8_t) = (int32_t (*)(void*, float, int8_t))dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+    if (set && surface) set(surface, frames, 0);
 }
 
 static jclass shop;
