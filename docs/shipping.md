@@ -9,7 +9,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
 | Signed programs | `SIGN=...` for `pack` |
-| Upload, small updates | `tools/bit ship coins itch USER/PAGE`, `tools/bit ship coins steam APP linux=DEPOT` |
+| Upload, small updates | `tools/bit ship coins itch USER/PAGE`, `tools/bit ship coins steam APP linux=DEPOT`, `tools/bit ship coins testflight` |
 
 ## Achievements
 
@@ -74,9 +74,22 @@ A game that comes through Steam needs no signature on Windows.
 
 - **itch.io:** get [butler](https://itch.io/docs/butler/), and `butler login` once. `tools/bit ship coins itch USER/PAGE now`. Players see it at once.
 - **Steam:** get [steamcmd](https://developer.valvesoftware.com/wiki/SteamCMD). `STEAM_USER=account tools/bit ship coins steam 480 linux=481 windows=482 now`. It asks for the password itself. The new build is not live until you say so on the page of the game.
+- **TestFlight:** see [below](#testflight). It takes only `dist/coins-ios/coins.ipa`.
 
-Both send only the parts of files that changed, and players also load only these. So the engine has no updater of its own.
+itch.io and Steam get only the parts of files that changed, and players also load only these. So the engine has no updater of its own.
+
+## TestFlight
+
+For the iPhone and the App Store. You need Xcode 26 or newer, which Apple asks for since 28 April 2026, and an account of the Apple Developer Program.
+
+1. On [the page of Apple](https://developer.apple.com/account/resources): a certificate "Apple Distribution", the ID of the game, and a profile of the kind "App Store Connect". In [App Store Connect](https://appstoreconnect.apple.com): a new app with this ID.
+2. There, in Users and Access, Integrations: a key with the role "App Manager". Put its file `AuthKey_....p8` into `~/.appstoreconnect/private_keys`.
+3. `PROFILE=~/store.mobileprovision SIGN="Apple Distribution: ..." tools/bit pack coins ios`
+4. `tools/bit ship coins testflight` shows the ID, the version and what Apple would refuse.
+5. `APPLE_KEY=... APPLE_ISSUER=... tools/bit ship coins testflight now` sends it. After some minutes it stands in TestFlight.
+
+The app says that it collects nothing (`tools/mobile/PrivacyInfo.xcprivacy`). A game that sends reports or statistics must say more. **Still missing:** the name, the icon and the version of a game ([#96](https://github.com/maciej-rosiek/bloodbit/issues/96)). Apple takes no app without an icon, so `now` stops until then.
 
 ## Not tried
 
-This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.
+This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, with TestFlight, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.

@@ -7,6 +7,10 @@ if [ "$target" = ios-sim ]; then
     slice=ios-arm64_x86_64-simulator
     triple=$triple-simulator
 fi
+if [ "$target" = ios ] && [ "$(xcrun --sdk iphoneos --show-sdk-version | cut -d. -f1)" -lt 26 ]; then
+    echo "Apple takes only apps made with Xcode 26 or newer. xcode-select chooses one." >&2
+    exit 1
+fi
 SDKROOT=$(xcrun --sdk "$sdk" --show-sdk-path)
 export SDKROOT
 printf '%s\n' ../ir/*.ll entry.ll | xargs -P 4 -n 1 xcrun --sdk "$sdk" clang -target "$triple" -O1 -Wno-override-module -c
@@ -40,14 +44,52 @@ mkdir -p "$app/Frameworks"
 cp -R "$root/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/$slice/MoltenVK.framework" "$app/Frameworks/"
 cp -R "$out/assets/game" "$app/"
 cp MoltenVK/LICENSE "$app/game/LICENSE-moltenvk.txt"
-# Without a launch screen iOS shows the game small, between black bars.
-/usr/libexec/PlistBuddy -c "Add :UILaunchScreen dict" -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$app/Info.plist"
-if [ "$target" = ios ]; then
-    cp "${PROFILE:?Set PROFILE to the provisioning profile}" "$app/embedded.mobileprovision"
-    codesign --force --sign "${SIGN:?Set SIGN to the signing identity}" "$app/Frameworks/MoltenVK.framework"
-    codesign --force --sign "$SIGN" --entitlements "${ENTITLEMENTS:?Set ENTITLEMENTS to the app entitlements}" "$app"
-else
+cp "$bloodbit/tools/mobile/PrivacyInfo.xcprivacy" "$app/"
+# Without a launch screen iOS shows the game small, between black bars. The store wants to know the devices, and on an iPad all four directions.
+info() { /usr/libexec/PlistBuddy -c "Add :$1" "$app/Info.plist"; }
+info "UILaunchScreen dict"
+info "UIApplicationSupportsIndirectInputEvents bool true"
+info "LSRequiresIPhoneOS bool true"
+info "MinimumOSVersion string 17.4"
+info "UIDeviceFamily array"; info "UIDeviceFamily: integer 1"; info "UIDeviceFamily: integer 2"
+info "UIRequiredDeviceCapabilities array"; info "UIRequiredDeviceCapabilities: string arm64"; info "UIRequiredDeviceCapabilities: string metal"
+info "UISupportedInterfaceOrientations array"
+for way in Portrait PortraitUpsideDown LandscapeLeft LandscapeRight; do info "UISupportedInterfaceOrientations: string UIInterfaceOrientation$way"; done
+if [ "$target" = ios-sim ]; then
     codesign --force --sign - "$app/Frameworks/MoltenVK.framework"
     codesign --force --sign - "$app"
+    echo "$app"
+    exit
 fi
-echo "$app"
+# With which tools the app was made: Xcode writes this, and the store refuses an app without it.
+of_sdk() { xcodebuild -version -sdk iphoneos "$1"; }
+info "CFBundleSupportedPlatforms array"; info "CFBundleSupportedPlatforms: string iPhoneOS"
+info "DTPlatformName string iphoneos"
+info "DTPlatformVersion string $(of_sdk PlatformVersion)"
+info "DTPlatformBuild string $(of_sdk ProductBuildVersion)"
+info "DTSDKName string iphoneos$(of_sdk SDKVersion)"
+info "DTSDKBuild string $(of_sdk ProductBuildVersion)"
+info "DTXcode string $(xcodebuild -version | awk '/^Xcode/ { split($2, part, "."); printf "%02d%d%d", part[1], part[2], part[3] }')"
+info "DTXcodeBuild string $(xcodebuild -version | awk '/^Build/ { print $3 }')"
+info "DTCompiler string com.apple.compilers.llvm.clang.1_0"
+info "BuildMachineOSBuild string $(sw_vers -buildVersion)"
+rights=${ENTITLEMENTS:-}
+if [ "$SIGN" != - ] || [ -n "${PROFILE:-}" ]; then
+    cp "$PROFILE" "$app/embedded.mobileprovision"
+    security cms -D -i "$PROFILE" >"$out/profile.plist"
+    if [ -z "$rights" ]; then
+        # The profile says what the app may do. One for many apps ends with a star, where the name of this app belongs.
+        rights=$out/rights.plist
+        plutil -extract Entitlements xml1 -o "$rights" "$out/profile.plist"
+        whole=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" "$rights")
+        case "$whole" in *'*') /usr/libexec/PlistBuddy -c "Set :application-identifier ${whole%%.*}.org.bloodbit.$name" "$rights" ;; esac
+    fi
+fi
+codesign --force --sign "$SIGN" "$app/Frameworks/MoltenVK.framework"
+codesign --force --sign "$SIGN" ${rights:+--entitlements "$rights"} "$app"
+codesign --verify --strict "$app"
+mkdir -p "$out/ipa/Payload"
+cp -R "$app" "$out/ipa/Payload/"
+(cd "$out/ipa" && zip -qry "$out/$name.ipa" Payload)
+rm -r "$out/ipa"
+echo "$out/$name.ipa"

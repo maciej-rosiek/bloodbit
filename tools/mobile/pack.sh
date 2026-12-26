@@ -4,6 +4,10 @@ set -e
 name=$1
 target=$2
 case "$name" in ''|*[!a-zA-Z0-9_]*) echo "Use a package name with letters, digits and underscores" >&2; exit 1;; esac
+if [ "$target" = ios ]; then
+    : "${SIGN:?Set SIGN to the signing identity, or to - to try the build without one}"
+    [ "$SIGN" = - ] || [ -f "${PROFILE:?Set PROFILE to the provisioning profile}" ] || { echo "There is no profile $PROFILE" >&2; exit 1; }
+fi
 out="$PWD/dist/$name-$target"
 rm -rf "$out"
 mkdir -p "$out/obj" "$out/assets/game"

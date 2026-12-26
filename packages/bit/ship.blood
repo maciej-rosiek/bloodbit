@@ -7,6 +7,7 @@ struct Parcel { system: str, folder: str, version: str }
 const SYSTEMS: [str; 4] = ["linux", "windows", "macos", "web"]
 const SHIP: str = r#"tools/bit ship GAME itch USER/PAGE [now]                       needs `butler`, after `butler login`
 tools/bit ship GAME steam APP linux=DEPOT windows=DEPOT [now]   needs `steamcmd`, and the account in STEAM_USER
+tools/bit ship GAME testflight [now]                            needs Xcode, and APPLE_KEY and APPLE_ISSUER of App Store Connect
 
 Without `now` nothing goes out: it shows what would. Make the folders before: tools/bit pack, tools/bit web."#
 
@@ -62,10 +63,40 @@ fn run_with(program: str, words: [str]) -> u8 needs { std.sys.Process } fails { 
     } catch { std.sys.IoError { kind, .. } => fail Trouble { message: "`$program` does not start: $kind. `docs/shipping.md` says where it comes from." } }
 }
 
+/// Why Apple would refuse this app. `info` is its Info.plist, `profile` the plain text of its provisioning profile.
+fn store_faults(info: std.json.Value, profile: str) -> Vec<str> {
+    let faults: Vec<str> = []
+    if profile == "" { faults.push("it is not signed: `PROFILE=... SIGN=\"Apple Distribution: ...\" tools/bit pack GAME ios`") }
+    if profile.contains("<key>ProvisionedDevices</key>") || profile.contains("<key>ProvisionsAllDevices</key>") { faults.push("its profile is for chosen phones. TestFlight wants one of the kind \"App Store Connect\"") }
+    let sdk = text_in(info, ["DTSDKName"]).replace("iphoneos", "")
+    if (std.num.parse_u64(sdk[0..sdk.find(".") ?? sdk.len()]) ?? 0) < 26 { faults.push("it was not made with the SDK of iOS 26 or newer") }
+    if text_in(info, ["CFBundleIconName"]) == "" { faults.push("it has no icon (https://github.com/maciej-rosiek/bloodbit/issues/96)") }
+    faults
+}
+
+/// `altool` of Xcode sends the app. It finds the file AuthKey_KEY.p8 in ~/.appstoreconnect/private_keys by itself.
+fn testflight(game: str, now: bool) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+    let (folder, file) = ("dist/$game-ios", "dist/$game-ios/$game.ipa")
+    if !(std.sys.Fs.exists(file) ?? false) { fail Trouble { message: "there is no $file. `tools/bit pack $game ios` makes it, see docs/shipping.md" } }
+    let info = std.json.Value.parse(answer_of("plutil", ["-convert", "json", "-o", "-", "$folder/build/$game.app/Info.plist"], [])?) ?? fail Trouble { message: "cannot read the Info.plist of $file" }
+    let faults = store_faults(info, std.sys.Fs.read_text("$folder/profile.plist") ?? "")
+    say("$file: ${text_in(info, ["CFBundleIdentifier"])}, version ${text_in(info, ["CFBundleShortVersionString"])}, build ${text_in(info, ["CFBundleVersion"])}")
+    for fault in faults { say("Apple would refuse it: $fault") }
+    let (key, issuer) = (std.sys.Env.var("APPLE_KEY") ?? "", std.sys.Env.var("APPLE_ISSUER") ?? "")
+    if !now {
+        say("With `now`: xcrun altool --upload-app -f $file -t ios --api-key ${if key == "" { "APPLE_KEY" } else { key }} --api-issuer ${if issuer == "" { "APPLE_ISSUER" } else { issuer }}\nNothing went out.")
+        return 0
+    }
+    if faults.len() > 0 { return 1 }
+    if key == "" || issuer == "" { fail Trouble { message: "put the number of a key of App Store Connect into APPLE_KEY and the issuer into APPLE_ISSUER (Users and Access, Integrations)" } }
+    run_with("xcrun", ["altool", "--upload-app", "-f", file, "-t", "ios", "--api-key", key, "--api-issuer", issuer])?
+}
+
 fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble } {
     let words = words.to_vec()
     let now = words.contains("now")
     words.retain({ (one: str) -> bool => one != "now" })
+    if words.len() == 2 && words[1] == "testflight" { return testflight(words[0], now)? }
     if words.len() < 3 { say(SHIP); return if words.len() == 0 { 0 } else { 1 } }
     let (game, shop, goal) = (words[0].clone(), words[1].clone(), words[2].clone())
     let all = parcels(game, "dist")
@@ -101,7 +132,7 @@ fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, st
             if account == "" { fail Trouble { message: "put the name of the account that may upload into STEAM_USER. `steamcmd` asks for its password itself." } }
             return run_with("steamcmd", ["+login", account, "+run_app_build", paper, "+quit"])?
         }
-        _ => fail Trouble { message: "`$shop` is no shop; there are: itch, steam" },
+        _ => fail Trouble { message: "`$shop` is no shop; there are: itch, steam, testflight" },
     }
     if !now { say("Nothing went out. The same with `now` sends it.") }
     0

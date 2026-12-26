@@ -97,5 +97,5 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Test a game** (unit test, bot, promise, invariant, playtest, balance, difficulty): `bloodbit.trial`, `fn promises`, `tools/bit GAME bots`, see [the loop](games.md#the-loop), [coins_tests.blood](../examples/coins/coins_tests.blood)
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
 - **Web, phone, Windows, macOS** (browser, android, ios, platform, export, build, port): `tools/bit web`, `tools/bit pack`, `tools/bit NAME phone` for the iPhone simulator, see [platforms.md](platforms.md)
-- **Release** (steam, itch, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)
+- **Release** (steam, itch, testflight, app store, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)
 - **Another program talks to the game** (server, script, api, messages, remote, embed, iframe): `app.messages`, `app.post`, see [messages.md](messages.md), [errands](../examples/errands/errands.blood)
