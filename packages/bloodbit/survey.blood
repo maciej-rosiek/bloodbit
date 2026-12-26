@@ -1,0 +1,134 @@
+/// A camera high over a town or a field, for games of building and strategy.
+namespace bloodbit
+
+/// Who can take hold of the ground with the left button or with one finger. The right and the middle button always can.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Pull { Never, Fingers, Always }
+
+/// Looks down on a place of the ground. W, A, S, D, the arrows or the left stick move it, Q, E or the right stick turn it. The wheel, two fingers or the triggers go near and far, the wheel
+/// towards the place under the mouse. The right or the middle button takes hold of the ground, and one finger too.
+@derive(Copy, std.Show, papers.Kept) pub struct Survey {
+    /// The place in the middle of the picture. After the start `Survey.go` moves it.
+    pub target: geo.Vec3 = geo.Vec3.ZERO
+    pub distance: f32 = 40.0
+    pub turn: f32 = 0.0
+    pub nearest: f32 = 8.0
+    pub farthest: f32 = 160.0
+    /// The angle above the ground in radians when it is nearest, and when it is farthest: near it sees faces, far it sees a map.
+    pub low: f32 = 0.6
+    pub high: f32 = 1.0
+    /// How far the place can go from `home`, across and deep.
+    pub home: geo.Vec3 = geo.Vec3.ZERO
+    pub reach: geo.Vec2 = geo.Vec2 { x: 1000000.0, y: 1000000.0 }
+    /// How fast the keys move it, in distances of the camera a second.
+    pub speed: f32 = 0.7
+    /// The mouse moves it when it is so near to the edge of the window, in points. 0 is off.
+    pub edge: f32 = 0.0
+    pub pull: Pull = Pull.Fingers
+    /// The right stick turns it. Off when that stick is the pointer, as in `plans`.
+    pub stick: bool = true
+    /// How soon it is there, in seconds. 0 is at once.
+    pub glide: f32 = 0.1
+    /// Minimum width divided by height, as in `Orbit`.
+    pub fit: f32 = 0.0
+    /// It stays with this node until the player moves it.
+    pub follows: Node = Node.NONE
+    goal: geo.Vec3 = geo.Vec3.ZERO
+    wish: f32 = 0.0
+}
+
+/// The player looks down on the scene from now on, as on a town: `app.survey(distance: 60.0, reach: .{ x: 100.0, y: 80.0 })`. For hills keep a `Survey` in the game and call its `update`.
+pub fn App.survey(mut app: App, survey: Survey = Survey {}) { app.take(.Survey(survey)) }
+
+/// The camera of `app.survey` glides to this place, and nearer or farther with a distance.
+pub fn App.look_to(mut app: App, place: geo.Vec3, distance: f32 = 0.0) { if app.hand is .Survey(old) { let survey = old; survey.go(place, distance); app.hand = .Survey(survey) } }
+
+/// The camera of `app.survey` stays with this node until the player moves it. `Node.NONE` ends it.
+pub fn App.look_after(mut app: App, node: Node, distance: f32 = 0.0) {
+    if app.hand is .Survey(old) {
+        let survey = old
+        survey.begin()
+        survey.follows = node
+        if distance > 0.0 { survey.wish = distance }
+        app.hand = .Survey(survey)
+    }
+}
+
+/// How steep it looks down now, in radians.
+pub fn Survey.lift(me: Survey) -> f32 { me.lift_at(me.distance) }
+
+fn Survey.lift_at(me: Survey, distance: f32) -> f32 {
+    if me.farthest <= me.nearest || me.nearest <= 0.0 { return me.low }
+    geo.mix(me.low, me.high, geo.clamp(std.f32.ln(std.f32.max(distance, 0.001) / me.nearest) / std.f32.ln(me.farthest / me.nearest), 0.0, 1.0))
+}
+
+pub fn Survey.turned(me: Survey) -> geo.Quat { geo.Quat.from_euler(geo.vec3(-me.lift(), me.turn, 0.0)) }
+pub fn Survey.place(me: Survey) -> geo.Vec3 { me.target.add(me.turned().apply(geo.vec3(0.0, 0.0, me.distance))) }
+
+/// The ground of a scene without hills is as high as the place that it looks at.
+fn Survey.height(me: Survey) -> f32 { if me.wish <= 0.0 { me.target.y } else { me.goal.y } }
+
+fn Survey.begin(mut me: Survey) { if me.wish <= 0.0 { me.goal = me.target; me.wish = me.distance } }
+
+/// The player takes the camera back from the one that it follows.
+fn Survey.leave(mut me: Survey) { if me.follows != Node.NONE { me.follows = Node.NONE; me.goal = me.target } }
+
+/// Glides to this place, and nearer or farther with a distance.
+pub fn Survey.go(mut me: Survey, place: geo.Vec3, distance: f32 = 0.0) {
+    me.begin()
+    me.follows = Node.NONE
+    me.goal = place
+    if distance > 0.0 { me.wish = distance }
+}
+
+/// How far the place of the ground under a point of the window is from the middle one, when the camera is so far away. Nothing above the edge of the world.
+fn Survey.under(me: Survey, point: geo.Vec2, size: geo.Vec2, angle: f32, distance: f32, scale: f32) -> Option<geo.Vec3> {
+    let half = std.f32.tan(geo.radians(angle) / 2.0)
+    let turn = geo.Quat.from_euler(geo.vec3(-me.lift_at(distance), me.turn, 0.0))
+    let way = turn.apply(geo.vec3((point.x * 2.0 - size.x) / size.y * half, (1.0 - point.y * 2.0 / size.y) * half, -1.0))
+    let from_ = turn.apply(geo.vec3(0.0, 0.0, distance * scale))
+    if way.y > -0.05 { return .None }
+    .Some(from_.add(way.scale(from_.y / -way.y)))
+}
+
+fn at_edge(at: f32, size: f32, edge: f32) -> f32 { if at < edge { -1.0 } else if at > size - edge { 1.0 } else { 0.0 } }
+
+/// Moves by what the player did. `size` is that of the window in points, `angle` that of the lens in degrees, `scale` how much farther a narrow window makes it.
+pub fn Survey.feel(mut me: Survey, input: Input, size: geo.Vec2, angle: f32, fingers: bool, seconds: f32, scale: f32 = 1.0) {
+    me.begin()
+    let way = input.way()
+    if me.edge > 0.0 && !fingers && input.mouse != geo.Vec2.ZERO { way = way.add(geo.vec2(at_edge(input.mouse.x, size.x, me.edge), -at_edge(input.mouse.y, size.y, me.edge))) }
+    if way.length() > 1.0 { way = way.normalized() }
+    me.turn += (input.axis(.E, .Q) - (if me.stick { input.stick(.Right).x } else { 0.0 })) * 1.6 * seconds
+    if way.length() > 0.0 {
+        me.leave()
+        me.goal = me.goal.add(geo.Quat.turned(geo.Vec3.UP, me.turn).apply(geo.vec3(way.x, 0.0, -way.y)).scale(me.distance * scale * me.speed * seconds))
+    }
+    let pulls = input.button(.Right) || input.button(.Middle) || input.button(.Left) && (me.pull == .Always || me.pull == .Fingers && fingers)
+    if pulls && input.moved != geo.Vec2.ZERO {
+        let (old, new) = (me.under(input.mouse.sub(input.moved), size, angle, me.distance, scale), me.under(input.mouse, size, angle, me.distance, scale))
+        if old is .Some(from_) && new is .Some(to) { me.leave(); me.goal = me.goal.add(from_.sub(to)); me.target = me.target.add(from_.sub(to)) }
+    }
+    let wish = geo.clamp(me.wish * std.f32.exp((input.trigger(.Left) - input.trigger(.Right)) * 1.5 * seconds - input.wheel * 0.15 - input.pinch), me.nearest, me.farthest)
+    if input.wheel != 0.0 && me.follows == Node.NONE {
+        if me.under(input.mouse, size, angle, me.wish, scale) is .Some(from_) && me.under(input.mouse, size, angle, wish, scale) is .Some(to) { me.goal = me.goal.add(from_.sub(to)) }
+    }
+    me.wish = wish
+    me.goal = geo.vec3(geo.clamp(me.goal.x, me.home.x - me.reach.x, me.home.x + me.reach.x), me.goal.y, geo.clamp(me.goal.z, me.home.z - me.reach.y, me.home.z + me.reach.y))
+    let part = if me.glide > 0.0 { 1.0 - std.f32.exp(-seconds / me.glide) } else { 1.0 }
+    me.target = me.target.lerp(me.goal, part)
+    me.distance = geo.mix(me.distance, me.wish, part)
+}
+
+/// Feels the player and puts the camera of the scene there. `ground` tells how high the land is: `me.survey.update(mut app, { x, z => height(x, z) })`.
+pub fn Survey.update(mut me: Survey, mut app: App, ground: |f32, f32| -> f32) {
+    if me.wish <= 0.0 { me.target.y = ground(me.target.x, me.target.z) }
+    me.begin()
+    if me.follows != Node.NONE { if app.scene.alive(me.follows) { me.goal = app.scene.world_position(me.follows) } else { me.follows = Node.NONE } }
+    let scale = if app.scene.alive(app.scene.eye) { fit_scale(me.fit, app.scene.aspect_of(app.scene.eye, app.aspect())) } else { 1.0 }
+    me.feel(app.input, app.size(), app.scene.lens().angle, app.fingers(), app.seconds, scale)
+    me.goal.y = ground(me.goal.x, me.goal.z)
+    if !app.scene.alive(app.scene.eye) { return }
+    // The angle stays that of the distance without `fit`.
+    app.scene.move_to(app.scene.eye, me.target.add(me.turned().apply(geo.vec3(0.0, 0.0, me.distance * scale))))
+    app.scene.set_turn(app.scene.eye, me.turned())
+}

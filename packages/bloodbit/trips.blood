@@ -1,0 +1,66 @@
+/// Characters that go somewhere by themselves.
+namespace bloodbit
+
+/// How somebody goes: metres a second, and how soon they look where they go, in seconds. `still` keeps the direction in which they look.
+@derive(Copy, std.Show, papers.Kept) pub struct Trip { pub speed: f32 = 1.5, pub soon: f32 = 0.12, pub still: bool = false }
+
+@derive(std.Show, papers.Kept) struct Going { node: Node, places: Vec<geo.Vec3>, next: u64 = 0, trip: Trip = Trip {}, over: bool = false }
+
+/// Sends a node over these places, one after the other: `app.scene.go(ada, map.path(at, door), speed: 1.6)`. It walks on in each turn, looks where it goes, and a model with clips walks or runs as fast as it moves.
+/// `scene.arrived()` says when it is there. A new trip takes the place of the old one. `ways` finds a path round houses.
+pub fn Scene.go(mut me: Scene, node: Node, places: [geo.Vec3], trip: Trip = Trip {}) {
+    if me.mine(node, "go") == NOBODY { return }
+    me.halt(node)
+    if places.len() > 0 { me.trips.push(Going { node, places: places.to_vec(), trip }) }
+}
+
+/// Ends the trip of a node where it is. It does not arrive.
+pub fn Scene.halt(mut me: Scene, node: Node) {
+    for one in me.trips { if one.node == node { me.tread(node, geo.Vec3.ZERO) } }
+    me.trips.retain({ (one: Going) -> bool => one.node != node })
+}
+
+pub fn Scene.going(me: Scene, node: Node) -> bool { me.trips.any({ (one: Going) -> bool => one.node == node }) }
+
+/// Who came to the end of their trip since the last turn.
+pub fn Scene.arrived(me: Scene) -> Vec<Node> { me.came.clone() }
+
+/// A model with a clip that walks moves its feet, and everything else has none.
+fn Scene.tread(mut me: Scene, node: Node, speed: geo.Vec3) {
+    let puppet = me.entries[me.row(node)].puppet ?? return
+    let kit = me.puppets[puppet.to_u64()].model.index.to_u64()
+    if me.kits[kit].model.clips.len() > 0 { me.stride(node, speed) }
+}
+
+fn Scene.advance_trips(mut me: Scene, seconds: f32) {
+    me.came.clear()
+    for i in 0..me.trips.len() {
+        let (node, trip) = (me.trips[i].node, me.trips[i].trip)
+        if !me.alive(node) { me.trips[i].over = true; continue }
+        let time = seconds * me.pace_of(node)
+        if time <= 0.0 { continue }
+        let from_ = me.position(node)
+        let (at, left) = (from_, trip.speed * time)
+        while me.trips[i].next < me.trips[i].places.len() {
+            let way = me.trips[i].places[me.trips[i].next].sub(at)
+            let far = way.length()
+            if far > left { at = at.add(way.scale(left / far)); break }
+            at = me.trips[i].places[me.trips[i].next]
+            left -= far
+            me.trips[i].next += 1
+        }
+        me.move_to(node, at)
+        let moved = at.sub(from_)
+        let flat = geo.vec3(moved.x, 0.0, moved.z)
+        if !trip.still && flat.length() > 0.00001 {
+            let part = if trip.soon > 0.0 { std.f32.min(time / trip.soon, 1.0) } else { 1.0 }
+            me.set_turn(node, me.turn(node).slerp(geo.Quat.looking(flat.normalized(), geo.Vec3.UP), part))
+        }
+        if me.trips[i].next < me.trips[i].places.len() { me.tread(node, moved.scale(1.0 / time)) } else {
+            me.tread(node, geo.Vec3.ZERO)
+            me.trips[i].over = true
+            me.came.push(node)
+        }
+    }
+    me.trips.retain({ (one: Going) -> bool => !one.over })
+}

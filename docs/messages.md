@@ -9,6 +9,7 @@ app.post("clicked ada")                                    // to the outside
 ```
 
 - A message is one line of text. JSON is a good form: `@derive(std.Json) struct Errand { who: str, to: str = "" }`, then `std.json.decode<Errand>(line)` and `std.json.encode(news)`.
+- `app.scene.go(ada, map.path(at, door), speed: 1.6)` lets somebody walk there by one call, and `scene.arrived()` says when to answer. `app.look_after(ada)` shows the player who is meant.
 - While a menu of `app.pause` stands before the game, messages wait for the next turn.
 - Say `app.post("ready")` in `start`. Then the other side knows when it can send what the game must know first.
 - Messages are input, like keys: a tape has them, so `load`, `same` and a report after a crash play them again. A report shows them to whoever reads it, so send no secrets.

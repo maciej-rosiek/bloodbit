@@ -1,15 +1,15 @@
-/// A market square that another program plays. It says who goes where and does what, and the square says who came and who was clicked.
+/// A market square that another program plays. It says who goes where and does what, and the square says who came and who was clicked. The camera stays with the one who was clicked, or whom `"look":true` names, until the player moves it.
 /// Try it: `(echo '{"who":"ada","to":"forge","does":"Mends a gate"}'; cat) | BLOODBIT_MESSAGES=1 dist/errands`, then type more such lines. On the web the page round the game sends them.
 /// Shows: A game that another program plays. Lines of text go in and out, so a page, a server or a script says what happens, and the game shows it.
 namespace errands
 
 /// What comes in.
-@derive(std.Json) struct Errand { who: str, to: str = "", does: str = "" }
+@derive(std.Json) struct Errand { who: str, to: str = "", does: str = "", look: bool = false }
 
 /// What goes out: `ready`, `came`, `clicked` or `unknown`, and who or what.
 @derive(std.Json) struct News { news: str, who: str = "", at: str = "" }
 
-struct Person { name: str, node: bloodbit.Node, deed: bloodbit.Control, to: u64, place: geo.Vec3, does: str, walks: bool = true }
+struct Person { name: str, node: bloodbit.Node, deed: bloodbit.Control, to: u64, does: str }
 
 struct Errands { people: Vec<Person> = [], hint: bloodbit.Control }
 
@@ -29,12 +29,12 @@ fn Errands.obey(mut me: Errands, mut app: bloodbit.App, line: str) {
     let known = me.people.find_index({ (one: Person) -> bool => one.name == errand.who })
     let who = known ?? me.arrive(mut app, errand.who)
     if errand.does != "" { me.people[who].does = errand.does.clone(); app.say(me.people[who].deed, errand.does) }
+    if errand.look { app.look_after(me.people[who].node, 11.0) }
     if errand.to == "" { return }
     for place in 0..PLACES.len() {
         if PLACES[place].0 != errand.to { continue }
         me.people[who].to = place
-        me.people[who].place = spot(place, who)
-        me.people[who].walks = true
+        app.scene.go(me.people[who].node, [spot(place, who)], speed: 3.0)
         return
     }
     tell(mut app, "unknown", errand.who, errand.to)
@@ -49,7 +49,7 @@ fn Errands.arrive(mut me: Errands, mut app: bloodbit.App, name: str) -> u64 {
     let sign = app.sign(node, 2.3)
     app.menu.label(sign, name)
     let deed = app.menu.label(sign, "")
-    me.people.push(Person { name: name.clone(), node, deed, to: 0, place: geo.vec3(0.0, 0.0, 1.0), does: "" })
+    me.people.push(Person { name: name.clone(), node, deed, to: 0, does: "" })
     app.menu.show(me.hint, false)
     who
 }
@@ -58,7 +58,7 @@ impl bloodbit.Game for Errands {
     fn window() -> bloodbit.Window { bloodbit.Window { title: "Errands" } }
 
     fn start(mut app: bloodbit.App) -> Errands {
-        app.orbit(fit: 1.4, distance: 19.0, target: .{ y: 0.6, z: -0.6 }, lift: 0.75)
+        app.survey(fit: 1.4, distance: 19.0, target: .{ z: -0.6 }, nearest: 7.0, farthest: 45.0, low: 0.5, high: 1.0, reach: .{ x: 9.0, y: 8.0 })
         app.scene.sun(at: .{ x: 7.0, y: 10.0, z: 5.0 }, colour: 0xffecd0, energy: 2.4)
         app.scene.sky = .Some(.{ energy: 1.0 })
         app.scene.occlusion = .Some(.{})
@@ -83,21 +83,9 @@ impl bloodbit.Game for Errands {
     fn turn(mut me: Errands, mut app: bloodbit.App) {
         for line in app.messages() { me.obey(mut app, line) }
         if app.input.clicked(.Left) && app.pick() is .Some(hit) {
-            for one in me.people { if app.scene.holds(one.node, hit.node) { tell(mut app, "clicked", one.name) } }
+            for one in me.people { if app.scene.holds(one.node, hit.node) { tell(mut app, "clicked", one.name); app.look_after(one.node, 11.0) } }
         }
-        for i in 0..me.people.len() {
-            if !me.people[i].walks { continue }
-            let at = app.scene.position(me.people[i].node)
-            let way = me.people[i].place.sub(at)
-            let step = app.seconds * 3.0
-            if way.length() > step {
-                app.scene.move_to(me.people[i].node, at.add(way.normalized().scale(step)))
-                continue
-            }
-            app.scene.move_to(me.people[i].node, me.people[i].place)
-            me.people[i].walks = false
-            tell(mut app, "came", me.people[i].name, PLACES[me.people[i].to].0)
-        }
+        for node in app.scene.arrived() { for one in me.people { if one.node == node { tell(mut app, "came", one.name, PLACES[one.to].0) } } }
     }
 }
 
