@@ -35,6 +35,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **An enemy that sees** (sight, vision, cone, line of sight, guard, stealth, patrol): in 2D `space.sees`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood); in 3D `space.ray` from the eyes, see [bump.md](bump.md)
 - **Waves of enemies** (spawn, spawner, horde, tower defence, timer): `app.every` or `app.timer` and `scene.add` in `turn`, from numbers in the code [shooter](../recipes/shooter/shooter.blood), from a text file [defence](../recipes/defence/defence.blood), for thousands entities, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood), ways for many [town](../examples/town/town.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
+- **Work that takes too long for one frame** (thread, job, async, background, parallel, stutter, lag): `app.beside` and `app.back`, see [jobs.md](jobs.md), [town](../examples/town/town.blood)
 - **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
 
 ## Hits, weight and force

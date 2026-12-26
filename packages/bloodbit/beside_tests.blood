@@ -29,23 +29,99 @@ test "in a test the work beside the picture is done after each turn" {
     }
 }
 
-test "another thread works on a value and gives it back" {
+/// Many jobs in each turn: each grinds by itself, in parts, and the last one adds up what the others made.
+struct Stone { number: u64, sum: u64 = 0, left: u64 = 3 }
+struct Flour { from_: Vec<Away<Stone>>, sum: u64 = 0 }
+struct Mill { stones: Vec<Away<Stone>> = [], flour: Option<Away<Flour>> = Option.None, sums: Vec<u64> = [], turns: u64 = 0 }
+
+impl Job for Stone {
+    fn work(mut me: Stone) {
+        for i in 0..20000u64 { me.sum = (me.sum * 48271 + me.number + i) % 2147483647 }
+        me.left -= 1
+    }
+    fn more(me: Stone) -> bool { me.left > 0 }
+}
+impl Job for Flour {
+    fn work(mut me: Flour) { for one in me.from_ { me.sum = me.sum * 3 % 1000003 + (one.look { stone => if stone.left == 0 { stone.sum } else { 0 } } ?? 0) } }
+}
+
+impl Game for Mill {
+    fn start(mut app: App) -> Mill { Mill {} }
+    fn job(box: u64) { let _ = work_on<Stone>(box) || work_on<Flour>(box) }
+    fn turn(mut me: Mill, mut app: App) {
+        me.stones = [app.beside(Stone { number: me.turns * 16 + i }) for i in 0..16u64]
+        me.flour = .Some(app.beside(Flour { from_: me.stones.clone() }, now: true, after: [one.number for one in me.stones]))
+        me.turns += 1
+    }
+    fn worked(mut me: Mill, mut app: App) {
+        for one in me.stones { if move app.back(one) is .Some(back) { me.sums.push(back.0.sum) } }
+        if me.flour is .Some(away) { if move app.back(away) is .Some(back) { me.sums.push(back.0.sum) } }
+    }
+}
+
+test "sixteen jobs at once have the same result on all threads as on one" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
+        let alone = trial<Mill>()
+        for _ in 0..20 { alone.turn([]) }
         let lines = host.Lines.new()
-        let deep = 0u64
+        let together = trial<Mill>()
+        let used: std.Map<u32, bool> = std.Map.new()
         scope {
-            let worker = fork { lines.work { box => let _ = work_on<Digger>(box) } }
-            let box = std.hot.box_new_shared(Digger { more: 5 })
-            for number in 1..4u64 {
-                lines.give_work(host.Work { number, box })
-                while true { if lines.finished_work() is .Some(work) { assert work.number == number; break } }
+            let workers = fork { work_for<Mill>(lines) }
+            together.app.beside.tells = true
+            for _ in 0..20 {
+                Mill.turn(mut together.game, mut together.app)
+                together.app.work_beside<Mill>(lines, false)
+                assert together.app.beside.told.len() == 17
+                for one in together.app.beside.told { used.insert(one.work.thread, true); assert one.work.parts == if one.after.is_empty() { 3u32 } else { 1u32 } }
+                Mill.worked(mut together.game, mut together.app)
             }
-            deep = Away<Digger> { number: 3, box }.look { digger => digger.deep } ?? 0
             lines.hang_up()
-            std.tasks.Task.join_ok(move worker)
+            std.tasks.Task.join_ok(move workers)
         }
         host.Lines.release(move lines)
-        assert deep == 15
+        assert alone.game.sums.len() == 20 * 17
+        assert alone.game.sums == together.game.sums
+        assert used.len() > 1
+        assert together.app.beside.out.len() == 0 && together.app.beside.done.len() == 0
+    }
+}
+
+test "work for this picture goes before the parts of a long job, and the long one ends too" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Mill>()
+        let long = trial.app.beside(Stone { number: 1, left: 4000 })
+        let quick = trial.app.beside(Stone { number: 2, left: 1 }, now: true)
+        trial.app.work_alone<Mill>(false)
+        assert trial.app.back(quick) is .Some(_)
+        assert trial.app.back(long) is .None
+        let frames = 0u64
+        while trial.app.beside.done.is_empty() { trial.app.work_alone<Mill>(false); frames += 1 }
+        assert frames > 1
+        assert (long.look { stone => stone.left } ?? 9) == 0
+    }
+}
+
+test "a thread gives a value back when it is done, and the game never waits for it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Mill>()
+        let lines = host.Lines.new()
+        let sum = 0u64
+        scope {
+            let workers = fork { work_for<Mill>(lines) }
+            let away = trial.app.beside(Stone { number: 5, left: 200 })
+            trial.app.work_beside<Mill>(lines, false)
+            while true {
+                if move trial.app.back(away) is .Some(back) { sum = back.0.sum; assert back.0.left == 0; break }
+                trial.app.work_beside<Mill>(lines, false)
+            }
+            lines.hang_up()
+            std.tasks.Task.join_ok(move workers)
+        }
+        host.Lines.release(move lines)
+        let same = Stone { number: 5, left: 200 }
+        while same.more() { same.work() }
+        assert sum == same.sum
     }
 }
 
@@ -59,7 +135,7 @@ test "a long game gives work away in each turn and never runs out of room" {
 
 test "a value that is taken back leaves no box behind" {
     for i in 0..70000u64 {
-        let away = Away<Digger> { number: i, box: std.hot.box_new_shared(Digger { more: i }) }
+        let away = Away<Digger> { number: i, box: std.hot.box_new_shared(Load<Digger> { value: Digger { more: i }, rest: std.hot.box_new_shared(false) }) }
         assert (away.take() ?? Digger { more: 0 }).more == i
         assert away.take().is_none()
     }

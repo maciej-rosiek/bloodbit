@@ -15,36 +15,62 @@ pub struct Lines {
     sent: std.sync.Atomic<u64>
     warm_jobs: std.sync.Channel<render.WarmJob>
     warmed: std.sync.Channel<render.Warmed>
-    works: std.sync.Channel<Work>
+    /// Work that a picture waits for, and work that has time.
+    urgent: std.sync.Channel<Work>
+    patient: std.sync.Channel<Work>
+    /// One ring for each work that goes into one of the two.
+    bells: std.sync.Channel<u64>
     worked: std.sync.Channel<Work>
     /// What the program round the game wrote, in the parts in which it came.
     heard: std.sync.Channel<Vec<u8>>
 }
 
-/// Work of the game that goes on beside the picture: the number of a shared box that holds its value, and the time that it took.
-@derive(Copy) pub struct Work { pub number: u64, pub box: u64, pub ms: f32 = 0.0 }
+/// Work of the game that goes on beside the picture: its number, a shared box that holds its value, and another one that says whether a part of it is left.
+/// Then who did it (0 is the thread of the game), in how many parts, how long that took, and when it was given and done.
+@derive(Copy) pub struct Work { pub number: u64, pub box: u64, pub rest: u64, pub now: bool = false, pub thread: u32 = 0, pub parts: u32 = 0, pub ms: f32 = 0.0, pub given: u64 = 0, pub done: u64 = 0 }
 
-pub fn Work.done(work: Work, run: |u64| -> ()) -> Work needs { std.sys.Clock } {
+/// Does one part, and says whether that was the last one.
+pub fn Work.go_on(work: Work, thread: u32, run: |u64| -> ()) -> (Work, bool) needs { std.sys.Clock } {
     let begin = std.sys.Clock.now()
     run(work.box)
-    Work { ms: (std.sys.Clock.now() - begin).to_f32() * 0.000001, ..work }
+    let done = std.sys.Clock.now()
+    let more = match std.hot.try_box_claim<bool>(work.rest) { .Claimed { value } => { std.hot.box_put(work.rest, false); value }, _ => false }
+    (Work { ms: work.ms + (done - begin).to_f32() * 0.000001, thread, parts: work.parts + 1, done, ..work }, !more)
 }
 
-/// The thread for the work of the game, until `hang_up`.
-pub fn Lines.work(lines: Lines, run: |u64| -> ()) needs { std.sys.Clock } {
+/// One of the threads for the work of the game, until `hang_up`.
+pub fn Lines.work(lines: Lines, thread: u32, run: |u64| -> ()) needs { std.sys.Clock } {
     while true {
-        let work = try { lines.works.recv()? } catch { std.sync.ChannelClosed { .. } => return }
-        if lines.works.is_closed() { return }
-        let _ = lines.worked.try_send(work.done { box => run(box) })
+        let _ = try { lines.bells.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.bells.is_closed() { return }
+        if lines.urgent.try_recv() is .Ok(work) { lines.go_on(work, thread) { box => run(box) } }
+        else if lines.patient.try_recv() is .Ok(work) { lines.go_on(work, thread) { box => run(box) } }
     }
 }
 
-pub fn Lines.give_work(lines: Lines, work: Work) { let _ = lines.works.try_send(work) }
+/// What is left goes to the end of the row, so that a long work never stands before one that a picture waits for.
+fn Lines.go_on(lines: Lines, work: Work, thread: u32, run: |u64| -> ()) needs { std.sys.Clock } {
+    let (work, over) = work.go_on(thread) { box => run(box) }
+    if over { let _ = lines.worked.try_send(work) } else { lines.give_work(work) }
+}
+
+pub fn Lines.give_work(lines: Lines, work: Work) {
+    let _ = if work.now { lines.urgent.try_send(work) } else { lines.patient.try_send(work) }
+    let _ = lines.bells.try_send(work.number)
+}
+
+/// The thread of the game does a part of the work that its picture waits for. False when the others have all of it.
+pub fn Lines.help(lines: Lines, run: |u64| -> ()) -> bool needs { std.sys.Clock } {
+    if lines.urgent.try_recv() is .Ok(work) { lines.go_on(work, 0) { box => run(box) }; true } else { false }
+}
+
 /// Work that is done, if there is some.
 pub fn Lines.finished_work(lines: Lines) -> Option<Work> { if lines.worked.try_recv() is .Ok(work) { .Some(work) } else { .None } }
+/// Waits for the next work that is done.
+pub fn Lines.awaited_work(lines: Lines) -> Option<Work> { try { .Some(lines.worked.recv()?) } catch { std.sync.ChannelClosed { .. } => .None } }
 
 pub fn Lines.new() -> Lines {
-    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), works: std.sync.Channel.new<Work>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), urgent: std.sync.Channel.new<Work>(0), patient: std.sync.Channel.new<Work>(0), bells: std.sync.Channel.new<u64>(0), worked: std.sync.Channel.new<Work>(0), heard: std.sync.Channel.new<Vec<u8>>(0) }
 }
 
 /// The mixer that `speak` takes.
@@ -97,11 +123,11 @@ pub fn Lines.hang_up(lines: Lines) {
     lines.jobs.close()
     lines.errands.close()
     lines.warm_jobs.close()
-    lines.works.close()
+    lines.bells.close()
 }
 
 pub fn Lines.release(move lines: Lines) {
-    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed, works, worked, heard } = move lines
+    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed, urgent, patient, bells, worked, heard } = move lines
     std.sync.Channel.release(move mixers)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move ended)
@@ -111,7 +137,9 @@ pub fn Lines.release(move lines: Lines) {
     std.sync.Channel.release(move parcels)
     std.sync.Channel.release(move warm_jobs)
     std.sync.Channel.release(move warmed)
-    std.sync.Channel.release(move works)
+    std.sync.Channel.release(move urgent)
+    std.sync.Channel.release(move patient)
+    std.sync.Channel.release(move bells)
     std.sync.Channel.release(move worked)
     std.sync.Channel.release(move heard)
 }

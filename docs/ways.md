@@ -17,7 +17,7 @@ let crowd = ways.Crowd.of(places, 0.75)                                         
 crowd.apart(at); crowd.near(at, { who, place => ... })                                // keeps them apart
 ```
 
-- Over some frames: `map.search(from_, to)` with `search.work(map, 200)` and `search.path(map)`, or `map.flow_start(goals)` with `flow.work(map, 12000)`.
+- Over some frames: `map.search(from_, to)` with `search.work(map, 200)` and `search.path(map)`, or `map.flow_start(goals)` with `flow.work(map, 12000)`. On another thread: [a job](jobs.md), as in `town`.
   Both `work` calls say whether they have ended. After `refresh` a search begins again in its next `work`, and flows must be made new. Until a new flow is ready the old one still works: `way` is zero where the floor changed.
 - A body with a width on a flat map: `map.path(from_, to, room)` stays so far from the walls, at most half of a square. For games in two dimensions `flat.Floor` does all this in x and y: [pixel.md](pixel.md#ways-round-walls).
 - `map.near(at)` is the nearest place to walk on, `map.count()` the squares and the plates.

@@ -50,11 +50,11 @@ tools/bit hamlet "orders run 6000 every 1000"    # no picture, as fast as it can
 
 ## Other work beside the picture
 
-`app.beside(move value)` gives any value with `impl bloodbit.Job` to the other thread, and `app.back(away)` gives it back with the milliseconds. In a test, for `tools/bit` and in a browser the work happens after the turn.
+`app.beside(move value)` gives any value with `impl bloodbit.Job` to another thread, and `app.back(away)` gives it back with the milliseconds: see [work on all threads](jobs.md).
 
 ## Limits
 
-- One thread does all jobs of a game, one after the other.
+- One world is one job, so one thread does its steps. Several worlds go on at the same time.
 - A computer that is too slow leaves steps out of the clock. A tape of such a game does not give the same steps again.
 - `ask` for a row does the row and takes it back, so it costs as much as the row.
 - `show` copies what the picture needs after each group of steps.

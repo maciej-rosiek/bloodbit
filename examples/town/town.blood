@@ -1,6 +1,6 @@
 /// 5,000 people go to the market and out of the gates again, up the stairs, over the bridge and under it.
 /// A click moves the market, G closes and opens the front gate, a drag turns the view.
-/// Shows: Paths for crowds. One map of ways leads thousands of people round walls, over stairs and under a bridge. It changes when a gate closes.
+/// Shows: Paths for crowds. One map of ways leads thousands of people round walls, over stairs and under a bridge. It changes when a gate closes, and other threads look for the new ways meanwhile.
 namespace town
 
 const PEOPLE: u64 = 5000
@@ -108,19 +108,19 @@ fn build(mut world: ecs.World<Person.Part>, mut scene: bloodbit.Scene, people: u
     Town { streets, person: scene.stamp(figure(), roughness: 0.7), flag, gate }
 }
 
-fn Town.move_market(mut me: Town, mut scene: bloodbit.Scene, at: geo.Vec3) {
+fn Town.move_market(mut me: Town, mut app: bloodbit.App, at: geo.Vec3) {
     me.streets.goal = me.streets.map.near(at) ?? return
-    me.streets.ask_again()
-    scene.tween(me.flag, .Move(me.streets.goal.add(geo.vec3(0.0, 4.6, 0.0))), seconds: 0.6)
+    me.streets.ask_again(mut app)
+    app.scene.tween(me.flag, .Move(me.streets.goal.add(geo.vec3(0.0, 4.6, 0.0))), seconds: 0.6)
 }
 
-fn Town.turn_gate(mut me: Town, mut scene: bloodbit.Scene) {
-    let at = scene.position(me.gate)
+fn Town.turn_gate(mut me: Town, mut app: bloodbit.App) {
+    let at = app.scene.position(me.gate)
     let closed = me.streets.space.alive(me.door)
     if closed { me.streets.space.remove(me.door) } else { me.door = me.streets.space.add(.Box(GATE), at) }
-    scene.show(me.gate, !closed)
+    app.scene.show(me.gate, !closed)
     me.streets.map.refresh(me.streets.space, geo.Aabb { at: at.sub(GATE.scale(0.5)), size: GATE })
-    me.streets.ask_again()
+    me.streets.ask_again(mut app)
 }
 
 impl bloodbit.Crowd<Person.Part> for Town {
@@ -133,10 +133,13 @@ impl bloodbit.Crowd<Person.Part> for Town {
         build(mut world, mut app.scene, PEOPLE)
     }
 
+    fn job(box: u64) { let _ = bloodbit.work_on<Search>(box) }
+
     fn turn(mut me: Town, mut world: ecs.World<Person.Part>, mut app: bloodbit.App) {
-        if app.input.did("gate") { me.turn_gate(mut app.scene) }
+        me.streets.take_ways(mut app)
+        if app.input.did("gate") { me.turn_gate(mut app) }
         if app.input.clicked(.Left) { me.pressed = app.input.mouse }
-        if app.input.let_go(.Left) && app.input.mouse.distance_to(me.pressed) < 6.0 { if app.pick() is .Some(hit) { me.move_market(mut app.scene, hit.at) } }
+        if app.input.let_go(.Left) && app.input.mouse.distance_to(me.pressed) < 6.0 { if app.pick() is .Some(hit) { me.move_market(mut app, hit.at) } }
     }
 
     fn draw(part: Person.Part, me: Town, mut to: bloodbit.Sheet) {

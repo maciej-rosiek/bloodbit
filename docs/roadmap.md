@@ -59,6 +59,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Scene tree | `Object3D`, `Group` | `Scene` |
 | Many copies in one draw | `InstancedMesh` | by itself for the same geometry and material |
 | Entities in tight arrays, with rules on all threads | (none) | `ecs`, `bloodbit.Crowd`, [docs/ecs.md](ecs.md) |
+| Work of a game on all threads: many jobs at once, those for this picture first, one after another, long ones in parts, the same result with each number of threads; poses and bones of figures too; `report` tells who did what | (none) | `app.beside`, `Game.worked`, [docs/jobs.md](jobs.md), `examples/town` |
 | Perspective and flat cameras | `PerspectiveCamera`, `OrthographicCamera` | `Lens` |
 | Orbit and first-person controls | `OrbitControls`, `PointerLockControls` | `Orbit`, `Walk` |
 | Picking, with a tree for large meshes | `Raycaster`, (three-mesh-bvh) | `App.pick`, `Scene.cast` |
@@ -277,7 +278,7 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 
 Core:
 
-- **Work of a game on all threads** ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)): one thread does all jobs of a game today.
+- **Work of a game on all threads** ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)): jobs, their order, parts, poses and bones are there, see [jobs.md](jobs.md). Left: the places of all limbs in the world on all threads (now a third of the frame of a crowd), and the step of `bump` ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)).
 - **More content than memory** ([#89](https://github.com/maciej-rosiek/bloodbit/issues/89)): packed files, clips and sounds in parts, and a limit for memory that holds.
 - **Many people near and far** ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.
 - **A city that loads in parts** ([#81](https://github.com/maciej-rosiek/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
@@ -334,7 +335,7 @@ Optional packages:
   Rays do not run the shader of its blocks yet (8 below).
 - **Air and water** (9 below): beams of light in the morning fog, water that flows, mirrors the trees and bends light.
 - **Shadows and views without a limit** (3 and 12 below): a view of more than 200 metres, and a land without an end.
-- **Already in the engine, not yet in the game**: `scene.occlusion`, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way,
+- **Already in the engine, not yet in the game**: `scene.occlusion`, particles for fireflies, rain and snow, `scene.surroundings` for copper and crystal, `ways` for creatures that find their way, with the searches in `app.beside`,
   models with clips for the creatures, decals for cracks in a block that breaks, an echo in caves.
 - **Together over a network** (14 below): build with friends.
 - **The game itself**: doors, seeds and fields, more creatures, a map, more than one land to keep.

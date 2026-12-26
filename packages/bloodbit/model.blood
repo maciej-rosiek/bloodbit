@@ -1,6 +1,10 @@
 /// Models with their limbs, and the clips that move them.
 namespace bloodbit
 
+/// Fewer figures than this are not worth the other threads, and a thread takes so many at a time.
+const FEW_FIGURES: u64 = 8
+const FIGURES_TOGETHER: u64 = 4
+
 /// A model that the scene keeps. Any number of nodes can show it, and they share its shapes and pictures.
 @derive(Copy, Eq, Hash, std.Show) pub struct Model { index: u32, age: u32 }
 
@@ -284,7 +288,19 @@ pub fn Scene.rest(mut me: Scene, node: Node, fade: f32 = 0.2) {
 fn Scene.waiting(me: Scene, node: Node) -> bool { me.alive(node) && me.entries[node.index.to_u64()].waits }
 
 /// Moves the clips on by some seconds, and the limbs with them.
-fn Scene.advance_models(mut me: Scene, seconds: f32) {
+fn Scene.advance_models(mut me: Scene, seconds: f32) { for i in me.advance_clips(seconds) { me.pose(i) } }
+
+/// The same on all threads: each figure takes its pose from its own clips, so the end does not depend on their number.
+fn Scene.advance_models_wide(mut me: Scene, seconds: f32) needs { std.tasks.Tasks } {
+    let moving = me.advance_clips(seconds)
+    if moving.len() < FEW_FIGURES { for i in moving { me.pose(i) }; return }
+    let poses = std.tasks.par_map_dynamic(moving, FIGURES_TOGETHER) { i => me.posed(i) }
+    for k in 0..moving.len() { me.put_pose(moving[k], poses[k]) }
+}
+
+/// Moves the clips of all figures on, and says which figures need a new pose.
+fn Scene.advance_clips(mut me: Scene, seconds: f32) -> Vec<u64> {
+    let moving: Vec<u64> = []
     for i in 0..me.puppets.len() {
         let seconds = seconds * me.pace_of(me.puppets[i].node)
         me.puppets[i].mimic.advance(seconds)
@@ -320,14 +336,19 @@ fn Scene.advance_models(mut me: Scene, seconds: f32) {
         me.puppets[i].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
         for name in after { me.play(me.puppets[i].node, name) }
         if me.puppets[i].rises is .Some(rises) { let left = rises.left - seconds / rises.seconds; me.puppets[i].rises = if left > 0.0 { .Some(Rises { left, ..rises.clone() }) } else { .None } }
-        me.pose(i)
+        moving.push(i)
     }
+    moving
 }
 
+/// Where the limbs of a figure stand, each beside the one that carries it, and what its face shows.
+struct Posed { stands: Vec<assets.Stand>, played: Vec<f32> }
+
 /// Puts the limbs where the clips want them.
-fn Scene.pose(mut me: Scene, puppet: u64) {
-    let model = me.puppets[puppet].model.index.to_u64()
-    let kit = std.mem.replace(mut me.kits[model], Kit {})
+fn Scene.pose(mut me: Scene, puppet: u64) { let pose = me.posed(puppet); me.put_pose(puppet, pose) }
+
+fn Scene.posed(me: Scene, puppet: u64) -> Posed {
+    let kit = me.kits[me.puppets[puppet].model.index.to_u64()]
     let rest: Vec<assets.Stand> = []
     for limb in kit.model.limbs { rest.push(limb.stand()) }
     let stands = rest.clone()
@@ -340,7 +361,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         whole += player.share
         assets.mix_stands(mut stands, own, player.share / whole)
     }
-    me.puppets[puppet].mimic.played = kit.faces_of(me.puppets[puppet].players, whole)
+    let played = kit.faces_of(me.puppets[puppet].players, whole)
     if whole > 0.0 && whole < 1.0 {
         let mixed = rest.clone()
         assets.mix_stands(mut mixed, stands, whole)
@@ -360,6 +381,12 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
     }
     for player in me.puppets[puppet].players { if player.adds && player.share > 0.0 { kit.add_clip(player, rest, mut stands) } }
     if me.puppets[puppet].rises is .Some(rises) { assets.mix_stands(mut stands, rises.stands, rises.left * rises.left * (3.0 - 2.0 * rises.left)) }
+    Posed { stands: move stands, played: move played }
+}
+
+fn Scene.put_pose(mut me: Scene, puppet: u64, pose: Posed) {
+    let stands = pose.stands
+    me.puppets[puppet].mimic.played = pose.played.clone()
     if me.alive(me.puppets[puppet].node) { me.touch(me.puppets[puppet].node.index.to_u64()) }
     for i in 0..stands.len() {
         let limb = me.puppets[puppet].limbs[i]
@@ -369,7 +396,6 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         me.entries[at].turn = stands[i].turn
         me.entries[at].stretch = stands[i].size
     }
-    me.kits[model] = move kit
 }
 
 /// What a clip moves since its first moment comes on top.
@@ -399,22 +425,48 @@ fn Scene.limb_places(me: Scene, puppet: u64) -> Vec<geo.Transform> {
 }
 
 /// Three rows of four numbers for each bone of all models that are shown, and where the bones of each of them begin.
-fn Scene.bone_numbers(mut me: Scene) -> Vec<f32> {
+fn Scene.bone_numbers(mut me: Scene) -> Vec<f32> { let rows = [me.bone_rows(i) for i in me.boned()]; me.join_bones(rows) }
+
+/// The same on all threads.
+fn Scene.bone_numbers_wide(mut me: Scene) -> Vec<f32> needs { std.tasks.Tasks } {
+    let figures = me.boned()
+    if figures.len() < FEW_FIGURES { return me.bone_numbers() }
+    let rows = std.tasks.par_map_dynamic(figures, FIGURES_TOGETHER) { i => me.bone_rows(i) }
+    me.join_bones(rows)
+}
+
+/// The figures with bones that somebody can see.
+fn Scene.boned(me: Scene) -> Vec<u64> {
+    [i for i in 0..me.puppets.len() if me.puppet_of(me.puppets[i].node) is .Some(_) && me.kits[me.puppets[i].model.index.to_u64()].model.skeletons.len() > 0 && me.shown(me.puppets[i].node)]
+}
+
+fn Scene.bone_rows(me: Scene, puppet: u64) -> Vec<f32> {
+    let model = me.kits[me.puppets[puppet].model.index.to_u64()].model
+    let places = me.limb_places(puppet)
     let numbers: Vec<f32> = []
-    for i in 0..me.puppets.len() {
-        me.puppets[i].firsts.clear()
-        if me.puppet_of(me.puppets[i].node) is .None { continue }
-        let kit = me.puppets[i].model.index.to_u64()
-        if me.kits[kit].model.skeletons.len() == 0 || !me.shown(me.puppets[i].node) { continue }
-        let places = me.limb_places(i)
-        me.push_shapes(i, mut numbers)
-        for skeleton in me.kits[kit].model.skeletons {
-            me.puppets[i].firsts.push((numbers.len() / 12).to_u32())
-            for k in 0..skeleton.bones.len() {
-                let way = places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k])
-                for number in [way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z] { numbers.push(number) }
-            }
+    for skeleton in model.skeletons {
+        for k in 0..skeleton.bones.len() {
+            let way = places[skeleton.bones[k].to_u64()].mul(skeleton.rest[k])
+            for number in [way.basis.x.x, way.basis.y.x, way.basis.z.x, way.origin.x, way.basis.x.y, way.basis.y.y, way.basis.z.y, way.origin.y, way.basis.x.z, way.basis.y.z, way.basis.z.z, way.origin.z] { numbers.push(number) }
         }
+    }
+    numbers
+}
+
+/// All in one row, always in the order of the figures.
+fn Scene.join_bones(mut me: Scene, rows: Vec<Vec<f32>>) -> Vec<f32> {
+    let numbers: Vec<f32> = []
+    for i in 0..me.puppets.len() { me.puppets[i].firsts.clear() }
+    let figures = me.boned()
+    for at in 0..figures.len() {
+        let i = figures[at]
+        me.push_shapes(i, mut numbers)
+        let first = numbers.len() / 12
+        for skeleton in me.kits[me.puppets[i].model.index.to_u64()].model.skeletons {
+            me.puppets[i].firsts.push(first.to_u32())
+            first += skeleton.bones.len()
+        }
+        for number in rows[at] { numbers.push(number) }
     }
     numbers
 }

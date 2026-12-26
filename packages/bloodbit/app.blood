@@ -18,6 +18,8 @@ pub trait Game {
     fn grow(number: u64) -> stage.Mesh { stage.Mesh {} }
     /// Does a job that `app.beside` gave away, on another thread: `let _ = bloodbit.work_on<City>(box)`, one such line for each kind of job.
     fn job(box: u64) {}
+    /// The jobs with `now: true` are done, and the picture of this turn is not drawn yet: here `app.back` gives them back in time.
+    fn worked(mut me: Self, mut app: App) {}
     /// What must always hold: `told.between("the ball is between the walls", at.x, -7.5, 7.5)`. Only `tools/bit` and `trial` ask, after each turn.
     fn promises(me: Self, app: App, mut told: Promises) {}
 }
@@ -233,13 +235,17 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.before = if play.app.time == 0.0 { -1.0 } else { play.app.time }
     play.app.time += play.app.seconds
     play.laps.end("input")
-    if !stands { play.app.flow_on(); play.app.scene.advance(play.app.seconds); play.app.move_camera() }
+    if !stands { play.app.flow_on(); play.app.scene.advance_wide(play.app.seconds); play.app.move_camera() }
     play.laps.end("movements")
     if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app); play.app.mail.heard.clear() }
     play.laps.end("game")
     let shapes = G.shapes(play.game)
     if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
     play.laps.end("shapes")
+    play.app.beside.tells = play.laps.on
+    if play.machine.alone { play.app.work_alone<G>(play.machine.hidden) } else { play.app.work_beside<G>(lines, play.machine.hidden) }
+    if !stands { G.worked(mut play.game, mut play.app) }
+    play.laps.end("jobs")
     change_level<G>(mut play.game, mut play.app)
     play.app.menus_last(seconds.to_f32())
     play.app.menu.read_awaited(play.app.place)
@@ -248,7 +254,6 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.machine.exchange(lines, mut play.app.menu.ui)
     play.laps.end("coarse geometries")
     play.app.read_beside<G>(lines, play.machine.hidden, play.machine.alone)
-    play.app.work_beside<G>(lines, play.machine.hidden || play.machine.alone)
     play.app.beside.room = if play.machine.hidden { 0.0 } else if play.machine.alone { 5.0 } else { 50.0 }
     play.app.mail.posted = std.mem.take(mut play.app.mail.waiting)
     for line in play.app.mail.posted { play.machine.post(line) }
@@ -279,7 +284,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
 
 /// Draws what the last turn left. False when the window changed its size and there is no picture.
 pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
-    play.app.scene.set_stage(mut play.app.shown, mut play.app.menu.ui.stage)
+    play.app.scene.set_stage_wide(mut play.app.shown, mut play.app.menu.ui.stage)
     play.app.lend_films()
     play.laps.end("scene to stage")
     let paper = play.machine.set_stage(seconds, mut play.app.menu.ui)?
@@ -307,7 +312,7 @@ fn shaders<G: Game>(place: Place, web: bool = false) -> Vec<gpu.Source> needs { 
     app.menu.ui.screen.hidden = true
     let _ = begin_game<G>(mut app, wish)
     app.scene.window_aspect = app.aspect()
-    app.scene.set_stage(mut app.shown, mut app.menu.ui.stage)
+    app.scene.set_stage_wide(mut app.shown, mut app.menu.ui.stage)
     for text in ready_texts() { let _ = app.menu.ui.stage.look(text) }
     let _ = app.menu.ui.stage.look(SKY)
     let _ = app.menu.ui.stage.look(PANORAMA)
@@ -351,7 +356,7 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         let speaker = fork { lines.speak() }
         let helpers = fork { lines.shape() }
         let warmer = fork { lines.warm() }
-        let worker = fork { lines.work { box => G.job(box) } }
+        let workers = fork { work_for<G>(lines) }
         let reader = fork { lines.fetch { number => G.grow(number) } }
         let other_reader = fork { lines.fetch { number => G.grow(number) } }
         try { run<G>(lines, turn)? } catch {
@@ -365,7 +370,7 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         std.tasks.Task.join_ok(move listener)
         std.tasks.Task.join_ok(move helpers)
         std.tasks.Task.join_ok(move warmer)
-        std.tasks.Task.join_ok(move worker)
+        std.tasks.Task.join_ok(move workers)
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move other_reader)
     }

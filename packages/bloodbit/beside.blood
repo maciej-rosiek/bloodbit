@@ -1,45 +1,85 @@
-/// Work of a game that takes longer than a picture may wait: another thread does it, and the picture goes on.
+/// Work of a game that takes longer than one thread has time for: the other threads do it beside the picture, or before it.
 namespace bloodbit
 
-/// A value that has work to do beside the picture. The work sees only this value.
-pub trait Job { fn work(mut me: Self) }
+/// How long the work of a frame may take where the thread of the game does it alone, in nanoseconds.
+const FRAME_ROOM: u64 = 5000000
 
-/// What was given away, and what came back.
-struct Beside { asked: Vec<host.Work> = [], done: Vec<host.Work> = [], sent: u64 = 0, room: f32 = 0.0 }
+/// A value that has work to do on another thread. The work sees only this value.
+pub trait Job {
+    fn work(mut me: Self)
+    /// Whether `work` must be called again: a long job does a part each time, so that work which a picture waits for can go before the next part.
+    fn more(me: Self) -> bool { false }
+}
+
+/// How `app.beside` does a job: `app.beside(move flock, now: true, after: [wind.number])`.
+pub struct Duty {
+    /// The picture of this turn waits for it, and `Game.worked` can take it back.
+    pub now: bool = false
+    /// The numbers of jobs that must be done before. This one can read their values with `look`.
+    pub after: Vec<u64> = []
+    /// What `tools/bit GAME report` calls it.
+    pub name: str = "job"
+}
+
+struct Owed { work: host.Work, duty: Duty }
+
+/// A job of the last frame that is done, for `tools/bit GAME report`.
+/// `now` says that the game wanted it for this picture.
+pub struct Labour { pub name: str, pub now: bool, pub after: Vec<str> = [], pub work: host.Work }
+
+/// Jobs in the order of their numbers. `resting` waits for others or for its turn, `out` is with the other threads, and `done` waits for `app.back`.
+struct Beside {
+    resting: Vec<Owed> = [], out: std.Map<u64, Owed> = std.Map.new(), done: std.Map<u64, host.Work> = std.Map.new(), sent: u64 = 0, room: f32 = 0.0
+    /// What was done in this frame, when somebody asks, and the names of the jobs.
+    told: Vec<Labour> = [], names: std.Map<u64, str> = std.Map.new(), tells: bool = false
+}
+
+/// What lies in the box: the value, and the box in which its thread says that a part is left.
+struct Load<T> { value: T, rest: u64 }
 
 /// A value that is with another thread now. `app.back(away)` gives it back.
-@derive(Copy) pub struct Away<T> { number: u64, box: u64 }
+@derive(Copy) pub struct Away<T> { pub number: u64, box: u64 }
 
 /// Lets the value in a box work, when it has this type. A game with one kind of job writes `fn job(box: u64) { let _ = bloodbit.work_on<City>(box) }`.
 pub fn work_on<T: Job + std.Portable + std.Storable>(box: u64) -> bool {
-    match move std.hot.try_box_claim<T>(box) { .Claimed { value } => { value.work(); std.hot.box_put(box, move value); true }, _ => false }
+    while true {
+        match move std.hot.try_box_claim<Load<T>>(box) {
+            .Claimed { value: load } => {
+                Job.work<T>(mut load.value)
+                if Job.more<T>(load.value) { if std.hot.try_box_claim<bool>(load.rest) is .Claimed { .. } { std.hot.box_put(load.rest, true) } }
+                std.hot.box_put(box, move load)
+                return true
+            }
+            // Another job reads the value.
+            .Busy => {}
+            _ => return false
+        }
+    }
+    false
 }
 
-/// Gives a value to another thread, which calls its `work`: `me.away = .Some(app.beside(move city))`. The game names its kinds of jobs in `Game.job`. Without a window, in a test and in a browser the
-/// work is done after this turn, so that the same input gives the same game.
-pub fn App.beside<T: Job + std.Portable + std.Storable>(mut app: App, move value: T) -> Away<T> {
+/// Gives a value to another thread, which calls its `work`: `me.away = .Some(app.beside(move city))`. All threads take jobs, and the game names its kinds of jobs in `Game.job`.
+/// With `now: true` the picture of this turn waits for it. Without a window, in a test and for `tools/bit` it waits for all jobs, so that the same input gives the same game. A browser has one thread: it does the others after the turn, for 5 ms in each frame.
+pub fn App.beside<T: Job + std.Portable + std.Storable>(mut app: App, move value: T, duty: Duty = Duty {}) -> Away<T> {
     app.beside.sent += 1
-    let away = Away<T> { number: app.beside.sent, box: std.hot.box_new_shared(move value) }
-    app.beside.asked.push(host.Work { number: away.number, box: away.box })
+    let rest = std.hot.box_new_shared(false)
+    let away = Away<T> { number: app.beside.sent, box: std.hot.box_new_shared(Load<T> { value: move value, rest }) }
+    if app.beside.tells { app.beside.names.insert(away.number, duty.name.clone()) }
+    app.beside.resting.push(Owed { work: host.Work { number: away.number, box: away.box, rest, now: duty.now }, duty: duty.clone() })
     away
 }
 
 /// The value and the milliseconds that its work took, or nothing while the thread is still at it.
 pub fn App.back<T: Job + std.Portable + std.Storable>(mut app: App, away: Away<T>) -> Option<(T, f32)> {
-    for i in 0..app.beside.done.len() {
-        if app.beside.done[i].number != away.number { continue }
-        let ms = app.beside.done[i].ms
-        app.beside.done.retain({ (one: host.Work) -> bool => one.number != away.number })
-        return if move away.take() is .Some(value) { .Some((move value, ms)) } else { .None }
-    }
-    .None
+    let work = app.beside.done.remove(away.number) ?? return .None
+    if move away.take() is .Some(value) { .Some((move value, work.ms)) } else { .None }
 }
 
-/// Reads a value that is away, for a save or a promise. While the other thread works on it, this waits until it is done.
+/// Reads a value that is away, for a save, a promise, or a job that comes `after` it. While the other thread works on it, this waits until it is done.
 pub fn Away.look<T: Job + std.Portable + std.Storable, R>(away: Away<T>, see: |T| -> R) -> Option<R> {
     while true {
-        match move std.hot.try_box_claim<T>(away.box) {
-            .Claimed { value } => { let seen = see(value); std.hot.box_put(away.box, move value); return .Some(seen) }
+        match move std.hot.try_box_claim<Load<T>>(away.box) {
+            .Claimed { value: load } => { let seen = see(load.value); std.hot.box_put(away.box, move load); return .Some(seen) }
             .Busy => {}
             _ => return .None
         }
@@ -50,8 +90,13 @@ pub fn Away.look<T: Job + std.Portable + std.Storable, R>(away: Away<T>, see: |T
 /// Takes a value back at once, and waits for the other thread when it must: for a game that is replaced. `app.back` does not wait.
 pub fn Away.take<T: Job + std.Portable + std.Storable>(away: Away<T>) -> Option<T> {
     while true {
-        match move std.hot.try_box_lease<T>(away.box, std.hot.box_key<T>()) {
-            .Claimed { value: (lease, value) } => { std.hot.box_retire(move lease); return .Some(move value) }
+        match move std.hot.try_box_lease<Load<T>>(away.box, std.hot.box_key<Load<T>>()) {
+            .Claimed { value: (lease, load) } => {
+                std.hot.box_retire(move lease)
+                let Load { value, rest } = move load
+                let _ = std.hot.try_box_drop<bool>(rest)
+                return .Some(move value)
+            }
             .Busy => {}
             .Invalid => return .None
         }
@@ -59,10 +104,87 @@ pub fn Away.take<T: Job + std.Portable + std.Storable>(away: Away<T>) -> Option<
     .None
 }
 
+/// The jobs that ended in the last frame, for tools.
+pub fn App.labours(app: App) -> Vec<Labour> { app.beside.told.clone() }
+
 /// How many milliseconds one job may take, so that the picture stays smooth: few where it is done in the frame. 0 says that the clock must not decide, because the same input must give the same game.
 pub fn App.room(app: App) -> f32 { app.beside.room }
 
-fn App.work_beside<G: Game>(mut app: App, lines: host.Lines, alone: bool) needs { std.sys.Clock } {
-    for work in std.mem.take(mut app.beside.asked) { if alone { app.beside.done.push(work.done { box => G.job(box) }) } else { lines.give_work(work) } }
-    while lines.finished_work() is .Some(work) { app.beside.done.push(work) }
+/// What a picture waits for makes that `now` too for which it waits itself.
+fn Beside.hurry(mut me: Beside, all: bool) {
+    for k in 0..me.resting.len() {
+        let i = me.resting.len() - 1 - k
+        if all { me.resting[i].work.now = true }
+        if !me.resting[i].work.now || me.resting[i].duty.after.is_empty() { continue }
+        for number in me.resting[i].duty.after.clone() {
+            for other in 0..i { if me.resting[other].work.number == number { me.resting[other].work.now = true } }
+            if move me.out.remove(number) is .Some(asked) { asked.work.now = true; me.out.insert(number, move asked) }
+        }
+    }
+}
+
+fn Beside.ready(me: Beside, asked: Owed) -> bool {
+    for number in asked.duty.after {
+        if me.out.contains(number) { return false }
+        for other in me.resting { if other.work.number == number { return false } }
+    }
+    true
+}
+
+fn Beside.end(mut me: Beside, work: host.Work, duty: Duty) {
+    // A value that the game took back meanwhile has no box any more.
+    if std.hot.try_box_claim<bool>(work.rest) is .Claimed { .. } { std.hot.box_put(work.rest, false); me.done.insert(work.number, work) }
+    if me.tells { me.told.push(Labour { name: duty.name.clone(), now: duty.now, after: [me.names.lookup(number) ?? "job" for number in duty.after], work }) }
+}
+
+/// The thread of the game does the work itself, always in the same order.
+fn App.work_alone<G: Game>(mut app: App, all: bool) needs { std.sys.Clock } {
+    app.beside.told.clear()
+    app.beside.hurry(all)
+    let (begin, begun) = (std.sys.Clock.now(), false)
+    for urgent in [true, false] {
+        let i = 0u64
+        while i < app.beside.resting.len() {
+            let asked = app.beside.resting[i].clone()
+            if asked.work.now != urgent || !app.beside.ready(asked) { i += 1; continue }
+            // One part at least, so that the others come to an end too when a picture waits for much.
+            if !urgent && begun && std.sys.Clock.now() - begin > FRAME_ROOM { return }
+            if !urgent { begun = true }
+            let (work, over) = asked.work.go_on(0) { box => G.job(box) }
+            if over { let _ = app.beside.resting.remove(i) ?? return; app.beside.end(work, asked.duty) } else { app.beside.resting[i].work = work }
+        }
+    }
+}
+
+/// Gives the work to the other threads, helps them with what this picture needs, and waits for that.
+fn App.work_beside<G: Game>(mut app: App, lines: host.Lines, all: bool) needs { std.sys.Clock } {
+    app.beside.told.clear()
+    app.beside.hurry(all)
+    while true {
+        while lines.finished_work() is .Some(work) { app.come_back(work) }
+        let i = 0u64
+        while i < app.beside.resting.len() {
+            if !app.beside.ready(app.beside.resting[i]) { i += 1; continue }
+            let asked = app.beside.resting.remove(i) ?? return
+            asked.work.given = std.sys.Clock.now()
+            lines.give_work(asked.work)
+            app.beside.out.insert(asked.work.number, move asked)
+        }
+        if !app.beside.out.values().any({ (one: Owed) -> bool => one.work.now }) { return }
+        if (lines.help { box => G.job(box) }) { continue }
+        app.come_back(lines.awaited_work() ?? return)
+    }
+}
+
+/// Work of a game that began again meanwhile has a box that nobody knows here.
+fn App.come_back(mut app: App, work: host.Work) {
+    let mine = if app.beside.out.lookup(work.number) is .Some(asked) { asked.work.box == work.box } else { false }
+    if !mine { return }
+    if move app.beside.out.remove(work.number) is .Some(asked) { app.beside.end(work, asked.duty) }
+}
+
+/// The threads for the jobs of a game, one less than the computer has, until the lines hang up.
+pub fn work_for<G: Game>(lines: host.Lines) needs { std.tasks.Tasks, std.sys.Clock } {
+    let threads = std.num.max(std.tasks.Tasks.width(), 2) - 1
+    std.tasks.for_n_unordered(threads, threads) { i => lines.work(i.to_u32() + 1) { box => G.job(box) } }
 }

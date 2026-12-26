@@ -1,0 +1,49 @@
+/// What `report` says about the jobs of `app.beside`: who did them, how long, and for which one the picture waited.
+namespace agent
+
+/// `job.` and `free.` are the milliseconds of each name, `thread.` those of each thread, and `last.` counts the frames in which this one ended last.
+fn note_jobs(mut to: Measured, turn: u64, jobs: [bloodbit.Labour]) {
+    if jobs.len() == 0 { return }
+    to.put("jobs", turn, jobs.len().to_f64())
+    let at = 0u64
+    for i in 0..jobs.len() {
+        let one = jobs[i]
+        let ms = one.work.ms.to_f64()
+        to.put(if one.now { "job.${one.name}" } else { "free.${one.name}" }, turn, ms)
+        to.put(if one.work.thread == 0 { "thread.of the game" } else { "thread.${one.work.thread}" }, turn, ms)
+        if one.work.done > jobs[at].work.done { at = i }
+    }
+    let last = jobs[at]
+    let before: Vec<str> = []
+    for name in last.after { if !before.contains("`$name`") { before.push("`$name`") } }
+    to.put("last.`${last.name}`${if before.is_empty() { "" } else { ", which waited for ${std.text.join(before, " and ")}" }}", turn, 1.0)
+}
+
+/// The names after this prefix, with the sum of all turns.
+fn Measured.sums(me: Measured, prefix: str) -> (Vec<(str, f64)>, f64) {
+    let rows: Vec<(str, f64)> = []
+    let whole = 0.0f64
+    for one in me.all {
+        if !one.name.starts_with(prefix) { continue }
+        let sum = 0.0f64
+        for value in one.values { sum += value }
+        rows.push((one.name[prefix.len()..one.name.len()].clone(), sum))
+        whole += sum
+    }
+    (rows, whole)
+}
+
+/// One round alone, because in the next one other threads take the jobs.
+fn told_jobs(round: Measured) -> Vec<str> {
+    let lines: Vec<str> = []
+    let ((due, needed), (free, spare)) = (round.sums("job."), round.sums("free."))
+    let (count, frames) = (round.sums("jobs").1, [one for one in round.values("jobs") if one > 0.0].len())
+    if count == 0.0 { return lines }
+    if needed > 0.0 { lines.push("jobs       ${rounded(needed, 1)} ms for the pictures of these turns: ${shares(due, needed)}") }
+    if spare > 0.0 { lines.push("jobs       ${rounded(spare, 1)} ms for which only this report waits, and a picture in a window does not: ${shares(free, spare)}") }
+    let (threads, all) = round.sums("thread.")
+    lines.push("threads    ${threads.len()} did ${rounded(count, 0)} jobs in $frames ${if frames == 1 { "frame" } else { "frames" }}: ${shares(threads, all)}")
+    let (last, _) = round.sums("last.")
+    lines.push("last       ${shares(last, frames.to_f64())} of these frames")
+    lines
+}

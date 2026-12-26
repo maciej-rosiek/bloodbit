@@ -13,12 +13,23 @@ struct Streets {
     crowd: ways.Crowd
     goal: geo.Vec3
     gates: Vec<geo.Vec3>
-    /// New ways take some turns, and the people use the old ones until then.
-    next: Option<(ways.Flow, ways.Flow)> = Option.None
+    /// Two other threads look for new ways, and the people use the old ones until then.
+    to_market: Option<bloodbit.Away<Search>> = Option.None
+    to_gates: Option<bloodbit.Away<Search>> = Option.None
+}
+
+/// A search for the ways to some places. It has the map as it was when the search began.
+struct Search { map: ways.Map, flow: ways.Flow, done: bool = false }
+
+/// A part of it goes on for so many squares.
+const SQUARES: i32 = 12000
+
+impl bloodbit.Job for Search {
+    fn work(mut me: Search) { me.done = me.flow.work(me.map, SQUARES) }
+    fn more(me: Search) -> bool { !me.done }
 }
 
 const REACH: f32 = 0.75
-const PLATES_A_TURN: i32 = 12000
 
 fn Streets.of(move space: bump.Space, goal: geo.Vec3, move gates: Vec<geo.Vec3>) -> Streets {
     let map = ways.Map.of(space, geo.Aabb { at: geo.vec3(-HALF, -0.5, -HALF), size: geo.vec3(HALF * 2.0, 9.0, HALF * 2.0) })
@@ -27,11 +38,15 @@ fn Streets.of(move space: bump.Space, goal: geo.Vec3, move gates: Vec<geo.Vec3>)
     Streets { space, map, market, out, crowd: ways.Crowd.of([], REACH), goal, gates }
 }
 
-fn Streets.ask_again(mut me: Streets) { me.next = .Some((me.map.flow_start([me.goal]), me.map.flow_start(me.gates))) }
+fn Streets.ask_again(mut me: Streets, mut app: bloodbit.App) {
+    for old in [me.to_market, me.to_gates] { if old is .Some(away) { let _ = away.take() } }
+    me.to_market = .Some(app.beside(Search { map: me.map.clone(), flow: me.map.flow_start([me.goal]) }, name: "ways to the market"))
+    me.to_gates = .Some(app.beside(Search { map: me.map.clone(), flow: me.map.flow_start(me.gates) }, name: "ways to the gates"))
+}
 
-fn Streets.go_on(mut me: Streets) {
-    let (market, out) = std.mem.replace(mut me.next, Option.None) ?? return
-    if market.work(me.map, PLATES_A_TURN) && out.work(me.map, PLATES_A_TURN) { me.market = market; me.out = out } else { me.next = .Some((market, out)) }
+fn Streets.take_ways(mut me: Streets, mut app: bloodbit.App) {
+    if me.to_market is .Some(away) { if move app.back(away) is .Some(back) { let (search, _) = move back; me.market = move search.flow; me.to_market = .None } }
+    if me.to_gates is .Some(away) { if move app.back(away) is .Some(back) { let (search, _) = move back; me.out = move search.flow; me.to_gates = .None } }
 }
 
 fn ask(flow: ways.Flow, map: ways.Map, at: geo.Vec3) -> (geo.Vec3, f32) { (flow.way(map, at), flow.metres(map, at)) }
@@ -55,7 +70,6 @@ impl ecs.Rules<Person.Part> for Town {
         let places: Vec<geo.Vec3> = Vec.with_capacity(world.count())
         for part in world.parts { places.append_copy(part.at) }
         me.streets.crowd = ways.Crowd.of(move places, REACH)
-        me.streets.go_on()
     }
 }
 
