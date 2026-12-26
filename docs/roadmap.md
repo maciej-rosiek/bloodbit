@@ -162,8 +162,6 @@ the CI painted all 39 examples on an RTX 3070, and all pictures agree with `docs
 - **One command for it** ([#39](https://github.com/maciej-rosiek/bloodbit/issues/39)): the CI keeps its `.exe` files for some days (a side branch did it for the trial), and the command gets them, plays all examples with Wine and compares the
   pictures. The pictures took about one minute.
 - **A window, keys, sound and a gamepad with Wine.** Not tried: the hidden display of the trial could not show a Vulkan window of the Linux program either.
-- **Several games that start at once with an empty shader cache**: two of 39 lost a file of the cache when three programs ran side by side (`the shader occlusion: ... No such file or directory`).
-  Alone they were right. Find out whether this also happens on Linux.
 - What Wine cannot tell: faults of the Windows drivers of NVIDIA, AMD and Intel, and of Windows itself. The CI tests Windows itself with software drawing
   ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). Both together on one computer stay open until somebody with such a computer plays a game.
 

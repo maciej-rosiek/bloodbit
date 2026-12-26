@@ -194,7 +194,7 @@ try {
             Start-Bit "api", "--check"; Stop-OnFailure "tools/bit api --check"
             Start-Bit "sizes"; Stop-OnFailure "tools/bit sizes"
             blood check; Stop-OnFailure "blood check"
-            blood test; Stop-OnFailure "blood test"
+            blood test --release; Stop-OnFailure "blood test"
             blood lint; Stop-OnFailure "blood lint"
         }
     }

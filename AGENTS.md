@@ -36,7 +36,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   `save NAME` and `load NAME`. `same` checks the rule for your game. After a crash, `load crash` plays into it again. A run with
   `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.
 - `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
-- `sh tools/check.sh`: compiles all, runs the tests and the linter. About 5 seconds.
+- `sh tools/check.sh`: compiles all, runs the tests and the linter. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](docs/sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
   **When your work is done and tested, commit it and push it with this command by yourself, directly to `main`. The owner wants no question, no confirmation, no branch and no pull request.**

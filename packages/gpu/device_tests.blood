@@ -27,3 +27,20 @@ test "the same shader has the same file, and each stage has its own" {
     assert one.file() == same.file() && one.file() != other.file() && one.file().starts_with("look-")
     assert one.text().starts_with("#version 460\n") && one.text().contains("IN_VERTEX") && other.text().contains("IN_FRAGMENT")
 }
+
+test "many that compile the same shader at once all get it, and nothing stays beside it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let folder = "${std.sys.temp_dir()}/bloodbit-shaders-${std.sys.Clock.now()}"
+        let good = Source { stage: .Fragment, name: "good", code: "layout(location = 0) out vec4 colour; void main() { colour = vec4(1.0); }" }
+        let wrong = Source { stage: .Fragment, name: "wrong", code: "void main() { colour = 1; }" }
+        let faults = std.tasks.for_n_bounded(16, 16) { _ => try { good.compile(folder)?; "" } catch { Error { message } => message } }
+        for fault in faults { assert fault == "" }
+        let said = try { wrong.compile(folder)?; "" } catch { Error { message } => message }
+        let names: Vec<str> = []
+        for one in std.sys.Fs.list(folder) ?? [] { names.push(one.name.clone()) }
+        names.sort()
+        std.sys.Fs.remove_tree(folder) ?? {}
+        assert said.contains("${wrong.file()}.frag does not compile") && said.contains("colour")
+        assert names == ["${good.file()}.spv", "${wrong.file()}.frag"]
+    }
+}

@@ -30,6 +30,15 @@ pub fn Source.file(source: Source) -> str {
 /// The name that `glslang` has for the stage.
 pub fn Source.kind(source: Source) -> str { match source.stage { .Vertex => "vert", .Fragment => "frag", .Compute => "comp" } }
 
+/// A new folder that nobody else has: other threads and other games may compile the same shader now.
+fn own_folder(base: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    for number in 0..1000 {
+        let folder = "$base.$number"
+        try { std.sys.Fs.create_dir(folder)?; return folder } catch { std.sys.IoError { path, kind } => { if kind != .Exists { fail std.sys.IoError { path, kind } } } }
+    }
+    fail std.sys.IoError { path: base.clone(), kind: .Exists }
+}
+
 /// Compiles GLSL to SPIR-V with `glslang` into a folder, when it is not there yet.
 pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.Process } fails { Error } {
     let base = "$folder/${source.file()}"
@@ -37,14 +46,17 @@ pub fn Source.compile(source: Source, folder: str) needs { std.sys.Fs, std.sys.P
     try {
         if std.sys.Fs.exists("$base.spv")? { return }
         std.sys.Fs.make_dir_all(folder)?
-        let text = "$base.$kind"
-        std.sys.Fs.write(text, std.bytes.of_str(source.text()))?
+        let own = own_folder(base)?
+        defer { std.sys.Fs.remove_tree(own) ?? {} }
+        std.sys.Fs.write("$own/text", std.bytes.of_str(source.text()))?
         let command = std.sys.command("glslang")
-        for word in ["-V", "--target-env", "vulkan1.2", "-S", kind, "-o", "$base.part", text.clone()] { std.sys.arg(mut command, word) }
+        for word in ["-V", "--target-env", "vulkan1.2", "-S", kind.clone(), "-o", "$own/code", "$own/text"] { std.sys.arg(mut command, word) }
         let output = std.sys.Process.run_status(command) ?? fail Error { message: "The shader ${source.name} is not among the ready ones, and the program glslang does not start. Install it, or run `. tools/env.sh` first." }
-        if !(output.status is .Code { code: 0 }) { fail Error { message: "the shader $text does not compile:\n${output.stdout}${output.stderr}" } }
-        std.sys.Fs.remove(text)?
-        std.sys.Fs.rename("$base.part", "$base.spv")?
+        if !(output.status is .Code { code: 0 }) {
+            std.sys.Fs.rename("$own/text", "$base.$kind")?
+            fail Error { message: "the shader $base.$kind does not compile:\n${output.stdout}${output.stderr}" }
+        }
+        try { std.sys.Fs.rename("$own/code", "$base.spv")? } catch { std.sys.IoError { path, kind } => { if !std.sys.Fs.exists("$base.spv")? { fail std.sys.IoError { path, kind } } } }
     } catch {
         std.sys.IoError { path, kind } => { fail Error { message: "the shader ${source.name}: $path: $kind" } }
         _ => ?
