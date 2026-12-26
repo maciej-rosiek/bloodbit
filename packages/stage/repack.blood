@@ -1,0 +1,222 @@
+/// Packed pictures for cards without BC3. The cards of phones know ASTC, whose blocks of 4 x 4 pixels take the same 16 bytes, so a game carries one form and gets the other while it loads.
+/// The words of a block and its parts are those of the Khronos Data Format Specification 1.4, chapter 23.
+namespace stage
+
+/// What a card reads of packed pictures; `Plain` is nothing of them.
+@derive(Copy, Eq, std.Show) pub enum Packing { Bc3, Astc, Plain }
+
+struct Bits { low: u64 = 0, high: u64 = 0 }
+
+fn Bits.put(mut me: Bits, at: u32, value: u64, count: u32) {
+    if at >= 64 { me.high = me.high | value << (at - 64); return }
+    me.low = me.low | value << at
+    if at + count > 64 { me.high = me.high | value >> (64 - at) }
+}
+
+/// The five numbers from 0 to 2 that eight bits stand for.
+fn three_of(bits: u32) -> [u32; 5] {
+    let (last, before, rest) = if bits >> 2 & 7 == 7 { (2u32, 2u32, (bits >> 5 & 7) << 2 | bits & 3) } else if bits >> 5 & 3 == 3 { (2u32, bits >> 7, bits & 31) } else { (bits >> 7, bits >> 5 & 3, bits & 31) }
+    if rest & 3 == 3 { [(rest >> 3 & 1) << 1 | (rest >> 2 & 1) & (1 - (rest >> 3 & 1)), rest >> 4, 2, before, last] }
+    else if rest >> 2 & 3 == 3 { [rest & 3, 2, 2, before, last] }
+    else { [(rest >> 1 & 1) << 1 | (rest & 1) & (1 - (rest >> 1 & 1)), rest >> 2 & 3, rest >> 4, before, last] }
+}
+
+/// The three numbers from 0 to 4 that seven bits stand for.
+fn five_of(bits: u32) -> [u32; 3] {
+    let (all, top, first) = (bits >> 1 & 3 == 3, bits >> 5 & 3, bits & 1)
+    if all && top == 0 { return [4, 4, first << 2 | ((bits >> 4 & 1) & (1 - first)) << 1 | (bits >> 3 & 1) & (1 - first)] }
+    let rest = if all { (bits >> 3 & 3) << 3 | (3 - top) << 1 | first } else { bits & 31 }
+    let last = if all { 4u32 } else { top }
+    if rest & 7 == 5 { [rest >> 3, 4, last] } else { [rest & 7, rest >> 3, last] }
+}
+
+/// The values from 0 to 255 in fewer steps: the number of the nearest step, and the value of each. The bits for a group of three or of five.
+struct Steps { near: Vec<u32>, value: Vec<u32>, groups: Vec<u64> }
+
+/// 48 steps: a number from 0 to 2 and four bits.
+fn by_three() -> Steps {
+    let value = [spread(code >> 4, code & 1, (code >> 1 & 7) << 6 | code >> 1 & 7, 22) for code in 0..48u32]
+    let groups = Vec.filled(243, 256u64)
+    for bits in 0..256u32 { let all = three_of(bits); let at = (all[0] + all[1] * 3 + all[2] * 9 + all[3] * 27 + all[4] * 81).to_u64(); if groups[at] == 256 { groups[at] = bits.to_u64() } }
+    Steps { near: nearest(value), value, groups }
+}
+
+/// 160 steps: a number from 0 to 4 and five bits.
+fn by_five() -> Steps {
+    let value = [spread(code >> 5, code & 1, (code >> 1 & 15) << 5 | code >> 4 & 1, 6) for code in 0..160u32]
+    let groups = Vec.filled(125, 128u64)
+    for bits in 0..128u32 { let all = five_of(bits); let at = (all[0] + all[1] * 5 + all[2] * 25).to_u64(); if groups[at] == 128 { groups[at] = bits.to_u64() } }
+    Steps { near: nearest(value), value, groups }
+}
+
+fn spread(digit: u32, odd: u32, bits: u32, step: u32) -> u32 { let turned = odd * 511; turned & 128 | (digit * step + bits ^ turned) >> 2 }
+
+fn nearest(value: [u32]) -> Vec<u32> {
+    let near: Vec<u32> = []
+    for wanted in 0..256u32 {
+        let best: u64 = 0
+        for i in 1..value.len() { if std.num.max(value[i], wanted) - std.num.min(value[i], wanted) < std.num.max(value[best], wanted) - std.num.min(value[best], wanted) { best = i } }
+        near.push(best.to_u32())
+    }
+    near
+}
+
+/// Eight numbers of 48 steps from bit 17 on.
+fn Bits.put_by_three(mut me: Bits, steps: Steps, codes: [u32; 8]) {
+    let first = steps.groups[(codes[0] / 16 + codes[1] / 16 * 3 + codes[2] / 16 * 9 + codes[3] / 16 * 27 + codes[4] / 16 * 81).to_u64()]
+    let second = steps.groups[(codes[5] / 16 + codes[6] / 16 * 3 + codes[7] / 16 * 9).to_u64()]
+    let at: u32 = 17
+    for i in 0..8u64 {
+        let k = i % 5
+        let digit = if i < 5 { first } else { second }
+        me.put(at, (codes[i] % 16).to_u64(), 4)
+        at += 4
+        let (from_, count) = [(0u32, 2u32), (2, 2), (4, 1), (5, 2), (7, 1)][k]
+        me.put(at, digit >> from_ & ((1u64 << count) - 1), count)
+        at += count
+    }
+}
+
+/// Six numbers of 160 steps from bit 17 on.
+fn Bits.put_by_five(mut me: Bits, steps: Steps, codes: [u32; 6]) {
+    let at: u32 = 17
+    for i in 0..6u64 {
+        let start = i / 3 * 3
+        let digit = steps.groups[(codes[start] / 32 + codes[start + 1] / 32 * 5 + codes[start + 2] / 32 * 25).to_u64()]
+        me.put(at, (codes[i] % 32).to_u64(), 5)
+        at += 5
+        let (from_, count) = [(0u32, 3u32), (3, 2), (5, 2)][i % 3]
+        me.put(at, digit >> from_ & ((1u64 << count) - 1), count)
+        at += count
+    }
+}
+
+/// How far a pixel lies on the way between the two ends, in thirds. The steps stand from the last bit down, turned round.
+fn Bits.put_weight(mut me: Bits, place: u32, thirds: u32) { me.put(126 - place * 2, ((thirds & 1) << 1 | thirds >> 1).to_u64(), 2) }
+
+fn word_at(bytes: [u8], at: u64, count: u64) -> u64 {
+    let sum: u64 = 0
+    for i in 0..count { sum = sum | bytes[at + i].to_u64() << (i * 8).to_u32() }
+    sum
+}
+
+/// A block of BC3: the two colours, for each pixel the thirds of the way between them, and how opaque it is.
+struct Block3 { a: [i32; 3], b: [i32; 3], thirds: [u32; 16], covers: [i32; 16] }
+
+fn block_at(bytes: [u8], at: u64) -> Block3 {
+    let (high, low) = (bytes[at].to_i32(), bytes[at + 1].to_i32())
+    let (steps, colours) = (word_at(bytes, at + 2, 6), word_at(bytes, at + 12, 4))
+    let made = Block3 { a: wide_565(word_at(bytes, at + 8, 2).to_u32()), b: wide_565(word_at(bytes, at + 10, 2).to_u32()), thirds: [0; 16], covers: [0; 16] }
+    for i in 0..16u32 {
+        let step = (steps >> (i * 3) & 7).to_i32()
+        let at = i.to_u64()
+        made.thirds[at] = match colours >> (i * 2) & 3 { 0 => 0, 1 => 3, 2 => 1, _ => 2 }
+        made.covers[at] = if step == 0 { high } else if step == 1 { low } else if high > low { (high * (8 - step) + low * (step - 1)) / 7 } else if step == 6 { 0 } else if step == 7 { 255 } else { (high * (6 - step) + low * (step - 1)) / 5 }
+    }
+    made
+}
+
+/// `bring` keeps the red part of a normal map in the place of the cover, with full red and blue, and shaders multiply the two.
+fn holds_slopes(blocks: [u8]) -> bool {
+    let green = false
+    for i in 0..blocks.len() / 16 {
+        let (a, b) = (word_at(blocks, i * 16 + 8, 2), word_at(blocks, i * 16 + 10, 2))
+        if a & 0xf81f != 0xf81f || b & 0xf81f != 0xf81f { return false }
+        if a != 0xffff || b != 0xffff { green = true }
+    }
+    green
+}
+
+const ONE_WAY: u64 = 0x42
+const TWO_WAYS: u64 = 0x442
+const COLOURS: u64 = 8
+const COLOURS_AND_COVER: u64 = 12
+
+/// From a value to a value, as thirds of the way.
+fn third_of(value: i32, from_: i32, to: i32) -> u32 { if from_ == to { 0 } else { std.num.min(std.num.max(((value - from_) * 6 + (to - from_)) / ((to - from_) * 2), 0), 3).to_u32() } }
+
+/// One cover for all pixels leaves room for the exact ends, so the block shows the same colours as before.
+fn same_cover(block: Block3) -> Bits {
+    let made = Bits {}
+    let turned = block.b[0] + block.b[1] + block.b[2] < block.a[0] + block.a[1] + block.a[2]
+    let (a, b) = if turned { (block.b, block.a) } else { (block.a, block.b) }
+    let cover = block.covers[0].to_u64()
+    made.put(0, ONE_WAY | (if cover == 255 { COLOURS } else { COLOURS_AND_COVER }) << 13, 17)
+    for k in 0..3u64 { made.put(17 + k.to_u32() * 16, (a[k] | b[k] << 8).to_u64(), 16) }
+    if cover < 255 { made.put(65, cover | cover << 8, 16) }
+    for i in 0..16u64 { made.put_weight(i.to_u32(), if turned { 3 - block.thirds[i] } else { block.thirds[i] }) }
+    made
+}
+
+/// The cover goes its own way between its ends.
+fn own_cover(block: Block3, steps: Steps, high: i32, low: i32) -> Bits {
+    let made = Bits {}
+    let codes = [0u32; 8]
+    for k in 0..3u64 { codes[k * 2] = steps.near[block.a[k].to_u64()]; codes[k * 2 + 1] = steps.near[block.b[k].to_u64()] }
+    codes[6] = steps.near[low.to_u64()]
+    codes[7] = steps.near[high.to_u64()]
+    let sums = [0u32; 2]
+    for i in 0..6u64 { sums[i % 2] += steps.value[codes[i].to_u64()] }
+    let turned = sums[1] < sums[0]
+    if turned { for k in 0..3u64 { let kept = codes[k * 2]; codes[k * 2] = codes[k * 2 + 1]; codes[k * 2 + 1] = kept } }
+    made.put(0, TWO_WAYS | COLOURS_AND_COVER << 13, 17)
+    made.put_by_three(steps, codes)
+    made.put(62, 3, 2)
+    for i in 0..16u64 {
+        made.put_weight(i.to_u32() * 2, if turned { 3 - block.thirds[i] } else { block.thirds[i] })
+        made.put_weight(i.to_u32() * 2 + 1, third_of(block.covers[i], low, high))
+    }
+    made
+}
+
+/// A slope gets its first part in red, which goes its own way, and a full cover: there is room for ends that are nearly exact.
+fn slope(block: Block3, steps: Steps, high: i32, low: i32) -> Bits {
+    let made = Bits {}
+    let turned = block.b[1] < block.a[1]
+    let (near, far) = if turned { (block.b[1], block.a[1]) } else { (block.a[1], block.b[1]) }
+    let full = steps.near[255]
+    made.put(0, TWO_WAYS | COLOURS << 13, 17)
+    made.put_by_five(steps, [steps.near[low.to_u64()], steps.near[high.to_u64()], steps.near[near.to_u64()], steps.near[far.to_u64()], full, full])
+    for i in 0..16u64 {
+        made.put_weight(i.to_u32() * 2, if turned { 3 - block.thirds[i] } else { block.thirds[i] })
+        made.put_weight(i.to_u32() * 2 + 1, third_of(block.covers[i], low, high))
+    }
+    made
+}
+
+/// Blocks of BC3 as blocks of ASTC, 4 x 4 pixels each.
+pub fn to_astc(blocks: [u8]) -> Vec<u8> {
+    let made: Vec<u8> = Vec.with_capacity(blocks.len())
+    let slopes = holds_slopes(blocks)
+    let steps = if slopes { by_five() } else { by_three() }
+    for i in 0..blocks.len() / 16 {
+        let block = block_at(blocks, i * 16)
+        let (high, low) = (block.covers[0], block.covers[0])
+        for cover in block.covers { high = std.num.max(high, cover); low = std.num.min(low, cover) }
+        let bits = if slopes { slope(block, steps, high, low) } else if high == low { same_cover(block) } else { own_cover(block, steps, high, low) }
+        push_bytes(mut made, bits.low, 8)
+        push_bytes(mut made, bits.high, 8)
+    }
+    made
+}
+
+/// Blocks of BC3 as four bytes for each pixel, for a card that reads no packed pictures.
+pub fn unpacked(blocks: [u8], width: u64, height: u64) -> Vec<u8> {
+    let made = Vec.zeroed_u8(width * height * 4)
+    let across = (width + 3) / 4
+    for i in 0..blocks.len() / 16 {
+        let block = block_at(blocks, i * 16)
+        for k in 0..16u64 {
+            let (x, y) = (i % across * 4 + k % 4, i / across * 4 + k / 4)
+            if x >= width || y >= height { continue }
+            let to = (y * width + x) * 4
+            let far = block.thirds[k].to_i32()
+            for c in 0..3u64 { made[to + c] = ((block.a[c] * (3 - far) + block.b[c] * far + 1) / 3).to_u8() }
+            made[to + 3] = block.covers[k].to_u8()
+        }
+    }
+    made
+}
+
+/// The bytes of a packed picture for this card.
+pub fn repacked(blocks: [u8], width: u64, height: u64, card: Packing) -> Vec<u8> { match card { .Bc3 => blocks.to_vec(), .Astc => to_astc(blocks), .Plain => unpacked(blocks, width, height) } }

@@ -93,6 +93,8 @@ pub struct Renderer {
     /// What came to the card whole since somebody took this list, for `Stage.came`.
     pub arrived: Vec<stage.Coming> = []
     arriving: Option<Arriving> = Option.None
+    /// What the card reads of packed pictures; the others are packed again, or unpacked, on their way.
+    pub packing: stage.Packing
     /// Whether a thread does `warm_jobs`; it puts what it made into `warmed`.
     pub helped: bool = false
     pub warm_jobs: Vec<WarmJob> = []
@@ -207,7 +209,8 @@ pub fn Renderer.new(move device: gpu.Device, move texts: Texts, asked: Quality) 
     device.fill(area, 0, 0, texts.smaa_area)
     device.fill(search, 0, 0, texts.smaa_search)
     let tiled = device.sampler(gpu.SamplerShape { mips: true, wrap: true, anisotropy: 4 })?
-    Renderer { printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, seat: move seat, compare, shadow, no_shadow, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, copy_over, grades, smooth, tiled, blank, blank_array, quality, rows: move rows }
+    let packing: stage.Packing = if device.reads(.Packed) { .Bc3 } else if device.reads(.Astc) { .Astc } else { .Plain }
+    Renderer { packing, printer: move printer, device: move device, texts: move texts, frame_layout: move frame_layout, globals, seat: move seat, compare, shadow, no_shadow, area, search, copy_layout: move copy_layout, copy_pipeline, copy_other, copy_over, grades, smooth, tiled, blank, blank_array, quality, rows: move rows }
 }
 
 /// Draws from now on with another quality.
@@ -298,17 +301,21 @@ fn Renderer.sampler_of(mut me: Renderer, slot: stage.TextureSlot) -> gpu.Sampler
     sampler
 }
 
-fn Renderer.fill_layer(mut me: Renderer, shown: gpu.Picture, layer: u64, sheets: [Vec<u8>]) needs { gpu.Native, std.Unsafe } {
-    for mip in 0..sheets.len() { me.device.fill(shown, layer.to_u32(), mip.to_u32(), sheets[mip]) }
+fn Renderer.fill_layer(mut me: Renderer, shown: gpu.Picture, layer: u64, sheets: [Vec<u8>], packed: bool) needs { gpu.Native, std.Unsafe } {
+    for mip in 0..sheets.len() {
+        if !packed || me.packing == .Bc3 { me.device.fill(shown, layer.to_u32(), mip.to_u32(), sheets[mip]); continue }
+        let (width, height) = (std.num.max(shown.shape.width >> mip.to_u32(), 1), std.num.max(shown.shape.height >> mip.to_u32(), 1))
+        me.device.fill(shown, layer.to_u32(), mip.to_u32(), stage.repacked(sheets[mip], width.to_u64(), height.to_u64(), me.packing))
+    }
 }
 
-fn shape_of(picture: stage.Picture) -> gpu.TextureShape {
+fn shape_of(picture: stage.Picture, packing: stage.Packing) -> gpu.TextureShape {
     gpu.TextureShape {
         width: picture.width
         height: picture.height
         layers: std.num.max(picture.layers.len().to_u32(), 1)
         mips: stage.copies(picture.width, picture.height, picture.mips)
-        format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if picture.packed { .Packed } else { .Rgba8 }, .Rgba16 => .Rgba16, .Rgba32 => .Rgba32 }
+        format: match picture.pixels { .R8 => .R8, .Rg8 => .Rg8, .Rgba8 => if !picture.packed { .Rgba8 } else { match packing { .Bc3 => .Packed, .Astc => .Astc, .Plain => .Rgba8 } }, .Rgba16 => .Rgba16, .Rgba32 => .Rgba32 }
         flat: flat_of(picture.flat)
         drawn: picture.painted
         lit: picture.painted
@@ -333,19 +340,19 @@ fn Renderer.sync_pictures(mut me: Renderer, scene: stage.Stage) needs { gpu.Nati
         if me.pictures[i] is .Some(old) {
             if old.version == picture.version { continue }
             let shown = old.picture
-            for change in picture.changed { if change.1 > old.version { me.fill_layer(shown, change.0.to_u64(), picture.sheets(change.0.to_u64(), shown.shape.mips)) } }
+            for change in picture.changed { if change.1 > old.version { me.fill_layer(shown, change.0.to_u64(), picture.sheets(change.0.to_u64(), shown.shape.mips), picture.packed) } }
             me.pictures[i] = .Some(Shown { picture: shown, version: picture.version, made: picture.made })
             continue
         }
         if scene.coming.contains(.Picture(i.to_u32())) && !me.arrived.contains(.Picture(i.to_u32())) { continue }
         let mips = stage.copies(picture.width, picture.height, picture.mips)
-        let shown = me.device.picture(shape_of(picture))?
-        for i in 0..picture.ready.len() { me.fill_layer(shown, i, picture.ready[i]); me.device.unload()? }
+        let shown = me.device.picture(shape_of(picture, me.packing))?
+        for i in 0..picture.ready.len() { me.fill_layer(shown, i, picture.ready[i], picture.packed); me.device.unload()? }
         let layer = picture.ready.len()
         while layer < picture.layers.len() {
             let some = std.num.min(picture.layers.len() - layer, LAYERS_AT_ONCE)
             let made = std.tasks.for_n_bounded(some, some, |i| picture.sheets(layer + i, mips))
-            for i in 0..some { me.fill_layer(shown, layer + i, made[i]); me.device.unload()? }
+            for i in 0..some { me.fill_layer(shown, layer + i, made[i], picture.packed); me.device.unload()? }
             layer += some
         }
         me.pictures[i] = .Some(Shown { picture: shown, version: picture.version, made: picture.made })

@@ -1,0 +1,100 @@
+namespace stage
+
+fn bits_at(bytes: [u8], at: u32, count: u32) -> u32 {
+    let sum: u32 = 0
+    for i in 0..count { let k = at + i; sum = sum | (bytes[(k / 8).to_u64()].to_u32() >> (k % 8) & 1) << i }
+    sum
+}
+
+/// Reads the four forms of blocks that `to_astc` writes, by the text of the specification.
+fn read_astc(bytes: [u8]) -> Vec<[i32; 4]> {
+    let two = bits_at(bytes, 0, 11) == 0x442
+    assert two || bits_at(bytes, 0, 11) == 0x42
+    let count: u64 = if bits_at(bytes, 13, 4) == 8 { 6 } else { 8 }
+    let ends: Vec<u32> = []
+    if !two { for i in 0..count { ends.push(bits_at(bytes, 17 + i.to_u32() * 8, 8)) } } else {
+        let (plain, group, parts) = if count == 8 { (4u32, 5u64, [2u32, 2, 1, 2, 1]) } else { (5u32, 3u64, [3u32, 2, 2, 0, 0]) }
+        let at: u32 = 17
+        let i: u64 = 0
+        while i < count {
+            let some = std.num.min(group, count - i)
+            let odd: Vec<u32> = []
+            let (digits, shift) = (0u32, 0u32)
+            for k in 0..some {
+                odd.push(bits_at(bytes, at, plain))
+                digits = digits | bits_at(bytes, at + plain, parts[k]) << shift
+                shift += parts[k]
+                at += plain + parts[k]
+            }
+            let steps = if count == 8 { by_three() } else { by_five() }
+            for k in 0..some { let digit = if count == 8 { three_of(digits)[k] } else { five_of(digits)[k] }; ends.push(steps.value[(digit << plain | odd[k]).to_u64()]) }
+            i += some
+        }
+        assert at <= 62
+    }
+    while ends.len() < 8 { ends.push(255) }
+    assert ends[1] + ends[3] + ends[5] >= ends[0] + ends[2] + ends[4]
+    let own = bits_at(bytes, 62, 2).to_u64()
+    let made: Vec<[i32; 4]> = []
+    for i in 0..16u32 {
+        let pixel = [0i32; 4]
+        for c in 0..4u64 {
+            let place = if two { i * 2 + (if c == own { 1u32 } else { 0 }) } else { i }
+            let weight = [0u32, 21, 43, 64][(bits_at(bytes, 127 - place * 2, 1) | bits_at(bytes, 126 - place * 2, 1) << 1).to_u64()]
+            pixel[c] = ((ends[c * 2] * 257 * (64 - weight) + ends[c * 2 + 1] * 257 * weight + 32) / 64 / 257).to_i32()
+        }
+        made.push(pixel)
+    }
+    made
+}
+
+fn furthest(one: Vec<[i32; 4]>, other: Vec<[i32; 4]>, part: u64) -> i32 {
+    let most: i32 = 0
+    for i in 0..16u64 { most = std.num.max(most, std.num.max(one[i][part] - other[i][part], other[i][part] - one[i][part])) }
+    most
+}
+
+fn block_of(mut chance: geo.Chance, cover: i32) -> Vec<u8> {
+    let made: Vec<u8> = []
+    let (from_, to) = ([chance.below(256), chance.below(256), chance.below(256)], [chance.below(256), chance.below(256), chance.below(256)])
+    for _ in 0..16u32 {
+        let way = chance.below(256)
+        for k in 0..3u64 { made.push(((from_[k] * (255 - way) + to[k] * way) / 255).to_u8()) }
+        made.push(if cover < 0 { chance.below(256).to_u8() } else { cover.to_u8() })
+    }
+    made
+}
+
+test "ASTC shows the colours of BC3, and a cover of its own in four steps" {
+    let chance = geo.Chance.new(5)
+    for turn in 0..400u32 {
+        let cover = if turn % 3 == 0 { 255 } else if turn % 3 == 1 { 90 } else { -1 }
+        let blocks = packed(block_of(mut chance, cover), 4, 4)
+        let (before, after) = (unpack(blocks), read_astc(to_astc(blocks)))
+        for part in 0..3u64 { assert furthest(before, after, part) <= (if cover < 0 { 5 } else { 2 }) }
+        assert furthest(before, after, 3) <= (if cover < 0 { 46 } else { 0 })
+    }
+}
+
+test "a normal map keeps its slopes, with the first part in red" {
+    let chance = geo.Chance.new(9)
+    for _ in 0..200u32 {
+        let (x, y) = (chance.below(200), chance.below(200))
+        let pixels: Vec<u8> = []
+        for _ in 0..16u32 { for value in [255i32, y + chance.below(40), 255, x + chance.below(40)] { pixels.push(value.to_u8()) } }
+        let blocks = packed(pixels, 4, 4)
+        let (before, after) = (unpack(blocks), read_astc(to_astc(blocks)))
+        assert furthest(before, after, 1) <= 2
+        for i in 0..16u64 { assert after[i][3] == 255 && std.num.max(after[i][0] - before[i][3], before[i][3] - after[i][0]) <= 8 }
+    }
+    let white: Vec<u8> = []
+    for i in 0..16u32 { for value in [255u8, 255, 255, if i < 8 { 0 } else { 255 }] { white.push(value) } }
+    let after = read_astc(to_astc(packed(white, 4, 4)))
+    assert after[0] == [255, 255, 255, 0] && after[15] == [255, 255, 255, 255]
+}
+
+test "a card without packed pictures gets each pixel, also of a picture that ends inside a block" {
+    let pixels: Vec<u8> = []
+    for _ in 0..6 * 2u32 { for value in [255u8, 0, 255, 128] { pixels.push(value) } }
+    assert repacked(packed(pixels, 6, 2), 6, 2, .Plain) == pixels
+}

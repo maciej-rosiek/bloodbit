@@ -24,7 +24,7 @@ The order of the work:
 1. "Made for agents", because it makes all other work faster.
 2. "Ready to take" ([#75](https://github.com/anything-that-has-blood/bloodbit/issues/75)).
 3. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
-4. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98), [#92](https://github.com/anything-that-has-blood/bloodbit/issues/92), [#96](https://github.com/anything-that-has-blood/bloodbit/issues/96).
+4. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98), [#96](https://github.com/anything-that-has-blood/bloodbit/issues/96).
 5. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
 
@@ -93,6 +93,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
 | Fewer pixels, made as large as the window: from one picture (FSR 1), from many, or by a network (DLSS, Linux with an RTX card, a developer adds it) | FSR 2, DLSS | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
 | A limit for frames, fewer pixels when the phone is hot, few frames for a picture that stands still; only the emulator tried it | Adaptive Performance (Unity) | `app.menu.ui.screen.most_frames`, `.heat`, [docs/platforms.md](platforms.md#heat-and-battery) |
+| Packed pictures in one form for computers and phones: BC3 becomes ASTC while the game loads | KTX2 with Basis | by itself, [docs/assets.md](assets.md#pictures-on-a-phone) |
 | Meshes with millions of triangles: each part is as fine as its place in the picture needs | (none) | by itself, `rocks`, [docs/drawing.md](drawing.md) |
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
@@ -189,8 +190,7 @@ contains nothing of them, and the engine measures while the game sets the limits
 formats, the platforms with their terms, and what is repaired. Still missing:
 
 1. **Clips for another animal**: `--onto` knows persons only.
-2. **Small packed pictures for phones** ([#92](https://github.com/anything-that-has-blood/bloodbit/issues/92), core): a card without BC3 gets plain pictures now, which take four times the room; ASTC would keep them small.
-3. **Poly Pizza**: its API needs a key, and a person must read its terms first.
+2. **Poly Pizza**: its API needs a key, and a person must read its terms first.
 
 ## Windows without a computer with Windows
 

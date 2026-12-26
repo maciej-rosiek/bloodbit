@@ -94,7 +94,7 @@ Phone apps ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)
 - **Input**: a gamepad alone can play all of it, menus too, and so can fingers. `app.action` gives both.
 - **Sleep**: the system can stop the game, take its window away and wake it at any time. Keep what must stay with `app.save` when it happens, not at the end.
 - **Limits**: a feature that needs much memory, many threads or a new card has a smaller form, chosen by asking the card or the system.
-- **Pictures**: a new packed form has a way back to plain pixels, because most phones cannot read BC3.
+- **Pictures**: a new packed form has a way back to plain pixels, because most phones cannot read BC3. The renderer asks the card with `Device.reads` and packs the blocks again, see [assets.md](assets.md#pictures-on-a-phone).
 - **Stores**: achievements, users and friends get one API for all stores ([#48](https://github.com/anything-that-has-blood/bloodbit/issues/48)).
 
 When a feature cannot keep one of these, write it into the issue of the port.
@@ -140,7 +140,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_STATE=1000` | writes the number of the state each 1,000 turns, with even turns and with keys pressed by chance (use it with `BLOODBIT_FRAMES=10000`) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
-| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
+| `BLOODBIT_MEASURE=1` | writes the frames a second, the draws, the triangles and the memory of the card, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |
 | `BLOODBIT_METER=1` | shows the frames a second in a corner of a window, and `debug` there (or F3) opens the times of the last 5 seconds, the draws and the triangles. All examples have it, by `tools/run.sh` and on their web pages; `0` leaves it out, also behind the address of a page: `?BLOODBIT_METER=0` |
 | `BLOODBIT_CHECKED=1` | lets the graphics library look for mistakes |
 

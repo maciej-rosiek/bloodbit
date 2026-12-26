@@ -262,6 +262,12 @@ uint32_t gpu_most_samples(NriDevice* device) {
     NriFormatSupportBits both = core.GetFormatSupport(device, NriFormat_RGBA16_SFLOAT) & core.GetFormatSupport(device, NriFormat_D32_SFLOAT);
     return both & NriFormatSupportBits_MULTISAMPLE_8X ? 8 : both & NriFormatSupportBits_MULTISAMPLE_4X ? 4 : both & NriFormatSupportBits_MULTISAMPLE_2X ? 2 : 1;
 }
+/* `BLOODBIT_PACKS=astc` or `plain` plays a card of a phone that does not know BC3, or no packed pictures. */
+uint32_t gpu_reads(NriDevice* device, uint32_t format) {
+    const char* packs = getenv("BLOODBIT_PACKS");
+    if (packs && (strcmp(packs, "plain") == 0 || (strcmp(packs, "astc") == 0 && format == NriFormat_BC3_RGBA_UNORM))) return 0;
+    return (core.GetFormatSupport(device, (NriFormat)format) & NriFormatSupportBits_TEXTURE) != 0;
+}
 /* Whether the closed library is there and works with this card and its driver: only a trial tells. */
 uint32_t gpu_learns(NriDevice* device) {
     NriUpscaler* trial = NULL;

@@ -88,12 +88,29 @@ A sound becomes Ogg Vorbis with one or two channels, a tenth of a WAV file or le
 - **Place**: the model stands on the ground. Its middle moves to the origin only when the origin lies outside of it. `--origin keep` changes nothing.
 - **Front**: glTF looks along +z and this engine along -z, so the model turns round. `--front +x` helps when a file is made in another way.
 - **Shape**: missing normals, corners that are there twice, triangles without a surface, and up to ten simpler shapes for far away.
-- **Pictures**: the longest side is 1024 (`--texture`), with smaller copies, packed as BC3 (a quarter of the room; the web page unpacks them for a card without BC3). Occlusion, roughness and metal
+- **Pictures**: the longest side is 1024 (`--texture`), with smaller copies, packed as BC3 (a quarter of the room, also [on a phone](#pictures-on-a-phone)). Occlusion, roughness and metal
   from up to three pictures become one. Smoothness becomes roughness, and a normal map for DirectX is turned round.
   Equal pictures of more than one model or material lie one time in `assets/shared`, and one time on the card. `add` makes and tidies that folder; keep it with the models.
 - **Clips**: keys that a straight line replaces go away, tracks that move nothing too, and `Armature|Run` becomes `Run`. `--clips walk,run` keeps only some.
 - **Shapes** (shape keys, morph targets): they stay, up to 256 for a mesh, and `add` lists their names; `scene.face(hero, "smile", 1.0)` shows one, and up to 12 can have a say
   in a mesh at a time. Clips of glTF files move them too, clips of FBX files do not.
+
+### Pictures on a phone
+
+A model has its pictures in one form, BC3. The engine asks the card what it reads, in an app and in a browser alike:
+
+| The card reads | It gets | Room for 1024 x 1024 with smaller copies |
+| --- | --- | --- |
+| BC3: computers | the blocks as they are | 1.3 MB |
+| ASTC: phones | the same blocks, packed again while the game loads (`packages/stage/repack.blood`) | 1.3 MB |
+| neither | plain pixels | 5.3 MB |
+
+So an app carries no second form, and a web page need not know the card before it loads. A picture of 1024 x 1024 takes about 20 ms of one thread of a computer.
+
+- **Quality**, read back with the decoder of ARM (astcenc 5.7.1): colours differ from BC3 by 1 of 255 at most. A cover that changes inside a block has four steps in place of eight, so soft edges are a little coarser. The first part of a normal map has as many steps as the second one now; in a test picture of waves its mean error is 3.6 of 255, with BC3 1.4, and the second part has 3.8 in both.
+- `BLOODBIT_PACKS=astc` or `plain` plays a card that knows less, also behind the address of a page (`?BLOODBIT_PACKS=plain`). `BLOODBIT_MEASURE=1` says which form the card got.
+
+**Tried** with [hero](../examples/hero/hero.blood) on the Android emulator in all three forms, and in Chrome with BC3 and plain pixels. **Not tried:** ASTC in a browser and on a true phone.
 
 Lamps, cameras and custom properties of Blender and glTF files come with the model ([levels from Blender](building.md)), those of `.fbx` do not. The engine has one way for all pictures of a material to lie on a mesh. `add` says when it
 leaves something out.
