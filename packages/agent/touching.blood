@@ -1,0 +1,106 @@
+/// How near two shapes are, by their triangles, and whether a point is inside of one.
+namespace agent
+
+@derive(Copy, std.Show) struct Facet { a: geo.Vec3, b: geo.Vec3, c: geo.Vec3 }
+
+fn Facet.low(me: Facet) -> geo.Vec3 { me.a.min(me.b).min(me.c) }
+fn Facet.high(me: Facet) -> geo.Vec3 { me.a.max(me.b).max(me.c) }
+
+/// After so much work two shapes count as touching.
+const MOST_PAIRS: u64 = 400000
+
+fn meet(low: geo.Vec3, high: geo.Vec3, other_low: geo.Vec3, other_high: geo.Vec3, near: f32) -> bool {
+    low.x <= other_high.x + near && other_low.x <= high.x + near && low.y <= other_high.y + near && other_low.y <= high.y + near && low.z <= other_high.z + near && other_low.z <= high.z + near
+}
+
+/// The point of the triangle that is nearest to `p` (C. Ericson, Real-Time Collision Detection, 5.1.5).
+fn Facet.nearest(me: Facet, p: geo.Vec3) -> geo.Vec3 {
+    let (ab, ac, ap) = (me.b.sub(me.a), me.c.sub(me.a), p.sub(me.a))
+    let (d1, d2) = (ab.dot(ap), ac.dot(ap))
+    if d1 <= 0.0 && d2 <= 0.0 { return me.a }
+    let bp = p.sub(me.b)
+    let (d3, d4) = (ab.dot(bp), ac.dot(bp))
+    if d3 >= 0.0 && d4 <= d3 { return me.b }
+    let vc = d1 * d4 - d3 * d2
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 { return me.a.add(ab.scale(d1 / std.f32.max(d1 - d3, 1e-20))) }
+    let cp = p.sub(me.c)
+    let (d5, d6) = (ab.dot(cp), ac.dot(cp))
+    if d6 >= 0.0 && d5 <= d6 { return me.c }
+    let vb = d5 * d2 - d1 * d6
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 { return me.a.add(ac.scale(d2 / std.f32.max(d2 - d6, 1e-20))) }
+    let va = d3 * d6 - d5 * d4
+    if va <= 0.0 && d4 - d3 >= 0.0 && d5 - d6 >= 0.0 { return me.b.add(me.c.sub(me.b).scale((d4 - d3) / std.f32.max(d4 - d3 + d5 - d6, 1e-20))) }
+    let sum = va + vb + vc
+    if sum <= 0.0 { return me.a }
+    me.a.add(ab.scale(vb / sum)).add(ac.scale(vc / sum))
+}
+
+/// How far two lines from `a` to `b` and from `c` to `d` are apart (Ericson, 5.1.9).
+fn between_lines(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> f32 {
+    let (u, v, w) = (b.sub(a), d.sub(c), a.sub(c))
+    let (uu, vv, vw, uw, uv) = (u.dot(u), v.dot(v), v.dot(w), u.dot(w), u.dot(v))
+    if uu < 1e-12 || vv < 1e-12 { return a.distance_to(c) }
+    let size = uu * vv - uv * uv
+    let s = if size > 1e-9 * uu * vv { geo.clamp((uv * vw - uw * vv) / size, 0.0, 1.0) } else { 0.0 }
+    let t = (uv * s + vw) / vv
+    if t < 0.0 { t = 0.0; s = geo.clamp(-uw / uu, 0.0, 1.0) } else if t > 1.0 { t = 1.0; s = geo.clamp((uv - uw) / uu, 0.0, 1.0) }
+    a.add(u.scale(s)).distance_to(c.add(v.scale(t)))
+}
+
+fn cuts(a: geo.Vec3, b: geo.Vec3, other: Facet) -> bool {
+    let line = geo.Ray { from_: a, way: b.sub(a) }
+    if line.meets_triangle(other.a, other.b, other.c) is .Some(at) { at.x <= 1.0 } else { false }
+}
+
+fn Facet.touches(me: Facet, other: Facet, near: f32) -> bool {
+    for p in [me.a, me.b, me.c] { if other.nearest(p).distance_to(p) <= near { return true } }
+    for p in [other.a, other.b, other.c] { if me.nearest(p).distance_to(p) <= near { return true } }
+    let (own, there) = ([(me.a, me.b), (me.b, me.c), (me.c, me.a)], [(other.a, other.b), (other.b, other.c), (other.c, other.a)])
+    for one in own { if cuts(one.0, one.1, other) { return true }; for two in there { if between_lines(one.0, one.1, two.0, two.1) <= near { return true } } }
+    for two in there { if cuts(two.0, two.1, me) { return true } }
+    false
+}
+
+/// Whether two shapes come nearer to each other than `near`, or go through each other.
+fn shapes_touch(one: [Facet], room: geo.Aabb, other: [Facet], there: geo.Aabb, near: f32) -> bool {
+    let mine = [facet for facet in one if meet(facet.low(), facet.high(), there.at, there.end(), near)]
+    if mine.len() == 0 { return false }
+    let theirs = [(facet, facet.low(), facet.high()) for facet in other if meet(facet.low(), facet.high(), room.at, room.end(), near)]
+    let work: u64 = 0
+    for a in mine {
+        let (low, high) = (a.low(), a.high())
+        for b in theirs {
+            work += 1
+            if !meet(low, high, b.1, b.2, near) { continue }
+            if a.touches(b.0, near) { return true }
+            work += 20
+            if work > MOST_PAIRS { return true }
+        }
+    }
+    false
+}
+
+/// Two of three lines from a point cross the shape an odd number of times.
+fn inside(shape: [Facet], room: geo.Aabb, place: geo.Vec3) -> bool {
+    if !meet(place, place, room.at, room.end(), 0.0) { return false }
+    let odd: u32 = 0
+    for way in [geo.vec3(0.311, 0.92, 0.157), geo.vec3(-0.871, 0.213, 0.443), geo.vec3(0.277, -0.391, -0.878)] {
+        let count: u32 = 0
+        let line = geo.Ray { from_: place, way }
+        for one in shape { if line.meets_triangle(one.a, one.b, one.c) is .Some(_) { count += 1 } }
+        odd += count % 2
+    }
+    odd >= 2
+}
+
+/// How much of the first shape lies in the second, from 0 to 1: of places in its room that are inside of it. `.None` for flat things.
+fn share_inside(one: [Facet], room: geo.Aabb, other: [Facet], there: geo.Aabb) -> Option<f32> {
+    let (own, within) = (0u32, 0u32)
+    for x in 0u32..5 { for y in 0u32..5 { for z in 0u32..5 {
+        let at = room.at.add(room.size.mul(geo.vec3((x.to_f32() + 0.52) / 5.0, (y.to_f32() + 0.51) / 5.0, (z.to_f32() + 0.49) / 5.0)))
+        if !inside(one, room, at) { continue }
+        own += 1
+        if inside(other, there, at) { within += 1 }
+    } } }
+    if own < 4 { .None } else { .Some(within.to_f32() / own.to_f32()) }
+}

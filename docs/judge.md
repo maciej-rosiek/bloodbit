@@ -84,3 +84,42 @@ actions without a sound, pressed now for 0.5 s: again
 | `hear.unsaid`, `hear.quiet` | changes without a sound, actions without a sound |
 
 [The test of coins](../examples/coins/test.txt) has `expect hear.peak < 1` and `expect hear.unsaid = 0`.
+
+## Places: what floats, sticks or cannot be reached
+
+`tools/bit GAME places` looks at all shapes that stand still, with their true triangles:
+
+```
+$ tools/bit adventure places
+floats: 2 embers[].node floats 0.7 m above mesh5, such as at -15 3 -13.6
+overlaps: mesh85 is wholly inside mesh114, so nobody sees it, at -1.7 4 23.9
+overlaps: 2 trunk[] sticks in mesh102 with 40 % of it, such as at -11.6 1 3.4
+looked at 134 shapes that stand still
+```
+
+- **Floats**: it touches nothing (nearer than 3 cm) that stands on the ground, also not over other things. The ground is what is as wide as half of the scene, or a land.
+- **Overlaps**: two equal shapes in one place, a thing wholly inside another one, or a thing with a name of which more than a third is in another one. The parts of one group do not count, nor does
+  a pair that comes again and again in the same way.
+- **Sizes**: a thing with a name such as `door`, `chair` or `tree` that is less than half or more than twice as large as such things are. A game in which all of them are small has another measure, and nothing is said.
+- What moves, hangs on a camera, or gets its form from a shader is left out, and so are figures with bones.
+- A thing that shall float gets a line in `check.txt` beside the game: `floats embers`. The other parts are `overlaps`, `sizes` and `unreached`.
+
+`tools/bit GAME places plan` is the level as letters, seen from above, with a list of what each letter is and how high. `places plan 2` cuts the level at a height of 2 m, to look under a roof.
+
+`tools/bit GAME places reach walker coins door` finds the ways on foot from the place `walker.at` to each `coins[...]` and to `door`, and names those that nobody can reach. Steps go up to 0.5 m; jumps, doors that open
+and things that move do not count.
+
+In a test: `expect places.floats = 0`, `places.overlaps`, `places.sizes`, and `places.unreached` after `places reach`. [The test of lane](../examples/lane/test.txt) has the first two.
+
+**Say it in words, and nothing floats.** These calls count the numbers from the true shapes, once in `start`:
+
+```blood
+app.scene.put_on(lamp, table)                                               // its lowest point on the top of the table; `x: 0.4, z: 0.1` are metres from the middle
+app.scene.put_beside(chair, table, at(1.0, 0.0, 0.0), gap: 0.1, faces: true) // on the right side, 10 cm away, on the same height; its front (-z) looks at the table
+app.scene.put_down(crate)                                                   // down, or up to a metre up, onto whatever is there
+for place in bloodbit.spots(mut app.chance, middle, 20.0, 12.0, 5, 2.0) {   // five places in 20 x 12 m, at least 2 m apart
+    app.scene.put_down(app.scene.another(tree, at: place))
+}
+```
+
+The scene does not know the heights of a `land.Land`: there take `hills.field.on(place)`.

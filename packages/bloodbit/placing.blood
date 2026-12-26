@@ -1,0 +1,97 @@
+/// Places in words: on the table, beside the chair, five trees with two metres between them. The numbers come from the true shapes.
+namespace bloodbit
+
+/// A shape without triangles below it is seen from so far above.
+const ABOVE: f32 = 1.0
+
+/// The highest point below a place, of this node and all that it carries, or of all but it.
+fn Scene.top_under(mut me: Scene, from_: geo.Vec3, node: Node, only: bool) -> Option<f32> {
+    let line = geo.Ray { from_, way: geo.Vec3.DOWN }
+    let best: Option<Hit> = Option.None
+    for i in 0..me.entries.len() {
+        let one = Node { index: i.to_u32(), age: me.entries[i].age }
+        if !me.entries[i].alive || (one == node || me.holds(node, one)) != only { continue }
+        best = me.nearer(i.to_u32(), line, best)
+    }
+    if best is .Some(hit) { .Some(hit.at.y) } else { .None }
+}
+
+/// The middle of the lower side of a room and its corners, a little further in.
+fn feet(room: geo.Aabb) -> Vec<geo.Vec3> {
+    let middle = room.middle()
+    let found = [vec3(middle.x, room.at.y, middle.z)].to_vec()
+    for x in [-0.4f32, 0.4] { for z in [-0.4f32, 0.4] { found.push(vec3(middle.x + room.size.x * x, room.at.y, middle.z + room.size.z * z)) } }
+    found
+}
+
+/// Moves a node by metres of the world, whatever carries it.
+fn Scene.shift(mut me: Scene, node: Node, way: geo.Vec3) {
+    let above = me.parent(node)
+    me.move_by(node, if me.alive(above) { me.world(above).basis.inverse().apply(way) } else { way })
+}
+
+/// Puts a thing on another one: `scene.put_on(lamp, table)`, or `scene.put_on(lamp, table, x: 0.4)` for metres from its middle. Its lowest point then lies on the highest
+/// point below it. False when the other thing has nothing there. The two stay apart: `scene.attach` lets one carry the other.
+pub fn Scene.put_on(mut me: Scene, node: Node, other: Node, shift: Shift = Shift {}) -> bool {
+    if !me.alive(node) || !me.alive(other) { return false }
+    let (own, below) = (me.room(node), me.room(other))
+    let middle = below.middle().add(vec3(shift.x, 0.0, shift.z))
+    let to = vec3(middle.x - own.middle().x, 0.0, middle.z - own.middle().z)
+    let top: Option<f32> = Option.None
+    for foot in feet(own) {
+        let from_ = foot.add(to).with_y(below.end().y + ABOVE)
+        if me.top_under(from_, other, true) is .Some(high) { top = .Some(if top is .Some(old) { std.f32.max(old, high) } else { high }) }
+    }
+    let Some(high) = top else { return false }
+    me.shift(node, to.with_y(high - own.at.y))
+    true
+}
+
+/// How far from the middle of the other thing, in metres along x and z of the world.
+@derive(Copy, std.Show) pub struct Shift { pub x: f32 = 0.0, pub z: f32 = 0.0 }
+
+/// Lets a thing down, or lifts it, until it lies on the ground or on whatever is there: `scene.put_down(crate)`. It looks from `reach` metres above its lower side. False when there is nothing.
+/// The scene does not know the heights of a `land.Land`: ask `field.on(at)` there.
+pub fn Scene.put_down(mut me: Scene, node: Node, reach: f32 = 1.0) -> bool {
+    if !me.alive(node) { return false }
+    let own = me.room(node)
+    let top: Option<f32> = Option.None
+    for foot in feet(own) {
+        if me.top_under(foot.add(vec3(0.0, reach, 0.0)), node, false) is .Some(high) { top = .Some(if top is .Some(old) { std.f32.max(old, high) } else { high }) }
+    }
+    let Some(high) = top else { return false }
+    me.shift(node, vec3(0.0, high - own.at.y, 0.0))
+    true
+}
+
+/// Puts a thing beside another one, on the same height: `scene.put_beside(chair, table, bloodbit.vec3(1.0, 0.0, 0.0), gap: 0.1, faces: true)`. `way` says on which side,
+/// `gap` how many metres are between them, and with `faces` its front (-z) looks at the other thing.
+pub fn Scene.put_beside(mut me: Scene, node: Node, other: Node, way: geo.Vec3, room: Neighbour = Neighbour {}) {
+    if !me.alive(node) || !me.alive(other) || way.with_y(0.0).length() < 0.0001 { return }
+    let to = way.with_y(0.0).normalized()
+    if room.faces {
+        let turn = geo.Quat.looking(to.neg(), geo.Vec3.UP)
+        let above = me.parent(node)
+        me.set_turn(node, if me.alive(above) { me.world_turn(above).inverse().mul(turn) } else { turn })
+    }
+    let (own, there) = (me.room(node), me.room(other))
+    let half = (std.f32.abs(to.x) * (own.size.x + there.size.x) + std.f32.abs(to.z) * (own.size.z + there.size.z)) * 0.5
+    let far = there.middle().add(to.scale(half + room.gap)).sub(own.middle())
+    me.shift(node, far.with_y(there.at.y - own.at.y))
+}
+
+@derive(Copy, std.Show) pub struct Neighbour { pub gap: f32 = 0.0, pub faces: bool = false }
+
+/// Places by chance in a rectangle round `middle`, with at least `apart` metres between them: `for at in bloodbit.spots(mut app.chance, middle, 20.0, 20.0, 5, 2.0) { ... }`.
+/// There can be fewer than `count` when no more have room.
+pub fn spots(mut chance: geo.Chance, middle: geo.Vec3, width: f32, depth: f32, count: u64, apart: f32) -> Vec<geo.Vec3> {
+    let found: Vec<geo.Vec3> = []
+    for _ in 0..count * 60 {
+        if found.len() == count { break }
+        let at = middle.add(vec3((chance.single() - 0.5) * width, 0.0, (chance.single() - 0.5) * depth))
+        let free = true
+        for one in found { if one.distance_to(at) < apart { free = false; break } }
+        if free { found.push(at) }
+    }
+    found
+}

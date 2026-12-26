@@ -71,6 +71,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/macie
   `tools/bit coins hold Right 1 check menus`. Each fault has the steps that show it. `resize 390 844` gives the window another size.
   A fault that is wanted gets a line in `check.txt` beside the game: the part and a name, such as `flicker water`. The test of the check is a game full of
   faults: `tools/bit faulty checks/faulty/test.txt`.
+- **After you built a level: `tools/bit GAME places`** names what floats, what sticks in something else and what has a strange size; `places plan` is the level as letters, `places reach walker coins` what nobody can reach ([judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached)).
 - **Before you say that it feels good: `tools/bit GAME feel`** measures the controls, the jump and the camera, and `feel hit health` tells which hits have no sound and no movement ([judge.md](judge.md)).
 - When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, which nodes changed, and why some
   frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it

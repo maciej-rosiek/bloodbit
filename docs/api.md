@@ -68,6 +68,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Place: `scene.move_to`, `scene.move_by`, `scene.turn_to(node, .{ y: 1.5 })`, `scene.turn_by(node, .{ y: app.seconds })`, `scene.set_turn(node, quaternion)`, `scene.size_to(node, 2.0)`,
   `scene.stretch_to(node, .{ x: 1.0, y: 2.0, z: 1.0 })`, `scene.look_at`. Ask: `scene.position`, `scene.turn`, `scene.size` (in the parent), `scene.world_position`,
   `scene.world_turn`, `scene.world` (in the scene).
+- Place in words: `scene.put_on(lamp, table)`, `scene.put_beside(chair, table, way, gap: 0.1, faces: true)`, `scene.put_down(crate)`, `bloodbit.spots(mut app.chance, middle, width, depth, count, apart)`, see [judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached).
 - Tree: `scene.attach(node, parent)`, `scene.parent`, `scene.children`, `scene.holds`, `scene.alive`, `scene.name(node, "door")`.
 - Look: `scene.show(node, false)`, `scene.shown`, `scene.paint(node, 0xff0000)` (its colour), `scene.tint(node, 0xffffff, 2.0)` (times the colour, also of all below it), `scene.cast_shadow(node, false)`, `scene.set_material`, `scene.set_geometry`, `scene.reshape` (new triangles for a
   geometry), `scene.change` (new values for a material).

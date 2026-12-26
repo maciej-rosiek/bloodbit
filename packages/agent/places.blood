@@ -1,0 +1,302 @@
+/// `places`: what floats, what sticks in something else, what has a wrong size for its name, what nobody can reach, and the level as a plan of letters.
+namespace agent
+
+/// A shape that stands still.
+struct Piece { node: bloodbit.Node, name: str, top: u32, room: geo.Aabb, shape: Vec<Facet>, geometry: u32, place: geo.Transform, clear: bool, ground: bool = false }
+
+/// So near things touch: nobody sees a smaller gap.
+const TOUCHES: f32 = 0.03
+/// A thing that is as wide as this part of the scene is ground.
+const GROUND_PART: f32 = 0.5
+/// After so many turns a thing at the same place stands still.
+const RESTS: u64 = 20
+const MOST_PIECES: u64 = 6000
+const MOST_FACETS: u64 = 60000
+const PLACES_TIME: u64 = 60000000000
+/// From this part on a thing sticks in another one, and from the second on nobody sees it.
+const STICKS: f32 = 0.35
+const BURIED: f32 = 0.98
+const PLAN_WIDE: u64 = 72
+const PLAN_DEEP: u64 = 36
+const SHOWN_PLACES: u64 = 10
+
+/// The usual largest side of things, in metres. It counts for whole words of a name.
+const KINDS: [(str, f32, f32); 30] = [
+    ("door", 1.7, 4.5), ("chair", 0.5, 1.6), ("stool", 0.3, 1.1), ("table", 0.4, 4.0), ("desk", 0.7, 3.0), ("bed", 1.2, 3.0), ("bench", 0.8, 4.0), ("lamp", 0.1, 8.0), ("cup", 0.05, 0.3), ("bottle", 0.1, 0.6),
+    ("book", 0.1, 0.6), ("crate", 0.25, 3.0), ("barrel", 0.4, 1.8), ("fence", 0.5, 400.0), ("tree", 1.0, 60.0), ("bush", 0.2, 5.0), ("house", 3.0, 40.0), ("tower", 3.0, 300.0), ("car", 2.5, 8.0), ("truck", 4.0, 20.0),
+    ("person", 1.0, 2.6), ("human", 1.0, 2.6), ("guard", 1.0, 2.8), ("soldier", 1.0, 2.8), ("knight", 1.0, 3.0), ("ranger", 1.0, 3.0), ("sword", 0.4, 2.0), ("key", 0.02, 0.8), ("coin", 0.01, 1.2), ("ladder", 1.0, 20.0)
+]
+
+fn Aabb_wide(room: geo.Aabb) -> f32 { room.size.x * room.size.z }
+
+/// Words of a name: `wallLamps[3]` has `wall`, `lamp`.
+fn has_word(name: str, word: str) -> bool {
+    let words: Vec<str> = [""]
+    for i in 0..name.len() {
+        let letter = name[i..i + 1]
+        let small_letter = letter >= "a" && letter <= "z"
+        if !small_letter && !(letter >= "A" && letter <= "Z") { words.push(""); continue }
+        if !small_letter { words.push("") }
+        words[words.len() - 1].push(small(letter))
+    }
+    for one in words { if one == word || one == "${word}s" { return true } }
+    false
+}
+
+/// What is said of one thing or of several alike ones.
+struct Finding { names: Vec<str>, at: geo.Vec3, text: str }
+
+/// Alike findings in one line: `4 lamps[] float, 0.4 m above floor, such as at 1 2 3`.
+fn told_findings(all: [Finding]) -> Vec<str> {
+    let lines: Vec<str> = []
+    let done: Vec<str> = []
+    for one in all {
+        let kind = "${without_numbers(std.text.join(one.names, " "))} ${without_digits(one.text)}"
+        if done.contains(kind) { continue }
+        let (count, names): (u64, Vec<str>) = (0, [])
+        for other in all { if "${without_numbers(std.text.join(other.names, " "))} ${without_digits(other.text)}" == kind { count += 1; for name in other.names { if !names.contains(name) { names.push(name.clone()) } } } }
+        done.push(kind)
+        if lines.len() == SHOWN_PLACES { lines.push("and more"); break }
+        let shown = grouped(names)
+        let some = std.num.min(shown.len(), 6)
+        lines.push("${std.text.join(shown[0..some].to_vec(), ", ")}${if shown.len() > some { " and ${shown.len() - some} more" } else { "" }} ${one.text}, ${if count > 1 { "such as at" } else { "at" }} ${row_text(one.at, 1)}")
+    }
+    lines
+}
+
+fn without_digits(text: str) -> str { let kept = ""; for i in 0..text.len() { let letter = text[i..i + 1]; if !(letter >= "0" && letter <= "9" || letter == ".") { kept.push(letter) } }; kept }
+
+fn Run.shape_of<G>(me: Run<G>, mesh: stage.Mesh, place: geo.Transform) -> Vec<Facet> {
+    let count = mesh.full().to_u64() / 3
+    [Facet { a: place.apply(mesh.place(mesh.indices[i * 3])), b: place.apply(mesh.place(mesh.indices[i * 3 + 1])), c: place.apply(mesh.place(mesh.indices[i * 3 + 2])) } for i in 0..count]
+}
+
+/// The shapes that stand still now, with their triangles in the world. Then the game has gone on by some turns.
+fn Run.pieces<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) -> Vec<Piece> needs { Machine } fails { gpu.Error } {
+    let before: std.Map<u32, geo.Transform> = std.Map.new()
+    for i in 0..me.play.app.scene.entries.len() {
+        let node = bloodbit.Node { index: i.to_u32(), age: me.play.app.scene.entries[i].age }
+        if me.play.app.scene.entries[i].alive && me.play.app.scene.entries[i].what is .Mesh { .. } { before.insert(node.index, me.play.app.scene.shape_place(node)) }
+    }
+    for _ in 0..RESTS { me.one_turn(lines, watch)?; me.broken = "" }
+    watch.until.store(std.sys.Clock.now() + 5 * HANGS, .Relaxed)
+    let names = me.names()
+    let wide = if bounds_of_play(me.play.app.scene) is .Some(whole) { Aabb_wide(whole) } else { 0.0 }
+    let known: std.Map<u32, bool> = std.Map.new()
+    let found: Vec<Piece> = []
+    let facets: u64 = 0
+    for i in 0..me.play.app.scene.entries.len() {
+        if found.len() == MOST_PIECES || facets > MOST_FACETS * 40 { me.say("careful: only the first ${found.len()} shapes count, the scene has more"); break }
+        let one = me.play.app.scene.entries[i]
+        let node = bloodbit.Node { index: i.to_u32(), age: one.age }
+        if !one.alive || one.strings is .Some(_) || !me.play.app.scene.shown(node) || me.play.app.scene.trails_of(node) { continue }
+        let (geometry, material) = if one.what is .Mesh { geometry, material } { (geometry, material) } else { continue }
+        let mesh = me.play.app.scene.geometries[geometry.index.to_u64()]
+        if mesh.empty() || mesh.unknown || mesh.unloaded() { continue }
+        let place = me.play.app.scene.shape_place(node)
+        let Some(old) = before.lookup(node.index) else { continue }
+        if old.origin.distance_to(place.origin) > 0.002 || old.basis.x.distance_to(place.basis.x) > 0.002 || old.basis.y.distance_to(place.basis.y) > 0.002 { continue }
+        let text = me.play.app.scene.skins[material.index.to_u64()].text
+        if text.contains("VERTEX =") || text.contains("unshaded") && text.contains("ALPHA") { continue }
+        if hangs_on_a_camera(me.play.app.scene, node) { continue }
+        let count = mesh.full().to_u64() / 3
+        let shape = if count > MOST_FACETS { [] } else { me.shape_of(mesh, place) }
+        facets += count
+        found.push(Piece { node, name: names.name(node.index), top: owner_of(me.play.app.scene, node, wide, mut known).index, room: mesh.room().moved(place), shape: move shape, geometry: geometry.index, place, clear: text.contains("ALPHA") })
+    }
+    found
+}
+
+/// The thing that a node belongs to: the highest one above it that does not carry a large part of the level.
+fn owner_of(scene: bloodbit.Scene, node: bloodbit.Node, wide: f32, mut known: std.Map<u32, bool>) -> bloodbit.Node {
+    let at = node
+    while scene.alive(scene.parent(at)) {
+        let above = scene.parent(at)
+        let large = known.lookup(above.index) ?? { let one = scene.children(above).len() > 1 && Aabb_wide(scene.room(above)) > wide * 0.4; known.insert(above.index, one); one }
+        if large { break }
+        at = above
+    }
+    at
+}
+
+fn hangs_on_a_camera(scene: bloodbit.Scene, node: bloodbit.Node) -> bool {
+    let at = scene.parent(node)
+    while scene.alive(at) { if scene.entries[at.index.to_u64()].what is .Camera(_) { return true }; at = scene.parent(at) }
+    false
+}
+
+/// Which pieces hold together: for each the number of its heap.
+fn heaps_of(pieces: [Piece], until: u64) -> Vec<u64> needs { std.sys.Clock } {
+    let heaps = [i for i in 0..pieces.len()]
+    let order = [i for i in 0..pieces.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => if pieces[a].room.at.x < pieces[b].room.at.x { .Less } else if pieces[a].room.at.x > pieces[b].room.at.x { .Greater } else { .Equal } })
+    let open: Vec<u64> = []
+    for i in order {
+        let one = pieces[i]
+        open.retain({ (k: u64) -> bool => pieces[k].room.end().x + TOUCHES >= one.room.at.x })
+        for k in open {
+            let other = pieces[k]
+            if root_of(heaps, i) == root_of(heaps, k) || !meet(one.room.at, one.room.end(), other.room.at, other.room.end(), TOUCHES) { continue }
+            let same = one.shape.len() == 0 || other.shape.len() == 0 || std.sys.Clock.now() > until || shapes_touch(one.shape, one.room, other.shape, other.room, TOUCHES)
+            if same || inside(other.shape, other.room, one.shape[0].a) || inside(one.shape, one.room, other.shape[0].a) { let (a, b) = (root_of(heaps, i), root_of(heaps, k)); heaps[std.num.max(a, b)] = std.num.min(a, b) }
+        }
+        open.push(i)
+    }
+    [root_of(heaps, i) for i in 0..pieces.len()]
+}
+
+fn root_of(heaps: [u64], at: u64) -> u64 { let i = at; while heaps[i] != i { i = heaps[i] }; i }
+
+/// The height of a `land.Land` there, when the game has one.
+fn Run.land_height<G: bloodbit.Game>(mut me: Run<G>, x: f32, z: f32) -> Option<f32> {
+    let (answer, _) = bloodbit.ask_part<G>(mut me.play.game, mut me.play.app, ["land", "height", "$x", "$z"])
+    let Some(text) = answer else { return .None }
+    if number_in(text) is .Some(high) { .Some(high.to_f32()) } else { .None }
+}
+
+fn Run.on_land<G: bloodbit.Game>(mut me: Run<G>, piece: Piece) -> bool {
+    let step = std.num.max(piece.shape.len() / 40, 1)
+    for i in 0..piece.shape.len() {
+        if i % step != 0 { continue }
+        for place in [piece.shape[i].a, piece.shape[i].b, piece.shape[i].c] { if me.land_height(place.x, place.z) is .Some(high) && place.y <= high + TOUCHES { return true } }
+    }
+    false
+}
+
+/// `places [plan [HEIGHT]] [reach WHO WHAT...] [anyway]`
+fn Run.places<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let stand = me.stand()
+    if words.takes("plan") {
+        let cut: Option<f32> = if words.counts() { .Some(words.number("the height at which the plan cuts the level")?.to_f32()) } else { .None }
+        me.tell_plan(cut)?
+        return
+    }
+    if words.takes("reach") {
+        let who = words.word("who walks: a place of the game, such as walker.at, or a node")?
+        let what: Vec<str> = []
+        while words.names() { what.push(words.word("what must be reached")?) }
+        if what.len() == 0 { fail Trouble { message: "`places reach $who` needs the names of what must be reached, such as `coins`" } }
+        me.tell_reach(who, what, lines, watch)?
+        me.go_back(stand, lines, watch)?
+        return
+    }
+    me.felt.retain { one => !one.0.starts_with("places.") }
+    let until = std.sys.Clock.now() + PLACES_TIME
+    let pieces = me.pieces(lines, watch)?
+    if pieces.len() == 0 { me.say("no shape stands still in the scene, so there is nothing to say of places"); me.go_back(stand, lines, watch)?; return }
+    let whole = pieces[0].room
+    for one in pieces { whole = whole.merge(one.room) }
+    for i in 0..pieces.len() { pieces[i].ground = Aabb_wide(pieces[i].room) > Aabb_wide(whole) * GROUND_PART && pieces[i].room.size.y < std.f32.max(whole.size.x, whole.size.z) * 0.5 }
+    let floats = me.find_floating(pieces, until)
+    let overlaps = find_overlaps(pieces, until)
+    let sizes = me.find_sizes()
+    let clean = me.tell_found("floats", "touch nothing that stands on the ground", floats)
+    clean = me.tell_found("overlaps", "", overlaps) && clean
+    clean = me.tell_found("sizes", "", sizes) && clean
+    let late = if std.sys.Clock.now() > until { "; careful: no time was left for all of them" } else { "" }
+    me.say("looked at ${pieces.len()} shapes that stand still${if clean { ": nothing floats, sticks in another one or has a strange size for its name" } else { "" }}$late")
+    me.go_back(stand, lines, watch)?
+}
+
+fn Run.tell_found<G>(mut me: Run<G>, part: str, what: str, all: [Finding]) -> bool needs { std.sys.Fs, std.sys.Env } {
+    let file = (std.sys.Fs.read_text("${std.sys.Env.var(ROOT) ?? "."}/${std.sys.Env.var(GAME) ?? "."}/$WANTED") ?? "").lines()
+    let kept: Vec<Finding> = []
+    for one in all { if !wanted(file, Fault { part: part.clone(), text: one.text.clone(), names: one.names.clone() }) { kept.push(one.clone()) } }
+    me.felt.push(("places.$part", kept.len().to_f64()))
+    for line in told_findings(kept) { me.say("$part: $line") }
+    if kept.len() < all.len() { me.say("$part: ${all.len() - kept.len()} are wanted (see $WANTED)") }
+    kept.len() == 0
+}
+
+fn Run.find_floating<G: bloodbit.Game>(mut me: Run<G>, pieces: [Piece], until: u64) -> Vec<Finding> needs { std.sys.Clock } {
+    let land = me.land_height(0.0, 0.0) is .Some(_)
+    let heaps = heaps_of(pieces, until)
+    let held: std.Set<u64> = std.Set.new()
+    for i in 0..pieces.len() { if pieces[i].ground { let _ = held.insert(heaps[i]) } }
+    // A floor of many tiles.
+    let (whole, rooms): (geo.Aabb, std.Map<u64, geo.Aabb>) = (pieces[0].room, std.Map.new())
+    for i in 0..pieces.len() { whole = whole.merge(pieces[i].room); rooms.insert(heaps[i], if rooms.lookup(heaps[i]) is .Some(old) { old.merge(pieces[i].room) } else { pieces[i].room }) }
+    for heap in rooms.keys_view() { if rooms.lookup(heap) is .Some(room) && Aabb_wide(room) > Aabb_wide(whole) * GROUND_PART { let _ = held.insert(heap) } }
+    if held.len() == 0 && !land { me.say("no ground: nothing is as wide as half of the scene, so nothing is said of what floats"); return [] }
+    if land { for i in 0..pieces.len() { if !held.contains(heaps[i]) && me.on_land(pieces[i]) { let _ = held.insert(heaps[i]) } } }
+    let found: Vec<Finding> = []
+    let told: std.Set<u64> = std.Set.new()
+    for i in 0..pieces.len() {
+        if held.contains(heaps[i]) || told.contains(heaps[i]) { continue }
+        let _ = told.insert(heaps[i])
+        let (room, names, nodes): (geo.Aabb, Vec<str>, Vec<bloodbit.Node>) = (pieces[i].room, [], [])
+        for k in i..pieces.len() { if heaps[k] == heaps[i] { room = room.merge(pieces[k].room); names.push(pieces[k].name.clone()); nodes.push(pieces[k].node) } }
+        let middle = room.middle()
+        let from_ = geo.vec3(middle.x, room.at.y - 0.001, middle.z)
+        let far: f32 = 1e9
+        let below = "floats with nothing below it"
+        if me.play.app.scene.cast(geo.Ray { from_, way: geo.Vec3.DOWN }) is .Some(hit) { far = hit.distance; below = "floats ${rounded(hit.distance.to_f64(), 2)} m above ${me.names().name(hit.node.index)}" } else if me.land_height(from_.x, from_.z) is .Some(high) { far = from_.y - high; below = "floats ${rounded((from_.y - high).to_f64(), 2)} m above the land" }
+        // A ring or a stain on the ground, a little above it so that both are seen.
+        if room.size.y < 0.02 && far < 0.1 { continue }
+        let shown = std.num.min(names.len(), 3)
+        found.push(Finding { names: if names.len() > 12 { names[0..shown].to_vec() } else { names }, at: middle, text: below })
+    }
+    found
+}
+
+fn find_overlaps(pieces: [Piece], until: u64) -> Vec<Finding> needs { std.sys.Clock } {
+    let found: Vec<Finding> = []
+    // The same two shapes in the same way again and again are one thing made of parts.
+    let stuck: Vec<(str, Finding)> = []
+    let kinds: std.Map<str, u64> = std.Map.new()
+    let order = [i for i in 0..pieces.len()]
+    order.sort_by({ (a: u64, b: u64) -> std.Ordering => if pieces[a].room.at.x < pieces[b].room.at.x { .Less } else if pieces[a].room.at.x > pieces[b].room.at.x { .Greater } else { .Equal } })
+    let open: Vec<u64> = []
+    for i in order {
+        let one = pieces[i]
+        open.retain({ (k: u64) -> bool => pieces[k].room.end().x >= one.room.at.x })
+        for k in open {
+            let other = pieces[k]
+            if one.ground || other.ground || !meet(one.room.at, one.room.end(), other.room.at, other.room.end(), 0.0) || std.sys.Clock.now() > until { continue }
+            if one.geometry == other.geometry && one.place.origin.distance_to(other.place.origin) < 0.001 && one.place.basis.x.distance_to(other.place.basis.x) < 0.001 && one.place.basis.y.distance_to(other.place.basis.y) < 0.001 {
+                found.push(Finding { names: [one.name.clone(), other.name.clone()], at: one.room.middle(), text: "are the same shape in the same place" })
+                continue
+            }
+            if one.top == other.top || one.clear || other.clear || one.shape.len() * other.shape.len() == 0 { continue }
+            let (small_at, large_at) = if one.room.size.length() < other.room.size.length() { (i, k) } else { (k, i) }
+            let small_one = pieces[small_at]
+            let large = pieces[large_at]
+            if small_one.shape.len() + large.shape.len() > 20000 { continue }
+            let share = share_inside(small_one.shape, small_one.room, large.shape, large.room) ?? continue
+            if share < STICKS { continue }
+            let offset = small_one.room.middle().sub(large.room.middle())
+            let kind = "${small_one.geometry} ${large.geometry} ${rounded(offset.length().to_f64(), 2)}"
+            kinds.insert(kind.clone(), (kinds.lookup(kind) ?? 0) + 1)
+            let named = !small_one.name.starts_with("mesh") || !large.name.starts_with("mesh")
+            if share >= BURIED { found.push(Finding { names: [small_one.name.clone()], at: small_one.room.middle(), text: "is wholly inside ${large.name}, so nobody sees it" }) }
+            else if named { stuck.push((kind, Finding { names: [small_one.name.clone()], at: small_one.room.middle(), text: "sticks in ${large.name} with ${(share * 100.0).to_i32()} % of it" })) }
+        }
+        open.push(i)
+    }
+    for one in stuck { if (kinds.lookup(one.0) ?? 0) < 3 { found.push(one.1.clone()) } }
+    found
+}
+
+/// Things with a known name and a size that is far from the usual one. When all are too large or too small, the game has another measure and nothing is wrong.
+fn Run.find_sizes<G>(me: Run<G>) -> Vec<Finding> {
+    let names = me.names()
+    let found: Vec<Finding> = []
+    let good: u64 = 0
+    for index in names.named.keys_view() {
+        let node = bloodbit.Node { index, age: me.play.app.scene.entries[index.to_u64()].age }
+        if !me.play.app.scene.shown(node) { continue }
+        let name = names.name(index)
+        if name.contains("].") || name.contains(".") && !name.contains("[") && me.play.app.scene.alive(me.play.app.scene.parent(node)) { continue }
+        for kind in KINDS {
+            if !has_word(last_part(name), kind.0) { continue }
+            let room = me.play.app.scene.room(node)
+            let long = std.f32.max(room.size.x, std.f32.max(room.size.y, room.size.z))
+            if long <= 0.0 { break }
+            if long >= kind.1 * 0.5 && long <= kind.2 * 2.0 { good += 1 } else { found.push(Finding { names: [name.clone()], at: room.middle(), text: "is ${rounded(long.to_f64(), 2)} m long, but a ${kind.0} has ${rounded(kind.1.to_f64(), 2)} to ${rounded(kind.2.to_f64(), 1)} m" }) }
+            break
+        }
+    }
+    if good == 0 { [] } else { found }
+}
+
+fn last_part(name: str) -> str { let parts = name.split("."); parts[parts.len() - 1].clone() }

@@ -31,7 +31,7 @@ Ideas from December 2026. 1 to 8 are now in [roadmap.md](roadmap.md), which coun
 | --- | --- | --- | --- | --- |
 | 1 | Bots that play (first version done, [api.md](api.md#tests-of-the-rules)) | proof that a game can be won, and how hard it is | `trial`, tapes, `same` | middle |
 | 2 | Promises (done, [api.md](api.md#tests-of-the-rules)) | rules that hold in every session | `expect` | small |
-| 3 | Places in words | things stand where they belong | `see`, `why`, `bump` | middle |
+| 3 | Places in words (done, [judge.md](judge.md)) | things stand where they belong | `see`, `why`, `bump` | middle |
 | 4 | Feel in numbers (done, [judge.md](judge.md)) | controls and camera that feel good | `follow`, tapes | small |
 | 5 | Ears (done, [judge.md](judge.md)) | sound that an agent can judge | `BLOODBIT_SOUND` | small |
 | 6 | Time as a tree | the cause of a fault, not only its picture | tapes, `mark` | large |

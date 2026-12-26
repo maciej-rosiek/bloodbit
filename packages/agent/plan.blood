@@ -1,0 +1,173 @@
+/// The level as letters, seen from above, and what a player can reach on foot.
+namespace agent
+
+const MANY_KINDS: u64 = 60
+const LETTERS: str = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
+
+/// Rays from above. `cut` begins them lower, to look under a roof.
+fn Run.tell_plan<G: bloodbit.Game>(mut me: Run<G>, cut: Option<f32>) fails { Trouble } {
+    let whole = bounds_of_play(me.play.app.scene) ?? fail Trouble { message: "the scene shows no shape" }
+    let names = me.names()
+    let cell = std.f32.max(whole.size.x / PLAN_WIDE.to_f32(), whole.size.z * 0.5 / PLAN_DEEP.to_f32())
+    if cell <= 0.0 { fail Trouble { message: "the scene is flat, seen from above" } }
+    let (across, along) = ((whole.size.x / cell).ceil().to_u64(), (whole.size.z / cell / 2.0).ceil().to_u64())
+    let top = cut ?? whole.end().y + 1.0
+    let known: std.Map<u32, bool> = std.Map.new()
+    let hits: Vec<Option<(u32, f32)>> = []
+    let counts: std.Map<u32, u64> = std.Map.new()
+    let low = std.f32.INFINITY
+    for z in 0..std.num.max(along, 1) { for x in 0..std.num.max(across, 1) {
+        let at = geo.vec3(whole.at.x + (x.to_f32() + 0.5) * cell, top, whole.at.z + (z.to_f32() + 0.5) * cell * 2.0)
+        let best: Option<(u32, f32)> = .None
+        if me.play.app.scene.cast(geo.Ray { from_: at, way: geo.Vec3.DOWN }) is .Some(hit) { best = .Some((owner_of(me.play.app.scene, hit.node, Aabb_wide(whole), mut known).index, hit.at.y)) }
+        if me.land_height(at.x, at.z) is .Some(high) { if best is .Some(one) { if one.1 < high { best = .Some((4294967295, high)) } } else { best = .Some((4294967295, high)) } }
+        if best is .Some(one) { counts.insert(one.0, (counts.lookup(one.0) ?? 0) + 1); low = std.f32.min(low, one.1) }
+        hits.push(best)
+    } }
+    // A floor of very many tiles needs no letters.
+    let level: std.Map<i32, u64> = std.Map.new()
+    for hit in hits { if hit is .Some(one) { let step = (one.1 * 4.0).round().to_i32(); level.insert(step, (level.lookup(step) ?? 0) + 1) } }
+    let (floor, steps): (i32, u64) = (0, 0)
+    for step in level.keys_view() { let count = level.lookup(step) ?? 0; if count > steps || count == steps && step < floor { floor = step; steps = count } }
+    let tiled = counts.len() > MANY_KINDS
+    // What is seen in most places is the ground.
+    let (ground, most): (u32, u64) = (0, 0)
+    for one in counts.keys_view() { let count = counts.lookup(one) ?? 0; if count > most || count == most && one < ground { ground = one; most = count } }
+    let kinds: Vec<(str, str, f32, geo.Vec3, str)> = []
+    let rows: Vec<str> = []
+    let row = ""
+    for i in 0..hits.len() {
+        let hit = hits[i]
+        if hit is .Some(one) {
+            if one.0 == ground || one.0 == 4294967295 || tiled && (one.1 * 4.0).round().to_i32() == floor { row.push(".") } else {
+                let kind = kind_of(me.play.app.scene, names, one.0)
+                let letter = "?"
+                for known in kinds { if known.1 == kind { letter = known.0.clone() } }
+                if letter == "?" && kinds.len() < LETTERS.len() {
+                    letter = LETTERS[kinds.len()..kinds.len() + 1].clone()
+                    kinds.push((letter.clone(), kind, one.1, me.play.app.scene.room(bloodbit.Node { index: one.0, age: me.play.app.scene.entries[one.0.to_u64()].age }).middle(), names.name(one.0)))
+                }
+                row.push(letter)
+            }
+        } else { row.push(" ") }
+        if row.len() == std.num.max(across, 1) { rows.push(row.trim_end().clone()); row = "" }
+    }
+    me.say("a plan from above: x from ${rounded(whole.at.x.to_f64(), 1)} to ${rounded(whole.end().x.to_f64(), 1)}, z from ${rounded(whole.at.z.to_f64(), 1)} (up) to ${rounded(whole.end().z.to_f64(), 1)}, a letter is ${rounded(cell.to_f64(), 2)} m wide and ${rounded(cell.to_f64() * 2.0, 2)} m deep, `.` is ${if ground == 4294967295 { "the land" } else { names.name(ground) }}")
+    me.say(std.text.join(rows, "\n"))
+    let legend = ["${one.0} ${if one.1.starts_with("like ") { one.4 } else { one.1 }} (${rounded(one.2.to_f64(), 1)} high, at ${row_text(one.3, 1)})" for one in kinds[0..std.num.min(kinds.len(), 30)]]
+    if legend.len() > 0 { me.say(std.text.join(legend, ", ")) }
+}
+
+/// Shapes without a name are alike when they have the same form and colour.
+fn kind_of(scene: bloodbit.Scene, names: Names, index: u32) -> str {
+    let name = names.name(index)
+    let one = scene.entries[index.to_u64()]
+    if one.what is .Mesh { geometry, .. } && name == "mesh$index" { "like ${geometry.index} ${rounded(one.colour.r.to_f64(), 2)} ${rounded(one.colour.g.to_f64(), 2)} ${rounded(one.colour.b.to_f64(), 2)}" } else { without_numbers(name) }
+}
+
+/// The box round the level, without things that are very far away or as large as a sky.
+fn bounds_of_play(scene: bloodbit.Scene) -> Option<geo.Aabb> {
+    let rooms: Vec<geo.Aabb> = []
+    for i in 0..scene.entries.len() {
+        let node = bloodbit.Node { index: i.to_u32(), age: scene.entries[i].age }
+        if !scene.entries[i].alive || !scene.shown(node) { continue }
+        if scene.entries[i].what is .Mesh { geometry, .. } {
+            let mesh = scene.geometries[geometry.index.to_u64()]
+            if mesh.empty() || mesh.unknown { continue }
+            rooms.push(mesh.room().moved(scene.shape_place(node)))
+        }
+    }
+    if rooms.len() == 0 { return .None }
+    // Things that wait in one place for their turn count once.
+    let known: std.Set<str> = std.Set.new()
+    let apart: Vec<geo.Aabb> = []
+    for one in rooms { if known.insert(row_text(one.middle(), 2)) { apart.push(one) } }
+    rooms = move apart
+    let xs = sorted([one.middle().x.to_f64() for one in rooms])
+    let zs = sorted([one.middle().z.to_f64() for one in rooms])
+    let (x, z) = (xs[xs.len() / 2].to_f32(), zs[zs.len() / 2].to_f32())
+    let spread = sorted([geo.vec2(one.middle().x - x, one.middle().z - z).length().to_f64() for one in rooms])
+    let far = spread[spread.len() * 9 / 10].to_f32() * 2.0 + 5.0
+    let whole: Option<geo.Aabb> = .None
+    for one in rooms {
+        if geo.vec2(one.middle().x - x, one.middle().z - z).length() > far || rooms.len() > 8 && std.f32.max(one.size.x, one.size.z) > far * 2.0 { continue }
+        whole = .Some(if whole is .Some(old) { old.merge(one) } else { one })
+    }
+    if whole is .Some(_) { whole } else { .Some(rooms[0]) }
+}
+
+/// `places reach walker.at coins`: from where the player stands now, on foot and with steps, to each thing of these names.
+fn Run.tell_reach<G: bloodbit.Game>(mut me: Run<G>, who: str, what: [str], lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let start = me.place_named(who)?
+    let goals: Vec<(str, geo.Vec3)> = []
+    let names = me.names()
+    for wanted in what {
+        let count = goals.len()
+        for index in names.named.keys_view() {
+            let name = names.name(index)
+            let node = bloodbit.Node { index, age: me.play.app.scene.entries[index.to_u64()].age }
+            if name.starts_with("$wanted[") && name.contains("].") && me.play.app.scene.shown(node) {
+                let thing = name[0..(name.find("]") ?? 0) + 1].clone()
+                if !goals.any({ (one: (str, geo.Vec3)) -> bool => one.0 == thing }) { let room = me.play.app.scene.room(node); goals.push((thing, room.middle().with_y(room.at.y))) }
+                continue
+            }
+            if (name == wanted || without_numbers(name) == without_numbers(wanted) && !wanted.contains("[") || name.starts_with("$wanted[") && !name.contains("].")) && me.play.app.scene.shown(node) {
+                let room = me.play.app.scene.room(node)
+                goals.push((name, room.middle().with_y(room.at.y)))
+            }
+        }
+        if goals.len() == count { fail Trouble { message: "nothing shown has the name `$wanted`; there are: ${names.like(wanted)}" } }
+    }
+    let pieces = me.pieces(lines, watch)?
+    let space = bump.Space {}
+    let area = geo.Aabb { at: start }
+    for goal in goals { area = area.expand(goal.1) }
+    for one in pieces {
+        let mine = false
+        for goal in goals { if one.name == goal.0 || one.name.starts_with("${goal.0}.") { mine = true } }
+        if mine || one.shape.len() == 0 { continue }
+        let points: Vec<geo.Vec3> = []
+        for facet in one.shape { points.push(facet.a); points.push(facet.b); points.push(facet.c) }
+        let corners = [i.to_u32() for i in 0..points.len()]
+        let _ = space.add(space.solid(move points, move corners), geo.Vec3.ZERO)
+        if one.room.size.length() < 60.0 { area = area.merge(one.room) }
+    }
+    let room = area.grow(6.0)
+    if me.land_height(start.x, start.z) is .Some(_) { me.add_land(mut space, room); room = room.grow(20.0) }
+    let person = ways.Person { cell: std.f32.max(0.25, std.f32.max(room.size.x, room.size.z) / 800.0), step: 0.5 }
+    let map = ways.Map.of(space, room, person)
+    let first = map.near(start) ?? fail Trouble { message: "no floor under $who at ${row_text(start, 1)}: the shapes there are missing, too steep or too narrow" }
+    let flow = map.flow([first])
+    let missed: Vec<Finding> = []
+    let longest: f32 = 0.0
+    for goal in goals {
+        let best = std.f32.INFINITY
+        // A thing can lie on a table: beside it counts too.
+        for by in [geo.Vec3.ZERO, geo.vec3(0.8, 0.0, 0.0), geo.vec3(-0.8, 0.0, 0.0), geo.vec3(0.0, 0.0, 0.8), geo.vec3(0.0, 0.0, -0.8)] {
+            for high in [0.1f32, -0.9, -1.6] { let place = goal.1.add(by).add(geo.vec3(0.0, high, 0.0)); if map.near(place) is .Some(floor) && std.f32.abs(floor.y - goal.1.y) < 2.0 { best = std.f32.min(best, flow.metres(map, floor)) } }
+        }
+        if best == std.f32.INFINITY { missed.push(Finding { names: [goal.0.clone()], at: goal.1, text: "cannot be reached on foot from $who" }) } else { longest = std.f32.max(longest, best) }
+    }
+    let clean = me.tell_found("unreached", "", missed)
+    me.say("${goals.len() - missed.len()} of ${goals.len()} can be reached on foot, with steps up to 0.5 m and no jump${if longest > 0.0 { "; the farthest is ${rounded(longest.to_f64(), 0)} m of way" } else { "" }}${if clean { "" } else { ". Jumps, doors that open and things that move do not count" }}")
+}
+
+/// The land of the game as triangles, in this part of it.
+fn Run.add_land<G: bloodbit.Game>(mut me: Run<G>, mut space: bump.Space, room: geo.Aabb) {
+    let cell = std.f32.max(0.5, std.f32.max(room.size.x, room.size.z) / 300.0)
+    let (across, along) = ((room.size.x / cell).ceil().to_u32() + 1, (room.size.z / cell).ceil().to_u32() + 1)
+    let points: Vec<geo.Vec3> = []
+    for z in 0..along { for x in 0..across {
+        let at = room.at.add(geo.vec3(x.to_f32() * cell, 0.0, z.to_f32() * cell))
+        points.push(at.with_y(me.land_height(at.x, at.z) ?? room.at.y))
+    } }
+    let corners: Vec<u32> = []
+    for z in 0..along - 1 { for x in 0..across - 1 { let a = z * across + x; for one in [a, a + 1, a + across + 1, a, a + across + 1, a + across] { corners.push(one) } } }
+    let _ = space.add(space.solid(move points, move corners), geo.Vec3.ZERO)
+}
+
+/// A place in the fields of the game, or the place of a node.
+fn Run.place_named<G>(me: Run<G>, name: str) -> geo.Vec3 fails { Trouble } {
+    for one in me.facts().all { if (one.path == name || one.path == "$name.at") && place_in(one.value) is .Some((place, false)) { return place } }
+    me.play.app.scene.room(me.node(name)?).middle().with_y(me.play.app.scene.room(me.node(name)?).at.y)
+}

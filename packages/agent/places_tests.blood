@@ -1,0 +1,39 @@
+namespace agent
+
+fn piece_of(mut scene: bloodbit.Scene, node: bloodbit.Node, name: str) -> Piece {
+    let place = scene.shape_place(node)
+    let geometry = if scene.entries[node.index.to_u64()].what is .Mesh { geometry, .. } { geometry } else { bloodbit.Geometry.NONE }
+    let mesh = scene.geometries[geometry.index.to_u64()]
+    let count = mesh.full().to_u64() / 3
+    let shape = [Facet { a: place.apply(mesh.place(mesh.indices[i * 3])), b: place.apply(mesh.place(mesh.indices[i * 3 + 1])), c: place.apply(mesh.place(mesh.indices[i * 3 + 2])) } for i in 0..count]
+    Piece { node, name: name.clone(), top: node.index, room: mesh.room().moved(place), shape, geometry: geometry.index, place, clear: false }
+}
+
+test "what touches holds together, and a gap of a hand does not" {
+    provide { std.sys.Host } {
+        let scene = bloodbit.Scene {}
+        let nodes = [scene.box(10.0, 1.0, 10.0, at: .{ y: -0.5 }), scene.cylinder(0.1, 2.0, at: .{ y: 1.0 }), scene.sphere(0.4, at: .{ y: 2.35 }), scene.sphere(0.4, at: .{ x: 3.0, y: 0.5 }), scene.box(0.2, 0.2, 0.2, at: .{ x: -3.0, y: -0.5 })]
+        let pieces = [piece_of(mut scene, nodes[i], "p$i") for i in 0..nodes.len()]
+        let heaps = heaps_of(pieces, std.u64.MAX)
+        assert heaps[1] == heaps[0] && heaps[2] == heaps[0]
+        assert heaps[3] != heaps[0]
+        assert heaps[4] == heaps[0]
+    }
+}
+
+test "a box in a wall sticks there, a hidden one is seen by nobody, and two in one place are told" {
+    provide { std.sys.Host } {
+        let scene = bloodbit.Scene {}
+        let nodes = [scene.box(1.0, 4.0, 10.0), scene.box(1.0, 1.0, 1.0, at: .{ x: 0.5 }), scene.box(0.4, 0.4, 0.4, at: .{ z: 3.0 }), scene.box(1.0, 1.0, 1.0, at: .{ x: 0.9, z: -3.0 }), scene.sphere(1.0, at: .{ x: 20.0 }), scene.sphere(1.0, at: .{ x: 20.0 })]
+        let names = ["wall", "crate", "key", "chest", "ball", "ball"]
+        let pieces = [piece_of(mut scene, nodes[i], names[i]) for i in 0..nodes.len()]
+        let found = find_overlaps(pieces, std.u64.MAX)
+        let texts = ["${one.names[0]}: ${one.text}" for one in found]
+        texts.sort()
+        assert texts == ["ball: are the same shape in the same place", "crate: sticks in wall with 40 % of it", "key: is wholly inside wall, so nobody sees it"]
+    }
+}
+
+test "words in the names of things" {
+    assert has_word("wallLamps[3]", "lamp") && has_word("old_door", "door") && !has_word("doormat", "door") && !has_word("keyboard", "key")
+}
