@@ -129,6 +129,11 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`.
   `space.push(doll.part(app.scene, "head"), hard, at)` hits a limb. `me.walker.at = scene.rise(doll, mut me.space)` ends it, and the next clip takes over softly.
 - Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
+  `meets: .Ends`, `.Rests` or `.Bounces` lets them stop, lie or bounce where they come to the shapes of the scene, `then: node, then_count: 8` starts particles of another node where one ends, `shape: geometry` makes them
+  leaves or shells with light and shadow, and `force: Force { at, reach, pull, turn }` (and `force_too`) pulls, pushes or whirls them. All of this works in every browser too. The way is known at the birth: shapes that move
+  later do not count, shapes on bones and entities never do. `examples/forge` has all of it.
+- A trail behind a sword, a rocket or a tyre: `scene.trail(sword, at: .{ y: 0.3 }, tip: .{ y: 1.1 }, life: 0.2, slowest: 3.0)`. Without `at` and `tip` it looks at the camera and is `width` wide; `length` ends it by metres.
+  It fades and goes by itself when its node is removed. `scene.set_trail(trail, draws: false, ..)` ends it, `scene.trail_length` measures it.
 - Levels from parts: `scene.another(node, at: ..)` is another one of a node with all that it carries. The package `build` has curves, extruded and turned outlines, shapes cut out of shapes, kits on a grid, and levels
   from Tiled and LDtk. Lamps, cameras and facts of a model from Blender: `scene.find`, `scene.fact(node, "team")`, `scene.with_fact`. See [building.md](building.md).
 - Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps

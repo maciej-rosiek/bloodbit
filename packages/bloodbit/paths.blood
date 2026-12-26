@@ -1,0 +1,204 @@
+/// The ways of particles: what pulls them, and where they meet the scene. The card and the game count the same way, so nothing is read back.
+namespace bloodbit
+
+/// What a particle does where it meets a shape.
+@derive(Copy, Eq, std.Show, papers.Kept) pub enum Meets {
+    /// Nothing: it flies through.
+    Through
+    Ends
+    /// Lies there until its life is over.
+    Rests
+    /// Flies on with a part of its speed, four times at most, and then it lies.
+    Bounces
+}
+
+/// A place that pulls particles or turns them round itself.
+@derive(Copy, std.Show, papers.Kept) pub struct Force {
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    /// It gets weaker up to this distance, and ends there. With 0 there is no force.
+    pub reach: f32 = 0.0
+    /// To `at`, in metres each second for each second. Less than 0 pushes away.
+    pub pull: f32 = 0.0
+    /// Round the y axis through `at`, as a whirl does.
+    pub turn: f32 = 0.0
+}
+
+/// Particles that begin later, where another one ends.
+@derive(Copy, papers.Kept) struct Later { time: f32, at: geo.Vec3, up: geo.Vec3 }
+
+/// One part of the way of a particle: from its birth or a bounce to the next one.
+@derive(Copy) struct Leg { from_: geo.Vec3, speed: geo.Vec3, age: f32, life: f32, rests: bool = false }
+
+/// A shape that particles can meet: its room in the world, its place, and the way back from the world to its corners.
+struct Floor { room: geo.Aabb, place: geo.Transform, back: geo.Transform, geometry: u64 }
+
+@derive(Copy) struct Landing { at: geo.Vec3, normal: geo.Vec3, age: f32, speed: geo.Vec3 }
+
+const PATH_STEPS: u32 = 24
+const MOST_BOUNCES: u32 = 4
+/// Slower than this, in metres each second, a particle does not bounce any more.
+const TOO_SLOW: f32 = 0.4
+
+fn Particles.forced(how: Particles) -> bool { how.force.reach > 0.0 || how.force_too.reach > 0.0 }
+
+/// The longest that one lives, in as many steps as the card makes.
+fn Particles.path_step(how: Particles) -> f32 { std.f32.max(how.life * (1.0 + how.differ), 0.001) / PATH_STEPS.to_f32() }
+
+fn Force.push(force: Force, place: geo.Vec3) -> geo.Vec3 {
+    let way = force.at.sub(place)
+    let far = way.length()
+    if far >= force.reach || far < 0.0001 { return geo.Vec3.ZERO }
+    let fades = 1.0 - far / force.reach
+    let round = vec3(-way.z, 0.0, way.x).scale(1.0 / std.f32.max(vec3(way.x, 0.0, way.z).length(), 0.0001))
+    way.scale(force.pull * fades / far).add(round.scale(force.turn * fades))
+}
+
+/// Where a particle is `age` seconds after it began a leg, and how fast it flies there.
+fn Particles.flies(how: Particles, leg: Leg, age: f32) -> (geo.Vec3, geo.Vec3) {
+    if leg.rests { return (leg.from_, geo.Vec3.ZERO) }
+    if how.forced() {
+        let (at, speed, left) = (leg.from_, leg.speed, age)
+        let step = how.path_step()
+        for _ in 0..PATH_STEPS {
+            if left <= 0.0 { break }
+            let part = std.f32.min(step, left)
+            speed = speed.add(how.pull.add(how.force.push(at)).add(how.force_too.push(at)).scale(part)).scale(std.f32.exp(-how.drag * part))
+            at = at.add(speed.scale(part))
+            left -= part
+        }
+        return (at, speed)
+    }
+    let slows = how.drag > 0.001
+    let held = if slows { (1.0 - std.f32.exp(-how.drag * age)) / how.drag } else { age }
+    let pulled = if slows { (age - held) / how.drag } else { 0.5 * age * age }
+    (leg.from_.add(leg.speed.scale(held)).add(how.pull.scale(pulled)), leg.speed.scale(std.f32.exp(-how.drag * age)).add(how.pull.scale(held)))
+}
+
+/// The shapes in a part of the world that particles can meet. Shapes on bones are not among them.
+fn Scene.grounds(me: Scene, room: geo.Aabb) -> Vec<Floor> {
+    let found: Vec<Floor> = []
+    for i in 0..me.entries.len() {
+        let one = me.entries[i]
+        if !one.alive || one.strings is .Some(_) { continue }
+        let geometry = if one.what is .Mesh { geometry, .. } { geometry } else { continue }
+        if !me.geometry_places.has(geometry.index, geometry.age) || me.geometries[geometry.index.to_u64()].empty() { continue }
+        let node = Node { index: i.to_u32(), age: one.age }
+        if !me.shown(node) || me.trails_of(node) { continue }
+        let place = me.shape_place(node)
+        let mesh = me.geometries[geometry.index.to_u64()]
+        let own = geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }.moved(place)
+        if !touch(own, room) || place.basis.determinant() == 0.0 { continue }
+        found.push(Floor { room: own, place, back: place.inverse(), geometry: geometry.index.to_u64() })
+    }
+    found
+}
+
+fn touch(a: geo.Aabb, b: geo.Aabb) -> bool {
+    let (c, d) = (a.end(), b.end())
+    a.at.x <= d.x && a.at.y <= d.y && a.at.z <= d.z && b.at.x <= c.x && b.at.y <= c.y && b.at.z <= c.z
+}
+
+/// The first shape on the way of a leg.
+fn Scene.lands(mut me: Scene, how: Particles, leg: Leg, grounds: Vec<Floor>) -> Option<Landing> {
+    let straight = !how.forced() && how.drag <= 0.001 && how.pull == geo.Vec3.ZERO
+    let steps: u32 = if straight { 1 } else { PATH_STEPS }
+    let points: Vec<geo.Vec3> = [leg.from_]
+    let room = geo.Aabb { at: leg.from_ }
+    for k in 1..steps + 1 { let at = how.flies(leg, leg.life * k.to_f32() / steps.to_f32()).0; room = room.expand(at); points.push(at) }
+    let near: Vec<u64> = []
+    for i in 0..grounds.len() { if touch(grounds[i].room, room) { near.push(i) } }
+    if near.is_empty() { return .None }
+    for k in 0..steps.to_u64() {
+        let way = points[k + 1].sub(points[k])
+        let long = way.length()
+        if long < 0.000001 { continue }
+        let line = geo.Ray { from_: points[k], way: way.scale(1.0 / long) }
+        let best: Option<(f32, geo.Vec3)> = Option.None
+        for i in near {
+            let before = if best is .Some(hit) { hit.0 } else { long }
+            if (line.meets_box(grounds[i].room) ?? std.f32.INFINITY) > before { continue }
+            let back = grounds[i].back
+            let met = me.meets_mesh(grounds[i].geometry, geo.Ray { from_: back.apply(line.from_), way: back.basis.apply(line.way) }, before) ?? continue
+            if met.distance <= before { best = .Some((met.distance, back.basis.transposed().apply(met.normal).normalized())) }
+        }
+        if best is .Some((far, normal)) {
+            // The way is bent between two points: look for the moment in which it comes through the surface.
+            let (low, high) = (leg.life * k.to_f32() / steps.to_f32(), leg.life * (k + 1).to_f32() / steps.to_f32())
+            let side = points[k + 1].sub(line.at(far)).dot(normal)
+            for _ in 0..if straight { 0u32 } else { 12 } {
+                let middle = (low + high) * 0.5
+                if how.flies(leg, middle).0.sub(line.at(far)).dot(normal) * side > 0.0 { high = middle } else { low = middle }
+            }
+            let age = if straight { leg.life * far / long } else { (low + high) * 0.5 }
+            return .Some(Landing { at: how.flies(leg, age).0, normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, age, speed: how.flies(leg, age).1 })
+        }
+    }
+    .None
+}
+
+/// The whole way of a particle in legs, and where it ends.
+fn Scene.way_of(mut me: Scene, how: Particles, first: Leg, grounds: Vec<Floor>) -> (Vec<Leg>, Later) {
+    let legs: Vec<Leg> = []
+    let leg = first
+    for bounce in 0..MOST_BOUNCES + 1 {
+        let hit = me.lands(how, leg, grounds) ?? {
+            legs.push(leg)
+            return (move legs, Later { time: leg.age + leg.life, at: how.flies(leg, leg.life).0, up: geo.Vec3.UP })
+        }
+        let left = leg.life - hit.age
+        legs.push(Leg { from_: leg.from_, speed: leg.speed, age: leg.age, life: std.f32.max(hit.age, 0.0001) })
+        let at = hit.at.add(hit.normal.scale(0.004))
+        let end = leg.age + hit.age
+        if how.meets == .Ends || left < 0.001 { return (move legs, Later { time: end, at, up: hit.normal }) }
+        let into = hit.normal.scale(hit.speed.dot(hit.normal))
+        let after = hit.speed.sub(into).scale(0.5 + 0.5 * how.bounce).sub(into.scale(how.bounce))
+        if how.meets == .Rests || bounce == MOST_BOUNCES || after.length() < TOO_SLOW {
+            legs.push(Leg { from_: at, speed: lies_along(hit.speed, hit.normal), age: end, life: left, rests: true })
+            return (move legs, Later { time: end + left, at, up: hit.normal })
+        }
+        leg = Leg { from_: at, speed: after, age: end, life: left }
+    }
+    (move legs, Later { time: first.age + first.life, at: first.from_, up: geo.Vec3.UP })
+}
+
+/// The way of a speed along a surface, one metre long.
+fn lies_along(speed: geo.Vec3, normal: geo.Vec3) -> geo.Vec3 {
+    let flat = speed.sub(normal.scale(speed.dot(normal)))
+    if flat.length() > 0.0001 { return flat.normalized() }
+    normal.cross(if std.f32.abs(normal.x) > 0.9 { geo.Vec3.BACK } else { geo.Vec3.RIGHT }).normalized()
+}
+
+/// The same way on the card. A row that lies has a life below 0.
+const PATH_TEXT: str = "uniform vec3 pull;
+uniform float drag;
+uniform vec4 force_at;
+uniform vec4 force_too_at;
+uniform vec4 forces;
+uniform float path_step;
+vec3 pushes(vec4 at, vec2 much, vec3 place) {
+    vec3 way = at.xyz - place;
+    float far = length(way);
+    if (far >= at.w || far < 0.0001) return vec3(0.0);
+    vec3 round_it = vec3(-way.z, 0.0, way.x) / max(length(way.xz), 0.0001);
+    return (way * much.x / far + round_it * much.y) * (1.0 - far / at.w);
+}
+void flies(vec3 from, float age, bool rests, inout vec3 speed, out vec3 place) {
+    place = from;
+    if (rests) return;
+    if (force_at.w > 0.0 || force_too_at.w > 0.0) {
+        float left = age;
+        for (int i = 0; i < 24; i++) {
+            if (left <= 0.0) break;
+            float part = min(path_step, left);
+            speed = (speed + (pull + pushes(force_at, forces.xy, place) + pushes(force_too_at, forces.zw, place)) * part) * exp(-drag * part);
+            place += speed * part;
+            left -= part;
+        }
+        return;
+    }
+    float held = drag > 0.001 ? (1.0 - exp(-drag * age)) / drag : age;
+    float pulled = drag > 0.001 ? (age - held) / drag : 0.5 * age * age;
+    place = from + speed * held + pull * pulled;
+    speed = speed * exp(-drag * age) + pull * held;
+}
+"

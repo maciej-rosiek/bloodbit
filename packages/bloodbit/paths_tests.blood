@@ -1,0 +1,107 @@
+namespace bloodbit
+
+fn yard_with_roof() -> Scene {
+    let scene = Scene { sky: .None }
+    let _ = scene.box(20.0, 1.0, 20.0, at: vec3(0.0, -0.5, 0.0))
+    let _ = scene.box(4.0, 0.2, 4.0, at: vec3(0.0, 3.0, 0.0))
+    scene
+}
+
+fn row(scene: Scene, cloud: u64, i: u64) -> Vec<f32> { scene.clouds[cloud].numbers[i * stage.INSTANCE..(i + 1) * stage.INSTANCE].to_vec() }
+
+fn ends_at(scene: Scene, cloud: u64, i: u64) -> geo.Vec3 {
+    let one = row(scene, cloud, i)
+    let leg = Leg { from_: vec3(one[3], one[7], one[11]), speed: vec3(one[0], one[4], one[8]), age: 0.0, life: std.f32.abs(one[LIFE]), rests: one[LIFE] < 0.0 }
+    scene.clouds[cloud].how.flies(leg, leg.life).0
+}
+
+test "rain ends at the roof, and beside it at the ground" {
+    let scene = yard_with_roof()
+    let rain = scene.particles(at: vec3(0.0, 8.0, 0.0), turn: vec3(PI, 0.0, 0.0), rate: 0.0, speed: 10.0, differ: 0.0, angle: 0.0, life: 3.0, area: vec3(8.0, 0.0, 8.0), meets: .Ends)
+    scene.burst(rain, 300)
+    let dry: u32 = 0
+    for i in 0..300 {
+        let at = ends_at(scene, 0, i)
+        let under = std.f32.abs(at.x) < 2.0 && std.f32.abs(at.z) < 2.0
+        if under { dry += 1 }
+        assert std.f32.abs(at.y - (if under { 3.1 } else { 0.0 })) < 0.01
+    }
+    assert dry > 5
+    for _ in 0..90 { scene.advance(0.01) }
+    assert scene.flying(rain) == 0
+}
+
+test "sparks bounce lower each time and then lie on the ground" {
+    let scene = yard_with_roof()
+    let sparks = scene.particles(at: vec3(6.0, 1.0, 0.0), rate: 0.0, speed: 1.0, differ: 0.0, angle: 0.5, life: 4.0, pull: vec3(0.0, -9.8, 0.0), meets: .Bounces, bounce: 0.5)
+    scene.burst(sparks, 1)
+    let rows = scene.clouds[0].numbers.len() / stage.INSTANCE
+    assert rows >= 3 && rows <= 6
+    for i in 1..rows {
+        assert std.f32.abs(ends_at(scene, 0, i - 1).y) < 0.02
+        assert std.f32.abs(row(scene, 0, i - 1)[BORN] + row(scene, 0, i - 1)[LIFE] - row(scene, 0, i)[BORN]) < 0.001
+        if i > 1 && i + 1 < rows { assert row(scene, 0, i)[4] < row(scene, 0, i - 1)[4] }
+    }
+    assert row(scene, 0, rows - 1)[LIFE] < 0.0
+    for _ in 0..350 { scene.advance(0.01); assert scene.flying(sparks) == 1 }
+    for _ in 0..60 { scene.advance(0.01) }
+    assert scene.flying(sparks) == 0
+}
+
+test "with the wind of a force and the drag of the air they still end at the ground" {
+    let scene = yard_with_roof()
+    let leaves = scene.particles(
+        at: vec3(6.0, 2.0, 0.0), rate: 0.0, speed: 1.0, angle: 3.0, life: 8.0, drag: 1.0, pull: vec3(0.0, -2.0, 0.0), meets: .Rests
+        force: Force { at: vec3(6.0, 1.0, 0.0), reach: 4.0, pull: 1.0, turn: 4.0 }
+    )
+    scene.burst(leaves, 40)
+    let lie: u32 = 0
+    for i in 0..scene.clouds[0].numbers.len() / stage.INSTANCE { if row(scene, 0, i)[LIFE] < 0.0 { lie += 1; assert std.f32.abs(row(scene, 0, i)[7]) < 0.02 } }
+    assert lie > 30
+}
+
+test "a rocket ends in sparks where and when it ends" {
+    let scene = Scene { sky: .None }
+    let sparks = scene.particles(rate: 0.0, life: 1.0, differ: 0.0, angle: PI)
+    let rocket = scene.particles(rate: 0.0, life: 0.5, differ: 0.0, angle: 0.0, speed: 10.0, then: sparks, then_count: 25)
+    scene.burst(rocket, 2)
+    for _ in 0..49 { scene.advance(0.01) }
+    assert scene.flying(sparks) == 0
+    for _ in 0..3 { scene.advance(0.01) }
+    assert scene.flying(rocket) == 0 && scene.flying(sparks) == 50
+    assert std.f32.abs(row(scene, 0, 0)[7] - 5.0) < 0.001 && std.f32.abs(row(scene, 0, 0)[BORN] - 0.5) < 0.001
+}
+
+test "a trail follows the blade, ends with its life and goes with its node" {
+    let scene = Scene { sky: .None }
+    let shown = Shown {}
+    let to = stage.Stage {}
+    let sword = scene.group()
+    let trail = scene.trail(sword, at: vec3(0.0, 0.2, 0.0), tip: vec3(0.0, 1.0, 0.0), life: 0.2)
+    for i in 0..30 {
+        scene.advance(0.01)
+        scene.move_to(sword, vec3(i.to_f32() * 0.1, 0.0, 0.0))
+        scene.set_stage(mut shown, mut to)
+    }
+    assert scene.trail_length(trail) > 1.95 && scene.trail_length(trail) < 2.15
+    let mesh = scene.geometries[scene.traces[0].geometry.index.to_u64()]
+    assert std.f32.abs(mesh.high.x - 2.9) < 0.001 && std.f32.abs(mesh.low.y - 0.2) < 0.2 && std.f32.abs(mesh.high.y - 1.0) < 0.001
+    assert scene.cast(geo.Ray { from_: vec3(2.0, 0.9, 5.0), way: geo.Vec3.FORWARD }) is .None
+    scene.remove(sword)
+    for _ in 0..30 { scene.advance(0.01); scene.set_stage(mut shown, mut to) }
+    assert !scene.alive(trail) && scene.traces.is_empty()
+}
+
+test "a trail by length keeps its length, and a slow node leaves none" {
+    let scene = Scene { sky: .None }
+    let shown = Shown {}
+    let to = stage.Stage {}
+    let wheel = scene.group()
+    let trail = scene.trail(wheel, life: 100.0, length: 1.0, slowest: 5.0)
+    for i in 0..50 { scene.advance(0.01); scene.move_to(wheel, vec3(i.to_f32() * 0.1, 0.0, 0.0)); scene.set_stage(mut shown, mut to) }
+    assert scene.trail_length(trail) >= 1.0 && scene.trail_length(trail) < 1.15
+    let where_ = scene.position(wheel)
+    for i in 0..50 { scene.advance(0.01); scene.move_to(wheel, where_.add(vec3(i.to_f32() * 0.01, 0.0, 0.0))); scene.set_stage(mut shown, mut to) }
+    let last = scene.traces[0].tracks.len()
+    assert scene.traces[0].tracks[last - 1].gap
+}

@@ -1,0 +1,191 @@
+/// The trace that a sword, a rocket or a tyre leaves behind it.
+namespace bloodbit
+
+/// How a trace looks and how long it stays; the labels of `Scene.trail`.
+@derive(Copy, std.Show, papers.Kept) pub struct Trail {
+    /// One edge of the trace, from the middle of the node and turned with it: where the blade begins.
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    /// The other edge: the point of the blade. When both are the same place, the trace is `width` wide and looks at the camera.
+    pub tip: geo.Vec3 = geo.Vec3.ZERO
+    pub width: f32 = 0.1
+    /// After so many seconds a place of the trace is gone.
+    pub life: f32 = 0.4
+    /// Not longer than so many metres. With 0 only the time counts.
+    pub length: f32 = 0.0
+    /// Its end is so many times as wide as its start.
+    pub narrows: f32 = 0.0
+    @papers.Kept(how: "colour") pub colour: u32 = WHITE
+    @papers.Kept(how: "colour") pub colour_end: u32 = WHITE
+    pub alpha: f32 = 0.8
+    pub alpha_end: f32 = 0.0
+    /// Above 1 it glows with `Scene.bloom`.
+    pub energy: f32 = 1.0
+    /// Adds its light to what is behind, for fire and magic.
+    pub add: bool = false
+    /// Slower than this many metres each second the node leaves nothing.
+    pub slowest: f32 = 0.0
+    pub draws: bool = true
+}
+
+/// Where the two edges were at a time. `gap`: no trace goes from the place before to this one.
+@derive(Copy, papers.Kept) struct Track { time: f32, a: geo.Vec3, b: geo.Vec3, gap: bool = false }
+
+@derive(papers.Kept) struct Trace { node: Node, follows: Node, how: Trail, geometry: Geometry, tracks: Vec<Track> = [], empty: bool = true }
+
+/// Between two pictures the trace bends in so many parts, so that a fast blade draws a bow and no corners.
+const BENDS: u64 = 4
+
+fn trail_text(add: bool) -> str {
+    let modes = if add { ", blend_add" } else { "" }
+    "shader_type spatial;
+render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled, skip_vertex_transform$modes;
+uniform float energy;
+uniform float faces;
+void vertex() {
+    vec3 here = (VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+    if (faces > 0.5) {
+        vec3 side = cross(mat3(VIEW_MATRIX) * NORMAL, engine_parallel ? vec3(0.0, 0.0, 1.0) : -here);
+        here += (length(side) > 0.000001 ? normalize(side) : vec3(1.0, 0.0, 0.0)) * UV.x;
+    }
+    VERTEX = here;
+    NORMAL = vec3(0.0, 0.0, 1.0);
+}
+void fragment() {
+    ALBEDO = COLOR.rgb * energy;
+    ALPHA = COLOR.a;
+}
+"
+}
+
+fn Trail.skin(how: Trail, version: u32) -> Skin { Skin { text: trail_text(how.add), numbers: [("energy", [how.energy]), ("faces", [if how.at == how.tip { 1.0 } else { 0.0 }])], version } }
+
+/// A trace behind a node. When that node is gone, the trace fades and goes too.
+pub fn Scene.trail(mut me: Scene, follows: Node, how: Trail = Trail {}) -> Node {
+    if !me.alive(follows) { let _ = me.mine(follows, "trail"); return Node.NONE }
+    let geometry = me.geometry(stage.quad(0.0, 0.0))
+    let node = me.owner(geometry, me.skin(how.skin(1)))
+    me.entries[node.index.to_u64()].shadow = false
+    me.traces.push(Trace { node, follows, how, geometry })
+    me.show(node, false)
+    node
+}
+
+/// Another look for a trace, also in every turn: `draws` false ends it, and what is there fades.
+pub fn Scene.set_trail(mut me: Scene, node: Node, how: Trail) {
+    for i in 0..me.traces.len() {
+        if me.traces[i].node != node { continue }
+        me.traces[i].how = how
+        let material = if me.entries[me.row(node)].what is .Mesh { material, .. } { material } else { return }
+        me.skins[material.index.to_u64()] = how.skin(me.skins[material.index.to_u64()].version + 1)
+        return
+    }
+    me.trouble("`set_trail` got a node that is no trail")
+}
+
+/// How long a trace is now, in metres.
+pub fn Scene.trail_length(me: Scene, node: Node) -> f32 {
+    for one in me.traces { if one.node == node { return one.long() } }
+    0.0
+}
+
+fn Trace.long(me: Trace) -> f32 {
+    let sum: f32 = 0.0
+    for i in 1..me.tracks.len() { if !me.tracks[i].gap { sum += me.tracks[i].b.distance_to(me.tracks[i - 1].b) } }
+    sum
+}
+
+fn Scene.trails_of(me: Scene, node: Node) -> bool {
+    for one in me.traces { if one.node == node { return true } }
+    false
+}
+
+/// Notes where the nodes are in this picture and makes the shapes of the traces.
+fn Scene.draw_trails(mut me: Scene) {
+    if me.traces.is_empty() { return }
+    let gone: Vec<Node> = []
+    for i in 0..me.traces.len() {
+        let (node, follows, geometry) = (me.traces[i].node, me.traces[i].follows, me.traces[i].geometry)
+        if !me.alive(node) { continue }
+        let there = me.alive(follows)
+        if there { let place = me.world(follows); let seen = me.shown(follows); let now = me.time; me.traces[i].note(place, now, seen) }
+        me.traces[i].forget(me.time)
+        if !there && me.traces[i].tracks.len() < 2 { gone.push(node); continue }
+        let mesh = me.traces[i].mesh(me.time)
+        let empty = mesh.empty()
+        if empty && me.traces[i].empty { continue }
+        me.traces[i].empty = empty
+        me.show(node, !empty)
+        if !empty { me.reshape(geometry, move mesh) }
+    }
+    for node in gone { me.remove(node) }
+    me.traces = [one.clone() for one in me.traces if me.alive(one.node)]
+}
+
+fn Trace.note(mut me: Trace, place: geo.Transform, now: f32, seen: bool) {
+    let track = Track { time: now, a: place.apply(me.how.at), b: place.apply(me.how.tip) }
+    let count = me.tracks.len()
+    if count > 0 && me.tracks[count - 1].time >= now { track.gap = me.tracks[count - 1].gap; me.tracks[count - 1] = track; return }
+    if count > 0 {
+        let fast = track.b.distance_to(me.tracks[count - 1].b) / (now - me.tracks[count - 1].time)
+        track.gap = !seen || !me.how.draws || fast < me.how.slowest
+    }
+    me.tracks.push(track)
+}
+
+fn Trace.forget(mut me: Trace, now: f32) {
+    let first: u64 = 0
+    while first + 1 < me.tracks.len() && now - me.tracks[first + 1].time > me.how.life { first += 1 }
+    if me.how.length > 0.0 {
+        let long: f32 = 0.0
+        let i = me.tracks.len()
+        while i > first + 1 {
+            i -= 1
+            if me.tracks[i].gap { continue }
+            long += me.tracks[i].b.distance_to(me.tracks[i - 1].b)
+            if long > me.how.length { first = std.num.max(first, i - 1); break }
+        }
+    }
+    if first > 0 { me.tracks = [me.tracks[i] for i in first..me.tracks.len()] }
+    if me.tracks.len() == 1 && now - me.tracks[0].time > me.how.life { me.tracks = [] }
+}
+
+fn bend(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3, t: f32) -> geo.Vec3 {
+    let (u, v) = (c.sub(a).scale(0.5), d.sub(b).scale(0.5))
+    let (t2, t3) = (t * t, t * t * t)
+    b.scale(2.0 * t3 - 3.0 * t2 + 1.0).add(u.scale(t3 - 2.0 * t2 + t)).add(c.scale(3.0 * t2 - 2.0 * t3)).add(v.scale(t3 - t2))
+}
+
+fn Trace.mesh(me: Trace, now: f32) -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    let how = me.how
+    let faces = how.at == how.tip
+    let (start, end) = (geo.hex(how.colour).with_a(how.alpha), geo.hex(how.colour_end).with_a(how.alpha_end))
+    let count = me.tracks.len()
+    let past = me.long()
+    for i in 1..count {
+        if me.tracks[i].gap { continue }
+        let (one, two) = (me.tracks[i - 1], me.tracks[i])
+        let before = if i > 1 && !one.gap { me.tracks[i - 2] } else { one }
+        let after = if i + 1 < count && !me.tracks[i + 1].gap { me.tracks[i + 1] } else { two }
+        let piece = two.b.distance_to(one.b)
+        for k in 0..BENDS + 1 {
+            let t = k.to_f32() / BENDS.to_f32()
+            let a = bend(before.a, one.a, two.a, after.a, t)
+            let b = bend(before.b, one.b, two.b, after.b, t)
+            let old = (now - mix(one.time, two.time, t)) / how.life
+            if how.length > 0.0 { old = std.f32.max(old, (past - piece * t) / how.length) }
+            old = clamp(old, 0.0, 1.0)
+            let colour = start.lerp(end, old)
+            let wide = mix(1.0, how.narrows, old)
+            let along = bend(before.b, one.b, two.b, after.b, std.f32.min(t + 0.05, 1.0)).sub(bend(before.b, one.b, two.b, after.b, std.f32.max(t - 0.05, 0.0)))
+            let first = mesh.corners()
+            let edge = if faces { a } else { b.lerp(a, wide) }
+            let _ = mesh.corner(stage.Corner { place: edge, normal: along, colour, uv: geo.vec2(-how.width * 0.5 * wide, old) })
+            let _ = mesh.corner(stage.Corner { place: b, normal: along, colour, uv: geo.vec2(how.width * 0.5 * wide, old) })
+            if k > 0 { mesh.triangle(first - 2, first - 1, first + 1); mesh.triangle(first - 2, first + 1, first) }
+        }
+        past -= piece
+    }
+    if faces && !mesh.empty() { let room = vec3(how.width, how.width, how.width); mesh.low = mesh.low.sub(room); mesh.high = mesh.high.add(room) }
+    mesh
+}

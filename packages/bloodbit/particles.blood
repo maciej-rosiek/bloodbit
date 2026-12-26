@@ -47,10 +47,22 @@ namespace bloodbit
     pub spin: f32 = 0.0
     /// Makes them longer along their way: so many times their size for each metre a second.
     pub stretch: f32 = 0.0
+    /// What they do where they meet the shapes of the scene, as these stand when a particle is born: rain `.Ends` at a roof, sparks take `.Bounces`.
+    pub meets: Meets = Meets.Through
+    /// How much of the speed a bounce keeps.
+    pub bounce: f32 = 0.5
+    /// Places that pull them, push them or turn them round. They stand still.
+    pub force: Force = Force {}
+    pub force_too: Force = Force {}
+    /// Particles that begin where one of these ends, `then_count` of them: a drop that splashes, a rocket that ends in sparks. Most often they have the rate 0.
+    pub then: Node = Node.NONE
+    pub then_count: u32 = 8
+    /// A shape in the place of the picture, for leaves, shells and stones. It has light and tumbles with `spin`; `alpha`, `add`, `soft` and `stretch` do not count for it.
+    pub shape: Geometry = Geometry.NONE
 }
 
 /// The particles of one node. `numbers` has 20 for each, in the places of an instance.
-@derive(papers.Kept) struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false }
+@derive(papers.Kept) struct Cloud { node: Node, how: Particles, material: Material, numbers: Vec<f32> = [], later: Vec<Later> = [], next: u64 = 0, owed: f32 = 0.0, chance: u32, version: u32 = 1, low: geo.Vec3 = geo.Vec3.INF, high: geo.Vec3 = geo.Vec3.LOWEST, last: f32 = 0.0, alive: bool = true, begun: bool = false }
 
 const BORN: u64 = 2
 const LIFE: u64 = 6
@@ -61,9 +73,7 @@ fn particle_text(add: bool, soft: bool) -> str {
     let softer = if soft { "    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, max(texture(depths, SCREEN_UV).r, 0.0000001), 1.0);\n    cover *= clamp((VERTEX.z - behind.z / behind.w) / soft, 0.0, 1.0);\n" } else { "" }
     "shader_type spatial;
 render_mode unshaded, shadows_disabled, depth_draw_never, cull_disabled, skip_vertex_transform$modes;
-uniform vec3 pull;
-uniform float drag;
-uniform vec4 sheet;
+${PATH_TEXT}uniform vec4 sheet;
 uniform float stretch;
 uniform float energy;
 uniform float soft;
@@ -73,21 +83,23 @@ ${depths}void vertex() {
     vec3 sizes = MODEL_MATRIX[1].xyz;
     vec3 times = MODEL_MATRIX[2].xyz;
     float age = engine_moment.x - times.x;
-    float part = age / times.y;
-    float held = drag > 0.001 ? (1.0 - exp(-drag * age)) / drag : age;
-    float pulled = drag > 0.001 ? (age - held) / drag : 0.5 * age * age;
-    vec3 place = (VIEW_MATRIX * vec4(MODEL_MATRIX[3].xyz + speed * held + pull * pulled, 1.0)).xyz;
-    vec3 now = mat3(VIEW_MATRIX) * (speed * exp(-drag * age) + pull * held);
-    float turn = times.z * 6.2831853 + sizes.z * age;
+    float part = age / abs(times.y);
+    float phases = floor(times.z);
+    float whole = mix(floor(phases / 256.0), mod(phases, 256.0), part) / 255.0;
+    vec3 place;
+    flies(MODEL_MATRIX[3].xyz, age, times.y < 0.0, speed, place);
+    place = (VIEW_MATRIX * vec4(place, 1.0)).xyz;
+    vec3 now = times.y < 0.0 ? vec3(0.0) : mat3(VIEW_MATRIX) * speed;
+    float turn = fract(times.z) * 6.2831853 + sizes.z * age;
     vec2 side = vec2(cos(turn), sin(turn));
     float longer = 1.0;
     if (stretch > 0.0 && length(now.xy) > 0.0001) { side = normalize(now.xy); longer += stretch * length(now.xy); }
     vec2 corner = VERTEX.xy * mix(sizes.x, sizes.y, part) * vec2(longer, 1.0);
-    float frame = floor(clamp(part, 0.0, 0.9999) * sheet.x * sheet.y);
+    float frame = floor(clamp(whole, 0.0, 0.9999) * sheet.x * sheet.y);
     UV = (UV + vec2(mod(frame, sheet.x), floor(frame / sheet.x))) / sheet.xy;
     UV2 = VERTEX.xy * 2.0;
     COLOR = mix(COLOR, INSTANCE_CUSTOM, part);
-    COLOR.a *= min(part * 12.0, 1.0);
+    COLOR.a *= min(whole * 12.0, 1.0);
     VERTEX = place + vec3(side * corner.x + vec2(-side.y, side.x) * corner.y, 0.0);
     if (part < 0.0 || part >= 1.0) POSITION = vec4(2.0, 2.0, 0.0, 1.0);
 }
@@ -100,17 +112,59 @@ ${softer}    ALBEDO = paint.rgb * energy;
 "
 }
 
+/// Shapes in the place of pictures. In the air they tumble round the axis across their way; where they lie, they turn flat to the ground.
+const CHIPS: str = "shader_type spatial;
+render_mode skip_vertex_transform;
+${PATH_TEXT}uniform float roughness;
+void vertex() {
+    vec3 speed = MODEL_MATRIX[0].xyz;
+    vec3 sizes = MODEL_MATRIX[1].xyz;
+    vec3 times = MODEL_MATRIX[2].xyz;
+    float age = engine_moment.x - times.x;
+    float part = age / abs(times.y);
+    bool rests = times.y < 0.0;
+    vec3 along = rests ? speed : vec3(speed.x, 0.0, speed.z);
+    along = length(along) > 0.0001 ? normalize(along) : vec3(0.0, 0.0, 1.0);
+    vec3 side = abs(along.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), along));
+    vec3 up = cross(along, side);
+    float turn = fract(times.z) * 6.2831853;
+    if (turn > 3.1415927) turn -= 6.2831853;
+    turn = rests ? turn * exp(-10.0 * age) : turn + sizes.z * age;
+    vec3 high = up * cos(turn) + along * sin(turn);
+    mat3 stands = mat3(side, high, cross(side, high));
+    vec3 place;
+    flies(MODEL_MATRIX[3].xyz, age, rests, speed, place);
+    float size = part < 0.0 || part >= 1.0 ? 0.0 : mix(sizes.x, sizes.y, part);
+    COLOR = mix(COLOR, INSTANCE_CUSTOM, clamp(part, 0.0, 1.0));
+    VERTEX = (VIEW_MATRIX * vec4(place + stands * VERTEX * size, 1.0)).xyz;
+    NORMAL = normalize(mat3(VIEW_MATRIX) * stands * NORMAL);
+}
+void fragment() {
+    ALBEDO = COLOR.rgb;
+    ROUGHNESS = roughness;
+}
+"
+
 fn Particles.skin(how: Particles, version: u32) -> Skin {
     let pictures: Vec<(str, Texture)> = []
     if how.picture != Texture.NONE { pictures.push(("picture", how.picture)) }
     let numbers: Vec<(str, Vec<f32>)> = [
         ("pull", [how.pull.x, how.pull.y, how.pull.z])
         ("drag", [how.drag])
+        ("force_at", [how.force.at.x, how.force.at.y, how.force.at.z, how.force.reach])
+        ("force_too_at", [how.force_too.at.x, how.force_too.at.y, how.force_too.at.z, how.force_too.reach])
+        ("forces", [how.force.pull, how.force.turn, how.force_too.pull, how.force_too.turn])
+        ("path_step", [how.path_step()])
         ("sheet", [how.across.to_f32(), how.down.to_f32(), if how.picture == Texture.NONE { 1.0 } else { 0.0 }, 0.0])
         ("stretch", [how.stretch])
         ("energy", [how.energy])
         ("soft", [how.soft])
     ]
+    if how.shape != Geometry.NONE {
+        numbers.truncate(6)
+        numbers.push(("roughness", [0.8]))
+        return Skin { text: CHIPS.clone(), numbers: move numbers, version }
+    }
     Skin { text: particle_text(how.add, how.soft > 0.0), numbers: move numbers, pictures: move pictures, version }
 }
 
@@ -141,7 +195,8 @@ pub fn Scene.set_particles(mut me: Scene, node: Node, how: Particles) {
 pub fn Scene.burst(mut me: Scene, node: Node, count: u32) {
     let at = me.cloud_of(node, "burst") ?? return
     let place = me.world(node)
-    for _ in 0..count { me.clouds[at].born(place, me.time) }
+    let grounds = me.grounds_of(at, place)
+    for _ in 0..count { me.born(at, place, me.time, grounds) }
 }
 
 /// How many particles of a node fly now.
@@ -149,7 +204,10 @@ pub fn Scene.flying(me: Scene, node: Node) -> u32 {
     let at = me.cloud(node) ?? return 0
     let numbers = me.clouds[at].numbers
     let count: u32 = 0
-    for i in 0..numbers.len() / stage.INSTANCE { if me.time < numbers[i * stage.INSTANCE + BORN] + numbers[i * stage.INSTANCE + LIFE] { count += 1 } }
+    for i in 0..numbers.len() / stage.INSTANCE {
+        let begins = numbers[i * stage.INSTANCE + BORN]
+        if me.time >= begins && me.time < begins + std.f32.abs(numbers[i * stage.INSTANCE + LIFE]) { count += 1 }
+    }
     count
 }
 
@@ -165,35 +223,76 @@ fn Cloud.luck(mut me: Cloud) -> f32 {
 
 fn Cloud.differs(mut me: Cloud) -> f32 { 1.0 + (me.luck() * 2.0 - 1.0) * me.how.differ }
 
-fn Cloud.born(mut me: Cloud, place: geo.Transform, time: f32) {
+/// How far one gets from its node at most.
+fn Particles.far(how: Particles) -> f32 {
+    let (life, fast) = (how.life * (1.0 + how.differ), how.speed * (1.0 + how.differ))
+    let pull = how.pull.length() + std.f32.abs(how.force.pull) + std.f32.abs(how.force.turn) + std.f32.abs(how.force_too.pull) + std.f32.abs(how.force_too.turn)
+    fast * life + pull * life * life * 0.5
+}
+
+fn Scene.grounds_of(me: Scene, at: u64, place: geo.Transform) -> Vec<Floor> {
+    let how = me.clouds[at].how
+    if how.meets == .Through { return [] }
+    me.grounds(geo.Aabb { at: how.area.neg(), size: how.area.scale(2.0) }.moved(place).grow(how.far()))
+}
+
+fn Scene.born(mut me: Scene, at: u64, place: geo.Transform, time: f32, grounds: Vec<Floor>) {
+    let how = me.clouds[at].how
+    let first = me.clouds[at].first_leg(place, time)
+    let (legs, end) = if how.meets == .Through { (Vec.filled(1, first), Later { time: time + first.life, at: if how.then == Node.NONE { first.from_ } else { how.flies(first, first.life).0 }, up: geo.Vec3.UP }) } else { me.way_of(how, first, grounds) }
+    me.clouds[at].write(first, legs, me.time)
+    if how.then != Node.NONE { me.clouds[at].later.push(end) }
+}
+
+fn Cloud.first_leg(mut me: Cloud, place: geo.Transform, time: f32) -> Leg {
     let how = me.how
     let round = me.luck() * TAU
     let up = cos(how.angle * std.f32.sqrt(me.luck()))
     let out = std.f32.sqrt(std.f32.max(1.0 - up * up, 0.0))
     let speed = place.basis.apply(vec3(cos(round) * out, up, sin(round) * out)).normalized().scale(how.speed * me.differs())
     let from_ = place.apply(vec3((me.luck() * 2.0 - 1.0) * how.area.x, (me.luck() * 2.0 - 1.0) * how.area.y, (me.luck() * 2.0 - 1.0) * how.area.z))
-    let life = std.f32.max(how.life * me.differs(), 0.001)
+    Leg { from_, speed, age: time, life: std.f32.max(how.life * me.differs(), 0.001) }
+}
+
+/// Writes the legs of one particle. Its size and its colours change over its whole life, so each leg gets its part of them.
+fn Cloud.write(mut me: Cloud, first: Leg, legs: Vec<Leg>, now: f32) {
+    let how = me.how
     let size = me.differs()
     let spin = how.spin * (me.luck() * 2.0 - 1.0)
     let turn = me.luck()
     let start = geo.hex(how.colour).with_a(how.alpha).to_linear()
     let end = geo.hex(how.colour_end).with_a(how.alpha_end).to_linear()
-    let row: [f32; 20] = [speed.x, how.size * size, time, from_.x, speed.y, how.size_end * size, life, from_.y, speed.z, spin, turn, from_.z, start.r, start.g, start.b, start.a, end.r, end.g, end.b, end.a]
-    let rows = me.numbers.len() / stage.INSTANCE
-    if me.next >= rows { me.next = 0 }
-    let old = me.next * stage.INSTANCE
-    if rows == 0 || time < me.numbers[old + BORN] + me.numbers[old + LIFE] { for number in row { me.numbers.push(number) } } else {
-        for i in 0..stage.INSTANCE { me.numbers[old + i] = row[i] }
-        me.next += 1
+    for leg in legs {
+        let (a, b) = ((leg.age - first.age) / first.life, std.f32.min((leg.age - first.age + leg.life) / first.life, 1.0))
+        let (one, two) = (start.lerp(end, a), start.lerp(end, b))
+        let round = turn + spin * (leg.age - first.age) / TAU
+        let phases = std.f32.round(a * 255.0) * 256.0 + std.f32.round(b * 255.0)
+        let turned = phases + (round - std.f32.floor(round)) * 0.99
+        me.write_row([
+            leg.speed.x, mix(how.size, how.size_end, a) * size, leg.age, leg.from_.x, leg.speed.y, mix(how.size, how.size_end, b) * size, if leg.rests { -leg.life } else { leg.life }, leg.from_.y
+            leg.speed.z, if leg.rests { 0.0 } else { spin }, turned, leg.from_.z, one.r, one.g, one.b, one.a, two.r, two.g, two.b, two.a
+        ], now)
     }
     me.version += 1
     // Nobody is outside of what the longest way reaches.
-    let reach = speed.length() * life + how.pull.length() * life * life * 0.5 + std.f32.max(how.size, how.size_end) * size * (1.0 + how.stretch * (speed.length() + how.pull.length() * life))
+    let pull = how.pull.length() + std.f32.abs(how.force.pull) + std.f32.abs(how.force.turn) + std.f32.abs(how.force_too.pull) + std.f32.abs(how.force_too.turn)
+    let fast = first.speed.length()
+    let reach = fast * first.life + pull * first.life * first.life * 0.5 + std.f32.max(how.size, how.size_end) * size * (1.0 + how.stretch * (fast + pull * first.life))
     let room = vec3(reach, reach, reach)
-    if time > me.last { me.low = geo.Vec3.INF; me.high = geo.Vec3.LOWEST }
-    me.last = std.f32.max(if time > me.last { 0.0 } else { me.last }, time + life)
-    me.low = me.low.min(from_.sub(room))
-    me.high = me.high.max(from_.add(room))
+    if first.age > me.last { me.low = geo.Vec3.INF; me.high = geo.Vec3.LOWEST }
+    me.last = std.f32.max(if first.age > me.last { 0.0 } else { me.last }, first.age + first.life)
+    me.low = me.low.min(first.from_.sub(room))
+    me.high = me.high.max(first.from_.add(room))
+}
+
+fn Cloud.write_row(mut me: Cloud, row: [f32; 20], now: f32) {
+    let rows = me.numbers.len() / stage.INSTANCE
+    if me.next >= rows { me.next = 0 }
+    let old = me.next * stage.INSTANCE
+    if rows == 0 || now < me.numbers[old + BORN] + std.f32.abs(me.numbers[old + LIFE]) { for number in row { me.numbers.push(number) } } else {
+        for i in 0..stage.INSTANCE { me.numbers[old + i] = row[i] }
+        me.next += 1
+    }
 }
 
 /// Lets new ones be born. The main loop does this before each turn of the game.
@@ -211,6 +310,24 @@ fn Scene.advance_particles(mut me: Scene, seconds: f32) {
         me.clouds[at].owed -= count
         let place = me.world(node)
         // Those of one step are born one after the other, and not in one heap.
-        for k in 0..count.to_u32() { me.clouds[at].born(place, me.time - span * (count - 1.0 - k.to_f32()) / count) }
+        let grounds = me.grounds_of(at, place)
+        for k in 0..count.to_u32() { me.born(at, place, me.time - span * (count - 1.0 - k.to_f32()) / count, grounds) }
+    }
+    for at in 0..me.clouds.len() { if me.clouds[at].alive && !me.clouds[at].later.is_empty() { me.begin_later(at) } }
+}
+
+/// Those that ended until now start the others at their places.
+fn Scene.begin_later(mut me: Scene, at: u64) {
+    let now = [one for one in me.clouds[at].later if one.time <= me.time]
+    if now.is_empty() { return }
+    me.clouds[at].later = [one for one in me.clouds[at].later if one.time > me.time]
+    let how = me.clouds[at].how
+    let to = me.cloud(how.then) ?? return
+    if to == at { me.trouble("particles can not begin the same particles again: `then` must be another node"); return }
+    for one in now {
+        let side = lies_along(geo.Vec3.ZERO, one.up)
+        let place = geo.Transform { basis: geo.Basis { x: side, y: one.up, z: side.cross(one.up) }, origin: one.at }
+        let grounds = me.grounds_of(to, place)
+        for _ in 0..how.then_count { me.born(to, place, one.time, grounds) }
     }
 }

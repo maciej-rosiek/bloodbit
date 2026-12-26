@@ -16,8 +16,8 @@ struct Shown {
     known: std.Map<Kin, u64> = std.Map.new()
     /// The thing of the sky, and the picture on it.
     sky: Option<(u32, Option<u32>)> = Option.None
-    /// For each cloud of particles its thing, the material of it, and the version that it has.
-    clouds: Vec<(u32, u32, u32)> = []
+    /// For each cloud of particles its thing, the material of it, the version that it has, and its mesh.
+    clouds: Vec<(u32, u32, u32, u32)> = []
     dot: Option<u32> = Option.None
     table: Option<Table> = Option.None
     /// The thing with the lines of this turn, and its mesh.
@@ -261,25 +261,28 @@ fn Scene.give_sketch(me: Scene, mut shown: Shown, mut to: stage.Stage) {
 fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for i in 0..me.clouds.len() {
         let cloud = me.clouds[i]
-        if i == shown.clouds.len() { shown.clouds.push((NONE, 0, 0)) }
-        let (thing, skin, version) = shown.clouds[i]
+        if i == shown.clouds.len() { shown.clouds.push((NONE, 0, 0, NONE)) }
+        let (thing, skin, version, mesh) = shown.clouds[i]
         let wanted = if cloud.alive { shown.materials[cloud.material.index.to_u64()].made } else { NONE }
-        if thing != NONE && skin != wanted { to.drop(thing); thing = NONE; version = 0; shown.clouds[i] = (NONE, 0, 0) }
+        let shape = cloud.how.shape
+        let chip = if shape == Geometry.NONE || !me.geometry_places.has(shape.index, shape.age) { NONE } else { shown.meshes[shape.index.to_u64()].0 }
+        if thing != NONE && (skin != wanted || mesh != chip) { to.drop(thing); thing = NONE; version = 0; shown.clouds[i] = (NONE, 0, 0, NONE) }
         if !cloud.alive || version == cloud.version || cloud.numbers.is_empty() { continue }
         if thing == NONE {
-            let square = shown.dot ?? to.mesh(stage.quad(1.0, 1.0))
-            shown.dot = .Some(square)
-            thing = to.thing(stage.Thing { mesh: square, material: wanted, shadow: false })
+            let square = if chip == NONE { shown.dot ?? to.mesh(stage.quad(1.0, 1.0)) } else { chip }
+            if chip == NONE { shown.dot = .Some(square) }
+            thing = to.thing(stage.Thing { mesh: square, material: wanted, shadow: chip != NONE })
         }
         to.set_instances(thing, cloud.numbers.clone())
         to.set_room(thing, .Some(geo.Aabb { at: cloud.low, size: cloud.high.sub(cloud.low) }))
-        shown.clouds[i] = (thing, wanted, cloud.version)
+        shown.clouds[i] = (thing, wanted, cloud.version, chip)
     }
 }
 
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.tidy_shows()
+    me.draw_trails()
     me.give_textures(mut shown, mut to)
     me.give_bones(mut shown, mut to)
     me.give_geometries(mut shown, mut to)
