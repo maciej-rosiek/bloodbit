@@ -1,0 +1,67 @@
+/// Where the aliens are: a small map, and arrows round the middle for those that the player does not see.
+namespace temple
+
+const RING: f32 = 150.0
+/// Aliens that are farther away than this get no arrow.
+const WARNS: f32 = 18.0
+const MOST_ARROWS: u64 = 6
+const DANGER: f32 = 6.0
+
+struct Radar { map: bloodbit.Control, arrows: bloodbit.Control, player: bloodbit.Node, aliens: Vec<bloodbit.Node> }
+
+fn Radar.new(mut app: bloodbit.App, aliens: [Alien], loot: Loot) -> Radar {
+    let player = app.scene.group()
+    let map = app.map(app.menu.panel(.TopRight, 16.0, 6.0), player, 170.0, metres: 34.0, turns: true, ground: 0x14130f, clear: 0.35)
+    let ground: Vec<bloodbit.Stroke> = [bloodbit.Stroke.disc(0.0, 0.0, EDGE + 1.0, 0x4a4334, 0.35)]
+    for (x, z, wide) in WALLS { ground.push(bloodbit.Stroke.disc(x, z, wide, 0x14130f, 0.2)) }
+    app.map_ground(map, ground)
+    for drop in loot.drops { if drop.heals { app.map_mark(map, drop.node, 0x5be08a, 4.0, true) } }
+    let arrows = app.menu.drawing(bloodbit.Control {}, RING * 2.0, RING * 2.0)
+    Radar { map, arrows, player, aliens: [app.scene.group() for _ in aliens] }
+}
+
+fn Radar.show(me: Radar, mut app: bloodbit.App, aliens: [Alien], walk: bloodbit.Walk) {
+    app.scene.move_to(me.player, walk.at)
+    app.scene.turn_to(me.player, y: walk.turn)
+    let nearest: Vec<(f32, u64)> = []
+    for i in 0..aliens.len() {
+        let comes = aliens[i].life == .Comes
+        app.scene.show(me.aliens[i], comes)
+        if !comes { continue }
+        app.scene.move_to(me.aliens[i], aliens[i].at)
+        nearest.push((aliens[i].at.sub(walk.at).flat().length(), i))
+    }
+    nearest.sort_by_key { one => (one.0 * 100.0).to_u64() }
+    for i in 0..nearest.len() {
+        let (far, which) = nearest[i]
+        app.map_mark(me.map, me.aliens[which], colour(i, far), if aliens[which].size > 1.0 { 7.0 } else if i == 0 { 5.0 } else { 3.5 }, true)
+    }
+    let own = bloodbit.turned(bloodbit.UP, -walk.turn)
+    let eye = app.scene.position(app.scene.eye)
+    let across = std.f32.tan(bloodbit.radians(ANGLE * 0.5)) * app.aspect()
+    let strokes: Vec<bloodbit.Stroke> = []
+    for i in 0..nearest.len() {
+        let (far, which) = nearest[i]
+        if far > WARNS || strokes.len() >= MOST_ARROWS * 2 { break }
+        let seen = own.apply(aliens[which].at.sub(eye))
+        if seen.z < 0.0 && seen.x.abs() < -seen.z * across { continue }
+        let gap = own.apply(aliens[which].at.sub(walk.at))
+        let (way, near) = (geo.vec2(gap.x, gap.z).normalized(), 1.0 - far / WARNS)
+        strokes.push(arrow(way, near, 0.0, colour(i, far)))
+        strokes.push(arrow(way, near, 3.0, 0x14130f))
+    }
+    strokes.reverse()
+    app.menu.draw(me.arrows, strokes)
+    app.menu.move_to(me.arrows, app.size().x * 0.5 - RING, app.size().y * 0.5 - RING)
+}
+
+/// Red for the nearest alien and for all that can bite soon.
+fn colour(place: u64, far: f32) -> u32 { if place == 0 || far < DANGER { 0xff3b26 } else { 0xff9a3c } }
+
+/// `near` goes from 0 to 1. A near alien has a larger arrow.
+fn arrow(way: geo.Vec2, near: f32, rim: f32, colour: u32) -> bloodbit.Stroke {
+    let aside = geo.vec2(-way.y, way.x).scale(16.0 + near * 18.0 + rim * 2.0)
+    let middle = geo.vec2(RING, RING)
+    let back = middle.add(way.scale(RING - 18.0 - near * 8.0 - rim))
+    bloodbit.Stroke.shape([middle.add(way.scale(RING - 4.0 + rim)), back.add(aside), back.sub(aside)], colour, 0.4 - near * 0.4)
+}

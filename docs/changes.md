@@ -12,7 +12,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models.
 - `Scene.material_of(node)` and `Scene.numbers_of(material, "colour")` tell what a shape of a model looks like, so that a shader of the game can take its place.
-- [Forgotten Temple](../examples/temple/temple.blood) is a whole game now: a mech in scanned ruins, more and more aliens, gems, levels, and new weapons to choose.
+- [Forgotten Temple](../examples/temple/temple.blood) is a whole game now: a mech in scanned ruins, more and more aliens, a small map with arrows to those behind you, gems, levels, and new weapons to choose.
 - `Fog.beams` shows the light of the sun in the fog, with the shadows of leaves and walls in it.
 - `app.option("rain", "Rain")` adds a check box of the game to the settings, keeps what the player chose, and `app.chosen("rain")` asks for it.
 - `Scene.fall` works for a skeleton whose bones do not hang on each other, as in many files from Rigify.
