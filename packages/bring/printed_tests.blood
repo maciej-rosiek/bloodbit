@@ -1,0 +1,59 @@
+namespace bring
+
+fn printed(name: str, bytes: [u8]) -> Raw fails { assets.Broken } { if name.ends_with(".stl") { read_stl(bytes, "a")? } else { read_ply(bytes, "a")? } }
+
+fn why_not(name: str, text: str) -> str { try { let _ = printed(name, std.bytes.of_str(text))?; "" } catch { assets.Broken { what } => what } }
+
+fn furthest(one: [f32], other: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..one.len() { most = std.f32.max(most, std.f32.abs(one[i] - other[i])) }
+    most
+}
+
+test "text and bytes give the same mesh" {
+    provide { std.sys.Host } {
+        for (ending, corners) in [("stl", 84u64), ("ply", 34)] {
+            let one = try { printed("a.$ending", gltf_sample("model.$ending"))? } catch { _ => { assert false; return } }
+            let other = try { printed("a.$ending", gltf_sample("text.$ending"))? } catch { _ => { assert false; return } }
+            assert one.parts[0].indices.len() == 84 && one.parts[0].indices == other.parts[0].indices && !one.unit_known
+            assert one.parts[0].numbers.len() == corners * RAW_CORNER && other.parts[0].numbers.len() == corners * RAW_CORNER
+            let same_size = furthest(one.parts[0].numbers[0..3], other.parts[0].numbers[0..3])
+            assert same_size < 0.5
+        }
+    }
+}
+
+const PLY_HEAD: str = "ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\n"
+
+test "a PLY file with colours, a list to skip and a face of four sides" {
+    let raw = try { read_ply(std.bytes.of_str("${PLY_HEAD}property uchar red\nproperty uchar green\nproperty uchar blue\nproperty list uchar float odd\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 255 0 0 2 7 7\n1 0 0 0 255 0 0\n1 2 3 0 0 255 0\n0 1 0 255 255 255 0\n4 0 1 2 3\n"), "a")? } catch { _ => { assert false; return } }
+    let part = raw.parts[0].clone()
+    assert part.indices == [0, 1, 2, 0, 2, 3] && part.colours && !part.normals && !part.uvs
+    assert part.numbers[10] == 1.0 && part.numbers[11] == 0.0
+    // z is up in the file, and y in the engine.
+    assert part.numbers[2 * RAW_CORNER] == 1.0 && part.numbers[2 * RAW_CORNER + 1] == 3.0 && part.numbers[2 * RAW_CORNER + 2] == -2.0
+}
+
+test "what is wrong with a file of a printer is told" {
+    assert why_not("a.stl", "hello") == "this is no STL file, or it is cut off"
+    assert why_not("a.stl", "solid a\nvertex 1 2 x") == "a corner in this STL file is no number"
+    assert why_not("a.stl", "solid a\nvertex 1 2 3") == "no triangles in it"
+    assert why_not("a.ply", "$PLY_HEAD") == "this is no PLY file"
+    assert why_not("a.ply", "${PLY_HEAD}end_header\n0 0 0 1 0 0 1 1 0 0 1 0") == "it has points and no triangles"
+    assert why_not("a.ply", "${PLY_HEAD}element face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0 1 0 0 1 1 0 0 1 0 3 0 1 9") == "a triangle names a corner that is not there"
+    assert why_not("a.ply", "ply\nformat ascii 1.0\nelement vertex 99999999\nend_header\n") == "more than 20 million corners"
+}
+
+test "thousands of broken files of printers do no harm" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let chance = geo.Chance.new(3)
+        let (good, refused): (u64, u64) = (0, 0)
+        for name in ["model.stl", "text.stl", "model.ply", "text.ply"] {
+            let whole = gltf_sample(name)
+            for _ in 0..1500 {
+                try { let _ = printed(name, chance.broken(whole))?.finish(Wish {})?; good += 1 } catch { _ => refused += 1 }
+            }
+        }
+        assert good > 200 && refused > 1000
+    }
+}

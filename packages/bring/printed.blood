@@ -1,0 +1,202 @@
+/// STL and PLY without another program: files of printers and scanners, with one mesh and z up.
+namespace bring
+
+/// The words and numbers of a file, one after the other.
+struct Words { at: u64 = 0 }
+
+fn is_gap(byte: u8) -> bool { byte <= 32 }
+
+/// The next word, which is empty at the end.
+fn Words.next(mut me: Words, bytes: [u8]) -> [u8] {
+    while me.at < bytes.len() && is_gap(bytes[me.at]) { me.at += 1 }
+    let from_ = me.at
+    while me.at < bytes.len() && !is_gap(bytes[me.at]) { me.at += 1 }
+    bytes[from_..me.at]
+}
+
+fn Words.number(mut me: Words, bytes: [u8]) -> Option<f64> { real_in(me.next(bytes)) }
+
+fn real_in(word: [u8]) -> Option<f64> {
+    if word.len() == 0 || word.len() > 63 { return .None }
+    let word = if word[0] == '+' { word[1..word.len()] } else { word }
+    .Some(std.num.parse_f64_bytes(word) ?? return .None)
+}
+
+fn one_part(move part: RawPart, name: str) -> Raw {
+    part.name = name.clone()
+    Raw { unit_known: false, parts: [move part], nodes: [RawNode { name: name.clone(), parts: [0] }] }
+}
+
+/// One more corner, white and without bones.
+fn RawPart.corner(mut me: RawPart, x: f32, y: f32, z: f32) -> u64 fails { assets.Broken } {
+    let at = me.numbers.len()
+    if at / RAW_CORNER >= MOST_CORNERS { fail wrong("more than 20 million corners") }
+    for value in [x, y, z] { if value.is_nan() || value.is_infinite() { fail wrong("a corner is no number") } }
+    for value in [x, z, -y, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0] { me.numbers.push(value) }
+    at
+}
+
+fn float_in(bytes: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(bytes, at)) }
+
+fn read_stl(bytes: [u8], name: str) -> Raw fails { assets.Broken } {
+    let part = RawPart {}
+    let count = if bytes.len() >= 84 { std.bytes.load_u32_le(bytes, 80).to_u64() } else { 0 }
+    if count > 0 && bytes.len() >= 84 + count * 50 {
+        if count > MOST_CORNERS / 3 { fail wrong("more than 20 million corners") }
+        for i in 0..count { for k in 1u64..4 { let at = 84 + i * 50 + k * 12; let _ = part.corner(float_in(bytes, at), float_in(bytes, at + 4), float_in(bytes, at + 8))? } }
+    } else {
+        let words = Words {}
+        if !same_word(words.next(bytes), "solid") { fail wrong("this is no STL file, or it is cut off") }
+        while true {
+            let word = words.next(bytes)
+            if word.len() == 0 { break }
+            if !same_word(word, "vertex") { continue }
+            let place = [0.0f32; 3]
+            for k in 0u64..3 { place[k] = (words.number(bytes) ?? fail wrong("a corner in this STL file is no number")).to_f32() }
+            let _ = part.corner(place[0], place[1], place[2])?
+        }
+        part.numbers.truncate(part.numbers.len() / RAW_CORNER / 3 * 3 * RAW_CORNER)
+    }
+    part.indices = [i.to_u32() for i in 0..part.numbers.len() / RAW_CORNER]
+    if part.indices.len() == 0 { fail wrong("no triangles in it") }
+    one_part(move part, name)
+}
+
+fn same_word(word: [u8], other: str) -> bool { std.text.eq_ignore_ascii_case(std.text.from_utf8_slice(word) ?? "", other) }
+
+@derive(Copy, Eq) enum Digits { Whole, Signed, Real }
+
+/// One number of each row, or a list of them with its length before it in `count` bytes. `to` is its place in a corner.
+@derive(Copy) struct Column { size: u64, kind: Digits, count: u64 = 0, to: Option<u64> = Option.None, sides: bool = false }
+struct Table { corners: bool, rows: u64, columns: Vec<Column> }
+
+struct Ply { words: Words, text: bool, big: bool, tables: Vec<Table>, faces: u64 = 0 }
+
+fn digits_of(word: str) -> Column fails { assets.Broken } {
+    match word {
+        "char" | "int8" => Column { size: 1, kind: .Signed }
+        "uchar" | "uint8" => Column { size: 1, kind: .Whole }
+        "short" | "int16" => Column { size: 2, kind: .Signed }
+        "ushort" | "uint16" => Column { size: 2, kind: .Whole }
+        "int" | "int32" => Column { size: 4, kind: .Signed }
+        "uint" | "uint32" => Column { size: 4, kind: .Whole }
+        "float" | "float32" => Column { size: 4, kind: .Real }
+        "double" | "float64" => Column { size: 8, kind: .Real }
+        _ => fail wrong("this PLY file has a kind of number without a reader")
+    }
+}
+
+/// Where a value goes: place, normal, colour, uv.
+fn goes_to(name: str) -> Option<u64> {
+    let names = ["x", "y", "z", "nx", "ny", "nz", "red", "green", "blue", "s", "t", "u", "v", "texture_u", "texture_v"]
+    for i in 0u64..15 { if names[i] == name { return .Some(if i < 11 { i } else { 9 + (i - 9) % 2 }) } }
+    .None
+}
+
+fn read_head(bytes: [u8]) -> Ply fails { assets.Broken } {
+    let made = Ply { words: Words {}, text: false, big: false, tables: [] }
+    for line in 0..1000 {
+        let from_ = made.words.at
+        let end = from_
+        while end < bytes.len() && bytes[end] != '\n' { end += 1 }
+        if end >= bytes.len() { break }
+        made.words.at = end + 1
+        let line_words = Words {}
+        let list = [std.text.from_utf8_slice(line_words.next(bytes[from_..end])) ?? "" for _ in 0..5]
+        if line == 0 && list[0] != "ply" { break }
+        match list[0] {
+            "format" => { made.text = list[1] == "ascii"; made.big = list[1] == "binary_big_endian" }
+            "element" => {
+                let rows = std.num.parse_u64(list[2]) ?? fail wrong("this PLY file is broken")
+                if rows > MOST_CORNERS { fail wrong("more than 20 million corners") }
+                made.tables.push(Table { corners: list[1] == "vertex", rows, columns: [] })
+                if list[1] == "face" { made.faces = made.tables.len() }
+            }
+            "property" => {
+                if made.tables.len() == 0 { continue }
+                let last = made.tables.len() - 1
+                if made.tables[last].columns.len() >= 256 { fail wrong("this PLY file is broken") }
+                let listed = list[1] == "list"
+                let column = digits_of(if listed { list[3] } else { list[1] })?
+                if listed {
+                    let count = digits_of(list[2])?
+                    if count.kind == .Real { fail wrong("this PLY file is broken") }
+                    column.count = count.size
+                    column.sides = made.faces == last + 1 && (list[4] == "vertex_indices" || list[4] == "vertex_index")
+                } else if made.tables[last].corners { column.to = goes_to(list[2]) }
+                made.tables[last].columns.push(column)
+            }
+            "end_header" => return made
+            _ => {}
+        }
+    }
+    fail wrong("this is no PLY file")
+}
+
+fn Ply.number(mut me: Ply, bytes: [u8], size: u64, kind: Digits) -> f64 fails { assets.Broken } {
+    if me.text { return me.words.number(bytes) ?? fail wrong("this PLY file is broken") }
+    let at = me.words.at
+    if size > bytes.len() - at { fail wrong("this PLY file is cut off") }
+    me.words.at += size
+    let bits: u64 = 0
+    for i in 0..size { bits = bits << 8 | bytes[if me.big { at + i } else { at + size - 1 - i }].to_u64() }
+    match kind {
+        .Real => if size == 4 { std.f32.from_bits(bits.to_u32()).to_f64() } else { std.f64.from_bits(bits) }
+        .Whole => bits.to_f64()
+        .Signed => { let half = 1u64 << (size * 8 - 1); if bits >= half { bits.to_f64() - half.to_f64() * 2.0 } else { bits.to_f64() } }
+    }
+}
+
+fn read_ply(bytes: [u8], name: str) -> Raw fails { assets.Broken } {
+    let file = read_head(bytes)?
+    let part = RawPart {}
+    let faces = false
+    let tables = move file.tables
+    file.tables = []
+    for table in tables {
+        let has = [false; 11]
+        for column in table.columns { if column.to is .Some(at) { has[at] = true } }
+        if table.corners {
+            if !has[0] || !has[1] || !has[2] { fail wrong("it has no corners") }
+            part.normals = has[3] && has[4] && has[5]
+            part.colours = has[6] && has[7] && has[8]
+            part.uvs = has[9] && has[10]
+        }
+        if table.columns.len() == 0 { continue }
+        for _ in 0..table.rows {
+            let values = [0.0f32; 11]
+            for column in table.columns {
+                if column.count == 0 {
+                    let value = file.number(bytes, column.size, column.kind)?
+                    if column.to is .Some(at) { values[at] = (if at >= 6 && at < 9 && column.kind != .Real { value / (if column.size == 1 { 255.0 } else { 65535.0 }) } else { value }).to_f32() }
+                    continue
+                }
+                let count = file.number(bytes, column.count, .Whole)?
+                if !(count >= 0.0 && count <= (bytes.len() - file.words.at).to_f64()) { fail wrong("this PLY file is cut off") }
+                if column.sides { faces = true }
+                let (first, last): (u32, u32) = (0, 0)
+                for i in 0..count.to_u64() {
+                    let value = file.number(bytes, column.size, column.kind)?
+                    if !column.sides { continue }
+                    if !(value >= 0.0 && value < 4294967296.0) { fail wrong("a triangle names a corner that is not there") }
+                    let corner = value.to_u32()
+                    if i >= 2 { part.indices.push(first); part.indices.push(last); part.indices.push(corner) }
+                    if i == 0 { first = corner }
+                    last = corner
+                }
+                if part.indices.len() > MOST_CORNERS * 18 { fail wrong("too many triangles") }
+            }
+            if !table.corners { continue }
+            let at = part.corner(values[0], values[1], values[2])?
+            if part.normals { part.numbers[at + 3] = finite(values[3]); part.numbers[at + 4] = finite(values[5]); part.numbers[at + 5] = -finite(values[4]) }
+            if part.colours { for k in 0u64..3 { part.numbers[at + 10 + k] = std.f32.pow(std.f32.max(finite(values[6 + k]), 0.0), 2.2) } }
+            if part.uvs { part.numbers[at + 6] = finite(values[9]); part.numbers[at + 7] = 1.0 - finite(values[10]) }
+        }
+    }
+    let corners = part.numbers.len() / RAW_CORNER
+    if corners == 0 { fail wrong("it has no corners") }
+    if !faces { fail wrong("it has points and no triangles") }
+    if part.indices.len() == 0 { fail wrong("no triangles in it") }
+    for index in part.indices { if index.to_u64() >= corners { fail wrong("a triangle names a corner that is not there") } }
+    one_part(move part, name)
+}

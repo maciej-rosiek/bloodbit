@@ -48,10 +48,16 @@ fn Bench.picture(mut bench: Bench, file: str, most: u32) -> Raw needs { std.sys.
     try { Raw { pictures: [take_picture(bytes, ending_of(file).1, most)?] } } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
 }
 
-/// A glTF file by our own reader. `.None` when a part of it is packed for another one.
-fn Bench.gltf(bench: Bench, file: str, most: u32) -> Option<Raw> needs { std.sys.Fs } fails { Trouble } {
+fn is_gltf(ending: str) -> bool { ending == "glb" || ending == "gltf" || ending == "vrm" }
+
+/// A model by our own readers. `.None` when it is of another kind, or packed for another reader.
+fn Bench.own_model(bench: Bench, file: str, most: u32) -> Option<Raw> needs { std.sys.Fs } fails { Trouble } {
+    let (ending, name) = ending_of(file)
+    if ending != "stl" && ending != "ply" && !is_gltf(ending) { return .None }
     let bytes = std.sys.Fs.read_regular_bounded(file, MOST_FILE) ?? fail Trouble { message: "cannot read $file, or it is larger than 1 GB" }
-    try { read_gltf(bytes, folder_of(file), most)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
+    try {
+        match ending { "stl" => .Some(read_stl(bytes, name)?), "ply" => .Some(read_ply(bytes, name)?), _ => read_gltf(bytes, folder_of(file), most)? }
+    } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
 }
 
 fn save(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
@@ -131,10 +137,8 @@ fn told_model(made: Made, bytes: u64) -> Vec<str> {
 
 fn Bench.add_model(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
     let (ending, _) = ending_of(file)
-    let gltf = ending == "glb" || ending == "gltf" || ending == "vrm"
-    let own: Option<Raw> = if gltf { bench.gltf(file, order.texture)? } else { .None }
-    let raw = move own ?? bench.raw("model", file, ["${order.texture}", folder_of(file)])?
-    if gltf { raw.gear = gear_of(std.sys.Fs.read(file) ?? []); raw.notes.retain({ (note: str) -> bool => note != "left out lights" && note != "left out cameras" }) }
+    let raw = bench.own_model(file, order.texture)? ?? bench.raw("model", file, ["${order.texture}", folder_of(file)])?
+    if is_gltf(ending) { raw.gear = gear_of(std.sys.Fs.read(file) ?? []); raw.notes.retain({ (note: str) -> bool => note != "left out lights" && note != "left out cameras" }) }
     let made = try { raw.finish(order.wish)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be used: $what" } }
     if order.onto != "" { return bench.add_clips(made, order, name, known)? }
     if made.model.skeletons.len() > 0 { if Bones.of_model(made.model) is .Some(bones) { if bones.back { made.notes.push("it looks backwards: its left arm is on the right; add --front -z") } } }
