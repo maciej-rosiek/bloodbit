@@ -207,6 +207,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
+- **Ready to take** ([#75](https://github.com/maciej-rosiek/bloodbit/issues/75)): versions with a list of changes, NRI, SDL and `tools/bit` to download instead of to compile, and one command that updates a game. The engine stays source code inside the game, so that agents can read and change it; a finished binary engine is not planned.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
