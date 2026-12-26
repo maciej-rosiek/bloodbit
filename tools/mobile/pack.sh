@@ -8,9 +8,14 @@ out="$PWD/dist/$name-$target"
 rm -rf "$out"
 mkdir -p "$out/obj" "$out/assets/game"
 sh "$bloodbit/tools/bit" data "$name" "$out/assets/game"
+if [ "$target" = ios-sim ]; then
+    shader="$out/assets/game/engine/render/shaders/surface_end.glsl"
+    { echo "#define COMPARED_BY_HAND 1"; cat "$shader"; } >"$out/shader"
+    mv "$out/shader" "$shader"
+fi
 blood build "$name.main" --release -o "$out/compiler"
 if [ "$(uname)" = Darwin ]; then export DYLD_LIBRARY_PATH="$bloodbit/packages/gpu/vendor/moltenvk"; fi
-BLOODBIT_SHADERS="$out/assets/game/shaders" "$out/compiler"
+BLOODBIT_RESOURCES="$out/assets/game" BLOODBIT_SHADERS="$out/assets/game/shaders" "$out/compiler"
 blood build "$name.main" --target "$target-arm64" --emit ir -o "$out/ir"
 cd "$out/obj"
 sed 's/@main(/@bloodbit_game(/g' ../ir/*-entry.ll >entry.ll
