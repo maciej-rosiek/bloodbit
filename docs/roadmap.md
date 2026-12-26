@@ -22,11 +22,10 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
-2. "Ready to take" ([#75](https://github.com/anything-that-has-blood/bloodbit/issues/75)).
-3. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
-4. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98).
-5. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
-6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
+2. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
+3. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98).
+4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
+5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
 This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
@@ -109,6 +108,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Ears: what clips, what covers what, what begins too late, which change and which action has no sound, a picture of the loudness; limits in a test | (none) | `tools/bit GAME hear all`, [judge.md](judge.md#ears-what-a-player-heard), [coins](../examples/coins/test.txt) |
 | Places in words: a thing on another one, beside it or down on the ground, places by chance with a distance; what floats, sticks, has a strange size or cannot be reached; the level as letters | (none) | `Scene.put_on`, `Scene.put_beside`, `bloodbit.spots`, `tools/bit GAME places`, [judge.md](judge.md#places-what-floats-sticks-or-cannot-be-reached), [lane](../examples/lane/lane.blood) |
 | Time as a tree: back to the first turn where something is true, the line that wrote a value last, several ways from one moment side by side, and what new code changes in all saved tapes | (none) | `tools/bit GAME when`, `who`, `fork`, `tapes`, [judge.md](judge.md#time-back-to-the-cause-several-ways-old-tapes), [coins](../examples/coins/test.txt) |
+| Ready to take: versions with a list of changes, NRI, SDL and `tools/bit` ready made for three systems, and one command that brings a game to a newer engine and names the changed calls in its code | (npm) | [release 0.1.0](https://github.com/anything-that-has-blood/bloodbit/releases/tag/v0.1.0), `tools/bit update`, `sh tools/release.sh`, [changes.md](changes.md) |
 | Sound that reacts: music in layers that changes on the bar, variants, walls that muffle, places with an echo or a sound of their own, quiet music while somebody speaks, Doppler; `tools/bit GAME hear` tells what sounds | (other libraries) | [hark](../examples/hark/hark.blood), [sound.md](sound.md) |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
@@ -237,7 +237,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Ready to take** ([#75](https://github.com/anything-that-has-blood/bloodbit/issues/75)): versions with a list of changes, NRI, SDL and `tools/bit` to download instead of to compile, and one command that updates a game. The engine stays source code inside the game, so that agents can read and change it; a finished binary engine is not planned.
+- **bloodbit without a submodule**: a plain Git dependency in `package.blood`. Today that could give a game two copies of the engine when a package of somebody else names it too. And Clang, which Blood needs to link a game, is still installed by a person.
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **Screen readers outside of the browser** ([#62](https://github.com/anything-that-has-blood/bloodbit/issues/62)): a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
