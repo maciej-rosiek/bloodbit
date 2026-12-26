@@ -87,7 +87,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Games of pixels: sprites and maps from text, from picture files and from rules, words, light, walls that stop it, dust, a picture that follows and takes the shape of the window or the phone (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, ways round walls, water that flows and carries, a hero that runs, jumps, swims and climbs (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
 | A land in two dimensions to dig and build in: a map of numbers whose bodies follow each change (`flat.Land`), slopes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
-| Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sky, walls that give their colour on (optional) | (none) | `Screen.radiance`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
+| Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sun, a sky, haze, walls that give their colour on (optional) | (none) | `Screen.radiance`, `Screen.sun`, `Screen.haze`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
 | Sound that reacts: music in layers that changes on the bar, variants, walls that muffle, places with an echo or a sound of their own, quiet music while somebody speaks, Doppler; `tools/bit GAME hear` tells what sounds | (other libraries) | [hark](../examples/hark/hark.blood), [sound.md](sound.md) |
@@ -216,8 +216,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
-  - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
-    many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
+  - soft light (`screen.radiance`): many threads or the graphics card for large pictures, and glass that colours the light;
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).

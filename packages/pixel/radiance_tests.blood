@@ -183,3 +183,87 @@ test "pictures of any size, lamps outside and no lamps do no harm, and `light` c
     me.radiance()
     assert me.seen(v(20.0, 20.0)) == 0xffffff && me.seen(v(1.0, 1.0)) == 0
 }
+
+test "a lamp that hides nothing shines as the other one does, on all sides, and lets light through" {
+    for cell in [1i32, 2, 4] {
+        for square in [false, true] {
+            let me = sheet(200, 200)
+            me.cell = cell
+            me.clear(0xffffff)
+            if square { me.glow(boxed(95.0, 95.0, 10.0, 10.0), 0xffffff, 40.0, hides: false) } else { me.lamp(v(100.0, 100.0), 5.0, 0xffffff, 40.0, hides: false) }
+            me.radiance(0, 0, 0.0)
+            for i in 0..48 {
+                let way = v(geo.cos(i.to_f32() * geo.TAU / 48.0), geo.sin(i.to_f32() * geo.TAU / 48.0))
+                for (far, wish) in [(40.0f32, 1.0f32), (80.0, 0.5)] {
+                    let place = v(100.0, 100.0).add(way.scale(far))
+                    assert std.f32.abs(light_at(me, floor(place.x), floor(place.y))[0] / wish - 1.0) < 0.2
+                }
+            }
+        }
+    }
+    let behind: Vec<f32> = []
+    for hides in [true, false] {
+        let me = sheet(160, 60)
+        me.clear(0xffffff)
+        me.lamp(v(20.0, 30.0), 3.0, 0xffffff, 40.0)
+        me.lamp(v(80.0, 30.0), 6.0, 0x000000, 40.0, hides: hides)
+        me.radiance(0, 0, 0.0)
+        behind.push(light_at(me, 100, 30)[0])
+    }
+    assert behind[0] < 0.1 && std.f32.abs(behind[1] - 0.5) < 0.1
+}
+
+test "haze takes its part of the light, on straight and on slanting ways" {
+    for angle in [0.0f32, 0.3, 0.6, 0.785, 1.2] {
+        let light: Vec<f32> = []
+        for through in [1.0f32, 0.6] {
+            let me = sheet(200, 200)
+            me.clear(0xffffff)
+            me.lamp(v(100.0, 100.0), 4.0, 0xffffff, 60.0)
+            let corners: Vec<geo.Vec2> = []
+            for p in boxed(20.0, -60.0, 20.0, 120.0) { corners.push(p.rotated(angle).add(v(100.0, 100.0))) }
+            me.haze(corners, through)
+            me.radiance(0, 0, 0.0)
+            let place = v(100.0, 100.0).add(v(60.0, 0.0).rotated(angle))
+            light.push(light_at(me, floor(place.x), floor(place.y))[0])
+        }
+        assert std.f32.abs(light[1] / light[0] - 0.36) < 0.06
+    }
+}
+
+test "the sun goes its way through a hole, and an open place is as bright as its colour" {
+    for slope in [-0.7f32, -0.2, 0.0, 0.35, 0.9] {
+        let me = sheet(200, 120)
+        me.clear(0xffffff)
+        me.sun(v(slope, 1.0), 0xff8000)
+        me.radiance(0, 0, 0.0)
+        for (x, y) in [(20i32, 10i32), (100, 60), (180, 110), (3, 116)] {
+            let light = light_at(me, x, y)
+            assert std.f32.abs(light[0] - 1.0) < 0.06 && std.f32.abs(light[1] - 0.5) < 0.04 && light[2] == 0.0
+        }
+        me.clear(0xffffff)
+        me.wall(boxed(-300.0, 20.0, 390.0, 8.0))
+        me.wall(boxed(110.0, 20.0, 390.0, 8.0))
+        me.sun(v(slope, 1.0), 0xffffff, 1.0, 0.05)
+        me.radiance(0, 0, 0.0)
+        for y in [50i32, 80, 110] {
+            let middle = 100.0 + slope * (y - 24).to_f32()
+            assert light_at(me, floor(middle), y)[0] > 0.6
+            for aside in [-24.0f32, 24.0] { assert light_at(me, floor(middle + aside), y)[0] < 0.08 }
+        }
+        me.clear(0xffffff)
+        me.radiance(0, 0, 0.0)
+        assert light_at(me, 100, 10)[0] == 0.0
+    }
+}
+
+test "a lamp far outside of the picture shines in when the room round it is large enough" {
+    for (around, lit) in [(0.0f32, false), (120.0, true)] {
+        let me = sheet(100, 100)
+        me.around = around
+        me.clear(0xffffff)
+        me.lamp(v(-100.0, 50.0), 4.0, 0xffffff, 120.0)
+        me.radiance(0, 0, 0.0)
+        assert (light_at(me, 20, 50)[0] > 0.7) == lit
+    }
+}

@@ -1,11 +1,20 @@
 /// Soft light: lamps with a size, shadows with soft edges, a sky, and walls that give their colour to what is beside them.
 namespace pixel
 
-/// So many cells round the picture are counted too, so that a lamp does not go out when it leaves the picture.
+/// So many cells round the picture are counted at least, so that a lamp does not go out when it leaves the picture.
 const RIM: i32 = 16
 
 /// Something that shines, in pixels of the picture: a disc, or a shape when it has corners.
-struct Glow { at: geo.Vec2 = geo.Vec2.ZERO, radius: f32 = 0.0, corners: Vec<geo.Vec2> = [], colour: geo.Colour }
+struct Glow { at: geo.Vec2 = geo.Vec2.ZERO, radius: f32 = 0.0, corners: Vec<geo.Vec2> = [], colour: geo.Colour = geo.Colour.BLACK, hides: bool = true, through: f32 = 1.0 }
+
+/// How much longer the way of a slanting ray through a cell is.
+const SLANT: f32 = 1.41421356
+
+/// How a `lamp` or a `glow` stands in the light of others.
+@derive(Copy) pub struct Shine {
+    /// With false it throws no shadow.
+    pub hides: bool = true
+}
 
 /// What soft light keeps from one picture to the next.
 struct Radiance {
@@ -24,31 +33,52 @@ struct Radiance {
 }
 
 /// A round lamp for `radiance`. So many pixels far it is as bright as white, and at twice the way half as bright. A large one has softer shadows.
-pub fn Screen.lamp(mut me: Screen, at: geo.Vec2, radius: f32, colour: u32 = 0xffe2b0, reach: f32 = 40.0) {
+/// With `hides: false` it throws no shadow in the light of others: a spark, or the lamp that a hero carries.
+pub fn Screen.lamp(mut me: Screen, at: geo.Vec2, radius: f32, colour: u32 = 0xffe2b0, reach: f32 = 40.0, with_: Shine = Shine {}) {
     let radius = std.f32.max(radius, 1.0)
-    me.radiance.glows.push(Glow { at: at.sub(me.corner.real()), radius, colour: geo.hex(colour).scale(geo.PI * reach / radius) })
+    // A lamp that lets light through shines from its whole room and not from its rim.
+    let thin = if with_.hides { 1.0 } else { 2.0 / (geo.PI * radius) }
+    me.radiance.glows.push(Glow { at: at.sub(me.corner.real()), radius, colour: geo.hex(colour).scale(geo.PI * reach / radius * thin), hides: with_.hides })
 }
 
-/// A shape that shines, for `radiance`: lava, a window, a sign. `reach` counts as for a `lamp`.
-pub fn Screen.glow(mut me: Screen, corners: [geo.Vec2], colour: u32 = 0xffe2b0, reach: f32 = 40.0) {
+/// The sun or the moon, for `radiance`: light that goes this way, comes from outside of the picture, and makes an open place as bright as `colour`.
+/// `wide` is its angle: a small one has sharp shadows. There is one in a picture, beside the `sky`.
+pub fn Screen.sun(mut me: Screen, way: geo.Vec2, colour: u32 = 0xfff0d0, strength: f32 = 1.0, wide: f32 = 0.1) {
+    let long = way.length()
+    if !(long > 0.0) { return }
+    me.radiance.field.sun = Sun { colour: geo.hex(colour).scale(strength), toward: way.scale(-1.0 / long), wide: geo.clamp(wide, 0.01, 1.5) }
+}
+
+/// Smoke, fog or dim glass, for `radiance`: ten pixels of it let `through` of the light pass, from 0 to 1. Paint it before `radiance`, so that the light falls on it.
+pub fn Screen.haze(mut me: Screen, corners: [geo.Vec2], through: f32 = 0.7) {
+    if corners.len() < 3 { return }
+    let off = me.corner.real()
+    me.radiance.glows.push(Glow { corners: [p.sub(off) for p in corners], hides: false, through: geo.clamp(through, 0.0, 1.0) })
+}
+
+/// A shape that shines, for `radiance`: lava, a window, a sign. `reach` and `hides` count as for a `lamp`.
+pub fn Screen.glow(mut me: Screen, corners: [geo.Vec2], colour: u32 = 0xffe2b0, reach: f32 = 40.0, with_: Shine = Shine {}) {
     if corners.len() < 3 { return }
     let off = me.corner.real()
     let there: Vec<geo.Vec2> = []
-    let round_: f32 = 0.0
+    let (round_, area) = (0.0f32, 0.0f32)
     for i in 0..corners.len() {
         there.push(corners[i].sub(off))
         round_ += corners[if i + 1 == corners.len() { 0 } else { i + 1 }].sub(corners[i]).length()
+        area += corners[i].sub(corners[0]).cross(corners[if i + 1 == corners.len() { 0 } else { i + 1 }].sub(corners[0])) * 0.5
     }
-    me.radiance.glows.push(Glow { corners: move there, colour: geo.hex(colour).scale(geo.TAU * geo.PI * reach / std.f32.max(round_, 1.0)) })
+    let thin = if with_.hides { 1.0 } else { round_ / (geo.PI * std.f32.max(std.f32.abs(area), 1.0)) }
+    me.radiance.glows.push(Glow { corners: move there, colour: geo.hex(colour).scale(geo.TAU * geo.PI * reach / std.f32.max(round_, 1.0) * thin), hides: with_.hides })
 }
 
 /// Like `dark`, with light that goes from each `lamp` and `glow` round to all places that see them, and from the walls on. Each `wall` counts, also one that came after the lamps.
 /// `rest` is what is left of white where no light is, `sky` comes from above and makes an open place as bright as itself, and `bounce` says how much of the light a wall gives back in its own colour.
 pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000, bounce: f32 = 0.8) {
     let cell = most(me.cell, 1)
-    let wide = (me.width / cell + RIM * 2 + 1).to_u64()
-    let high = (me.height / cell + RIM * 2 + 1).to_u64()
-    let first = geo.vec2i(floor(me.corner.x.to_f32() / cell.to_f32()) - RIM, floor(me.corner.y.to_f32() / cell.to_f32()) - RIM)
+    let rim = most(RIM, geo.ceil_whole(geo.clamp(me.around, 0.0, 4096.0) / cell.to_f32()))
+    let wide = (me.width / cell + rim * 2 + 1).to_u64()
+    let high = (me.height / cell + rim * 2 + 1).to_u64()
+    let first = geo.vec2i(floor(me.corner.x.to_f32() / cell.to_f32()) - rim, floor(me.corner.y.to_f32() / cell.to_f32()) - rim)
     let soft = std.mem.replace(mut me.radiance, Radiance {})
     let fresh = soft.field.wide != wide || soft.field.high != high || soft.cell != cell
     if fresh {
@@ -71,6 +101,7 @@ pub fn Screen.radiance(mut me: Screen, rest: u32 = 0x000000, sky: u32 = 0x000000
         soft.smooth((me.soak / cell.to_f32() + 0.5).to_u64())
     }
     soft.glows.clear()
+    soft.field.sun = Sun {}
     me.lit(soft, geo.hex(rest))
     me.radiance = move soft
     me.light.clear()
@@ -135,7 +166,12 @@ fn Screen.fill(me: Screen, mut soft: Radiance, bounce: f32) {
             for c in 0u64..3 { soft.field.cells[c * count + i] = own[c] * soft.skin[c * count + i] * bounce * full }
         }
     }
-    for glow in soft.glows { soft.field.put(glow, begin, cell, mut soft.deep) }
+    soft.field.hazy = false
+    for glow in soft.glows { if glow.hides { soft.field.put(glow, begin, cell, mut soft.deep) } else { soft.field.hazy = true } }
+    if !soft.field.hazy { return }
+    if soft.field.slanted.len() != soft.field.cells.len() { soft.field.slanted = Vec.filled(soft.field.cells.len(), 0.0) }
+    for i in 0..soft.field.cells.len() { soft.field.slanted[i] = soft.field.cells[i] }
+    for glow in soft.glows { if !glow.hides { soft.field.put(glow, begin, cell, mut soft.deep) } }
 }
 
 /// The colour of a cell of the picture, or of the nearest one.
@@ -151,10 +187,11 @@ fn Screen.painted_at(me: Screen, x: i32, y: i32, cell: i32) -> [f32; 3] {
     [sum[0] * by, sum[1] * by, sum[2] * by]
 }
 
-/// A lamp hides what is behind it.
+/// A lamp hides what is behind it, but not haze and those with `hides: false`.
 fn Field.put(mut me: Field, glow: Glow, begin: geo.Vec2i, cell: i32, mut deep: [u8]) {
     let count = me.wide * me.high
     let step = cell.to_f32() * 0.25
+    let (pass, slanting) = (std.f32.pow(glow.through, cell.to_f32() * 0.1), std.f32.pow(glow.through, cell.to_f32() * 0.1 * SLANT))
     let (low, end) = if glow.corners.len() > 0 { bounds(glow.corners) } else { (geo.vec2(glow.at.x - glow.radius, glow.at.y - glow.radius), geo.vec2(glow.at.x + glow.radius, glow.at.y + glow.radius)) }
     let from_ = geo.vec2i(most(floor(low.x) - begin.x, 0) / cell, most(floor(low.y) - begin.y, 0) / cell)
     let to = geo.vec2i(least((floor(end.x) - begin.x) / cell + 1, me.wide.to_i32()), least((floor(end.y) - begin.y) / cell + 1, me.high.to_i32()))
@@ -166,6 +203,13 @@ fn Field.put(mut me: Field, glow: Glow, begin: geo.Vec2i, cell: i32, mut deep: [
             let full = hits.to_f32() / 16.0
             let i = y.to_u64() * me.wide + x.to_u64()
             let send = [glow.colour.r, glow.colour.g, glow.colour.b]
+            if !glow.hides {
+                let more = full * cell.to_f32()
+                for c in 0u64..3 { me.cells[c * count + i] += send[c] * more; me.slanted[c * count + i] += send[c] * more * SLANT }
+                me.cells[count * 3 + i] *= 1.0 - full + full * pass
+                me.slanted[count * 3 + i] *= 1.0 - full + full * slanting
+                continue
+            }
             for c in 0u64..3 { me.cells[c * count + i] = me.cells[c * count + i] * (1.0 - full) + send[c] * full }
             me.cells[count * 3 + i] *= 1.0 - full
             deep[i] = 0u8
