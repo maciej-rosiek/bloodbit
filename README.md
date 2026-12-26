@@ -1,6 +1,7 @@
 # <img src="packages/bit/site/drop.svg" height="32" alt=""> bloodbit
 
-[![Checks](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml)
+[![Linux and Windows](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml)
+[![macOS](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check-macos.yml/badge.svg?branch=main)](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check-macos.yml)
 [![Site](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/site.yml/badge.svg?branch=main)](https://anything-that-has-blood.github.io/bloodbit/)
 [![Tests](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodbit/tests.json)](https://github.com/anything-that-has-blood/bloodbit/actions/workflows/check.yml)
 [![Examples](https://img.shields.io/endpoint?url=https://anything-that-has-blood.github.io/bloodbit/examples.json)](https://anything-that-has-blood.github.io/bloodbit/examples/)

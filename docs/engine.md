@@ -28,7 +28,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 - `sh tools/valid.sh [NAMES]`: plays built examples with the validation layer of Vulkan. Run it after a change of `gpu` or `render`; a message is a fault.
 - The site is automatic: each push to `main` builds the pages that it changes and puts them online some minutes later (`.github/workflows/site.yml`). A red run sends an
   e-mail to the owner, so try a page here first when you change `web`, `gpu` or a shader: `tools/bit web cube`, then `tools/bit browser dist/cube-web --picture dist/cube.png`.
-- The CI tests each push on Linux, Windows and macOS (`check.yml`), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
+- The CI tests each push on Linux, Windows and macOS (`check.yml`, and `check-macos.yml` alone because a free Mac can be missing), beside the site and later than it. `tools/push.sh` is the first test: do not wait for the CI, but repair what it finds.
 - `sh tools/build.sh NAME`, `sh tools/run.sh NAME`: one example.
 - `. tools/env.sh; BLOODBIT_PICTURE=dist/x.png dist/NAME`: a picture without a window. Look at it.
 - `tools/bit together`, then `sh tools/build.sh entry_all`: one program with all examples, in the time of one. `PROGRAM=dist/entry_all sh tools/pictures.sh` paints

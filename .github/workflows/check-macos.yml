@@ -1,0 +1,107 @@
+name: check-macos
+
+# `check.yml` for macOS. It stands alone because GitHub often has no free Mac, and then calls the whole run failed.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  BLOOD_TEST_TIMEOUT_MS: 240000
+
+jobs:
+  macos:
+    runs-on: macos-15
+    concurrency: check-macos-${{ github.ref }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cache
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: macos-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh', 'tools/ready.txt', 'tools/moltenvk.sh') }}
+      - run: command -v ninja || brew install ninja
+      - run: sh tools/setup.sh
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.blood
+            .tools
+            packages/gpu/vendor
+            packages/window/vendor
+          key: macos-${{ hashFiles('tools/setup.sh', 'tools/nri.sh', 'tools/sdl.sh', 'tools/ready.txt', 'tools/moltenvk.sh') }}
+      - run: sh tools/check.sh
+      - name: Build the examples
+        run: |
+          tools/bit together
+          sh tools/build.sh entry_all
+          tools/bit together remove
+          sh tools/build.sh cube
+      - name: Paint the pictures
+        run: PROGRAM=dist/entry_all PICTURES=dist/pictures sh tools/pictures.sh
+      - name: Write down the state after 10,000 turns
+        run: tools/bit state coins tower puck to dist/pictures/state.txt
+      - name: Compare the pictures
+        run: tools/bit compare dist/pictures
+      - name: Open a window
+        run: |
+          BLOODBIT_WINDOW=1 BLOODBIT_FRAMES=600 BLOODBIT_MEASURE=1 dist/cube &
+          game=$!
+          sleep 5
+          screencapture -x dist/pictures/window-macos.png
+          wait $game
+          tools/bit compare screen dist/pictures/window-macos.png cube
+      - name: Make a finished game and start it without any tool
+        run: |
+          tools/bit pack materials
+          mkdir -p "$RUNNER_TEMP/player/home"
+          mv dist/materials-macos/materials.app "$RUNNER_TEMP/player/"
+          cd /
+          env -i HOME="$RUNNER_TEMP/player/home" PATH=/usr/bin:/bin BLOODBIT_PICTURE="$GITHUB_WORKSPACE/dist/pictures/finished-materials.png" "$RUNNER_TEMP/player/materials.app/Contents/MacOS/materials"
+          cd "$GITHUB_WORKSPACE"
+          mkdir -p dist/finished && cp dist/pictures/finished-materials.png dist/finished/materials.png
+          tools/bit compare dist/finished materials
+          [ ! -e "$RUNNER_TEMP/player/home/.local/share/Materials/shaders" ]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: pictures-macos
+          path: dist/pictures
+
+  same-state:
+    needs: macos
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pictures-macos
+          path: pictures-macos
+      - name: The same input gives the same state as on Linux
+        # `check.yml` plays the same commit on Linux. A newer push can take its place there, and then nothing is left to compare with.
+        run: |
+          ended=""
+          for _ in $(seq 80); do
+            run=$(gh run list --workflow check.yml --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run" ]; then ended=$(gh run view "$run" --json jobs --jq '.jobs[] | select(.name == "linux") | .conclusion // empty'); fi
+            if [ -n "$ended" ]; then break; fi
+            sleep 30
+          done
+          if [ "$ended" != success ]; then echo "::warning::Not compared: Linux has no good run of this commit (${ended:-not ended})."; exit 0; fi
+          gh run download "$run" --name pictures-linux --dir pictures-linux
+          cat pictures-linux/state.txt
+          diff --strip-trailing-cr pictures-linux/state.txt pictures-macos/state.txt

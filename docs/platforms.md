@@ -10,7 +10,7 @@
 | Finished game | `tools/bit pack cube` | `tools\bloodbit.ps1 bit pack cube` | `tools/bit pack cube` | the folder of `tools/bit web` is the whole site |
 | Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome with SwiftShader: `cube`, built on Linux and on Windows |
 
-`.github/workflows/check.yml` does this on Linux, Windows and macOS after each push: build, tests, a picture of each example, a comparison
+`.github/workflows/check.yml` does this on Linux and Windows and `check-macos.yml` on macOS after each push: build, tests, a picture of each example, a comparison
 with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. On Windows also a page, played in Chrome. `site.yml` builds the
 pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://anything-that-has-blood.github.io/bloodbit).
 
