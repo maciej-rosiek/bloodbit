@@ -21,11 +21,12 @@ some games name, and the core never names it ([packages.md](packages.md)). Each 
 
 The order of the work:
 
-1. "Made for agents", because it makes all other work faster.
-2. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
-3. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98).
-4. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
-5. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
+1. Faults that hide other faults: the CI stops on Linux before its last tests ([#131](https://github.com/anything-that-has-blood/bloodbit/issues/131)), and the ready `bloodbit-read` is missing ([#132](https://github.com/anything-that-has-blood/bloodbit/issues/132)).
+2. "Made for agents", because it makes all other work faster.
+3. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
+4. Phones, as far as they need no true phone: the world is missing in the simulator of iOS 26 ([#130](https://github.com/anything-that-has-blood/bloodbit/issues/130)). Then the simulator tries the keyboard ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)), a report after a crash ([#95](https://github.com/anything-that-has-blood/bloodbit/issues/95)) and `pocket` ([#97](https://github.com/anything-that-has-blood/bloodbit/issues/97)).
+5. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
+6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
 
 Measured against [Shallot](https://github.com/dylanebert/shallot) (small) and [three.js](https://threejs.org) (complete).
 This page lists only open work below the table "Have". A finished thing moves into that table, in the same commit.
@@ -169,6 +170,8 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 What works is in the table above. Open:
 
+- **What new agents found** ([newcomers.md](newcomers.md)). Faults first: two agents in one folder close each other's game ([#126](https://github.com/anything-that-has-blood/bloodbit/issues/126)), `check` misses panels that cover each other on a phone ([#128](https://github.com/anything-that-has-blood/bloodbit/issues/128)), bold letters touch ([#122](https://github.com/anything-that-has-blood/bloodbit/issues/122)).
+  Then: bots that do not paint ([#123](https://github.com/anything-that-has-blood/bloodbit/issues/123)), the mouse and tapes in `Trial` ([#125](https://github.com/anything-that-has-blood/bloodbit/issues/125)), figures and steps without a key ([#124](https://github.com/anything-that-has-blood/bloodbit/issues/124)), a hint for Escape ([#127](https://github.com/anything-that-has-blood/bloodbit/issues/127)), a recipe with rooms ([#129](https://github.com/anything-that-has-blood/bloodbit/issues/129)).
 - **Everything as text files**: scenes, materials, settings. No binary project files.
 - **Limits in the checks**: the time from a changed line to a picture, the time to start, the time of a frame, memory.
 - **Several values of a constant in the code** at once, as `values` does for a field.
@@ -238,7 +241,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 ## Missing, by value for a small game
 
 - **bloodbit without a submodule**: a plain Git dependency in `package.blood`. Today that could give a game two copies of the engine when a package of somebody else names it too. And Clang, which Blood needs to link a game, is still installed by a person.
-- **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
+- **Touch**: the stick and the buttons of `app.touch` work on the web and in the apps for phones. A true phone and true gamepads must still try them.
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **Screen readers outside of the browser** ([#62](https://github.com/anything-that-has-blood/bloodbit/issues/62)): a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones** ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)): [apps](platforms.md#phones) for Android ([#90](https://github.com/anything-that-has-blood/bloodbit/issues/90)) and the iPhone ([#91](https://github.com/anything-that-has-blood/bloodbit/issues/91)) come first. `cube` and `coins` run on the Android emulator and in the iPhone simulator with one command (`tools/bit coins phone`), and `pack` makes the apps for both stores with the name, the icon and the version of the game. Menus keep away from the notch, have the size of the system on a dense screen, and open the keyboard ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)). A game can shake the phone, share, ask for a review and remind the player ([#97](https://github.com/anything-that-has-blood/bloodbit/issues/97)), and sends its report after a crash by itself ([#95](https://github.com/anything-that-has-blood/bloodbit/issues/95)). `tools/bit GAME store` makes the [pictures for the stores](shipping.md#pictures-for-the-stores) ([#96](https://github.com/anything-that-has-blood/bloodbit/issues/96)). Next: true phones.
