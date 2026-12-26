@@ -12,6 +12,15 @@ app.menu.style(bloodbit.Style { words: 0xf5e6c8, box: 0x2f1d12, button: 0x7d4c25
 One call in `start` changes all menus, also the hints and the pause menu. Fields that you do not name keep a dark, quiet look. `box_picture` and `button_picture` are
 pictures as frames: their corners of `cut` pixels keep their size. A second value gives the look to one panel only: `app.menu.style(look, panel)`. Without a call the menus look as before.
 
+## Phones
+
+You do nothing for them. A point of a menu is as large as a point of the system, so 16 points are easy to read on a dense screen too. All that lies on a side or in the middle of the
+window, `app.label(words, x, y)` and `menu.move_to` keep away from the notch and the bars, also after the phone turns, while the picture and a control that fills the window reach its edges. Both sides
+keep the same distance, so the middle stays the middle. A press on a `menu.field` opens the keyboard above which the field stays; Enter, the back button and a press elsewhere close it.
+
+`tools/bit GAME resize 1688 780 phone look` shows a phone that lies, `resize 780 1688 phone` one that stands: two pixels for each point, a notch, and the stick and buttons of `app.touch`.
+`check menus` looks at both. Such a window is only 390 points wide, so a long row needs `menu.columns(grid, 1)` there, and with `app.fingers()` the buttons on the glass may do the work of a list.
+
 ## Lists and long words
 
 `menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view.

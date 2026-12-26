@@ -9,11 +9,13 @@ final class Touch: XCTestCase {
         game.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: x, dy: y))
     }
 
-    /// The menus lie around the middle and count in pixels.
+    /// Buttons and menus stay so far away from the top and the bottom of a phone that stands.
+    let notch: CGFloat = 60
+
+    /// The menus lie around the middle.
     func tapMenu(_ right: CGFloat, _ down: CGFloat) {
         let size = game.frame.size
-        let scale = XCUIScreen.main.screenshot().image.scale
-        at(size.width / 2 + right / scale, size.height / 2 + down / scale).tap()
+        at(size.width / 2 + right, size.height / 2 + down).tap()
         sleep(1)
     }
 
@@ -29,7 +31,7 @@ final class Touch: XCTestCase {
         sleep(6)
         try keep("touch-1-start")
         let size = game.frame.size
-        let stick = at(86, size.height - 114)
+        let stick = at(86, size.height - notch - 114)
         stick.press(forDuration: 0.1, thenDragTo: stick.withOffset(CGVector(dx: 60, dy: 0)), withVelocity: .fast, thenHoldForDuration: 2)
         sleep(1)
         try keep("touch-2-moved")
@@ -44,7 +46,7 @@ final class Touch: XCTestCase {
         try keep("touch-4-turned")
         XCUIDevice.shared.orientation = .portrait
         sleep(3)
-        at(size.width - 38, 38).tap()
+        at(size.width - 38, notch + 38).tap()
         sleep(1)
         try keep("touch-5-paused")
         tapMenu(0, -1)

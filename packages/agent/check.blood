@@ -22,8 +22,17 @@ const LOADED: u64 = 30
 /// A frame that is later than this is seen. A development build gets twice the time.
 const LATE: f64 = 17.0
 
-/// The windows of a computer, of a wide screen, and of a phone, which has two pixels for each point.
-const WINDOWS: [(f32, f32); 4] = [(1280.0, 720.0), (3440.0, 1440.0), (1688.0, 780.0), (780.0, 1688.0)]
+/// The windows of a computer and of a wide screen, and a phone with a notch that lies and that stands.
+fn windows() -> [engine.Shape; 4] { [engine.Shape { size: geo.vec2(1280.0, 720.0) }, engine.Shape { size: geo.vec2(3440.0, 1440.0) }, phone(1688.0, 780.0), phone(780.0, 1688.0)] }
+
+/// So many pixels has a phone for each point, and so many points the notch and the line at the other end of the screen.
+const PHONE: f32 = 2.0
+const NOTCH: f32 = 47.0
+const LINE: f32 = 21.0
+
+fn phone(width: f32, height: f32) -> engine.Shape {
+    engine.Shape { size: geo.vec2(width, height), dense: PHONE, edge: if width > height { geo.vec2(NOTCH * PHONE, LINE * PHONE) } else { geo.vec2(0.0, NOTCH * PHONE) }, touched: true }
+}
 
 struct Fault { part: str, text: str, names: Vec<str>, places: Vec<str> = [], sheet: Option<Sheet> = Option.None }
 
@@ -157,7 +166,7 @@ fn Run.known<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) 
 /// The nodes in a part of the picture, those with the most pixels first, or the parts of the menus there.
 fn Run.who_is_in<G>(me: Run<G>, area: Area, sheet: Sheet, known: Known) -> Vec<str> {
     let ui = me.play.app.menu.ui
-    let place = scaled(geo.rect(area.x.to_f32(), area.y.to_f32(), area.width.to_f32(), area.height.to_f32()), 1.0 / ui.screen.scale)
+    let place = geo.Rect { at: ui.screen.point(geo.vec2(area.x.to_f32(), area.y.to_f32())), size: geo.vec2(area.width.to_f32(), area.height.to_f32()).over(ui.screen.scale) }
     let names: Vec<str> = []
     for one in ui.drawn() { if ui.is_part(one.node) && one.left.meets(place) && names.len() < 3 { names.push(names_on(ui, [one.node])[0].clone()) } }
     let sight = known.sight
@@ -174,7 +183,7 @@ fn Run.who_is_in<G>(me: Run<G>, area: Area, sheet: Sheet, known: Known) -> Vec<s
     names
 }
 
-fn scaled(area: geo.Rect, by: f32) -> geo.Rect { geo.Rect { at: area.at.scale(by), size: area.size.scale(by) } }
+fn on_pixels(screen: engine.Screen, area: geo.Rect) -> geo.Rect { geo.Rect { at: screen.pixel(area.at), size: area.size.scale(screen.scale) } }
 
 fn at_place(area: Area) -> str { "${area.x} ${area.y} ${area.width} ${area.height}" }
 
@@ -268,24 +277,25 @@ fn Run.find_jumps<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lines
 /// `how` are the steps that made the words what they are.
 fn Run.find_clashes<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, part: str, how: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
     let when = me.when()
-    let own = me.play.app.menu.ui.screen.size
-    let sizes: Vec<geo.Vec2> = [own]
-    for one in WINDOWS { sizes.push(geo.vec2(one.0, one.1)) }
-    for size in sizes {
-        me.resize(size)
+    let own = me.shape()
+    let shapes: Vec<engine.Shape> = [own]
+    for one in windows() { shapes.push(one) }
+    for shape in shapes {
+        let size = shape.size
+        me.resize(shape)
         for _ in 0..3u32 { me.still_turn(lines, watch)? }
-        let scale = me.play.app.menu.ui.screen.scale
-        if part == "menus" && size.y > size.x && size != own { let phone = me.see(watch)?.fit(SMALL); me.show(phone, "", "portrait at $when") }
+        let screen = me.play.app.menu.ui.screen.clone()
+        if part == "menus" && size.y > size.x && shape != own { let phone = me.see(watch)?.fit(SMALL); me.show(phone, "", "portrait at $when") }
         for clash in clashes(me.play.app.menu.ui) {
             let known = false
             for one in found { if one.text == clash.text { known = true } }
             let sheet: Option<Sheet> = .None
             if !known {
                 let whole = me.see(watch)?
-                let ink = scaled(clash.area, scale).grow(16.0).shared(geo.Rect { size })
+                let ink = on_pixels(screen, clash.area).grow(16.0).shared(geo.Rect { size })
                 if ink.size.x > 1.0 && ink.size.y > 1.0 { sheet = .Some(whole.part(Area { x: ink.at.x.to_u64(), y: ink.at.y.to_u64(), width: ink.size.x.to_u64(), height: ink.size.y.to_u64() }).fit(SMALL)) }
             }
-            let place = "at $when$how${if size == own { "" } else { " resize ${size.x.to_u64()} ${size.y.to_u64()}" }} look"
+            let place = "at $when$how${if shape == own { "" } else { " resize ${size.x.to_u64()} ${size.y.to_u64()}${if shape.dense > 1.0 { " phone" } else { "" }}" }} look"
             note(mut found, Fault { part: part.clone(), text: clash.text.clone(), names: clash.names.clone(), places: [place], sheet: move sheet })
         }
     }

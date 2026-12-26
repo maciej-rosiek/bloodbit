@@ -59,6 +59,9 @@ pub struct Host {
     /// The seconds of every turn, when they do not follow the clock.
     even: Option<f64> = Option.None
     pointer: i64 = 0
+    /// The field that has the keyboard, and how often the player had pressed then.
+    field: Option<(u64, geo.Rect)> = Option.None
+    presses: u64 = 0
     waited: bool = false
     finished: Option<gpu.Picture> = Option.None
     before: u64 = 0
@@ -202,7 +205,7 @@ pub fn give_event(event: window.Event, mut e: engine.Engine) -> bool {
         .Away => { e.let_go(); false }
         .Pad { button, pressed, .. } => e.takes_keys() && key_for(button) != 0 && e.take_event(engine.InputEvent { kind: .Key, keycode: key_for(button), pressed })
         .Stick { .. } | .Seat { .. } | .Pinch(_) | .Message(_) => false
-        _ => e.take_event(input_of(event, e.screen.scale))
+        _ => e.take_event(input_of(event, e.screen))
     }
 }
 
@@ -272,6 +275,14 @@ pub fn Host.draw(mut host: Host, paper: stage.Paper, mut e: engine.Engine) -> bo
             return false
         }
         if e.pointer() != host.pointer { host.pointer = e.pointer(); window.point_with(shape_of(host.pointer)) }
+        let field = e.field_in_use()
+        let pressed = e.hands.presses != host.presses
+        if field != host.field || pressed && field is .Some(_) {
+            let same = field is .Some((node, _)) && host.field is .Some((old, _)) && node == old
+            window.write_in(field.map({ move one => one.1 }), pressed || !same)
+        }
+        host.field = field
+        host.presses = e.hands.presses
         if std.mem.take(mut e.screen.copied) is .Some(text) { window.copy(text) }
     }
     // Sampled lights depend on the sequence of pictures leading up to a shot.
@@ -340,10 +351,10 @@ pub fn save_shot(path: str, mut e: engine.Engine) needs { engine.Os } {
 fn fit(window: window.Window, mut e: engine.Engine) -> bool needs { window.Sdl } {
     let (width, height, density) = window.size()
     let size = geo.vec2(std.num.max(width, 1).to_f32(), std.num.max(height, 1).to_f32())
-    if size == e.screen.size && density * 96.0 == e.screen.density { return false }
-    e.screen.size = size
-    e.screen.density = density * 96.0
-    e.resized()
+    let (across, down) = window.edge()
+    let edge = geo.vec2(across.to_f32(), down.to_f32())
+    if size == e.screen.size && density * 96.0 == e.screen.density && edge == e.screen.edge { return false }
+    e.take_shape(.{ size, dense: density, edge })
     true
 }
 
@@ -365,15 +376,15 @@ fn wants_picture(event: window.Event) -> bool {
 }
 
 /// What the engine gets of an event of the window.
-pub fn input_of(event: window.Event, scale: f32) -> engine.InputEvent {
+pub fn input_of(event: window.Event, screen: engine.Screen) -> engine.InputEvent {
     match event {
         .Key { key, pressed, echo, held } => engine.InputEvent { kind: .Key, pressed, echo, keycode: key, button_mask: held.buttons.to_i64(), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
         .Button { button, pressed, twice, x, y, held } => {
             let bit = if button <= 3 { [1i64, 2, 4][button.to_u64() - 1] } else { 0 }
             let others = held.buttons.to_i64() & ~bit
-            engine.InputEvent { kind: .Button, pressed, button_index: button.to_i64(), button_mask: if pressed { others | bit } else { others }, position: geo.vec2(x / scale, y / scale), double_click: twice && pressed, ctrl_pressed: held.ctrl, shift_pressed: held.shift }
+            engine.InputEvent { kind: .Button, pressed, button_index: button.to_i64(), button_mask: if pressed { others | bit } else { others }, position: screen.point(geo.vec2(x, y)), double_click: twice && pressed, ctrl_pressed: held.ctrl, shift_pressed: held.shift }
         }
-        .Motion { x, y, across, down, held } => engine.InputEvent { kind: .Motion, button_mask: held.buttons.to_i64(), position: geo.vec2(x / scale, y / scale), relative: geo.vec2(across / scale, down / scale), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
+        .Motion { x, y, across, down, held } => engine.InputEvent { kind: .Motion, button_mask: held.buttons.to_i64(), position: screen.point(geo.vec2(x, y)), relative: geo.vec2(across, down).over(screen.scale), ctrl_pressed: held.ctrl, shift_pressed: held.shift },
         _ => engine.InputEvent {},
     }
 }

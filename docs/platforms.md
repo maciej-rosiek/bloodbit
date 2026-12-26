@@ -95,11 +95,12 @@ The answer is a picture (`dist/phones/coins.png`), the memory, the heat (0 to 6;
 - `tools/bit pack coins android` alone makes `dist/coins-android/coins.apk` with a key for tests. Keep `.tools/android/debug.jks`: with another key the phone refuses the update. [Google Play](shipping.md#google-play) gets a bundle with a key of your own.
 - All variables of [a run without a window](engine.md#run-without-a-window) work: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_METER 1`. An app for players does not listen to them.
 - What a game writes stands in the log of Android under the name `bloodbit`: `adb logcat -s bloodbit`.
+- To see a notch on the emulator: `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.tall`. Its keyboard comes only after `adb shell settings put secure show_ime_with_hard_keyboard 1`.
 - The back button of the phone is Escape for the game, so it opens the pause menu.
 - A phone without Vulkan 1.2 gets the words "This phone cannot run the game", and Google Play does not offer the game there.
 - The image `google_apis` translates ARM64. Its times say nothing about a phone, because the processor paints. SwiftShader gave a black picture here, Lavapipe a right one.
 
-**Tried on the emulator** with Android 15: cube and coins draw, a swipe collects a coin, the pause menu opens, the count stays after Home and back, and a setting stays after a full stop. **Nobody has tried it on a true phone yet**, so its speed, heat and sound are not known.
+**Tried on the emulator** with Android 15: cube and coins draw, a swipe collects a coin, the pause menu opens and keeps away from the notch, also after the phone turns, the keyboard writes into the field of `paint`, the count stays after Home and back, and a setting stays after a full stop. **Nobody has tried it on a true phone yet**, so its speed, heat and sound are not known.
 
 ### iOS from an Apple silicon Mac
 

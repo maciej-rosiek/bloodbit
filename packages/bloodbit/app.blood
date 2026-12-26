@@ -62,6 +62,9 @@ pub struct App {
     glass: Glass = Glass {}
     glass_new: bool = false
     glass_room: geo.Vec2 = geo.Vec2 {}
+    glass_edge: geo.Vec2 = geo.Vec2 {}
+    /// The buttons lie on the glass as controls, because no page draws them.
+    glass_drawn: bool = false
     glass_controls: Vec<Control> = []
     hints: Hints = Hints {}
     was_caught: bool = false
@@ -78,11 +81,17 @@ pub struct App {
     offers: Offers = Offers {}
 }
 
-/// The size of the picture in points.
-pub fn App.size(app: App) -> geo.Vec2 { app.menu.ui.screen.size.scale(1.0 / app.menu.ui.screen.scale) }
+/// The room for menus and words in points: the window, without the notch and the bars of a phone. All places in the menus and the mouse count from its corner, and its middle is that of the window.
+pub fn App.size(app: App) -> geo.Vec2 { app.menu.ui.points() }
 
-/// How many of these points lie on one that the system or the page counts: 2 on most phones. A button of `app.touch` is 52 of the page wide.
-pub fn App.dense(app: App) -> f32 { std.f32.max(app.menu.ui.screen.density / 96.0, 0.1) }
+/// The whole window in points, with the edges that `size` leaves out.
+pub fn App.whole_size(app: App) -> geo.Vec2 { app.menu.ui.whole_window().size }
+
+/// The place of the mouse or the last finger as a part of the whole window: 0.5, 0.5 is the middle.
+pub fn App.mouse_part(app: App) -> geo.Vec2 { let on = app.menu.ui.screen.pixel(app.input.mouse); geo.vec2(on.x / app.menu.ui.screen.size.x, on.y / app.menu.ui.screen.size.y) }
+
+/// How many points of the menus lie on one that the system or the page counts. It is 1 when the player and the game leave the size of the menus as it is.
+pub fn App.dense(app: App) -> f32 { std.f32.max(app.menu.ui.screen.density / 96.0 / app.menu.ui.screen.scale, 0.1) }
 
 pub fn App.aspect(app: App) -> f32 { app.menu.ui.screen.size.x / app.menu.ui.screen.size.y }
 
@@ -96,8 +105,7 @@ fn beats(before: f32, now: f32, seconds: f32) -> bool { now >= 0.0 && (before < 
 
 /// The line from the camera through the mouse or the last finger, and through the middle before a phone felt one.
 pub fn App.ray(app: App) -> geo.Ray {
-    let size = app.size()
-    app.scene.ray(if app.caught || app.hints.fingers && app.input.mouse == geo.Vec2.ZERO { geo.vec2(0.5, 0.5) } else { geo.vec2(app.input.mouse.x / size.x, app.input.mouse.y / size.y) }, app.aspect())
+    app.scene.ray(if app.caught || app.hints.fingers && app.input.mouse == geo.Vec2.ZERO { geo.vec2(0.5, 0.5) } else { app.mouse_part() }, app.aspect())
 }
 
 /// What is under the mouse.
@@ -120,7 +128,7 @@ fn App.passes_menus(app: App, event: window.Event) -> bool { app.caught && !app.
 fn App.feel(mut app: App, event: window.Event, used: bool) {
     app.note_hands(event)
     match event {
-        .Key { .. } | .Button { .. } | .Motion { .. } => app.input.feel(host.input_of(event, app.menu.ui.screen.scale), used || app.menu.writes()),
+        .Key { .. } | .Button { .. } | .Motion { .. } => app.input.feel(host.input_of(event, app.menu.ui.screen), used || app.menu.writes()),
         .Pinch(change) => { if !used { app.input.pinch += change } }
         .Away => { app.input.drop_all(); app.caught = false }
         .Pad { .. } | .Stick { .. } | .Seat { .. } => app.input.feel_pad(event, used)
@@ -225,7 +233,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     for wish in std.mem.take(mut play.app.wishes) { play.machine.change_window(wish) }
     for words in std.mem.take(mut play.app.speech.waiting) { play.machine.tell(words) }
     for shake in std.mem.take(mut play.app.shakes) { play.machine.rumble(shake.0, shake.1, shake.2, shake.3) }
-    if play.app.glass_lines() is .Some(lines) { play.app.hints.fingers = play.machine.glass(lines); play.app.hints.stale = true }
+    if play.app.glass_lines() is .Some(lines) { play.app.hints.fingers = play.machine.glass(lines) || play.app.menu.ui.screen.touched; play.app.hints.stale = true }
     if play.app.caught != play.app.was_caught { play.app.was_caught = play.app.caught; play.machine.catch_mouse(play.app.caught) }
     play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.press_hints()

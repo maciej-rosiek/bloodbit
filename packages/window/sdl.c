@@ -47,6 +47,7 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     SDL_SetAppMetadata(name, NULL, NULL);
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+    SDL_SetHint(SDL_HINT_RETURN_KEY_HIDES_IME, "1");
     SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
 #endif
@@ -137,6 +138,16 @@ void window_size(uint32_t* width, uint32_t* height, float* density) {
     if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED)) SDL_GetWindowSizeInPixels(window, &w, &h);
     *width = (uint32_t)w, *height = (uint32_t)h;
     *density = SDL_GetWindowDisplayScale(window);
+}
+
+void window_edge(uint32_t* across, uint32_t* down) {
+    int w = 0, h = 0;
+    SDL_Rect safe;
+    *across = *down = 0;
+    if (!SDL_GetWindowSize(window, &w, &h) || !SDL_GetWindowSafeArea(window, &safe)) return;
+    float density = SDL_GetWindowPixelDensity(window);
+    *across = (uint32_t)(SDL_max(0, SDL_max(safe.x, w - safe.x - safe.w)) * density);
+    *down = (uint32_t)(SDL_max(0, SDL_max(safe.y, h - safe.y - safe.h)) * density);
 }
 
 static int64_t key_of(SDL_Keycode key) {
@@ -426,6 +437,15 @@ void window_change(uint32_t how, uint32_t width, uint32_t height) {
         case 3: SDL_MinimizeWindow(window); break;
         default: SDL_RestoreWindow(window); break;
     }
+}
+
+void window_write(uint32_t how, float x, float y, float width, float height) {
+    const float density = SDL_GetWindowPixelDensity(window);
+    const SDL_Rect area = {(int)(x / density), (int)(y / density), (int)(width / density), (int)(height / density)};
+    if (how) SDL_SetTextInputArea(window, &area, 0);
+    if (!SDL_HasScreenKeyboardSupport()) return;
+    if (how == 2) SDL_StartTextInput(window);
+    if (how == 0) SDL_StopTextInput(window);
 }
 
 void window_capture(uint32_t yes) { SDL_SetWindowRelativeMouseMode(window, yes != 0); }

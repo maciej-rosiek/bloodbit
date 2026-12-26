@@ -14,7 +14,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 ## app
 
 - `app.seconds` (since the last frame), `app.time` (since the start), `app.every(2.5)` is true once in 2.5 seconds (`app.every(2.5, 0.6)`: the first time after 0.6), `app.quit()`.
-- Window: `app.size()` in points, `app.dense()` (2 on most phones, where words must be larger), `app.aspect()`, `app.full_screen(true)`, `app.resize(1280, 720)`. `app.catch_mouse(true)` hides the mouse and gives only its
+- Window: `app.size()` is the room for menus in points, without the notch and the bars of a phone; places and the mouse count from its corner, and its middle is that of the window. `app.whole_size()` is the window with those edges, `app.mouse_part()` the mouse as a part of it. Words are as large on a dense screen as on another one. `app.aspect()`, `app.full_screen(true)`, `app.resize(1280, 720)`. `app.catch_mouse(true)` hides the mouse and gives only its
   movement, `app.mouse_caught()` says whether it is so.
 - Mouse and scene: `app.pick()` is the node below the mouse with place and normal (`Hit`), `app.ray()` the ray.
 - Files (asked for in `start`, read before the next frame): `app.model("fox", at: .{ x: 2.0 })`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there, `app.pixels(path)` the pixels of a picture.

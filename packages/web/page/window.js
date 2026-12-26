@@ -32,6 +32,8 @@ const LINES_IN_A_NOTCH = 3;
 const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
+/// What the unseen field has at first, so that the key that takes a letter away always finds one.
+const FILLER = " ".repeat(32);
 const PINCH = 11;
 const AFTER_A_FINGER_MS = 800;
 const DEAD_SOUND_MS = 1000;
@@ -200,6 +202,10 @@ export function windowCalls({ memory, canvas }) {
     let clock = { at: -1, since: 0, moved: false };
 
     const spoken = document.querySelector("#spoken") ?? document.createElement("div");
+    const written = document.querySelector("#written") ?? document.createElement("input");
+    let writes = false;
+    let before = FILLER;
+    const notch = document.querySelector("#notch") ?? document.createElement("div");
     const maxSide = Number(canvas.dataset.maxSide) || Infinity;
     const density = () => Math.min(devicePixelRatio, MOST_DENSITY, maxSide / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
     const fingers = new Map();
@@ -253,7 +259,22 @@ export function windowCalls({ memory, canvas }) {
         }
         return false;
     };
+    // Only a field of the page opens the keyboard of a phone. The game draws its own, and this one lies unseen over it.
+    const openKeyboard = () => {
+        if (!writes) return;
+        written.value = before = FILLER;
+        written.focus();
+    };
+    const onWritten = () => {
+        const now = written.value;
+        let same = 0;
+        while (same < now.length && now[same] === before[same]) same++;
+        for (let i = same; i < before.length; i++) for (const pressed of [1, 0]) waiting.push({ kind: KEY, key: KEYS.Backspace, pressed });
+        for (const text of now.slice(same)) waiting.push({ kind: TEXT, text });
+        before = now;
+    };
     const onKey = (event) => {
+        if (event.isComposing || event.key === "Unidentified" || event.key === "Process") return;
         const pressed = event.type === "keydown";
         waiting.push({ kind: KEY, key: keyOf(event), pressed: Number(pressed), echo: Number(event.repeat), ...held(event) });
         const command = event.ctrlKey || event.metaKey || event.altKey;
@@ -330,6 +351,9 @@ export function windowCalls({ memory, canvas }) {
     addEventListener("paste", (event) => { pasted = event.clipboardData.getData("text"); });
     addEventListener("blur", () => { fingers.clear(); waiting.push({ kind: AWAY }); });
     document.addEventListener("pointerlockchange", () => { if (caught && !document.pointerLockElement) waiting.push({ kind: AWAY }); });
+    written.addEventListener("input", onWritten);
+    // Safari opens the keyboard only while a finger lifts.
+    addEventListener("pointerup", () => { if (writes && document.activeElement !== written) openKeyboard(); });
     new ResizeObserver(fit).observe(canvas);
 
     return {
@@ -348,6 +372,12 @@ export function windowCalls({ memory, canvas }) {
             memory.put(width, "u32", canvas.width);
             memory.put(height, "u32", canvas.height);
             memory.put(dense, "f32", density());
+        },
+        window_edge(across, down) {
+            const sides = getComputedStyle(notch);
+            const pixels = (one, other) => Math.round(Math.max(parseFloat(sides[one]) || 0, parseFloat(sides[other]) || 0) * density());
+            memory.put(across, "u32", pixels("paddingLeft", "paddingRight"));
+            memory.put(down, "u32", pixels("paddingTop", "paddingBottom"));
         },
         window_next(to) {
             if (!watched) watchPads();
@@ -390,6 +420,14 @@ export function windowCalls({ memory, canvas }) {
         window_change(how) {
             if (how === 1) canvas.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();
+        },
+        window_write(how, x, y, width, height) {
+            if (!matchMedia("(pointer: coarse)").matches) return;
+            writes = how > 0;
+            if (!writes) return written.blur();
+            const { left, top } = canvas.getBoundingClientRect();
+            Object.assign(written.style, { left: `${left + x / density()}px`, top: `${top + y / density()}px`, width: `${width / density()}px`, height: `${height / density()}px` });
+            if (how === 2) openKeyboard();
         },
         window_capture(yes) {
             caught = yes === 1;
