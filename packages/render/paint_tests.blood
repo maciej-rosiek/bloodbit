@@ -165,6 +165,26 @@ fn traces_outside_the_view(mut renderer: Renderer, mut scene: stage.Stage) needs
     assert renderer.look_at_two(mut scene, 33)?.0 == sky
 }
 
+/// How many pixels are dark in the middle of the picture. The line between two triangles goes through it from corner to corner.
+fn Renderer.dark_dots(mut me: Renderer, mut scene: stage.Stage, side: u32) -> u32 needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    me.device.start()?
+    let picture = me.render(mut scene, side, side)?
+    me.device.send()?
+    let pixels = me.device.read_back(picture)?
+    let edge = side * 2 / 5
+    let dots: u32 = 0
+    for y in edge..side - edge { for x in edge..side - edge { if pixels[((y * side + x) * 4).to_u64()] < 250 { dots += 1 } } }
+    dots
+}
+
+fn has_no_cracks(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ray_tracing = true
+    let _ = scene.still(stage.quad(2.0, 2.0), scene.material(scene.look("shader_type spatial;\nrender_mode unshaded;\nuniform vec4 colour;\nvoid fragment() { ALBEDO = colour.rgb; }\n")))
+    scene.set(0, "colour", [1.0, 1.0, 1.0, 1.0])
+    scene.filter_light = false
+    for side in [32u32, 96, 100, 108, 128, 176, 256] { assert renderer.dark_dots(mut scene, side)? == 0 }
+}
+
 fn RayMesh.told(mesh: RayMesh) -> (u32, u64, u64) { (mesh.version, mesh.first, if mesh.tree is .Some(tree) { tree.handle } else { 0 }) }
 
 fn Renderer.mesh_told(me: Renderer, mesh: u32) -> (u32, u64, u64) {
@@ -548,6 +568,9 @@ fn grows_as_it_should(mut renderer: Renderer, mut scene: stage.Stage) needs { gp
 fn traces(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks, std.sys.Stdio } fails { gpu.Error } {
     scene = a_stage(mut scene)
     traces_outside_the_view(mut renderer, mut scene)?
+    renderer.forget()
+    scene = a_stage(mut scene)
+    has_no_cracks(mut renderer, mut scene)?
     renderer.forget()
     scene = a_stage(mut scene)
     traces_what_moves(mut renderer, mut scene)?

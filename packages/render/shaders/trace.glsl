@@ -116,7 +116,7 @@ bool meets(vec4 low, vec4 high, vec3 origin, vec3 inv, float limit) {
     vec3 a = (low.xyz - origin) * inv;
     vec3 b = (high.xyz - origin) * inv;
     vec3 near = min(a, b), far = max(a, b);
-    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(far.x, far.y), min(far.z, limit));
+    return max(max(near.x, near.y), max(near.z, 0.0)) <= min(min(far.x, far.y), min(far.z, limit)) * 1.000001;
 }
 
 vec3 inverse_way(vec3 way) { return 1.0 / mix(way, vec3(1e-20), lessThan(abs(way), vec3(1e-20))); }
@@ -142,10 +142,13 @@ void cast_mesh(int copy, vec3 origin, vec3 way, bool any, inout Hit best) {
             if (det == 0.0) continue;
             vec3 from = origin - point;
             float u = dot(from, p) / det;
-            if (u < 0.0 || u > 1.0) continue;
+            if (u < -0.001 || u > 1.001) continue;
             vec3 q = cross(from, edge);
             float v = dot(way, q) / det;
-            if (v < 0.0 || u + v > 1.0) continue;
+            float inner = min(u, min(v, 1.0 - u - v));
+            if (inner < -0.001) continue;
+            // Two triangles share a line, and rounding must not let a ray through between them.
+            if (inner < 0.0 && -inner * abs(det) > 0.0000005 * sqrt(dot(from, from) * dot(way, way) * max(dot(edge, edge), dot(other, other)))) continue;
             float distance = dot(other, q) / det;
             if (distance <= 0.0001 || distance >= best.distance) continue;
             best = Hit(copy, triangle, distance, vec2(u, v));
