@@ -122,7 +122,7 @@ stays as it was, so ask for a new one. The guards of `examples/sneak` hunt this 
 ## Soft light
 
 `light` and `dark` make the look of an old screen: circles of light with hard shadows. `lamp`, `glow` and `radiance` make light that goes from each place to each other one, as in a true room:
-a large lamp has soft shadows, the sky comes in through a hole, and a red wall makes the floor beside it red. `examples/glow` shows both; L changes from one to the other.
+a large lamp has soft shadows, the sky comes in through a hole, and a red wall makes the floor beside it red. `examples/glow` shows both; L changes from one to the other. `examples/underbough` has a sun, a moon and lamps in a land that changes.
 
 ```blood
 for one in walls { screen.shape(space.outline(one), colour); screen.wall(space.outline(one)) }   // a wall gives light back in the colour that is painted there
@@ -134,7 +134,7 @@ screen.sun(geo.vec2(0.3, 1.0), 0xfff0d0)                                  // the
 screen.radiance(0x101018, 0x80a0ff)                                       // the last one: it puts the light on all that is painted so far
 ```
 
-- The number of lamps and walls hardly counts, only the size of the picture. `screen.cell = 4` takes less than half of the time, for a large picture, and `1` has the sharpest shadows and takes three times as long. It is 2 at first. A large picture on the web needs 4.
+- The number of lamps and walls hardly counts, only the size of the picture. `screen.cell = 4` takes less than half of the time, for a large picture, and `1` has the sharpest shadows and takes three times as long. It is 2 at first. A large picture on the web needs 4. In a land of squares take a part of a square, so that the light ends where the rock does: `examples/underbough` has 4 for squares of 12.
 - A lamp hides what is behind it, so it throws a shadow in the light of others, but not with `hides: false`. `radiance` counts each `screen.light` too, with its hard shadows.
 - An open place is as bright as the sky and the sun together. Both come from outside of the picture: a roof that is above it needs its `wall` too, at most 16 cells or `screen.around` pixels away. The sky comes from above, and from the sides where nothing is above the edge of the picture. In a cave without a hole give it 0, or make it darker with the depth.
 - Light that goes from wall to wall takes one more step in each turn, so a room gets bright within some turns after a lamp goes on. The first picture is whole at once.

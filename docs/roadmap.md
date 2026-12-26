@@ -217,7 +217,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
   - soft light (`screen.radiance`): many threads or the graphics card for large pictures, and glass that colours the light;
-  - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. [Native apps](platforms.md#phones) are in progress ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)). Cube and coins run on the Android emulator and in the iPhone simulator. Next: menus count in pixels, so their words are small on a dense screen; safe areas; true phones.
