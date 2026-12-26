@@ -25,6 +25,8 @@ if [ ! -d NRI ]; then
     sed -i '' 's|libvulkan.1.dylib|@executable_path/Frameworks/MoltenVK.framework/MoltenVK|' NRI/Source/Shared/SharedExternal.h
     sed -i '' 's|std::array<const char\*, 2> instanceExtensions = {\(.*\), VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME}|std::array<const char*, 1> instanceExtensions = {\1}|; /flags = VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR/d' NRI/Source/Creation/Creation.cpp
     sed -i '' '/push_back(VK_KHR_PORTABILITY_ENUMERATION_EXTENSION_NAME)/d; /VK_INSTANCE_CREATE_ENUMERATE_PORTABILITY_BIT_KHR/d' NRI/Source/VK/DeviceVK.hpp
+    # The card of the simulator cannot change the size of a corner while it draws. NRI then takes the one of the pipeline.
+    [ "$target" = ios ] || sed -i '' 's/features.extendedDynamicState = ExtendedDynamicStateFeatures.extendedDynamicState;/features.extendedDynamicState = false;/' NRI/Source/VK/DeviceVK.hpp
 fi
 cmake -G Ninja -S "$bloodbit/tools/mobile" -B "$out/build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_BUILD_TYPE=Release -DROOT="$root" -DOUT="$out" -DGAME="$name"
 cmake --build "$out/build" --target "$name"
@@ -33,6 +35,8 @@ mkdir -p "$app/Frameworks"
 cp -R "$root/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/$slice/MoltenVK.framework" "$app/Frameworks/"
 cp -R "$out/assets/game" "$app/"
 cp MoltenVK/LICENSE "$app/game/LICENSE-moltenvk.txt"
+# Without a launch screen iOS shows the game small, between black bars.
+/usr/libexec/PlistBuddy -c "Add :UILaunchScreen dict" -c "Add :UIApplicationSupportsIndirectInputEvents bool true" "$app/Info.plist"
 if [ "$target" = ios ]; then
     cp "${PROFILE:?Set PROFILE to the provisioning profile}" "$app/embedded.mobileprovision"
     codesign --force --sign "${SIGN:?Set SIGN to the signing identity}" "$app/Frameworks/MoltenVK.framework"
