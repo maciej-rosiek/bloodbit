@@ -15,7 +15,9 @@ main() {
     new=$(git -C "$engine" rev-parse -q --verify "$tag^{commit}") || { echo "There is no version ${tag#v}. There are:" $(git -C "$engine" tag --list 'v[0-9]*' --sort=version:refname) >&2; exit 1; }
     was=$(version_at "$old")
     [ "$old" != "$new" ] || { echo "The engine is at ${tag#v} already."; exit 0; }
-    if [ -z "$1" ] && git -C "$engine" merge-base --is-ancestor "$new" "$old"; then echo "The engine is newer than ${tag#v}, the newest version. \`update ${tag#v}\` goes back to it."; exit 0; fi
+    # A version stands one commit beside main, so the commit before it tells which one is newer.
+    before=$(git -C "$engine" rev-parse "$new^")
+    if [ -z "$1" ] && [ "$old" != "$before" ] && git -C "$engine" merge-base --is-ancestor "$before" "$old"; then echo "The engine is newer than ${tag#v}, the newest version. \`update ${tag#v}\` goes back to it."; exit 0; fi
     echo "bloodbit ${was:-of an old commit} -> ${tag#v}"
     tell_changes "$was" "${tag#v}"
     git -C "$engine" checkout -q "$tag"

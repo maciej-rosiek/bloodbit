@@ -8,7 +8,7 @@ newest=$(tr -d '\r' < docs/changes.md | sed -n 's/^## \([0-9][0-9.]*\).*/\1/p' |
 [ "$version" = "$newest" ] || { echo "bloodbit.VERSION is $version, and the newest version in docs/changes.md is $newest." >&2; exit 1; }
 for tag in $(git tag --points-at HEAD --list 'v[0-9]*' 2>/dev/null); do [ "$tag" = "v$version" ] || { echo "The tag is $tag, and bloodbit.VERSION is $version." >&2; exit 1; }; done
 if [ "$1" = names ]; then
-    last=$(git tag --merged HEAD --list 'v[0-9]*' --sort=-version:refname | grep -vxF "v$version" | head -1 || true)
+    last=$(git tag --list 'v[0-9]*' --sort=-version:refname | grep -vxF "v$version" | head -1 || true)
     if [ -n "$last" ]; then
         old=$(mktemp -d)
         git archive "$last" packages | tar x -C "$old"

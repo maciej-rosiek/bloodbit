@@ -1,0 +1,136 @@
+name: release
+
+# A tag such as v0.2.0, which `tools/release.sh` pushes, becomes a release with its part of docs/changes.md. A new game is made with it on three clean systems, without cmake and ninja, and an older
+# game goes to it. Without a tag (by hand, or after a change of the setup) the same games take the newest commit.
+on:
+  push:
+    tags: ['v[0-9]*']
+    branches: [main]
+    paths: ['tools/setup.sh', 'tools/ready.*', 'tools/new.sh', 'tools/update.sh', 'tools/bloodbit.ps1', 'template/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # With a tag the game takes the newest version from GitHub, as everybody does. Without one it takes this checkout.
+  BLOODBIT_FROM: ${{ github.ref_type != 'tag' && github.workspace || '' }}
+  GIT_CONFIG_COUNT: 1
+  GIT_CONFIG_KEY_0: protocol.file.allow
+  GIT_CONFIG_VALUE_0: always
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    container: ubuntu:24.04
+    timeout-minutes: 30
+    env:
+      BLOODBIT_FROM: ''
+    steps:
+      - name: Install only what the README names
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends git curl ca-certificates clang lld
+          ! command -v cmake && ! command -v ninja
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Make a game and set it up
+        run: |
+          git config --global --add safe.directory '*'
+          git config --global user.email ci@example.com
+          git config --global user.name ci
+          [ "$GITHUB_REF_TYPE" = tag ] || export BLOODBIT_FROM="$PWD"
+          sh tools/new.sh ../my-game
+          cd ../my-game
+          sh bloodbit/tools/setup.sh 2>&1 | tee setup.log
+          grep -q "The ready NRI and SDL" setup.log
+          rm setup.log
+      - name: Look at it
+        run: |
+          apt-get install -qy --no-install-recommends mesa-vulkan-drivers libvulkan1
+          cd ../my-game
+          bloodbit/tools/bit game wait 1 look as clean
+          cp dist/live/game/clean.png "$GITHUB_WORKSPACE/clean-linux.png"
+      - name: Bring an older game to the next version
+        run: sh tools/update_test.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-game-linux
+          path: clean-linux.png
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Make a game, set it up without cmake and ninja, and look at it
+        run: |
+          mkdir "$RUNNER_TEMP/without"
+          for tool in cmake ninja; do printf '#!/bin/sh\necho "%s must not be needed" >&2\nexit 1\n' $tool > "$RUNNER_TEMP/without/$tool"; chmod +x "$RUNNER_TEMP/without/$tool"; done
+          export PATH="$RUNNER_TEMP/without:$PATH"
+          sh tools/new.sh ../my-game
+          cd ../my-game
+          sh bloodbit/tools/setup.sh
+          bloodbit/tools/bit game wait 1 look as clean
+          cp dist/live/game/clean.png "$GITHUB_WORKSPACE/clean-macos.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-game-macos
+          path: clean-macos.png
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      BLOOD_CPU: x86-64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Get Blood for the new game
+        run: tools\bloodbit.ps1 setup blood
+      - name: Make a game
+        shell: bash
+        run: |
+          export PATH="$LOCALAPPDATA/Programs/Blood/bin:$PWD/.tools/glslang/bin:$PATH"
+          sh tools/new.sh ../my-game
+      - name: Set it up without cmake, and look at it
+        run: |
+          $without = "$env:RUNNER_TEMP\without"
+          New-Item -ItemType Directory -Force $without | Out-Null
+          "@echo cmake must not be needed`r`n@exit /b 1" | Set-Content "$without\cmake.cmd"
+          $env:PATH = "$without;" + (($env:PATH -split ";" | Where-Object { $_ -notmatch "CMake" }) -join ";")
+          tools\software-vulkan.ps1
+          Set-Location ..\my-game
+          bloodbit\tools\bloodbit.ps1 setup
+          $env:PATH = "$env:GITHUB_WORKSPACE\.tools\vulkan;$env:PATH"
+          bloodbit\tools\bloodbit.ps1 bit game wait 1 look as clean
+          if ($LASTEXITCODE -ne 0) { throw "the game does not play ($LASTEXITCODE)" }
+          Copy-Item dist\live\game\clean.png "$env:GITHUB_WORKSPACE\clean-windows.png"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: new-game-windows
+          path: clean-windows.png
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The tag, the code and the list of changes have the same number
+        run: '[ "v$(sh tools/version.sh)" = "$GITHUB_REF_NAME" ]'
+      - name: Make the release
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v version="$version" '/^## /{ on = ($2 == version); next } on' docs/changes.md > notes.md
+          printf '\nA new game: `sh tools/new.sh ../my-game`. An older game: `bloodbit/tools/bit update`.\n' >> notes.md
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest --title "bloodbit $version" --notes-file notes.md
