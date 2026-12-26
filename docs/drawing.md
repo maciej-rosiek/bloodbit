@@ -10,7 +10,7 @@ every copy, for the camera and for each shadow picture:
 1. Is it in the picture, or does its shadow fall into the picture?
 2. How fine must it be there? Each copy gets its own level of its mesh.
 
-It writes lists, and each list is one draw whose length the card knows alone. The processor does nothing for things that stay where they are.
+It writes lists, and each list is one draw whose length the card knows alone. The processor sends nothing for things that stay where they are, but it still goes through all nodes of the scene in each frame ([#88](https://github.com/maciej-rosiek/bloodbit/issues/88)).
 The order of the copies stays the same, so the same frame always gives the same picture.
 
 | Scene | | Triangles | Sun shadow | Solid | The sieve itself |

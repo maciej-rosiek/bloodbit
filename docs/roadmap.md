@@ -248,6 +248,22 @@ Optional packages too, with the [contract for packages](packages.md).
 - **Vehicles** ([#72](https://github.com/maciej-rosiek/bloodbit/issues/72)): wheels with springs and grip, motors and gears as numbers, simple aeroplanes and boats, drivers of the computer.
 - **Armies** ([#73](https://github.com/maciej-rosiek/bloodbit/issues/73)): selection, orders, formations, and fog over land that nobody sees.
 
+## An open world the size of a large city
+
+What stops a game such as Grand Theft Auto VI when all other lists here are done. The first three stop it today, so they come first. The limits were measured in December 2026; the numbers are in the issues.
+
+- **Things that rest cost nothing** ([#88](https://github.com/maciej-rosiek/bloodbit/issues/88)): the processor goes through all nodes in each frame, 25 ms for 100,000 boxes that never move.
+- **Work of a game on all threads** ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)): one thread does all jobs of a game today.
+- **More content than memory** ([#89](https://github.com/maciej-rosiek/bloodbit/issues/89)): packed files, clips and sounds in parts, and a limit for memory that holds.
+- **Many people near and far** ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.
+- **A city that loads in parts** ([#81](https://github.com/maciej-rosiek/bloodbit/issues/81)): far blocks as one mesh, interiors, and what comes first.
+- **Ways over a large land** ([#80](https://github.com/maciej-rosiek/bloodbit/issues/80)): tiles that come and go, and a coarse map over them.
+- **People and traffic as one city** ([#79](https://github.com/maciej-rosiek/bloodbit/issues/79)): a car is a number far away, and a body with weight when somebody hits it.
+- **Light for a whole city** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)): 6 and 9 of the large goals, and rays without a small limit.
+- **Cars that break** ([#84](https://github.com/maciej-rosiek/bloodbit/issues/84)) and **a search by the police** ([#85](https://github.com/maciej-rosiek/bloodbit/issues/85)).
+- **Content for a large world** ([#86](https://github.com/maciej-rosiek/bloodbit/issues/86)): made from rules, built in parts, tested by itself.
+- **Downtown** ([#87](https://github.com/maciej-rosiek/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
+
 ## Useful for fewer games
 
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
@@ -321,7 +337,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
    - The path tracer has one structure for each mesh and one over the copies, with cards for rays and without. A move writes only the copies that changed.
    - The card moves the triangles of models with bones by itself. Still open are ray shadows in the raster renderer, and an update in place for a mesh that `scene.reshape` changes in each picture (now its tree is built again).
    - Small step: the sun shadow of the `lights` example by rays, beside the shadow map.
-6. **Any number of lights with shadows**, also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
+6. **Any number of lights with shadows** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)), also lamps with a surface (windows, tubes, screens). The ordinary path has 64 lights and 24 shadow pictures. The sampled path adds 256 diffuse point lights with screen-space shadows.
    - How: each pixel tries a few lights by chance and learns from its neighbours and from the last frame (ReSTIR, [MegaLights](https://dev.epicgames.com/documentation/unreal-engine/megalights-in-unreal-engine)).
    - First: 5 and 7. Without rays: more lights by cells of the picture, with shadows for the most important ones.
    - Small step: 1,000 lamps in `city`, with the time of the card.
@@ -333,7 +349,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
    - Models play their clips in it. Still open are fog, shaders of a game, area lights, and the way of what a mirror shows, for less noise in it.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
-9. **Air, water and skin**: beams of light in fog, clouds, waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
+9. **Air, water and skin** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)): beams of light in fog, clouds, waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
 
 ### Sharp and smooth
