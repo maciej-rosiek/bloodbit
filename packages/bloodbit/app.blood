@@ -66,6 +66,7 @@ pub struct App {
     captions: Captions = Captions {}
     speech: Speech = Speech {}
     flow: Flow = Flow {}
+    mail: Mail = Mail {}
     pause: Pause = Pause {}
     deeds: Deeds = Deeds {}
 }
@@ -113,6 +114,7 @@ fn App.feel(mut app: App, event: window.Event, used: bool) {
         .Pinch(change) => { if !used { app.input.pinch += change } }
         .Away => { app.input.drop_all(); app.caught = false }
         .Pad { .. } | .Stick { .. } | .Seat { .. } => app.input.feel_pad(event, used)
+        .Message(line) => app.mail.heard.push(line.clone())
         _ => {}
     }
 }
@@ -162,7 +164,7 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui)
-    let events = play.machine.events([], play.app.menu.ui)
+    let events = play.machine.events(play.machine.messages(lines), play.app.menu.ui)
     if play.app.reports.waits != "" { play.begins = play.app.menu.ui.screen.frames + 1 } else if play.tape != "" { play.write_down(events, time.seconds) }
     play.show_meter(events)?
     play.turn_with(events, time.seconds, lines, turn)?
@@ -212,7 +214,7 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.laps.end("input")
     if !stands { play.app.flow_on(); play.app.scene.advance(play.app.seconds); play.app.move_camera() }
     play.laps.end("movements")
-    if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app) }
+    if !stands { call_parts<G>(.Before, mut play.game, mut play.app); turn(mut play.game, mut play.app); call_parts<G>(.After, mut play.game, mut play.app); play.app.mail.heard.clear() }
     play.laps.end("game")
     let shapes = G.shapes(play.game)
     if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
@@ -227,6 +229,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.read_beside<G>(lines, play.machine.hidden, play.machine.alone)
     play.app.work_beside<G>(lines, play.machine.hidden || play.machine.alone)
     play.app.beside.room = if play.machine.hidden { 0.0 } else if play.machine.alone { 5.0 } else { 50.0 }
+    play.app.mail.posted = std.mem.take(mut play.app.mail.waiting)
+    for line in play.app.mail.posted { play.machine.post(line) }
     play.app.saves.write()
     play.work_shop()
     play.app.work_reports(seconds)
@@ -315,7 +319,9 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
     let lines = host.Lines.new()
     lines.give(window.new_mixer())
     let code: u8 = 0
+    let listens = std.sys.Env.var("BLOODBIT_MESSAGES") is .Some(_)
     scope {
+        let listener = fork { if listens { lines.listen() } }
         let speaker = fork { lines.speak() }
         let helpers = fork { lines.shape() }
         let warmer = fork { lines.warm() }
@@ -328,6 +334,9 @@ fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std
         }
         lines.hang_up()
         let _ = std.tasks.Task.join_ok(move speaker)
+        // The listener waits for a program that may never speak again.
+        if listens { window.close_speaker(); std.sys.Process.exit(code) }
+        std.tasks.Task.join_ok(move listener)
         std.tasks.Task.join_ok(move helpers)
         std.tasks.Task.join_ok(move warmer)
         std.tasks.Task.join_ok(move worker)

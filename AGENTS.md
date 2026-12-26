@@ -165,6 +165,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |
 | `BLOODBIT_SAVES=file` | keeps what `app.save` writes in this file; without a window nothing is kept otherwise |
+| `BLOODBIT_MESSAGES=1` | standard input and output are `app.messages` and `app.post`, see [`docs/messages.md`](docs/messages.md) |
 | `BLOODBIT_WINDOW=1` | opens a window all the same |
 | `BLOODBIT_SOUND=out.wav` | writes what the player hears, and in `out.wav.txt` a line for each sound that begins |
 | `BLOODBIT_MEASURE=1` | writes the frames a second, the draws and the triangles, and at the end the mean time of the card for each part of a frame (use it with `BLOODBIT_FRAMES=1500`) |

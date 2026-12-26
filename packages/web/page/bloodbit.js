@@ -1,6 +1,7 @@
 import { gpuCalls, openCard } from "./gpu.js";
 import { Memory, struct } from "./memory.js";
 import { keepFile, keptFiles } from "./keep.js";
+import { messageCalls } from "./messages.js";
 import { windowCalls } from "./window.js";
 
 const canvas = document.querySelector("canvas");
@@ -114,7 +115,7 @@ async function play() {
     const complain = (text) => fail(new Error(text));
     card.device.lost.then(({ message: reason }) => fail(new Error(`The graphics card stopped: ${reason}`)));
     const memory = new Memory();
-    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas }), ...gpuCalls({ memory, card, canvas, complain }) };
+    const calls = { malloc: (size) => memory.malloc(size), free: memory.free, ...pageCalls(memory, files, variables), ...windowCalls({ memory, canvas }), ...messageCalls(memory), ...gpuCalls({ memory, card, canvas, complain }) };
     const missing = WebAssembly.Module.imports(module).filter(({ name }) => !calls[name]);
     if (missing.length) throw new Error(`The page lacks ${missing.map(({ name }) => name).join(", ")}`);
     const { exports } = await WebAssembly.instantiate(module, { env: calls });

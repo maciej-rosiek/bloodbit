@@ -110,6 +110,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
 | Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
 | Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
+| A program or a page round the game that says what happens in it and hears what the player does: lines of text in and out, on the tape like keys | (none) | `app.messages`, `app.post`, `BLOODBIT_MESSAGES`, `examples/errands`, [docs/messages.md](messages.md) |
 | Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
 | Words in many languages from a file, with the forms of words for numbers; a change while the game runs; larger words, subtitles with an arrow to the side of the sound, buttons of the gamepad in the settings; a check for missing words, words that do not fit, pale words and colours that some eyes cannot tell apart; a screen reader in the browser | (own code) | `app.languages`, `app.tell`, `app.subtitle`, `tools/bit GAME check words colours`, `examples/coins`, [people.md](people.md) |
 | The program that reads files of other tools comes ready for Linux, Windows and macOS, with a checksum in the repository; no C++ compiler for `tools/bit add` | | `tools/reader.sh`, `tools/reader/ready.txt`, [assets.md](assets.md) |
@@ -367,7 +368,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **Play together over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible.
+14. **Play together over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible. A program outside can already hold the connection and hand each game its lines ([messages.md](messages.md)).
     - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
       message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
     - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.

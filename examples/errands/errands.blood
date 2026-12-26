@@ -1,0 +1,104 @@
+/// A market square that another program plays. It says who goes where and does what, and the square says who came and who was clicked.
+/// Try it: `(echo '{"who":"ada","to":"forge","does":"Mends a gate"}'; cat) | BLOODBIT_MESSAGES=1 dist/errands`, then type more such lines. On the web the page round the game sends them.
+/// Shows: A game that another program plays. Lines of text go in and out, so a page, a server or a script says what happens, and the game shows it.
+namespace errands
+
+/// What comes in.
+@derive(std.Json) struct Errand { who: str, to: str = "", does: str = "" }
+
+/// What goes out: `ready`, `came`, `clicked` or `unknown`, and who or what.
+@derive(std.Json) struct News { news: str, who: str = "", at: str = "" }
+
+struct Person { name: str, node: bloodbit.Node, deed: bloodbit.Control, to: u64, place: geo.Vec3, does: str, walks: bool = true }
+
+struct Errands { people: Vec<Person> = [], hint: bloodbit.Control }
+
+const PLACES: [(str, u32, f32, f32); 5] = [("forge", 0x8a4b3c, -5.6, -4.0), ("mill", 0xd9c7a0, 0.0, -6.6), ("inn", 0x5b7f95, 5.6, -4.0), ("market", 0xd08b3e, 7.6, 2.4), ("well", 0x8d949c, -7.2, 2.4)]
+const COATS: [u32; 6] = [0x4f86c6, 0xc65f4f, 0x6fae5c, 0xe0b040, 0x9a6fc0, 0x3fa7a0]
+
+fn tell(mut app: bloodbit.App, news: str, who: str = "", at: str = "") { app.post(std.json.encode(News { news: news.clone(), who: who.clone(), at: at.clone() })) }
+
+/// Where the guest with this number stands: before the door, beside the others.
+fn spot(place: u64, guest: u64) -> geo.Vec3 {
+    let door = geo.vec3(PLACES[place].2, 0.0, PLACES[place].3).scale(0.66)
+    door.add(geo.vec3(door.z, 0.0, -door.x).normalized().scale(((guest % 5).to_f32() - 2.0) * 1.1))
+}
+
+fn Errands.obey(mut me: Errands, mut app: bloodbit.App, line: str) {
+    let errand = std.json.decode<Errand>(line) ?? { tell(mut app, "unknown", line); return }
+    let known = me.people.find_index({ (one: Person) -> bool => one.name == errand.who })
+    let who = known ?? me.arrive(mut app, errand.who)
+    if errand.does != "" { me.people[who].does = errand.does.clone(); app.say(me.people[who].deed, errand.does) }
+    if errand.to == "" { return }
+    for place in 0..PLACES.len() {
+        if PLACES[place].0 != errand.to { continue }
+        me.people[who].to = place
+        me.people[who].place = spot(place, who)
+        me.people[who].walks = true
+        return
+    }
+    tell(mut app, "unknown", errand.who, errand.to)
+}
+
+fn Errands.arrive(mut me: Errands, mut app: bloodbit.App, name: str) -> u64 {
+    let who = me.people.len()
+    let node = app.scene.group(at: .{ z: 1.0 + (who % 4).to_f32() })
+    app.scene.capsule(0.34, 1.3, at: .{ y: 0.65 }, parent: node, colour: COATS[who % COATS.len()], roughness: 0.8)
+    app.scene.sphere(0.27, at: .{ y: 1.5 }, parent: node, colour: 0xe8b796, roughness: 0.7)
+    app.scene.cone(0.3, 0.35, at: .{ y: 1.85 }, parent: node, colour: COATS[who % COATS.len()], roughness: 0.8)
+    let sign = app.sign(node, 2.3)
+    app.menu.label(sign, name)
+    let deed = app.menu.label(sign, "")
+    me.people.push(Person { name: name.clone(), node, deed, to: 0, place: geo.vec3(0.0, 0.0, 1.0), does: "" })
+    app.menu.show(me.hint, false)
+    who
+}
+
+impl bloodbit.Game for Errands {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Errands" } }
+
+    fn start(mut app: bloodbit.App) -> Errands {
+        app.orbit(fit: 1.4, distance: 19.0, target: .{ y: 0.6, z: -0.6 }, lift: 0.75)
+        app.scene.sun(at: .{ x: 7.0, y: 10.0, z: 5.0 }, colour: 0xffecd0, energy: 2.4)
+        app.scene.sky = .Some(.{ energy: 1.0 })
+        app.scene.occlusion = .Some(.{})
+        app.scene.plane(400.0, 400.0, colour: 0x7f9a62, roughness: 0.95)
+        app.scene.cylinder(6.2, 0.06, colour: 0xb7a98f, roughness: 0.95)
+        for (name, colour, x, z) in PLACES {
+            let house = app.scene.group(at: .{ x, z }, turn: .{ y: std.f32.atan2(-x, -z) })
+            if name == "well" {
+                app.scene.cylinder(0.9, 0.9, at: .{ y: 0.45 }, parent: house, colour: colour)
+                app.scene.cylinder(0.7, 0.92, at: .{ y: 0.47 }, parent: house, colour: 0x2b4f6b, roughness: 0.2)
+            } else {
+                app.scene.box(3.0, 2.0, 2.2, at: .{ y: 1.0 }, parent: house, colour: colour, roughness: 0.9)
+                app.scene.box(3.4, 0.3, 2.6, at: .{ y: 2.15 }, parent: house, colour: 0x5d4037, roughness: 0.9)
+                app.scene.box(0.8, 1.4, 0.1, at: .{ y: 0.7, z: 1.1 }, parent: house, colour: 0x3e2a20)
+            }
+            app.scene.words(name, parent: house, at: .{ y: if name == "well" { 1.6 } else { 2.9 } }, height: 0.55)
+        }
+        tell(mut app, "ready")
+        Errands { hint: app.label("The square waits for messages") }
+    }
+
+    fn turn(mut me: Errands, mut app: bloodbit.App) {
+        for line in app.messages() { me.obey(mut app, line) }
+        if app.input.clicked(.Left) && app.pick() is .Some(hit) {
+            for one in me.people { if app.scene.holds(one.node, hit.node) { tell(mut app, "clicked", one.name) } }
+        }
+        for i in 0..me.people.len() {
+            if !me.people[i].walks { continue }
+            let at = app.scene.position(me.people[i].node)
+            let way = me.people[i].place.sub(at)
+            let step = app.seconds * 3.0
+            if way.length() > step {
+                app.scene.move_to(me.people[i].node, at.add(way.normalized().scale(step)))
+                continue
+            }
+            app.scene.move_to(me.people[i].node, me.people[i].place)
+            me.people[i].walks = false
+            tell(mut app, "came", me.people[i].name, PLACES[me.people[i].to].0)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Errands>() } }
