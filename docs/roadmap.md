@@ -125,6 +125,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | A character that stands, walks, runs, jumps and falls by its speed; feet on steps and slopes, a head that looks, a hand that reaches | `CCDIKSolver`, own code | `scene.stride`, `scene.plant`, `scene.gaze`, `scene.reach`, `examples/trek` |
 | Clips that move their figure over the ground, steps of the feet, moments of a clip with a name | (own code) | `scene.moved`, `scene.stepped`, `scene.mark`, `scene.marked`, `examples/trek` |
 | Clips of one figure for another one, whatever the names of the bones, the size and the stand | (Mixamo, a website) | `tools/bit add run.fbx --onto hero`, [assets.md](assets.md), `examples/hero` |
+| Clothes, helmets and coats that change on one skeleton; states as text that say why; clips on top of clips; motion matching | none | `scene.wear`, `State`, `Motions.turn`, `Act.adds`, `scene.steps`; [outfit](../examples/outfit/outfit.blood) |
 | Capes, hair and tails that swing; a character that falls together and gets up again | (own code, a physics library) | `scene.sway`, `tools/bit add --loose Cape`, `scene.fall`, `scene.limp`, `scene.rise`, `examples/trek` |
 | Faces that smile, blink and speak (shape keys, morph targets), by the game and by clips | (inside Three.js) | `scene.face`, `scene.faces`, `examples/faces` |
 | A skeleton for a person or an animal that has none, from its shape alone, with four poses to look at | (Mixamo, a website) | `tools/bit add statue.glb --rig human`, [assets.md](assets.md), `examples/golem` |
@@ -247,7 +248,6 @@ Optional packages too, after the contract for packages ([#69](https://github.com
 
 ## Useful for fewer games
 
-- **Characters** ([#55](https://github.com/maciej-rosiek/bloodbit/issues/55)): clothes that change, a graph of states as text, clips on top of clips, motion matching.
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
 - **Online services** ([#57](https://github.com/maciej-rosiek/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
 - **Live games** ([#58](https://github.com/maciej-rosiek/bloodbit/issues/58)): statistics, remote settings, experiments, purchases.

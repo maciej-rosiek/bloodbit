@@ -1,0 +1,117 @@
+/// What a figure does as a text file: states with a clip, and when it goes from one to the other. `stride` knows how to walk; this knows when to sit, climb, swim, aim and ride.
+namespace bloodbit
+
+/// One state. `let states: bloodbit.Book<bloodbit.State> = app.content("hero")` reads all of them from `assets/hero.toml`; the first one is the start.
+@derive(std.Show, Content) pub struct State {
+    /// The clip that plays. Without one `Scene.stride` has the say, with the speed that the game gives.
+    pub clip: str = ""
+    /// Without a clip: `Scene.steps` in the place of `stride`, for a figure that also goes back and to the sides.
+    pub steps: bool = false
+    /// The seconds to come into it.
+    pub fade: f32 = 0.2
+    pub speed: f32 = 1.0
+    /// Plays one time. The fact `over` is true at its end.
+    pub once: bool = false
+    /// The first rule that is true counts.
+    pub go: Vec<Go> = []
+}
+
+/// Goes to another state, when all parts of `when` are true: `when = "sits and speed < 0.1 and time > 0.5"`. A part is a fact of the game, `not` and a fact, or a fact with
+/// `<`, `>`, `<=`, `>=`, `==` and a number. `time` is how long the state counts already, in seconds, and `over` whether its clip came to the end.
+@derive(std.Show, Content) pub struct Go { pub to: str = "", pub when: str = "" }
+
+/// The state of one figure. A field of the game, so `tools/bit GAME game` shows the state and why it counts.
+@derive(std.Show, papers.Kept) pub struct Motions {
+    pub state: str = ""
+    pub time: f32 = 0.0
+    /// The rule that led here, with the numbers that it saw.
+    pub why: str = "the start"
+    /// The states before this one, the newest last.
+    pub past: Vec<str> = []
+}
+
+/// What a state sees.
+@derive(Copy) pub struct Facts { pub speed: geo.Vec3 = geo.Vec3.ZERO, pub ground: bool = true }
+
+/// The mistakes in the states: names that are not there, conditions that nobody can read, states that nothing leads to.
+pub fn states_faults(states: Book<State>, facts: [str]) -> Vec<str> {
+    let faults: Vec<str> = []
+    let reached: Vec<str> = []
+    for i in 0..states.names.len() {
+        let name = states.names[i].clone()
+        for go in states.all[i].go {
+            if !states.names.contains(go.to) { let near = papers.near_name(go.to, states.names); faults.push("[$name] goes to `${go.to}`, which is no state${if near == "" { "" } else { ": did you mean `$near`?" }}") }
+            if go.to != name { reached.push(go.to.clone()) }
+            for part in go.when.split(" and ") {
+                let words = [word.clone() for word in part.trim().split(" ") if word != ""]
+                let at: u64 = if words.len() > 0 && words[0] == "not" { 1 } else { 0 }
+                if words.len() != at + 1 && (at == 1 || words.len() != 3 || !["<", ">", "<=", ">=", "=="].to_vec().contains(words[1]) || number_of_word(words[2]) is .None) { faults.push("[$name] cannot read \"$part\": write `fact`, `not fact` or `fact > 1.5`"); continue }
+                if !facts.to_vec().contains(words[at]) && words[at] != "time" && words[at] != "over" { let near = papers.near_name(words[at], facts); faults.push("[$name] asks for `${words[at]}`, which the game does not give${if near == "" { "" } else { ": did you mean `$near`?" }}") }
+            }
+        }
+    }
+    for i in 1..states.names.len() { if !reached.contains(states.names[i]) { faults.push("nothing leads to [${states.names[i]}]") } }
+    faults
+}
+
+fn number_of_word(word: str) -> Option<f32> { try { .Some(std.num.parse_f64(word)?.to_f32()) } catch { _ => .None } }
+
+/// Whether all parts are true, and with which numbers.
+fn holds(when: str, facts: [(str, f32)]) -> Option<str> {
+    let seen: Vec<str> = []
+    for part in when.split(" and ") {
+        let words = [word.clone() for word in part.trim().split(" ") if word != ""]
+        if words.is_empty() { return .None }
+        let at: u64 = if words[0] == "not" { 1 } else { 0 }
+        if words.len() <= at { return .None }
+        let value: f32 = 0.0
+        for one in facts { if one.0 == words[at] { value = one.1 } }
+        let limit = if words.len() == 3 { number_of_word(words[2]) ?? return .None } else { 0.0 }
+        let yes = if words.len() == 3 { match words[1] { "<" => value < limit, ">" => value > limit, "<=" => value <= limit, ">=" => value >= limit, _ => value == limit } } else { (value > 0.0) == (at == 0) }
+        if !yes { return .None }
+        seen.push(if words.len() == 3 { "${words[0]} was ${std.f32.round(value * 100.0) / 100.0}" } else { part.trim().clone() })
+    }
+    .Some("$when (${std.text.join(seen, ", ")})")
+}
+
+/// Goes on by one turn: looks for a rule that is true, and plays the clip of the state. `facts` are what the game knows: `[("sits", 1.0), ("speed", 2.5)]`; more than 0 is true.
+pub fn Motions.turn(mut me: Motions, mut scene: Scene, figure: Node, states: Book<State>, facts: [(str, f32)], moves: Facts = Facts {}) {
+    if states.names.is_empty() { return }
+    let start = states.get(me.state) is .None
+    if start { me.state = states.names[0].clone(); me.time = 0.0; me.why = "the start" } else { me.time += scene.lap }
+    let now = states.get(me.state) ?? return
+    let known = facts.to_vec()
+    known.push(("time", me.time))
+    known.push(("over", if now.once && now.clip != "" && me.time >= scene.clip_length(figure, now.clip) / std.f32.max(now.speed, 0.01) { 1.0 } else { 0.0 }))
+    let goes = start
+    for go in now.go {
+        if go.to == me.state { continue }
+        if holds(go.when, known) is .Some(why) {
+            if states.get(go.to) is .None { continue }
+            me.past.push(me.state.clone())
+            if me.past.len() > 8 { let _ = me.past.remove(0) ?? "" }
+            me.why = "from ${me.state}: $why"
+            me.state = go.to.clone()
+            me.time = 0.0
+            goes = true
+            break
+        }
+    }
+    let next = states.get(me.state) ?? return
+    if next.clip == "" {
+        if goes && !start { scene.let_go(figure, next.fade) }
+        if next.steps { scene.steps(figure, moves.speed) } else { scene.stride(figure, moves.speed, ground: moves.ground) }
+    } else if goes { scene.play(figure, next.clip, fade: next.fade, speed: next.speed, once: next.once) }
+}
+
+/// How long a clip is, in seconds; 0 when the model does not have it.
+pub fn Scene.clip_length(me: Scene, node: Node, clip: str) -> f32 {
+    for (name, length) in me.clips(node) { if name == clip { return length } }
+    0.0
+}
+
+/// Clips that play once keep the say over `stride`; here they lose it.
+fn Scene.let_go(mut me: Scene, node: Node, fade: f32) {
+    let puppet = me.puppet_of(node) ?? return
+    for i in 0..me.puppets[puppet].players.len() { if me.puppets[puppet].players[i].part is .None && !me.puppets[puppet].players[i].adds { me.puppets[puppet].players[i].goal = 0.0; me.puppets[puppet].players[i].fade = fade } }
+}

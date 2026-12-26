@@ -1,0 +1,154 @@
+/// Clothes, helmets, armour and hair: parts of another model that one skeleton moves.
+namespace bloodbit
+
+/// What a figure puts on.
+@derive(std.Show, papers.Kept) pub struct Wear {
+    /// Only shapes of the clothes whose names contain one of these words: `parts: ["Hat", "Cape"]`. Without words all of them.
+    pub parts: Vec<str> = []
+    /// What lies below and is not seen while they are worn: names of shapes of the figure (`Body`, a word is enough), or whole names of its limbs. Of a limb only
+    /// the triangles go that it moves: `hides: ["upperarm.l"]` keeps the hand.
+    pub hides: Vec<str> = []
+}
+
+/// Clothes on a figure. `pairs` are the limbs with the same names: of the clothes, and of the figure.
+@derive(papers.Kept) struct Worn { node: Node, on: Node, how: Wear, pairs: Vec<(u32, u32)> = [], ready: bool = false, covered: Vec<Node> = [], cuts: Vec<Cutout> = [] }
+
+/// A shape of the figure that lacks the triangles below the clothes, and its whole geometry.
+@derive(Copy, papers.Kept) struct Cutout { shape: Node, whole: Geometry, cut: Geometry }
+
+/// Puts the model of a node on a figure: `app.scene.wear(hero, app.model("mage"), parts: ["Hat"])`. Both need limbs with the same names; the clothes get the stand of
+/// each limb from the figure, also when it is taller or wider. The clothes hang on the figure from now on; `scene.take_off(node)` ends it.
+pub fn Scene.wear(mut me: Scene, figure: Node, clothes: Node, move how: Wear = Wear {}) {
+    if !me.alive(figure) || !me.alive(clothes) { let _ = me.mine(if me.alive(figure) { clothes } else { figure }, "wear"); return }
+    me.take_off(clothes)
+    let _ = me.attach(clothes, figure)
+    me.move_to(clothes, geo.Vec3.ZERO)
+    me.set_turn(clothes, geo.Quat.IDENTITY)
+    me.show(clothes, true)
+    me.worn.push(Worn { node: clothes, on: figure, how: move how })
+    me.follow_clothes()
+}
+
+/// Takes clothes off. Their node is hidden and stays, so that somebody can wear it again.
+pub fn Scene.take_off(mut me: Scene, clothes: Node) {
+    for i in 0..me.worn.len() {
+        if me.worn[i].node != clothes { continue }
+        me.uncover(i)
+        let _ = me.worn.remove(i) ?? return
+        if me.alive(clothes) { me.show(clothes, false) }
+        // What more than one piece covered is covered again by the others.
+        for k in 0..me.worn.len() { me.uncover(k); me.worn[k].ready = false }
+        me.follow_clothes()
+        return
+    }
+}
+
+/// Whether a node is worn now.
+pub fn Scene.wears(me: Scene, clothes: Node) -> bool {
+    for one in me.worn { if one.node == clothes { return true } }
+    false
+}
+
+fn Scene.uncover(mut me: Scene, i: u64) {
+    for shape in std.mem.take(mut me.worn[i].covered) { if me.alive(shape) { me.show(shape, true) } }
+    for one in std.mem.take(mut me.worn[i].cuts) {
+        if me.alive(one.shape) { me.set_geometry(one.shape, one.whole) }
+        me.free_geometry(one.cut)
+    }
+}
+
+/// The clothes get the stand of each limb. Before each picture, when all that moves the figure is done.
+fn Scene.follow_clothes(mut me: Scene) {
+    let gone: Vec<Node> = []
+    for i in 0..me.worn.len() {
+        let (node, on) = (me.worn[i].node, me.worn[i].on)
+        if !me.alive(node) || !me.alive(on) { gone.push(node); continue }
+        let (mine, theirs) = (me.puppet_of(node) ?? continue, me.puppet_of(on) ?? continue)
+        if !me.worn[i].ready { me.dress_up(i, mine, theirs) }
+        for (a, b) in me.worn[i].pairs {
+            let (to, from_) = (me.puppets[mine].limbs[a.to_u64()], me.puppets[theirs].limbs[b.to_u64()])
+            if !me.alive(to) || !me.alive(from_) { continue }
+            let one = me.entries[from_.index.to_u64()].clone()
+            me.entries[to.index.to_u64()].at = one.at
+            me.entries[to.index.to_u64()].turn = one.turn
+            me.entries[to.index.to_u64()].stretch = one.stretch
+        }
+    }
+    for node in gone { me.take_off(node) }
+}
+
+fn has_word(name: str, words: [str]) -> bool { for word in words { if name.lower().contains(word.lower()) { return true } }; false }
+
+fn Scene.shapes_below(me: Scene, puppet: u64) -> Vec<Node> {
+    let found: Vec<Node> = []
+    for limb in me.puppets[puppet].limbs { if me.alive(limb) { for child in me.children(limb) { if me.entries[me.row(child)].what is .Mesh { .. } && me.name_of(child) == me.name_of(limb) { found.push(child) } } } }
+    found
+}
+
+fn Scene.dress_up(mut me: Scene, i: u64, mine: u64, theirs: u64) {
+    me.worn[i].ready = true
+    let pairs: Vec<(u32, u32)> = []
+    for a in 0..me.puppets[mine].limbs.len() {
+        let name = me.name_of(me.puppets[mine].limbs[a])
+        for b in 0..me.puppets[theirs].limbs.len() { if name != "" && me.name_of(me.puppets[theirs].limbs[b]) == name { pairs.push((a.to_u32(), b.to_u32())); break } }
+    }
+    if pairs.is_empty() { me.trouble("`wear`: no limb of the clothes has the name of a limb of the figure, so nothing can move them") }
+    me.worn[i].pairs = move pairs
+    let how = me.worn[i].how.clone()
+    let seen: u32 = 0
+    for shape in me.shapes_below(mine) { let on = how.parts.is_empty() || has_word(me.name_of(shape), how.parts); me.show(shape, on); if on { seen += 1 } }
+    if seen == 0 { me.trouble("`wear`: the clothes have no shape with one of the words ${std.text.join(how.parts, ", ")}") }
+    for word in how.hides {
+        let found = false
+        for shape in me.shapes_below(theirs) {
+            if !has_word(me.name_of(shape), [word.clone()]) { continue }
+            found = true
+            if me.entries[me.row(shape)].shown { me.show(shape, false); me.worn[i].covered.push(shape) }
+        }
+        if !found && !me.has_limb(theirs, word) { me.trouble("`wear` cannot hide \"$word\": the figure has no shape with this word and no limb with this name") }
+    }
+    me.cut_shapes(i, theirs, how.hides)
+}
+
+fn Scene.has_limb(me: Scene, puppet: u64, name: str) -> bool { for limb in me.puppets[puppet].limbs { if me.name_of(limb) == name { return true } }; false }
+
+/// Takes the triangles out of the skins of a figure that mostly the given limbs move.
+fn Scene.cut_shapes(mut me: Scene, i: u64, puppet: u64, names: Vec<str>) {
+    let kit = me.puppets[puppet].model.index.to_u64()
+    for shape in me.shapes_below(puppet) {
+        let one = me.entries[me.row(shape)].clone()
+        if !one.shown { continue }
+        let strings = one.strings ?? continue
+        let whole = if one.what is .Mesh { geometry, .. } { geometry } else { continue }
+        let bones = me.kits[kit].model.skeletons[strings.skeleton.to_u64()].bones.clone()
+        let hidden = [names.contains(me.kits[kit].model.limbs[bone.to_u64()].name) for bone in bones]
+        if !hidden.contains(true) { continue }
+        let made = without(me.geometries[whole.index.to_u64()], hidden)
+        if made.indices.len() == me.geometries[whole.index.to_u64()].full().to_u64() { continue }
+        let cut = me.geometry(move made)
+        me.set_geometry(shape, cut)
+        me.worn[i].cuts.push(Cutout { shape, whole, cut })
+    }
+}
+
+fn without(mesh: stage.Mesh, hidden: [bool]) -> stage.Mesh {
+    let below: Vec<bool> = []
+    for i in 0..mesh.corners() {
+        let custom = mesh.custom(i)
+        let sum: f32 = 0.0
+        for (bones, shares) in [(custom.x, custom.z), (custom.y, custom.w)] {
+            let (first, second) = ((bones + 0.5).to_u64(), (shares + 0.5).to_u64())
+            for (bone, share) in [(first % 1024, second % 256), (first / 1024, second / 256)] { if share > 0 && bone < hidden.len { if hidden[bone] { sum += share.to_f32() / 255.0 } } }
+        }
+        below.push(sum > 0.5)
+    }
+    let made = mesh.clone()
+    made.levels = []
+    made.indices = []
+    for i in 0..mesh.full().to_u64() / 3 {
+        let (a, b, c) = (mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2])
+        if below[a.to_u64()] && below[b.to_u64()] && below[c.to_u64()] { continue }
+        made.triangle(a, b, c)
+    }
+    made
+}

@@ -1,0 +1,127 @@
+/// Motion matching: from all clips that walk and run, the moment that fits best to where the feet are and where the figure wants to go.
+namespace bloodbit
+
+/// One moment of a clip, seen from the figure: where both feet are, how fast they go, and the way that the ground asks for.
+@derive(Copy) struct Stride { clip: u64, time: f32, feet: (geo.Vec3, geo.Vec3), swings: (geo.Vec3, geo.Vec3), way: geo.Vec3 }
+
+/// The moments of a model, for the words that they were asked for.
+struct Strides { words: str, all: Vec<Stride> = [] }
+
+/// Which moment a figure plays.
+@derive(Copy, papers.Kept) struct Stepping { clip: u64, waits: f32 = 0.0 }
+
+const MOMENT: f32 = 0.05
+/// So often it looks for a better moment, in seconds.
+const LOOKS: f32 = 0.1
+const NO_STEPS: [str; 21] = ["jump", "attack", "death", "sit", "lie", "climb", "swim", "roll", "fall", "land", "hit", "crouch", "sneak", "carry", "push", "block", "shoot", "aim", "reload", "cast", "pose"]
+
+/// Moves the feet of a figure by its speed in the scene, also back and to the sides while it looks ahead: `app.scene.steps(hero, me.walker.speed)`. It takes all clips that go over
+/// the ground, and those that stand; `words` names some: `words: "walk run idle"`. `stride` needs fewer clips and knows jumps; this one has no feet that jump from one clip to the next.
+pub fn Scene.steps(mut me: Scene, node: Node, speed: geo.Vec3, words: str = "") {
+    let puppet = me.figure(node, "steps") ?? return
+    let kit = me.puppets[puppet].model.index.to_u64()
+    let known = if me.kits[kit].moments is .Some(moments) { moments.words == words } else { false }
+    if !known {
+        me.kits[kit].moments = .Some(moments_of(me.kits[kit].model, words))
+        if me.kits[kit].moments is .Some(moments) { if moments.all.is_empty() { me.trouble("`steps` found no clip that walks, runs or stands in this model") } }
+    }
+    let moments = std.mem.replace(mut me.kits[kit].moments, Option.None) ?? return
+    me.pick_moment(puppet, moments, me.world(node).basis.inverse().apply(speed).with_y(0.0))
+    me.kits[kit].moments = .Some(move moments)
+}
+
+/// Which clip `Scene.steps` plays now.
+pub fn Scene.stepping(me: Scene, node: Node) -> str {
+    let puppet = me.puppet_of(node) ?? return ""
+    if me.puppets[puppet].stepping is .Some(now) { me.kits[me.puppets[puppet].model.index.to_u64()].model.clips[now.clip].name.clone() } else { "" }
+}
+
+fn moments_of(model: assets.Model, words: str) -> Strides {
+    let made = Strides { words: words.clone() }
+    let feet = model.feet()
+    if feet.is_empty() { return made }
+    let (left, right) = (feet[0], feet[feet.len() / 2])
+    let wanted = [word.clone() for word in words.lower().split(" ") if word != ""]
+    for clip in 0..model.clips.len() {
+        let name = model.clips[clip].name.lower()
+        let length = model.clips[clip].length
+        if length < 0.2 || !wanted.is_empty() && !has_word(name, wanted) { continue }
+        let stands = has_word(name, ["idle", "stand", "breath"])
+        if wanted.is_empty() { let no = false; for word in NO_STEPS { if name.contains(word) { no = true } }; if no || stands && has_word(name, NOT_STANDING) { continue } }
+        let way = model.foot_way(clip)
+        if way.length() < 0.3 && !stands { continue }
+        let mover = model.mover(clip)
+        let count = (length / MOMENT).to_u64()
+        let rows: Vec<(geo.Vec3, geo.Vec3)> = []
+        for k in 0..count {
+            let time = k.to_f32() * MOMENT
+            let gone = if mover is .Some(limb) { model.travel(clip, limb, time) } else { geo.Vec3.ZERO }
+            let places = model.posed(clip, time)
+            rows.push((places[left].origin.sub(gone), places[right].origin.sub(gone)))
+        }
+        for k in 0..count {
+            let next = rows[(k + 1) % count]
+            made.all.push(Stride { clip, time: k.to_f32() * MOMENT, feet: rows[k], swings: (next.0.sub(rows[k].0).scale(1.0 / MOMENT), next.1.sub(rows[k].1).scale(1.0 / MOMENT)), way: if stands { geo.Vec3.ZERO } else { way } })
+        }
+    }
+    made
+}
+
+/// How fast a clip must play for a wish.
+fn Stride.pace(me: Stride, wish: geo.Vec3) -> f32 { if me.way == geo.Vec3.ZERO { 1.0 } else { clamp(wish.length() / me.way.length(), 0.5, 1.6) } }
+
+/// How far a clip is from a wish at its best pace; a pace of its own costs least.
+fn Stride.misses(me: Stride, wish: geo.Vec3) -> f32 { let pace = me.pace(wish); me.way.scale(pace).sub(wish).length() * 3.0 + std.f32.abs(pace - 1.0) * 0.4 }
+
+/// How badly a moment follows another one, for a wish.
+fn Stride.apart(me: Stride, now: Option<Stride>, wish: geo.Vec3) -> f32 {
+    let cost = me.misses(wish)
+    if now is .Some(now) {
+        cost += (me.feet.0.distance_to(now.feet.0) + me.feet.1.distance_to(now.feet.1)) * 2.0
+        cost += (me.swings.0.distance_to(now.swings.0) + me.swings.1.distance_to(now.swings.1)) * 0.1
+    }
+    cost
+}
+
+fn Scene.pick_moment(mut me: Scene, puppet: u64, moments: Strides, wish: geo.Vec3) {
+    let plays = false
+    if me.puppets[puppet].stepping is .Some(old) { for player in me.puppets[puppet].players { if player.gait && player.goal > 0.0 && player.clip == old.clip { plays = true } } }
+    if !plays { me.puppets[puppet].stepping = .None }
+    let old = me.puppets[puppet].stepping
+    let now: Option<Stride> = .None
+    let time: f32 = 0.0
+    if old is .Some(old) {
+        for player in me.puppets[puppet].players { if player.gait && player.goal > 0.0 && player.clip == old.clip { time = player.time } }
+        for one in moments.all { if one.clip == old.clip && std.f32.abs(one.time - time) <= MOMENT * 0.51 { now = .Some(one) } }
+    }
+    if old is .Some(old) && old.waits > me.lap && now is .Some(now) {
+        me.puppets[puppet].stepping = .Some(Stepping { clip: old.clip, waits: old.waits - me.lap })
+        return me.keep_pace(puppet, now, wish)
+    }
+    let best: Option<(f32, Stride)> = .None
+    for one in moments.all {
+        let cost = one.apart(now, wish)
+        if best is .Some(found) { if cost >= found.0 { continue } }
+        best = .Some((cost, one))
+    }
+    let (cost, chosen) = best ?? return
+    if now is .Some(now) {
+        // The same clip goes on, and so does another one that is hardly worse.
+        if chosen.clip == now.clip || now.misses(wish) < cost + 0.15 { me.puppets[puppet].stepping = .Some(Stepping { clip: now.clip, waits: LOOKS }); return me.keep_pace(puppet, now, wish) }
+    }
+    me.puppets[puppet].stepping = .Some(Stepping { clip: chosen.clip, waits: LOOKS * 2.0 })
+    let first = me.puppets[puppet].players.is_empty()
+    for i in 0..me.puppets[puppet].players.len() {
+        if me.puppets[puppet].players[i].part is .None && !me.puppets[puppet].players[i].adds { me.puppets[puppet].players[i].goal = 0.0; me.puppets[puppet].players[i].fade = 0.2 }
+    }
+    let mover = me.mover_of(puppet, chosen.clip)
+    me.puppets[puppet].players.push(Player { clip: chosen.clip, time: chosen.time, share: if first { 1.0 } else { 0.0 }, goal: 1.0, fade: 0.2, gait: true, mover })
+    me.keep_pace(puppet, chosen, wish)
+    if first { me.pose(puppet) }
+}
+
+/// The feet go as fast as the ground, as far as this looks right.
+fn Scene.keep_pace(mut me: Scene, puppet: u64, moment: Stride, wish: geo.Vec3) {
+    let speed = moment.pace(wish)
+    for i in 0..me.puppets[puppet].players.len() { if me.puppets[puppet].players[i].gait && me.puppets[puppet].players[i].goal > 0.0 { me.puppets[puppet].players[i].speed = speed } }
+}

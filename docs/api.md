@@ -123,6 +123,14 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Characters: `scene.stride(hero, me.walker.speed, ground: me.walker.stands())` in each turn picks the clips for standing, walking, running, jumping, falling and landing, and their speed, so
   that the feet do not slide. It finds the clips by their names; `walk: "Jog_Fwd"` and the like name others (`Gait`). Then, over the clip:
   `scene.plant(hero, me.space, layers: YARD)` puts the feet on steps and slopes, `scene.gaze(hero, place)` turns the head, `scene.reach(hero, "hand.r", place, 0.5)` brings a hand halfway to a place.
+- Clothes: `scene.wear(hero, app.model("mage"), parts: ["Hat"], hides: ["Hair", "upperarm.l"])` puts parts of another model on a figure whose limbs have the same names. `hides` takes away what lies
+  below: whole shapes by a word, or only the triangles that one limb moves. `scene.take_off(hat)` ends it. Bring only the parts into the game with `tools/bit add knight.glb --parts Helmet,Cape`.
+- States as text: `app.content("hero")` reads a `Book<State>` from `assets/hero.toml`, with a clip for each state and rules like `go = [{ to = "sits", when = "tired and speed < 0.2" }]`.
+  `me.does.turn(mut app.scene, hero, me.states, [("tired", 1.0), ("speed", speed)], speed: me.walker.speed)` in each turn plays it. `me.does.why` says which rule led here and with which numbers, also in
+  `tools/bit GAME "value does.why"`; `states_faults` finds rules that nobody can read and states that nothing leads to. A state without a clip leaves the say to `stride`, or to `steps` with `steps = true`.
+- Clips on top: `scene.play(hero, "Breathe", part: "chest", adds: true)` adds what the clip changes to all others; `scene.gaze(hero, place, 1.0, "chest")` aims with the upper body.
+- Motion matching: `scene.steps(hero, speed)` in the place of `stride` looks 10 times in a second for the moment of all clips that fits best to the feet and to the way, also back and to the sides.
+  `scene.stepping(hero)` names the clip. `examples/outfit` has all of this.
 - What a clip does: `scene.play(hero, "Dodge", once: true, travels: true)` keeps the figure over its node, and `scene.moved(hero)` is the way that the clip went in this turn, for
   `scene.move_by` or a walker (it turns nothing). `scene.stepped(hero)` is true when a foot comes to the ground. `scene.mark(hero, "Slice", "hit", 0.4)` in `start` names a moment, and
   `scene.marked(hero, "hit")` is true when the clip comes to it. `examples/trek` has all of this.

@@ -45,6 +45,7 @@ These assets are in the examples:
 
 | Asset | Licence | Where |
 | --- | --- | --- |
+| Rogue, and clothes of the knight and the mage of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/outfit/*.model` |
 | Knight of the [KayKit Adventurers](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0) by Kay Lousberg | CC0 1.0 | `examples/hero/knight.model`, `examples/rays/knight.model`, `examples/arrive/knight.model` |
 | [Brick Wall 001](https://polyhaven.com/a/brick_wall_001) by Dimitrios Savva and Rob Tuytel, Poly Haven | CC0 1.0 | `examples/hero/bricks.material`, `examples/rays/bricks.material`, `examples/arrive/bricks.material` |
 

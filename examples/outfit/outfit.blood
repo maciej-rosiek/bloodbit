@@ -1,0 +1,86 @@
+/// One figure, two helmets and two coats that change while it moves. The clothes come from other models; the bones of the figure move them, and what lies below goes away.
+/// W, A, S, D move, also back and to the sides; 1 the hat, 2 the coat, 3 sits down, 4 cheers, 5 aims at the lamp. What it does stands in `states.toml`.
+/// Nobody touches the keys: it goes round and changes by itself.
+namespace outfit
+
+const HATS: [str; 2] = ["Knight_Helmet", "Mage_Hat"]
+const COATS: [str; 2] = ["Knight_Body Knight_Arm Knight_Cape", "Mage_Body Mage_Arm Mage_Cape"]
+const FILES: [str; 2] = ["examples/outfit/armour.model", "examples/outfit/robe.model"]
+
+struct Outfit {
+    hero: bloodbit.Node
+    lamp: bloodbit.Node
+    hats: Vec<bloodbit.Node> = []
+    coats: Vec<bloodbit.Node> = []
+    hat: u64 = 0
+    coat: u64 = 1
+    states: bloodbit.Book<bloodbit.State> = .{}
+    does: bloodbit.Motions = bloodbit.Motions {}
+    sits: bool = false
+    aims: bool = false
+    alone: bool = true
+    speed: geo.Vec3 = geo.Vec3.ZERO
+    next: f32 = 2.5
+}
+
+impl bloodbit.Game for Outfit {
+    fn start(mut app: bloodbit.App) -> Outfit {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder])
+        app.action("hat", "Hat", keys: [.One], pad: [.West])
+        app.action("coat", "Coat", keys: [.Two], pad: [.North])
+        app.action("sit", "Sit", keys: [.Three], pad: [.East])
+        app.action("cheer", "Cheer", keys: [.Four], pad: [.South])
+        app.action("aim", "Aim", keys: [.Five], pad: [.LeftShoulder])
+        app.orbit(distance: 3.1, target: .{ y: 0.62 }, turn: 0.35, lift: 0.14)
+        app.scene.sun(at: .{ x: 3.0, y: 6.0, z: 4.0 }, colour: 0xfff0dc, energy: 2.4)
+        app.scene.sky = .Some(.{ ground: 0x6b5a4c, energy: 0.7 })
+        app.scene.cylinder(3.4, 0.2, at: .{ y: -0.1 }, colour: 0x6b4a35, roughness: 0.8)
+        app.scene.plane(60.0, 60.0, at: .{ y: -0.2 }, colour: 0x3d5a4a)
+        let lamp = app.scene.sphere(0.12, at: .{ x: -1.8, y: 1.9, z: 2.2 }, colour: 0xffe2a0, emission: 0xffc35a, emission_energy: 3.0)
+        app.scene.lamp(parent: lamp, colour: 0xffc46b, energy: 2.0, reach: 4.0, shadow: false)
+        let hero = app.model("examples/outfit/rogue.model", turn: .{ y: bloodbit.PI })
+        for name in ["Knife", "Knife_Offhand", "1H_Crossbow", "2H_Crossbow", "Throwable", "Rogue_Cape"] { if app.scene.find(hero, name) is .Some(part) { app.scene.show(part, false) } }
+        let me = Outfit { hero, lamp, states: app.content("examples/outfit/states.toml") }
+        for file in FILES { me.hats.push(app.model(file)); me.coats.push(app.model(file)) }
+        for one in me.hats { app.scene.show(one, false) }
+        for one in me.coats { app.scene.show(one, false) }
+        app.scene.play(hero, "Idle", part: "chest", adds: true, weight: 0.8)
+        me.puts_on(mut app.scene)
+        me
+    }
+
+    fn turn(mut me: Outfit, mut app: bloodbit.App) {
+        let _ = app.renew("examples/outfit/states.toml", mut me.states)
+        if app.input.did("hat") { me.alone = false; me.hat = (me.hat + 1) % 3; me.puts_on(mut app.scene) }
+        if app.input.did("coat") { me.alone = false; me.coat = (me.coat + 1) % 3; me.puts_on(mut app.scene) }
+        if app.input.did("sit") { me.alone = false; me.sits = !me.sits }
+        if app.input.did("aim") { me.aims = !me.aims }
+        if app.input.way().length() > 0.1 { me.alone = false }
+        me.next -= app.seconds
+        if me.alone && me.next < 0.0 { me.next = 2.5; if me.hat == me.coat { me.hat = (me.hat + 1) % 2 } else { me.coat = me.hat }; me.puts_on(mut app.scene) }
+        me.speed = me.speed.lerp(me.wish(app), 1.0 - std.f32.exp(-app.seconds * 6.0))
+        let place = app.scene.position(me.hero).add(me.speed.scale(app.seconds))
+        app.scene.move_to(me.hero, if place.length() > 1.0 { place.normalized().scale(1.0) } else { place })
+        me.does.turn(mut app.scene, me.hero, me.states, [("sits", if me.sits { 1.0 } else { 0.0 }), ("cheers", if app.input.did("cheer") { 1.0 } else { 0.0 }), ("speed", me.speed.length())], speed: me.speed)
+        let lamp = app.scene.world_position(me.lamp)
+        app.scene.gaze(me.hero, lamp, if me.aims { 1.0 } else { 0.0 }, "chest")
+        app.scene.gaze(me.hero, lamp, 0.6)
+    }
+}
+
+fn Outfit.wish(me: Outfit, app: bloodbit.App) -> geo.Vec3 {
+    let way = app.input.way()
+    if way.length() > 0.1 || !me.alone { return bloodbit.vec3(-way.x, 0.0, way.y).scale(if app.input.does("run") { 3.0 } else { 1.3 }).neg() }
+    if me.sits { return geo.Vec3.ZERO }
+    [bloodbit.vec3(0.0, 0.0, -1.2), bloodbit.vec3(-2.6, 0.0, 0.0), bloodbit.vec3(0.0, 0.0, 1.2), bloodbit.vec3(2.6, 0.0, 0.0)][(app.time / 1.5).to_u64() % 4]
+}
+
+/// The third hat and the third coat are its own hair and shirt.
+fn Outfit.puts_on(mut me: Outfit, mut scene: bloodbit.Scene) {
+    for i in 0..2u64 { scene.take_off(me.hats[i]); scene.take_off(me.coats[i]) }
+    if me.hat < 2 { scene.wear(me.hero, me.hats[me.hat], parts: [HATS[me.hat].clone()]) }
+    if me.coat < 2 { scene.wear(me.hero, me.coats[me.coat], parts: [word.clone() for word in COATS[me.coat].split(" ")], hides: ["Rogue_Body", "upperarm.l", "upperarm.r"]) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Outfit>() } }

@@ -1,0 +1,50 @@
+namespace bloodbit
+
+test "clothes follow the limbs of a figure, what lies below them goes away, and all comes back" {
+    let scene = Scene {}
+    let model = scene.keep_model(an_arm())
+    let (hero, coat, hat) = (scene.model(model), scene.model(model, Stand { at: vec3(5.0, 0.0, 0.0) }), scene.model(model))
+    scene.play(hero, "Fall")
+    scene.wear(hero, coat, Wear { parts: ["skin"], hides: ["skin"] })
+    scene.wear(hero, hat, Wear { parts: ["hat"], hides: ["high"] })
+    scene.advance(1.0)
+    scene.follow_clothes()
+    let place = scene.world_position(scene.find(hero, "high") ?? hero)
+    assert place.x > 0.5 && scene.world_position(scene.find(coat, "high") ?? coat).distance_to(place) < 0.0001
+    let below = scene.shapes_below(scene.puppet_of(hero) ?? 0)
+    assert below.len() == 2 && scene.wears(coat) && scene.wears(hat)
+    assert [one for one in below if scene.shown(one)].len() == 1
+    scene.take_off(coat)
+    scene.take_off(hat)
+    scene.follow_clothes()
+    assert !scene.shown(coat) && !scene.wears(coat) && [one for one in below if scene.shown(one)].len() == 2
+}
+
+test "a figure goes from state to state by its rules and says why" {
+    let states = Book<State> { names: ["moves", "sits"], all: [State { go: [Go { to: "sits", when: "tired and speed < 0.2 and time > 0.5" }] }, State { clip: "Wave", once: true, go: [Go { to: "moves", when: "over" }] }] }
+    assert states_faults(states, ["tired", "speed"]).is_empty()
+    let scene = Scene {}
+    let hero = scene.model(scene.keep_model(a_walker()))
+    let does = Motions {}
+    let sat: u64 = 0
+    for _ in 0..40 {
+        does.turn(mut scene, hero, states, [("tired", 1.0), ("speed", 0.1)])
+        scene.advance(0.05)
+        if does.state == "sits" { sat += 1; assert does.why.starts_with("from moves: tired and speed < 0.2") && does.why.contains("speed was 0.1") }
+    }
+    assert sat > 5 && does.past.contains("sits")
+    let wrong = Book<State> { names: ["moves", "swims"], all: [State { go: [Go { to: "sit", when: "tierd" }] }, State {}] }
+    let faults = std.text.join(states_faults(wrong, ["tired"]), "; ")
+    assert faults.contains("no state") && faults.contains("did you mean `tired`?") && faults.contains("nothing leads to [swims]")
+}
+
+test "a clip that adds goes on top of the others" {
+    let scene = Scene {}
+    let arm = scene.model(scene.keep_model(an_arm()))
+    let high = scene.find(arm, "high") ?? arm
+    scene.play(arm, "Fall")
+    scene.play(arm, "Bend", Act { adds: true })
+    scene.advance(0.99999)
+    assert scene.world_position(high).x > 0.6
+    assert scene.turn(high).nearly(turned(geo.Vec3.BACK, -PI / 2.0)) && scene.playing(arm) == "Fall"
+}

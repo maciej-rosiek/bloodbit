@@ -20,18 +20,20 @@ pub struct Act {
     pub start: f32 = 0.0
     /// The clip goes over the ground, and the node should go with it: `scene.moved(node)` is the way of this turn, and the figure stays over its node.
     pub travels: bool = false
+    /// Adds what it moves since its first moment to what the other clips do: breath, a recoil, a lean. More than one can add; the weight 0 ends it.
+    pub adds: bool = false
 }
 
-struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), features: Features = Features {} }
+struct Kit { model: assets.Model = assets.Model {}, geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], marks: Vec<(u64, str, f32)> = [], moments: Option<Strides> = Option.None, falls: std.Map<u64, Vec<f32>> = std.Map.new(), movers: std.Map<u64, Option<u32>> = std.Map.new(), features: Features = Features {} }
 
 /// One clip that has a say. `share` moves to `goal`; at 0 the clip is gone.
-@derive(papers.Kept) struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None }
+@derive(papers.Kept) struct Player { clip: u64, time: f32, share: f32 = 0.0, goal: f32 = 1.0, fade: f32 = 0.2, speed: f32 = 1.0, once: bool = false, then: str = "", part: Option<u32> = Option.None, paired: bool = false, gait: bool = false, mover: Option<u32> = Option.None, adds: bool = false }
 
 /// The part of a clip that a turn played. With `rounds` it began again so many times.
 @derive(Copy, papers.Kept) struct Passed { clip: u64, from_: f32, to: f32, rounds: f32, share: f32 }
 
 /// A node that shows a model, and the nodes of its limbs.
-@derive(papers.Kept) struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glance: Option<Glance> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], @papers.Kept(how: "not") rises: Option<Rises> = Option.None, mimic: Mimic = Mimic {} }
+@derive(papers.Kept) struct Puppet { node: Node, model: Model, limbs: Vec<Node>, players: Vec<Player> = [], firsts: Vec<u32> = [], paces: Option<Paces> = Option.None, footing: Option<Footing> = Option.None, glances: Vec<Glance> = [], stepping: Option<Stepping> = Option.None, passed: Vec<Passed> = [], moved: geo.Vec3 = geo.Vec3.ZERO, strands: Vec<Strand> = [], @papers.Kept(how: "not") rises: Option<Rises> = Option.None, mimic: Mimic = Mimic {} }
 
 /// The bones that move the corners of a node: those of a puppet, and which skeleton of it.
 @derive(Copy, std.Show, papers.Kept) struct Strings { puppet: u32, skeleton: u32, mask: Option<u32> = Option.None }
@@ -223,7 +225,7 @@ pub fn Scene.play(mut me: Scene, node: Node, clip: str, act: Act = Act {}) {
     let kept = false
     for i in 0..me.puppets[puppet].players.len() {
         let player = me.puppets[puppet].players[i].clone()
-        if player.part != part { continue }
+        if player.part != part || player.adds != act.adds || act.adds && player.clip != number { continue }
         if player.clip == number && !act.once && !player.once && !kept {
             kept = true
             me.puppets[puppet].players[i] = Player { goal: act.weight, fade: act.fade, speed: act.speed, paired: false, ..player }
@@ -233,7 +235,7 @@ pub fn Scene.play(mut me: Scene, node: Node, clip: str, act: Act = Act {}) {
         }
     }
     let mover: Option<u32> = if act.travels { me.mover_of(puppet, number) } else { .None }
-    if !kept { me.puppets[puppet].players.push(Player { clip: number, time: act.start, share: if first && part is .None || act.fade <= 0.0 { act.weight } else { 0.0 }, goal: act.weight, fade: act.fade, speed: act.speed, once: act.once, then: act.then.clone(), part, mover }) }
+    if !kept { me.puppets[puppet].players.push(Player { adds: act.adds, clip: number, time: act.start, share: if first && part is .None && !act.adds || act.fade <= 0.0 { act.weight } else { 0.0 }, goal: act.weight, fade: act.fade, speed: act.speed, once: act.once, then: act.then.clone(), part, mover }) }
     me.pose(puppet)
 }
 
@@ -248,7 +250,7 @@ pub fn Scene.blend(mut me: Scene, node: Node, from_: str, to: str, part: f32) {
     for player in me.puppets[puppet].players { if player.paired && player.goal > 0.0 && (player.clip == a || player.clip == b) { phase = player.time / std.f32.max(me.length(puppet, player.clip), 0.001); say += player.share; found = true } }
     for i in 0..me.puppets[puppet].players.len() {
         let player = me.puppets[puppet].players[i].clone()
-        if player.part is .Some(_) { continue }
+        if player.part is .Some(_) || player.adds { continue }
         if player.paired && (player.clip == a || player.clip == b) { me.puppets[puppet].players[i].share = 0.0; me.puppets[puppet].players[i].goal = 0.0 } else { me.puppets[puppet].players[i].goal = 0.0 }
     }
     me.puppets[puppet].players.retain({ (one: Player) -> bool => one.share > 0.0 || one.goal > 0.0 })
@@ -269,7 +271,7 @@ pub fn Scene.playing(me: Scene, node: Node) -> str {
     let puppet = me.puppet_of(node) ?? return ""
     let most: f32 = -1.0
     let name = ""
-    for player in me.puppets[puppet].players { if player.part is .None && player.goal > most { most = player.goal; name = me.kits[me.puppets[puppet].model.index.to_u64()].model.clips[player.clip].name.clone() } }
+    for player in me.puppets[puppet].players { if player.part is .None && !player.adds && player.goal > most { most = player.goal; name = me.kits[me.puppets[puppet].model.index.to_u64()].model.clips[player.clip].name.clone() } }
     name
 }
 
@@ -300,7 +302,7 @@ fn Scene.advance_models(mut me: Scene, seconds: f32) {
             if player.once {
                 if player.time >= length {
                     player.time = length
-                    if player.goal > 0.0 && player.then != "" { after.push(player.then.clone()); player.then = "" } else if player.part is .Some(_) { player.goal = 0.0 }
+                    if player.goal > 0.0 && player.then != "" { after.push(player.then.clone()); player.then = "" } else if player.part is .Some(_) || player.adds { player.goal = 0.0 }
                 }
             } else if length > 0.0 { rounds = std.f32.floor(player.time / length); player.time -= rounds * length }
             let step = if player.fade <= 0.0 { 1.0 } else { seconds / player.fade }
@@ -331,7 +333,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
     let stands = rest.clone()
     let whole: f32 = 0.0
     for player in me.puppets[puppet].players {
-        if player.part is .Some(_) || player.share <= 0.0 { continue }
+        if player.part is .Some(_) || player.adds || player.share <= 0.0 { continue }
         let own = rest.clone()
         kit.model.clips[player.clip].pose(player.time, mut own)
         if player.mover is .Some(limb) { kit.model.hold_back(limb, kit.model.travel(player.clip, limb, player.time), mut own) }
@@ -345,7 +347,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         stands = move mixed
     }
     for player in me.puppets[puppet].players {
-        if player.part is .Some(part) {
+        if player.part is .Some(part) && !player.adds {
             let own = stands.clone()
             kit.model.clips[player.clip].pose(player.time, mut own)
             let inside: Vec<bool> = Vec.filled(own.len(), false)
@@ -356,6 +358,7 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
             assets.mix_stands(mut stands, own, player.share)
         }
     }
+    for player in me.puppets[puppet].players { if player.adds && player.share > 0.0 { kit.add_clip(player, rest, mut stands) } }
     if me.puppets[puppet].rises is .Some(rises) { assets.mix_stands(mut stands, rises.stands, rises.left * rises.left * (3.0 - 2.0 * rises.left)) }
     for i in 0..stands.len() {
         let limb = me.puppets[puppet].limbs[i]
@@ -366,6 +369,18 @@ fn Scene.pose(mut me: Scene, puppet: u64) {
         me.entries[at].stretch = stands[i].size
     }
     me.kits[model] = move kit
+}
+
+/// What a clip moves since its first moment comes on top.
+fn Kit.add_clip(kit: Kit, player: Player, rest: Vec<assets.Stand>, mut stands: Vec<assets.Stand>) {
+    let (first, now) = (rest.clone(), rest.clone())
+    kit.model.clips[player.clip].pose(0.0, mut first)
+    kit.model.clips[player.clip].pose(player.time, mut now)
+    for i in 1..stands.len() {
+        if player.part is .Some(part) { if !kit.carries(part, i.to_u32()) { continue } }
+        let turn = geo.Quat.IDENTITY.slerp(first[i].turn.inverse().mul(now[i].turn), player.share)
+        stands[i] = assets.Stand { at: stands[i].at.add(now[i].at.sub(first[i].at).scale(player.share)), turn: stands[i].turn.mul(turn), size: stands[i].size }
+    }
 }
 
 /// Where the limbs of a puppet are, seen from its node. A limb that the game took away stays at the place of its parent.

@@ -94,6 +94,8 @@ animations of Mixamo "without skin". `--clips walk,run` takes some, and `--name 
 
 ## Bones for a cape
 
+`tools/bit add knight.glb --parts Helmet,Cape` brings only the shapes with these words in their names, at their places, for `scene.wear`.
+
 `tools/bit add knight.glb --loose Cape` gives each part with this word in its name a row of four bones, `Cape1` to `Cape4`, from where it hangs to its end. The part keeps its place and moves with
 the limb that carried it. In the game `app.scene.sway(knight, "Cape1")` lets it swing. It bends as one strip and does not fold to the sides. `examples/trek` has such a cape.
 
