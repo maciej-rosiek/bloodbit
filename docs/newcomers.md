@@ -31,5 +31,5 @@ Five fixed tasks ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)) 
 
 **Read these numbers with care.** All five agents ran at the same time on one computer. They also had the older `AGENTS.md` of the engine in their context, with the words to ignore it, so they knew more than a true newcomer. No run was repeated, and there is no run from before the new documents to compare with.
 
-What they found and what was repaired: files beside the code were missing in a finished game, `click` took only one word of a button, `game` as the name of a game and as a step gave no answer, an empty list was "no value", promises broke after `app.start_again()`,
+What they found and what was repaired: files beside the code are missing in a finished game, which `pack` and `web` now say, `click` took only one word of a button, `game` as the name of a game and as a step gave no answer, an empty list was "no value", promises broke after `app.start_again()`,
 a `Trial` did not start again and could not do an action of the mouse, `api` did not know a call as a game writes it, and about twenty questions had no answer in `tools/bit how`. The five games became the [recipes](games.md#recipes).
