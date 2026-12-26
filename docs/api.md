@@ -149,7 +149,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it.
-- Phones: `app.action` puts its buttons there by itself and hides the names of the keys, and `app.hints(true, way: "Walk")` adds a stick. `app.fingers()` tells a game that has other words about keys. By hand: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse. `.Start` and `.Back` are small and above, for a pause or another view, and `.Left` and `.Right` lie under the left thumb. Call it again when the screen changes: `app.touch([], false)` takes all away for a menu.
+- Phones: `app.action` puts its buttons there by itself and hides the names of the keys, and `app.hints(true, way: "Walk")` adds a stick; a game with a pause menu and no action has one by itself. `app.fingers()` tells a game that has other words about keys. By hand: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page. They act as the gamepad of the seat 0, and other fingers stay the mouse. None covers another one on any phone, up to 6 for the right thumb, and a finger that begins on them or close beside them never reaches the game below. So ask `app.fingers()` when an action aims with the mouse, and take the way of the stick (`examples/underbough`). `.Start` and `.Back` are small and above, for a pause or another view, and `.Left` and `.Right` lie under the left thumb. Call it again when the screen changes: `app.touch([], false)` takes all away for a menu.
 - The cross and the lower button work the menus while a control has the focus. A key or a button that a menu took does not reach the game.
 - Cameras that know all of this: one call in `start` and nothing in `turn`. `app.orbit()` turns round a place (labels of `Orbit`: `target`, `distance`, `turn`, `lift`, `drift`), `app.walk()`
   is first person. `app.hold_camera()` gives the camera back to the game. For a walk that walls stop: `Walk.step` with a `bump.Walker`, see `examples/walk`.
@@ -170,7 +170,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Ready: `app.pause_menu()` (go on, settings with sound, picture, language, size of words, subtitles and keys, start again, quit), `app.settings(panel)`, `menu.bag(panel, 6, 24)` with `menu.give`, `menu.take`, `menu.goods`, `menu.lay`,
   and `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`.
 
-- Frames a second: `BLOODBIT_METER=1` shows them in the lower right corner of the window, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
+- Frames a second: `BLOODBIT_METER=1` shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
   the card, the draws and the triangles. All examples have it. For a finished game it is off.
 
 ## Sound
@@ -191,7 +191,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 ## Tests of the rules
 
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
-the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.act("jump")` is an action, `trial.click(x, y)` is the mouse. See
+the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.act("jump")` is an action, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). For pictures, the state as text and the time of a frame use `tools/bit`, and
 `tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
 

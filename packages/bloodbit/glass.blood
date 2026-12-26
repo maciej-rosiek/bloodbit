@@ -1,0 +1,82 @@
+/// Where the stick and the buttons for fingers lie on the glass of a phone, so that none covers another one.
+namespace bloodbit
+
+/// What `app.touch` wants to see.
+@derive(Eq)
+struct Glass { stick: bool = false, buttons: Vec<(PadButton, str)> = [] }
+
+/// The number that stands for the stick beside those of the buttons.
+const STICK: u32 = 99
+const STICK_WIDE: f32 = 132.0
+const THUMB: f32 = 76.0
+/// From one thumb button to the next one across and up. Each second column is half a step higher.
+const ACROSS: f32 = 88.0
+const RISE: f32 = 104.0
+const SMALL: f32 = 52.0
+const GAP: f32 = 12.0
+
+/// One of them: its corner and its size, as the page counts.
+struct Pane { button: u32, name: str = "", at: geo.Vec2, size: geo.Vec2 }
+
+fn Pane.line(me: Pane) -> str { "${me.button} ${me.at.x} ${me.at.y} ${me.size.x} ${me.size.y} ${me.name.replace("\n", " ")}\n" }
+
+/// The buttons that pause or change the view are small and above, where no thumb lies. Left and Right are for the left thumb, and all others for the right one.
+fn Glass.pieces(me: Glass, room: geo.Vec2) -> Vec<Pane> {
+    let least = std.f32.min(room.x, room.y)
+    let edge = geo.clamp(least * 0.05, 10.0, 24.0)
+    let floor = room.y - geo.clamp(least * 0.12, 24.0, 48.0)
+    let pieces: Vec<Pane> = []
+    let above: f32 = 0.0
+    for (button, name) in me.buttons {
+        if !(button is .Start | .Back) { continue }
+        pieces.push(Pane { button: button.number(), name: name.clone(), at: geo.vec2(room.x - GAP - SMALL - above * (SMALL + GAP), GAP), size: geo.vec2(SMALL, SMALL) })
+        above += 1.0
+    }
+    let left = edge
+    if me.stick { pieces.push(Pane { button: STICK, at: geo.vec2(edge, floor - STICK_WIDE), size: geo.vec2(STICK_WIDE, STICK_WIDE) }); left += STICK_WIDE + GAP }
+    let steers = [(button, name.clone()) for (button, name) in me.buttons if button is .Left | .Right]
+    if steers.len() > 0 {
+        let size = if me.stick { geo.vec2((STICK_WIDE - 8.0) * 0.5, 52.0) } else { geo.vec2(std.f32.min(84.0, room.x * 0.2), 96.0) }
+        let top = if me.stick { floor - STICK_WIDE - GAP - size.y } else { floor - size.y }
+        for (button, name) in steers {
+            let second = if button == .Right && (steers.len() > 1 || !me.stick) { size.x + 8.0 } else { 0.0 }
+            pieces.push(Pane { button: button.number(), name: name.clone(), at: geo.vec2(edge + second, top), size })
+        }
+        if !me.stick { left += size.x * 2.0 + 8.0 + GAP }
+    }
+    let thumbs = [(button, name.clone()) for (button, name) in me.buttons if !(button is .Left | .Right | .Start | .Back)]
+    if thumbs.len() == 0 { return pieces }
+    let free = geo.vec2(room.x - edge - left, floor - (if above > 0.0 { GAP + SMALL + GAP } else { GAP }))
+    let (wide, by) = thumbs_fit(thumbs.len(), free)
+    for i in 0..thumbs.len() {
+        let column = (i % wide).to_f32()
+        let up = (i / wide).to_f32() * RISE + (if i % wide % 2 == 1 { RISE * 0.5 } else { 0.0 })
+        let at = geo.vec2(room.x - edge - (column * ACROSS + THUMB) * by, floor - (up + THUMB) * by)
+        pieces.push(Pane { button: thumbs[i].0.number(), name: thumbs[i].1.clone(), at, size: geo.vec2(THUMB * by, THUMB * by) })
+    }
+    pieces
+}
+
+/// How many buttons lie in a row, and how large they can be: at most 1.
+fn thumbs_fit(count: u64, free: geo.Vec2) -> (u64, f32) {
+    let best: (u64, f32) = (1, 0.0)
+    for wide in 1..std.num.min(count, if count > 4 { 3u64 } else { 4 }) + 1 {
+        let rows = (count + wide - 1) / wide
+        let last = count - (rows - 1) * wide
+        let high = (rows - 1).to_f32() * RISE + THUMB + (if last > 1 { RISE * 0.5 } else { 0.0 })
+        let by = std.f32.min(std.f32.min(free.x / (wide.to_f32() * ACROSS - ACROSS + THUMB), free.y / high), 1.0)
+        if by >= best.1 { best = (wide, by) }
+    }
+    best
+}
+
+/// The lines for the page, when the buttons or the window changed.
+fn App.glass_lines(mut app: App) -> Option<str> {
+    let room = app.menu.ui.screen.size.scale(1.0 / app.dense())
+    let fresh = std.mem.take(mut app.glass_new)
+    if !fresh && room == app.glass_room { return .None }
+    app.glass_room = room
+    let lines = ""
+    for piece in app.glass.pieces(room) { lines = "$lines${piece.line()}" }
+    .Some(lines)
+}

@@ -69,94 +69,125 @@ function padWatcher(waiting) {
     };
 }
 
-/// The buttons that pause or change the view are small and above, where no thumb lies. Left and Right are for the left thumb.
-const CORNERS = { 4: "above", 6: "above first", 13: "steer", 14: "steer second" };
+/// The stick among the numbers of the buttons, as in `packages/bloodbit/glass.blood`.
+const STICK_PIECE = 99;
 
-/// Of thumb buttons, so that they stay on a phone that stands and beside the stick.
-const MOST_IN_A_ROW = 4;
+/// So far beside a button a thumb still means it.
+const NEAR_A_BUTTON = 22;
+const GAP_OF_THUMBS = 12;
+const GLASS_KINDS = { 4: "above", 6: "above", 13: "steer", 14: "steer", [STICK_PIECE]: "stick" };
+const SIDES_OF_KINDS = { above: "above", steer: "left", stick: "left", thumb: "right" };
 
-/// Lets go of what the fingers hold on the glass that is there now.
-let liftGlass = () => {};
-
-/// Sticks and buttons for fingers, which act as the gamepad of the first seat.
-function layGlass(waiting, stick, lines) {
-    liftGlass();
-    liftGlass = () => {};
-    document.querySelectorAll(".glass").forEach((old) => old.remove());
-    if (!matchMedia("(pointer: coarse)").matches) return 0;
-    const add = (kind, name, follow) => {
-        const piece = Object.assign(document.createElement("div"), { className: `glass ${kind}`, textContent: name });
-        for (const type of ["pointerdown", "pointermove", "pointerup", "pointercancel"]) {
-            piece.addEventListener(type, (event) => {
-                event.preventDefault();
-                follow(piece, event, type === "pointerdown" || type === "pointermove");
-            }, { passive: false });
-        }
-        document.body.append(piece);
-        return piece;
-    };
-    waiting.push({ kind: SEAT, key: 0, pressed: 1 });
-
-    let thumb = null;
-    const lean = (piece, way) => {
-        const long = Math.max(Math.hypot(way.x, way.y), 1);
-        Object.entries(way).forEach(([name, value], axis) => {
-            waiting.push({ kind: STICK, key: 0, button: axis, x: value / long });
-            piece.style.setProperty(`--${name}`, `${(value / long) * (piece.clientWidth / 2)}px`);
-        });
-    };
-    const stickPiece = stick && add("stick", "", (piece, event, holds) => {
-        if (event.type === "pointerdown") thumb ??= event.pointerId;
-        if (event.pointerId !== thumb) return;
-        if (!holds) thumb = null;
-        piece.classList.toggle("held", holds);
-        const { left, top, width } = piece.getBoundingClientRect();
-        const half = width / 2;
-        lean(piece, holds ? { x: (event.clientX - left - half) / half, y: (event.clientY - top - half) / half } : { x: 0, y: 0 });
-    });
-
-    // Each finger holds one button, and slides to its neighbours without lifting.
+/// The stick and the buttons for fingers, which act as the gamepad of the first seat. A finger that begins here never reaches the game below, also when it slides away or the buttons change.
+function makeGlass(waiting, canvas) {
+    const pieces = new Map();
     const fingers = new Map();
-    const hold = (finger, piece) => {
-        const old = fingers.get(finger);
-        if (old === piece) return;
-        if (piece) fingers.set(finger, piece);
-        else fingers.delete(finger);
-        for (const one of [old, piece]) {
-            const held = [...fingers.values()].includes(one);
-            if (!one || held === one.classList.contains("held")) continue;
-            one.classList.toggle("held", held);
-            waiting.push({ kind: PAD, key: 0, button: Number(one.dataset.button), pressed: Number(held) });
-        }
+    const push = (button, pressed) => waiting.push({ kind: PAD, key: 0, button, pressed: Number(pressed) });
+    const lean = (across, down) => {
+        const long = Math.max(Math.hypot(across, down), 1);
+        [across, down].forEach((value, axis) => waiting.push({ kind: STICK, key: 0, button: axis, x: value / long }));
+        const { element, wide } = pieces.get(STICK_PIECE);
+        element.style.setProperty("--x", `${(across / long) * (wide / 2)}px`);
+        element.style.setProperty("--y", `${(down / long) * (wide / 2)}px`);
     };
-    const wishes = lines.split("\n").filter(Boolean);
-    const wide = wishes.filter((line) => !CORNERS[parseInt(line, 10)]).length > MOST_IN_A_ROW ? MOST_IN_A_ROW - 1 : MOST_IN_A_ROW;
-    let count = 0;
-    wishes.forEach((line) => {
-        const button = parseInt(line, 10);
-        const corner = CORNERS[button];
-        const piece = add(`button ${corner ?? "thumb"}`, line.slice(line.indexOf(" ") + 1), (mine, event, holds) => {
-            if (event.type === "pointerdown") return hold(event.pointerId, mine);
-            if (!holds) return hold(event.pointerId, null);
-            const below = fingers.has(event.pointerId) && document.elementFromPoint(event.clientX, event.clientY)?.closest(".glass.button");
-            if (below && below.dataset.group === mine.dataset.group) hold(event.pointerId, below);
-        });
-        piece.dataset.button = button;
-        piece.dataset.group = (corner ?? "thumb").split(" ")[0];
-        if (corner) return;
-        piece.style.setProperty("--across", count % wide);
-        piece.style.setProperty("--up", Math.floor(count++ / wide));
+    const show = (number, held) => {
+        const { element } = pieces.get(number);
+        if (held === element.classList.contains("held")) return;
+        element.classList.toggle("held", held);
+        if (number !== STICK_PIECE) push(number, held);
+        else if (!held) lean(0, 0);
+    };
+    const hold = (finger, number) => {
+        const old = finger.on;
+        if (old === number) return;
+        finger.on = number;
+        for (const one of [old, number]) if (pieces.has(one)) show(one, [...fingers.values()].some(({ on }) => on === one));
+    };
+    const spot = ({ clientX, clientY }) => {
+        const { left, top } = canvas.getBoundingClientRect();
+        return { x: clientX - left, y: clientY - top };
+    };
+    const away = ({ x, y, wide, high, round }, at) => {
+        const [across, down] = [Math.abs(at.x - x - wide / 2), Math.abs(at.y - y - high / 2)];
+        return round ? Math.hypot(across, down) - wide / 2 : Math.hypot(Math.max(across - wide / 2, 0), Math.max(down - high / 2, 0));
+    };
+    const nearest = (at, reach, side) => {
+        const [found] = [...pieces.values()].filter((piece) => !side || piece.side === side).map((piece) => ({ piece, far: away(piece, at) })).sort((one, other) => one.far - other.far);
+        return found?.far <= reach ? found.piece : null;
+    };
+    /// The corner of the window where a thumb lies: from the edges to the last of its buttons.
+    const corner = (at) => ["left", "right"].find((side) => {
+        const mine = [...pieces.values()].filter((piece) => piece.side === side);
+        if (!mine.length || at.y < Math.min(...mine.map(({ y }) => y)) - GAP_OF_THUMBS) return false;
+        return side === "left" ? at.x < Math.max(...mine.map(({ x, wide }) => x + wide)) + GAP_OF_THUMBS : at.x > Math.min(...mine.map(({ x }) => x)) - GAP_OF_THUMBS;
     });
-    liftGlass = () => {
-        for (const finger of [...fingers.keys()]) hold(finger, null);
-        if (thumb !== null) lean(stickPiece, { x: 0, y: 0 });
+    const follow = (finger, at) => {
+        if (finger.on === STICK_PIECE) {
+            const { x, y, wide } = pieces.get(STICK_PIECE);
+            return lean((at.x - x) / (wide / 2) - 1, (at.y - y) / (wide / 2) - 1);
+        }
+        const below = nearest(at, 0, finger.side);
+        if (below && below.number !== STICK_PIECE) hold(finger, below.number);
     };
-    return Number(stick || lines !== "");
+    const onDown = (event) => {
+        if (event.target !== canvas || event.pointerType === "mouse") return;
+        const at = spot(event);
+        const piece = nearest(at, NEAR_A_BUTTON);
+        const side = piece?.side ?? corner(at);
+        if (!side) return;
+        event.preventDefault();
+        event.stopPropagation();
+        const finger = { on: null, side };
+        fingers.set(event.pointerId, finger);
+        const number = piece?.number ?? (side === "left" && pieces.has(STICK_PIECE) ? STICK_PIECE : null);
+        if (number === STICK_PIECE && [...fingers.values()].some(({ on }) => on === STICK_PIECE)) return;
+        hold(finger, number);
+        if (number === STICK_PIECE) follow(finger, at);
+    };
+    const onMore = (event) => {
+        const finger = fingers.get(event.pointerId);
+        if (!finger) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.type === "pointermove") return follow(finger, spot(event));
+        hold(finger, null);
+        fingers.delete(event.pointerId);
+    };
+    addEventListener("pointerdown", onDown, { capture: true, passive: false });
+    for (const kind of ["pointermove", "pointerup", "pointercancel"]) addEventListener(kind, onMore, { capture: true, passive: false });
+    addEventListener("blur", () => fingers.forEach((finger) => hold(finger, null)));
+
+    return (lines) => {
+        if (!matchMedia("(pointer: coarse)").matches) return 0;
+        waiting.push({ kind: SEAT, key: 0, pressed: 1 });
+        const wishes = lines.split("\n").filter(Boolean).map((line) => {
+            const [number, x, y, wide, high, ...name] = line.split(" ");
+            return { number: Number(number), x: Number(x), y: Number(y), wide: Number(wide), high: Number(high), name: name.join(" ") };
+        });
+        for (const [number, { element }] of pieces) {
+            if (wishes.some((wish) => wish.number === number)) continue;
+            fingers.forEach((finger) => { if (finger.on === number) hold(finger, null); });
+            element.remove();
+            pieces.delete(number);
+        }
+        const { left, top } = canvas.getBoundingClientRect();
+        for (const wish of wishes) {
+            const { number, x, y, wide, high, name } = wish;
+            const kind = GLASS_KINDS[number] ?? "thumb";
+            const element = pieces.get(number)?.element ?? document.body.appendChild(document.createElement("div"));
+            element.classList.add("glass", kind);
+            element.textContent = name;
+            Object.assign(element.style, { left: `${left + x}px`, top: `${top + y}px`, width: `${wide}px`, height: `${high}px` });
+            pieces.set(number, { ...wish, element, round: kind !== "steer", side: SIDES_OF_KINDS[kind] });
+        }
+        return Number(wishes.length > 0);
+    };
 }
 
 export function windowCalls({ memory, canvas }) {
     const waiting = [];
     const watchPads = padWatcher(waiting);
+    const layGlass = makeGlass(waiting, canvas);
     let watched = false;
     let typed = "";
     let pasted = "";
@@ -253,10 +284,10 @@ export function windowCalls({ memory, canvas }) {
         return Math.hypot(one.clientX - other.clientX, one.clientY - other.clientY);
     };
     const onFinger = (event) => {
-        if (event.pointerType === "mouse") return;
-        event.preventDefault();
         const before = fingers.get(event.pointerId);
         const down = event.type === "pointerdown";
+        if (event.pointerType === "mouse" || !down && !before) return;
+        event.preventDefault();
         const wide = fingers.size === 2 ? spread() : 0;
         if (down || event.type === "pointermove") fingers.set(event.pointerId, event);
         else {
@@ -331,7 +362,7 @@ export function windowCalls({ memory, canvas }) {
         window_copy(text, length) { navigator.clipboard.writeText(memory.text(text, length)); },
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
-        window_glass(stick, buttons, length) { return layGlass(waiting, stick === 1, memory.text(buttons, length)); },
+        window_glass: (pieces, length) => layGlass(memory.text(pieces, length)),
         window_tell(text, length) {
             const words = memory.text(text, length);
             spoken.append(Object.assign(document.createElement("p"), { textContent: words }));

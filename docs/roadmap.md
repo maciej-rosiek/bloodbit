@@ -114,6 +114,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
+| A stick and buttons for the thumbs on a phone, laid by the engine for each window so that none covers another one, and kept apart from the fingers on the game | (own code) | `app.touch`, `packages/bloodbit/glass.blood` |
 | A character that stands, walks, runs, jumps and falls by its speed; feet on steps and slopes, a head that looks, a hand that reaches | `CCDIKSolver`, own code | `scene.stride`, `scene.plant`, `scene.gaze`, `scene.reach`, `examples/trek` |
 | Clips that move their figure over the ground, steps of the feet, moments of a clip with a name | (own code) | `scene.moved`, `scene.stepped`, `scene.mark`, `scene.marked`, `examples/trek` |
 | Clips of one figure for another one, whatever the names of the bones, the size and the stand | (Mixamo, a website) | `tools/bit add run.fbx --onto hero`, [assets.md](assets.md), `examples/hero` |
@@ -192,7 +193,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Missing, by value for a small game
 
-- **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
+- **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
   - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,

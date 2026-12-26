@@ -192,8 +192,8 @@ static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
     return seat >= 0;
 }
 
-uint32_t window_glass(uint32_t stick, const uint8_t* buttons, uint64_t length) {
-    (void)stick, (void)buttons, (void)length;
+uint32_t window_glass(const uint8_t* pieces, uint64_t length) {
+    (void)pieces, (void)length;
     return 0;
 }
 
