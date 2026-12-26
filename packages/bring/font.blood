@@ -1,0 +1,471 @@
+/// Fonts without another program: TTF stays as it is, and OTF becomes TTF, with quadratic curves in place of cubic ones.
+/// The reader of the curves follows stb_truetype (Sean Barrett, public domain).
+namespace bring
+
+const TRUE_TYPE: u32 = 0x00010000
+const MOST_CALLS: u64 = 10
+const MOST_WAITING: u64 = 48
+
+struct Font { bytes: Vec<u8>, glyphs: u32, changed: bool }
+
+/// The sign of a table is its four letters as one number, so that the order of numbers is that of the letters.
+struct Sheaf { sign: u32, bytes: Vec<u8> }
+
+@derive(Copy) struct Dot { x: i32, y: i32, on: bool }
+
+/// A part of the CFF table, and where the reading is. All reads stay inside.
+@derive(Copy) struct Part { from_: i64 = 0, size: i64 = 0, at: i64 = 0 }
+
+struct Outlines { letters: Part, all: Part, own: Part, kinds: Part, choice: Part }
+
+fn broken_font() -> assets.Broken { wrong("this font is broken") }
+
+fn sign_of(name: str) -> u32 { std.bytes.load_u32_be(std.bytes.of_str(name), 0) }
+
+fn tables_of(bytes: [u8]) -> Vec<Sheaf> fails { assets.Broken } {
+    let tables: Vec<Sheaf> = []
+    for i in 0..std.bytes.load_u16_be(bytes, 4).to_u64() {
+        let at = 12 + i * 16
+        if at + 16 > bytes.len() { fail wrong("this font is cut off") }
+        let sign = std.bytes.load_u32_be(bytes, at)
+        let (from_, size) = (std.bytes.load_u32_be(bytes, at + 8).to_u64(), std.bytes.load_u32_be(bytes, at + 12).to_u64())
+        if from_ + size > bytes.len() { fail wrong("this font is cut off") }
+        tables.retain({ (one: Sheaf) -> bool => one.sign != sign })
+        tables.push(Sheaf { sign, bytes: bytes[from_..from_ + size].to_vec() })
+    }
+    tables
+}
+
+fn table_named(tables: [Sheaf], name: str) -> [u8] {
+    let sign = sign_of(name)
+    for i in 0..tables.len() { if tables[i].sign == sign { return tables[i].bytes } }
+    []
+}
+
+fn Part.next(mut me: Part, cff: [u8]) -> i64 {
+    if me.at >= me.size { return 0 }
+    me.at += 1
+    cff[(me.from_ + me.at - 1).to_u64()].to_i64()
+}
+
+fn Part.go(mut me: Part, at: i64) fails { assets.Broken } {
+    if at < 0 || at > me.size { fail broken_font() }
+    me.at = at
+}
+
+fn Part.number(mut me: Part, cff: [u8], bytes: i64) -> i64 {
+    let value: i64 = 0
+    for _ in 0..bytes { value = value * 256 + me.next(cff) }
+    value
+}
+
+fn Part.range(me: Part, from_: i64, size: i64) -> Part {
+    if from_ < 0 || size < 0 || from_ > me.size || size > me.size - from_ { Part {} } else { Part { from_: me.from_ + from_, size } }
+}
+
+/// A list of parts, which stands at the place of reading.
+fn Part.list(mut me: Part, cff: [u8]) -> Part fails { assets.Broken } {
+    let start = me.at
+    let count = me.number(cff, 2)
+    if count > 0 {
+        let wide = me.next(cff)
+        if wide < 1 || wide > 4 { fail broken_font() }
+        me.go(me.at + wide * count)?
+        let size = me.number(cff, wide)
+        me.go(me.at + size - 1)?
+    }
+    me.range(start, me.at - start)
+}
+
+fn Part.count(me: Part, cff: [u8]) -> i64 { let list = me; list.at = 0; list.number(cff, 2) }
+
+fn Part.item(me: Part, cff: [u8], number: i64) -> Part fails { assets.Broken } {
+    let list = me
+    list.at = 0
+    let count = list.number(cff, 2)
+    let wide = list.next(cff)
+    if number < 0 || number >= count || wide < 1 || wide > 4 { fail broken_font() }
+    list.go(list.at + number * wide)?
+    let start = list.number(cff, wide)
+    let end = list.number(cff, wide)
+    list.range(2 + (count + 1) * wide + start, end - start)
+}
+
+/// A whole number in the short form of CFF.
+fn Part.whole(mut me: Part, cff: [u8]) -> i64 fails { assets.Broken } {
+    let first = me.next(cff)
+    if first >= 32 && first <= 246 { first - 139 }
+    else if first >= 247 && first <= 250 { (first - 247) * 256 + me.next(cff) + 108 }
+    else if first >= 251 && first <= 254 { -(first - 251) * 256 - me.next(cff) - 108 }
+    else if first == 28 { let value = me.number(cff, 2); if value > 32767 { value - 65536 } else { value } }
+    else if first == 29 { me.number(cff, 4) }
+    else { fail broken_font() }
+}
+
+/// The numbers that belong to a key.
+fn Part.of_key(me: Part, cff: [u8], key: i64) -> Vec<i64> fails { assets.Broken } {
+    let words = me
+    words.at = 0
+    while words.at < words.size {
+        let numbers: Vec<i64> = []
+        while words.at < words.size && cff[(words.from_ + words.at).to_u64()] >= 28 {
+            if cff[(words.from_ + words.at).to_u64()] != 30 { numbers.push(words.whole(cff)?); continue }
+            words.at += 1
+            while words.at < words.size { let two = words.next(cff); if two % 16 == 15 || two / 16 == 15 { break } }
+            numbers.push(0)
+        }
+        let found = words.next(cff)
+        if found == 12 { found = 256 + words.next(cff) }
+        if found == key { return numbers }
+    }
+    []
+}
+
+fn Part.one_of_key(me: Part, cff: [u8], key: i64, other: i64) -> i64 fails { assets.Broken } { let found = me.of_key(cff, key)?; if found.len() == 0 { other } else { found[0] } }
+
+/// The pieces of curves that letters share, of the part of the font that `about` describes.
+fn shared_pieces(cff: [u8], about: Part) -> Part fails { assets.Broken } {
+    let whole = Part { size: cff.len().to_i64() }
+    let place = about.of_key(cff, 18)?
+    if place.len() < 2 || place[0] == 0 || place[1] == 0 { return Part {} }
+    let from_ = whole.range(place[1], place[0]).one_of_key(cff, 19, 0)?
+    if from_ == 0 { return Part {} }
+    whole.go(place[1] + from_)?
+    whole.list(cff)?
+}
+
+fn outlines_of(cff: [u8]) -> Outlines fails { assets.Broken } {
+    let whole = Part { size: cff.len().to_i64(), at: 2 }
+    let start = whole.next(cff)
+    whole.go(start)?
+    let _ = whole.list(cff)?
+    let about = whole.list(cff)?.item(cff, 0)?
+    let _ = whole.list(cff)?
+    let made = Outlines { letters: Part {}, all: whole.list(cff)?, own: shared_pieces(cff, about)?, kinds: Part {}, choice: Part {} }
+    let (letters, kinds, choice) = (about.one_of_key(cff, 17, 0)?, about.one_of_key(cff, 256 + 36, 0)?, about.one_of_key(cff, 256 + 37, 0)?)
+    if about.one_of_key(cff, 256 + 6, 2)? != 2 || letters == 0 || kinds != 0 && choice == 0 { fail wrong("this font has a kind of curves without a reader") }
+    if kinds != 0 {
+        whole.go(kinds)?
+        made.kinds = whole.list(cff)?
+        made.choice = whole.range(choice, whole.size - choice)
+    }
+    whole.go(letters)?
+    made.letters = whole.list(cff)?
+    made
+}
+
+/// In a font with several kinds of letters each kind has shared pieces of its own.
+fn Outlines.own_of(me: Outlines, cff: [u8], glyph: i64) -> Part fails { assets.Broken } {
+    if me.choice.size == 0 { return me.own }
+    let choice = me.choice
+    let form = choice.next(cff)
+    if form == 0 {
+        choice.go(choice.at + glyph)?
+        return shared_pieces(cff, me.kinds.item(cff, choice.next(cff))?)?
+    }
+    if form != 3 { return Part {} }
+    let count = choice.number(cff, 2)
+    let start = choice.number(cff, 2)
+    for _ in 0..count {
+        let kind = choice.next(cff)
+        let end = choice.number(cff, 2)
+        if glyph >= start && glyph < end { return shared_pieces(cff, me.kinds.item(cff, kind)?)? }
+        start = end
+    }
+    Part {}
+}
+
+fn piece_of(list: Part, cff: [u8], number: i64) -> Part fails { assets.Broken } {
+    let count = list.count(cff)
+    let at = number + if count >= 33900 { 32768i64 } else if count >= 1240 { 1131 } else { 107 }
+    if at < 0 || at >= count { return Part {} }
+    list.item(cff, at)?
+}
+
+/// Draws one letter: the place of the pen, the lines so far, and whether it drew before it was set down.
+struct Pen { x: f32 = 0.0, y: f32 = 0.0, first_x: f32 = 0.0, first_y: f32 = 0.0, last: Dot = Dot { x: 0, y: 0, on: true }, lines: Vec<Vec<Dot>> = [], lost: bool = false }
+
+/// Whole numbers of 16 bits, as the letters of a TTF have them.
+fn short(value: f32) -> i32 { std.f32.min(std.f32.max(value, -32768.0), 32767.0).to_i32() }
+
+fn near(value: f32) -> i32 { short(std.f32.round(value)) }
+
+fn Pen.add(mut me: Pen, dot: Dot) {
+    if me.lines.len() == 0 { me.lost = true; return }
+    let end = me.lines.len() - 1
+    me.lines[end].push(dot)
+}
+
+fn Pen.close(mut me: Pen) {
+    if me.first_x == me.x && me.first_y == me.y { return }
+    me.last = Dot { x: short(me.first_x), y: short(me.first_y), on: true }
+    me.add(me.last)
+}
+
+fn Pen.go(mut me: Pen, x: f32, y: f32) {
+    me.close()
+    me.x += x
+    me.y += y
+    me.first_x = me.x
+    me.first_y = me.y
+    me.last = Dot { x: short(me.x), y: short(me.y), on: true }
+    me.lines.push([me.last])
+}
+
+fn Pen.line(mut me: Pen, x: f32, y: f32) {
+    me.x += x
+    me.y += y
+    me.last = Dot { x: short(me.x), y: short(me.y), on: true }
+    me.add(me.last)
+}
+
+fn on_curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { let s = 1.0 - t; s * s * s * a + 3.0 * s * s * t * b + 3.0 * s * t * t * c + t * t * t * d }
+fn way_of_curve(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 { let s = 1.0 - t; 3.0 * (s * s * (b - a) + 2.0 * s * t * (c - b) + t * t * (d - c)) }
+
+/// A cubic curve as four quadratic ones.
+fn Pen.curve(mut me: Pen, dx1: f32, dy1: f32, dx2: f32, dy2: f32, dx3: f32, dy3: f32) {
+    let (cx1, cy1) = (me.x + dx1, me.y + dy1)
+    let (cx2, cy2) = (cx1 + dx2, cy1 + dy2)
+    me.x = cx2 + dx3
+    me.y = cy2 + dy3
+    let end = Dot { x: short(me.x), y: short(me.y), on: true }
+    let (x0, x1, x2, x3) = (me.last.x.to_f32(), short(cx1).to_f32(), short(cx2).to_f32(), end.x.to_f32())
+    let (y0, y1, y2, y3) = (me.last.y.to_f32(), short(cy1).to_f32(), short(cy2).to_f32(), end.y.to_f32())
+    for i in 0u32..4 {
+        let (t0, t1) = (i.to_f32() / 4.0, (i + 1).to_f32() / 4.0)
+        let (ax, bx) = (on_curve(x0, x1, x2, x3, t0), on_curve(x0, x1, x2, x3, t1))
+        let (ay, by) = (on_curve(y0, y1, y2, y3, t0), on_curve(y0, y1, y2, y3, t1))
+        let x = (ax + bx) / 2.0 + (way_of_curve(x0, x1, x2, x3, t0) - way_of_curve(x0, x1, x2, x3, t1)) / 16.0
+        let y = (ay + by) / 2.0 + (way_of_curve(y0, y1, y2, y3, t0) - way_of_curve(y0, y1, y2, y3, t1)) / 16.0
+        me.add(Dot { x: near(x), y: near(y), on: false })
+        me.add(Dot { x: near(bx), y: near(by), on: true })
+    }
+    me.last = end
+}
+
+/// Follows the orders of one letter. `false` when they make no sense: such a letter stays empty.
+fn Pen.draw(mut me: Pen, cff: [u8], font: Outlines, glyph: i64) -> bool fails { assets.Broken } {
+    let at = font.letters.item(cff, glyph)?
+    let calls: Vec<Part> = []
+    let own: Option<Part> = .None
+    let s: Vec<f32> = []
+    let hints: i64 = 0
+    let first = true
+    while at.at < at.size {
+        let order = at.next(cff)
+        let many = s.len()
+        let i: u64 = 0
+        if order >= 32 || order == 28 {
+            if many >= MOST_WAITING { return false }
+            if order == 255 {
+                let value = at.number(cff, 4)
+                s.push((if value >= 2147483648 { value - 4294967296 } else { value }).to_f32() / 65536.0)
+            } else {
+                at.at -= 1
+                s.push(at.whole(cff)?.to_f32())
+            }
+            continue
+        }
+        match order {
+            1 | 3 | 18 | 23 => { hints += (many / 2).to_i64() }
+            19 | 20 => {
+                if first { hints += (many / 2).to_i64() }
+                first = false
+                at.go(at.at + (hints + 7) / 8)?
+            }
+            21 => { first = false; if many < 2 { return false }; me.go(s[many - 2], s[many - 1]) }
+            4 => { first = false; if many < 1 { return false }; me.go(0.0, s[many - 1]) }
+            22 => { first = false; if many < 1 { return false }; me.go(s[many - 1], 0.0) }
+            5 => {
+                if many < 2 { return false }
+                while i + 1 < many { me.line(s[i], s[i + 1]); i += 2 }
+            }
+            6 | 7 => {
+                if many < 1 { return false }
+                let level = order == 6
+                for one in s { if level { me.line(one, 0.0) } else { me.line(0.0, one) }; level = !level }
+            }
+            30 | 31 => {
+                if many < 4 { return false }
+                let level = order == 31
+                while i + 3 < many {
+                    let last = if many - i == 5 { s[i + 4] } else { 0.0f32 }
+                    if level { me.curve(s[i], 0.0, s[i + 1], s[i + 2], last, s[i + 3]) } else { me.curve(0.0, s[i], s[i + 1], s[i + 2], s[i + 3], last) }
+                    level = !level
+                    i += 4
+                }
+            }
+            8 | 24 => {
+                if many < (if order == 8 { 6u64 } else { 8 }) { return false }
+                let end = if order == 8 { many } else { many - 2 }
+                while i + 5 < end { me.curve(s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5]); i += 6 }
+                if order == 24 { me.line(s[i], s[i + 1]) }
+            }
+            25 => {
+                if many < 8 { return false }
+                while i + 1 < many - 6 { me.line(s[i], s[i + 1]); i += 2 }
+                if i + 5 >= many { return false }
+                me.curve(s[i], s[i + 1], s[i + 2], s[i + 3], s[i + 4], s[i + 5])
+            }
+            26 | 27 => {
+                if many < 4 { return false }
+                let aside: f32 = 0.0
+                if many % 2 == 1 { aside = s[0]; i = 1 }
+                while i + 3 < many {
+                    if order == 27 { me.curve(s[i], aside, s[i + 1], s[i + 2], s[i + 3], 0.0) } else { me.curve(aside, s[i], s[i + 1], s[i + 2], 0.0, s[i + 3]) }
+                    aside = 0.0
+                    i += 4
+                }
+            }
+            10 | 29 => {
+                let number = s.pop() ?? return false
+                if calls.len() >= MOST_CALLS { return false }
+                calls.push(at)
+                let list = font.all
+                if order == 10 {
+                    let known = own ?? font.own_of(cff, glyph)?
+                    own = .Some(known)
+                    list = known
+                }
+                at = piece_of(list, cff, number.to_i64())?
+                if at.size == 0 { return false }
+                continue
+            }
+            11 => { at = calls.pop() ?? return false; continue }
+            14 => { me.close(); return true }
+            12 => {
+                match at.next(cff) {
+                    34 => {
+                        if many < 7 { return false }
+                        me.curve(s[0], 0.0, s[1], s[2], s[3], 0.0)
+                        me.curve(s[4], 0.0, s[5], -s[2], s[6], 0.0)
+                    }
+                    35 => {
+                        if many < 13 { return false }
+                        me.curve(s[0], s[1], s[2], s[3], s[4], s[5])
+                        me.curve(s[6], s[7], s[8], s[9], s[10], s[11])
+                    }
+                    36 => {
+                        if many < 9 { return false }
+                        me.curve(s[0], s[1], s[2], s[3], s[4], 0.0)
+                        me.curve(s[5], 0.0, s[6], s[7], s[8], -(s[1] + s[3] + s[7]))
+                    }
+                    37 => {
+                        if many < 11 { return false }
+                        let (x, y) = (s[0] + s[2] + s[4] + s[6] + s[8], s[1] + s[3] + s[5] + s[7] + s[9])
+                        let level = std.f32.abs(x) > std.f32.abs(y)
+                        me.curve(s[0], s[1], s[2], s[3], s[4], s[5])
+                        me.curve(s[6], s[7], s[8], s[9], if level { s[10] } else { -x }, if level { -y } else { s[10] })
+                    }
+                    _ => { return false }
+                }
+            }
+            _ => { return false }
+        }
+        s.clear()
+    }
+    false
+}
+
+fn push_short(mut to: Vec<u8>, value: i32) { to.push((value >> 8 & 255).to_u8()); to.push((value & 255).to_u8()) }
+fn push_wide(mut to: Vec<u8>, value: u32) { for k in 0u32..4 { to.push((value >> (24 - k * 8) & 255).to_u8()) } }
+
+/// One letter as a TTF has it, without any packing.
+fn glyph_of(cff: [u8], font: Outlines, glyph: i64) -> Vec<u8> fails { assets.Broken } {
+    let pen = Pen {}
+    if !pen.draw(cff, font, glyph)? { return [] }
+    if pen.lost { fail wrong("this font has a broken letter") }
+    let lines: Vec<Vec<Dot>> = []
+    let (low_x, low_y, high_x, high_y) = (32767i32, 32767i32, -32768i32, -32768i32)
+    for line in pen.lines {
+        let dots = line.clone()
+        let end = dots.len() - 1
+        if end > 0 && dots[end].on && dots[end].x == dots[0].x && dots[end].y == dots[0].y { dots.truncate(end) }
+        if dots.len() < 3 { continue }
+        for dot in dots {
+            low_x = std.num.min(low_x, dot.x)
+            low_y = std.num.min(low_y, dot.y)
+            high_x = std.num.max(high_x, dot.x)
+            high_y = std.num.max(high_y, dot.y)
+        }
+        lines.push(move dots)
+    }
+    let to: Vec<u8> = []
+    if lines.len() == 0 { return to }
+    push_short(mut to, lines.len().to_i32())
+    for value in [low_x, low_y, high_x, high_y] { push_short(mut to, value) }
+    let count: u64 = 0
+    for line in lines { count += line.len(); push_short(mut to, (count - 1 & 65535).to_i32()) }
+    if count > 65535 { fail wrong("this font has a letter with too many points") }
+    push_short(mut to, 0)
+    for line in lines { for dot in line { to.push(if dot.on { 1 } else { 0 }) } }
+    let last: i32 = 0
+    for line in lines { for dot in line { push_short(mut to, dot.x - last); last = dot.x } }
+    last = 0
+    for line in lines { for dot in line { push_short(mut to, dot.y - last); last = dot.y } }
+    while to.len() % 4 != 0 { to.push(0) }
+    to
+}
+
+@overflow(wrap) fn sum_of(bytes: [u8]) -> u32 {
+    let sum: u32 = 0
+    for i in 0..bytes.len() { sum += bytes[i].to_u32() << (24 - i % 4 * 8).to_u32() }
+    sum
+}
+
+fn joined(tables: [Sheaf]) -> Vec<u8> {
+    let to: Vec<u8> = []
+    let (power, log) = (1u64, 0i32)
+    while power * 2 <= tables.len() { power *= 2; log += 1 }
+    push_wide(mut to, TRUE_TYPE)
+    push_short(mut to, tables.len().to_i32())
+    push_short(mut to, (power * 16).to_i32())
+    push_short(mut to, log)
+    push_short(mut to, ((tables.len() - power) * 16).to_i32())
+    let at = 12 + tables.len() * 16
+    for one in tables {
+        push_wide(mut to, one.sign)
+        push_wide(mut to, sum_of(one.bytes))
+        push_wide(mut to, at.to_u32())
+        push_wide(mut to, one.bytes.len().to_u32())
+        at += (one.bytes.len() + 3) / 4 * 4
+    }
+    for one in tables { to.append_cloned(one.bytes); while to.len() % 4 != 0 { to.push(0) } }
+    to
+}
+
+fn read_font(bytes: [u8]) -> Font fails { assets.Broken } {
+    if bytes.len() < 12 { fail wrong("this is no font") }
+    let sign = std.bytes.load_u32_be(bytes, 0)
+    let cubic = sign == sign_of("OTTO")
+    if !cubic && sign != TRUE_TYPE && sign != sign_of("true") { fail wrong("this is no TTF or OTF font (WOFF and collections have no reader)") }
+    let tables = tables_of(bytes)?
+    for name in ["cmap", "head", "hhea", "hmtx", "maxp", if cubic { "CFF " } else { "glyf" }] { if table_named(tables, name).len() < 6 { fail wrong("this font has no table ${name.trim()}") } }
+    let glyphs = std.bytes.load_u16_be(table_named(tables, "maxp"), 4).to_u32()
+    if !cubic { return Font { bytes: bytes.to_vec(), glyphs, changed: false } }
+    let head = table_named(tables, "head").to_vec()
+    if head.len() < 54 { fail wrong("this font is cut off") }
+    head[50] = 0
+    head[51] = 1
+    let cff = table_named(tables, "CFF ")
+    let font = outlines_of(cff)?
+    let (letters, places): (Vec<u8>, Vec<u8>) = ([], [])
+    for glyph in 0..glyphs.to_i64() {
+        push_wide(mut places, letters.len().to_u32())
+        letters.append_move(move glyph_of(cff, font, glyph)?)
+    }
+    push_wide(mut places, letters.len().to_u32())
+    let most: Vec<u8> = []
+    push_wide(mut most, TRUE_TYPE)
+    for value in [glyphs.to_i32(), 8192, 512, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0] { push_short(mut most, value) }
+    let kept: Vec<Sheaf> = [
+        Sheaf { sign: sign_of("glyf"), bytes: move letters },
+        Sheaf { sign: sign_of("loca"), bytes: move places },
+        Sheaf { sign: sign_of("maxp"), bytes: move most },
+        Sheaf { sign: sign_of("head"), bytes: move head },
+    ]
+    let gone: Vec<u32> = [sign_of("CFF "), sign_of("CFF2"), sign_of("VORG"), sign_of("DSIG"), sign_of("glyf"), sign_of("loca"), sign_of("maxp"), sign_of("head")]
+    for one in tables { if !gone.contains(one.sign) { kept.push(one.clone()) } }
+    kept.sort_by_key({ (one: Sheaf) -> u32 => one.sign })
+    Font { bytes: joined(kept), glyphs, changed: true }
+}

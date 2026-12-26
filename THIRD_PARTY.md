@@ -34,7 +34,7 @@ repository, and never in a game.
 | [ufbx](https://github.com/ufbx/ufbx) 0.25.0 | MIT or public domain | FBX |
 | [Draco](https://github.com/google/draco) 1.5.9 | Apache 2.0 | packed meshes in glTF |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) 1.3 | MIT | packed meshes in glTF |
-| [stb_image, stb_truetype](https://github.com/nothings/stb) | MIT or public domain | PNG, JPEG, TGA, HDR; the curves of OTF |
+| [stb_image, stb_truetype](https://github.com/nothings/stb) | MIT or public domain | pictures in packed models; the reader of OTF curves in `packages/bring/font.blood` follows stb_truetype |
 | [libwebp](https://github.com/webmproject/libwebp) 1.6.0 | BSD 3-Clause | WebP |
 | [TinyEXR](https://github.com/syoyo/tinyexr) 3.5.0 | BSD 3-Clause | EXR |
 | [Basis Universal](https://github.com/BinomialLLC/basis_universal) 2.50 | Apache 2.0 | KTX2 |

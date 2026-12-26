@@ -1,0 +1,68 @@
+namespace bring
+
+const LINES: str = "#?RADIANCE\nEXPOSURE=1.0\nFORMAT=32-bit_rle_rgbe\n\n-Y"
+
+fn hdr_with(size: str, pixels: [u8]) -> Vec<u8> { let made = std.bytes.of_str("$LINES $size\n"); for one in pixels { made.push(one) }; made }
+
+fn hdr_fault(bytes: [u8]) -> str { try { let _ = read_radiance(bytes)?; "" } catch { assets.Broken { what } => what } }
+
+test "a sky comes from the packed, the plain and the old form of HDR, and goes out as the engine reads it" {
+    let plain = try { read_radiance(hdr_with("1 +X 3", [128, 0, 64, 129, 1, 1, 1, 2, 255, 255, 255, 255]))? } catch { _ => { assert false; return } }
+    assert plain.width == 3 && plain.height == 1 && plain.numbers[0] == 1.00390625 && plain.numbers[3] == 1.00390625 && plain.numbers[6] == 1.00390625
+    assert read_radiance(hdr_with("1 +X 2", [255, 255, 255, 255, 128, 0, 0, 0]))?.numbers == [BRIGHTEST, BRIGHTEST, BRIGHTEST, 0.0, 0.0, 0.0]
+    let light = Light { width: 16, height: 2, numbers: [i.to_f32() * 0.25 for i in 0u32..96] }
+    let again = read_radiance(light.write()?)?
+    for i in 0..96u64 { assert std.f32.abs(again.numbers[i] - light.numbers[i]) <= light.numbers[i] * 0.01 + 0.1 }
+    assert assets.read_light(light.write()?) is .Some(sheet) && sheet.width == 16 && sheet.height == 2
+    light.fit(8)
+    assert light.width == 8 && light.height == 1 && light.numbers[0] == 6.375
+}
+
+test "a wrong HDR file is told" {
+    assert hdr_fault(hdr_with("2 +X 1", [1, 2, 3, 4])) == "it is cut off" && hdr_fault(hdr_with("0 +X 1", [])) == "it has no pixels"
+    assert hdr_fault(hdr_with("20000 +X 20000", [])) == TOO_LARGE && hdr_fault(hdr_with("1 +X 8", [2, 2, 0, 9, 0, 0])) == "this HDR file is broken"
+    assert hdr_fault(std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_xyze\n\n")) == "this kind of HDR file has no reader"
+}
+
+/// A font with three letters: nothing, a square of lines, and a curve.
+fn small_font() -> Vec<u8> {
+    let cff: Vec<u8> = [1, 0, 4, 1, 0, 0, 0, 1, 1, 1, 7, 29, 0, 0, 0, 21, 17, 0, 0, 0, 0,
+        0, 3, 1, 1, 2, 10, 21, 14, 239, 239, 21, 189, 189, 89, 6, 14, 239, 239, 21, 189, 139, 189, 139, 139, 239, 8, 14]
+    let maxp: Vec<u8> = [0, 0, 0x50, 0, 0, 3]
+    let tables: Vec<Sheaf> = [Sheaf { sign: sign_of("CFF "), bytes: move cff }]
+    for (name, size) in [("cmap", 8u64), ("head", 54), ("hhea", 36), ("hmtx", 12)] { tables.push(Sheaf { sign: sign_of(name), bytes: Vec.filled(size, 0u8) }) }
+    tables.push(Sheaf { sign: sign_of("maxp"), bytes: move maxp })
+    let made = joined(tables)
+    let sign = std.bytes.of_str("OTTO")
+    for i in 0..4u64 { made[i] = sign[i] }
+    made
+}
+
+test "an OTF font becomes a TTF font with the same letters" {
+    let font = read_font(small_font())?
+    let tables = tables_of(font.bytes)?
+    assert font.changed && font.glyphs == 3 && std.bytes.load_u32_be(font.bytes, 0) == TRUE_TYPE && table_named(tables, "CFF ").len() == 0
+    let (places, letters) = (table_named(tables, "loca"), table_named(tables, "glyf"))
+    let (first, second) = (std.bytes.load_u32_be(places, 4).to_u64(), std.bytes.load_u32_be(places, 8).to_u64())
+    assert first == 0 && letters[0..14] == [0, 1, 0, 100, 0, 100, 0, 150, 0, 150, 0, 3, 0, 0]
+    assert letters[14..34] == [1, 1, 1, 1, 0, 100, 0, 50, 0, 0, 255, 206, 0, 100, 0, 0, 0, 50, 0, 0]
+    assert letters[second..second + 14] == [0, 1, 0, 100, 0, 100, 0, 200, 0, 200, 0, 8, 0, 0]
+    let same = read_font(font.bytes)?
+    assert !same.changed && same.bytes == font.bytes
+}
+
+test "a broken font or sky is told and does no harm" {
+    provide { std.sys.Host } {
+        let chance = geo.Chance.new(11)
+        let refused: u64 = 0
+        let sky = sample("hdr")
+        assert is_radiance(sky)
+        for round in 0u32..4000 {
+            let bytes = if round % 2 == 0 { small_font() } else { sky.clone() }
+            for _ in 0..3 { bytes[chance.below(bytes.len().to_i32()).to_u64()] = chance.below(256).to_u8() }
+            if round % 5 == 0 { bytes.truncate(chance.below(bytes.len().to_i32()).to_u64()) }
+            try { if round % 2 == 0 { let _ = read_font(bytes)? } else { let _ = read_radiance(bytes)?.write()? } } catch { assets.Broken { .. } => { refused += 1 } }
+        }
+        assert refused > 500 && refused < 3900
+    }
+}

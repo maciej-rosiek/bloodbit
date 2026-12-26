@@ -1,0 +1,163 @@
+/// Radiance pictures (`.hdr`) without another program: light of any strength, mostly a sky all around.
+namespace bring
+
+const BRIGHTEST: f32 = 65000.0
+
+/// Three numbers for each pixel.
+struct Light { width: u64, height: u64, numbers: Vec<f32> }
+
+fn is_radiance(bytes: [u8]) -> bool { begins(bytes, "#?RADIANCE\n") || begins(bytes, "#?RGBE\n") }
+
+/// The next line of the text at the start, without its end.
+fn line_of(bytes: [u8], mut at: u64) -> [u8] {
+    let from_ = at
+    while at < bytes.len() && bytes[at] != '\n' { at += 1 }
+    let end = at
+    if at < bytes.len() { at += 1 }
+    bytes[from_..end]
+}
+
+/// The width, the height, and where the pixels begin.
+fn size_of_light(bytes: [u8]) -> (u64, u64, u64) fails { assets.Broken } {
+    let at: u64 = 0
+    let known = false
+    while true {
+        let line = line_of(bytes, mut at)
+        if line.len() == 0 { break }
+        if line == std.bytes.of_str("FORMAT=32-bit_rle_rgbe") { known = true }
+    }
+    if !known { fail wrong("this kind of HDR file has no reader") }
+    let line = line_of(bytes, mut at)
+    let words = Words {}
+    let (down, high, right, wide) = (words.next(line), words.next(line), words.next(line), words.next(line))
+    if down != std.bytes.of_str("-Y") || right != std.bytes.of_str("+X") { fail wrong("this HDR file does not begin at the top left") }
+    let (width, height) = (std.num.parse_i64_bytes(wide) ?? 0, std.num.parse_i64_bytes(high) ?? 0)
+    if width <= 0 || height <= 0 { fail wrong("it has no pixels") }
+    if width > MOST_SIDE.to_i64() || height > MOST_SIDE.to_i64() || (width * height).to_u64() > MOST_PIXELS { fail wrong(TOO_LARGE) }
+    (width.to_u64(), height.to_u64(), at)
+}
+
+/// One line of pixels, four bytes for each. Old files have no packing, or count equal pixels.
+fn read_row(bytes: [u8], mut at: u64, mut row: Vec<u8>, width: u64) fails { assets.Broken } {
+    if at + 4 > bytes.len() { fail wrong("it is cut off") }
+    if width < 8 || width > 32767 || bytes[at] != 2 || bytes[at + 1] != 2 || bytes[at + 2] > 127 { return old_row(bytes, mut at, mut row, width)? }
+    if bytes[at + 2].to_u64() * 256 + bytes[at + 3].to_u64() != width { fail wrong("this HDR file is broken") }
+    at += 4
+    for part in 0..4u64 {
+        let x: u64 = 0
+        while x < width {
+            if at + 1 >= bytes.len() { fail wrong("it is cut off") }
+            let count = bytes[at].to_u64()
+            let same = count > 128
+            if same { count -= 128 }
+            at += 1
+            if count == 0 || count > width - x { fail wrong("this HDR file is broken") }
+            if !same && at + count > bytes.len() { fail wrong("it is cut off") }
+            for k in 0..count { row[(x + k) * 4 + part] = bytes[if same { at } else { at + k }] }
+            at += if same { 1 } else { count }
+            x += count
+        }
+    }
+}
+
+fn old_row(bytes: [u8], mut at: u64, mut row: Vec<u8>, width: u64) fails { assets.Broken } {
+    let (x, times) = (0u64, 1u64)
+    while x < width {
+        if at + 4 > bytes.len() { fail wrong("it is cut off") }
+        if x > 0 && bytes[at] == 1 && bytes[at + 1] == 1 && bytes[at + 2] == 1 {
+            let count = bytes[at + 3].to_u64() * times
+            if count > width - x { fail wrong("this HDR file is broken") }
+            for _ in 0..count { for part in 0..4u64 { row[x * 4 + part] = row[x * 4 + part - 4] }; x += 1 }
+            times = std.num.min(times * 256, 65536)
+        } else {
+            for part in 0..4u64 { row[x * 4 + part] = bytes[at + part] }
+            x += 1
+            times = 1
+        }
+        at += 4
+    }
+}
+
+fn read_radiance(bytes: [u8]) -> Light fails { assets.Broken } {
+    let (width, height, at) = size_of_light(bytes)?
+    let powers = [if power == 0 { 0.0f32 } else { std.f32.pow(2.0, power.to_f32() - 136.0) } for power in 0u32..256]
+    let numbers: Vec<f32> = []
+    numbers.reserve(width * height * 3)
+    let row: Vec<u8> = Vec.filled(width * 4, 0u8)
+    for _ in 0..height {
+        read_row(bytes, mut at, mut row, width)?
+        for x in 0..width {
+            let power = powers[row[x * 4 + 3].to_u64()]
+            for part in 0..3u64 { numbers.push(std.f32.min((row[x * 4 + part].to_f32() + 0.5) * power, BRIGHTEST)) }
+        }
+    }
+    Light { width, height, numbers }
+}
+
+/// The same light in half the size, until it is not wider than `most`.
+fn Light.fit(mut me: Light, most: u64) {
+    while me.width > most && me.width >= 16 && me.height >= 2 {
+        let (width, height, line) = (me.width / 2, me.height / 2, me.width * 3)
+        let less: Vec<f32> = []
+        less.reserve(width * height * 3)
+        for y in 0..height { for x in 0..width { for part in 0..3u64 {
+            let at = y * 2 * line + x * 6 + part
+            less.push((me.numbers[at] + me.numbers[at + 3] + me.numbers[at + line] + me.numbers[at + line + 3]) / 4.0)
+        } } }
+        me = Light { width, height, numbers: less }
+    }
+}
+
+/// One of the four parts of a line: equal bytes as a count and the byte, others as they are.
+fn pack_line(mut to: Vec<u8>, line: [u8]) {
+    let at: u64 = 0
+    while at < line.len() {
+        let same: u64 = 1
+        while at + same < line.len() && same < 127 && line[at + same] == line[at] { same += 1 }
+        if same > 2 {
+            to.push((128 + same).to_u8())
+            to.push(line[at])
+            at += same
+            continue
+        }
+        let end = at + 1
+        while end < line.len() && end - at < 128 && !(end + 2 < line.len() && line[end] == line[end + 1] && line[end] == line[end + 2]) { end += 1 }
+        to.push((end - at).to_u8())
+        for one in line[at..end] { to.push(one) }
+        at = end
+    }
+}
+
+fn Light.write(me: Light) -> Vec<u8> fails { assets.Broken } {
+    if me.width < 8 { fail wrong("it is narrower than 8 pixels") }
+    let to = std.bytes.of_str("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y ${me.height} +X ${me.width}\n")
+    let parts: Vec<Vec<u8>> = [Vec.filled(me.width, 0u8) for _ in 0..4]
+    for y in 0..me.height {
+        for x in 0..me.width {
+            let at = (y * me.width + x) * 3
+            let brightest = std.f32.max(me.numbers[at], std.f32.max(me.numbers[at + 1], me.numbers[at + 2]))
+            let bits = brightest.to_bits()
+            let seen = brightest >= 1e-32
+            let much = if seen { std.f32.from_bits(bits & 0x7fffff | 0x3f000000) * 256.0 / brightest } else { 0.0f32 }
+            for part in 0..3u64 { parts[part][x] = std.f32.min(me.numbers[at + part] * much, 255.0).to_u8() }
+            parts[3][x] = if seen { ((bits >> 23) + 2).to_u8() } else { 0 }
+        }
+        for one in [2u8, 2, (me.width >> 8).to_u8(), (me.width & 255).to_u8()] { to.push(one) }
+        for part in parts { pack_line(mut to, part) }
+    }
+    to
+}
+
+/// The light as colours of a screen, with the curve of Reinhard for what is brighter than white.
+fn Light.pixels(me: Light) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    pixels.reserve(me.width * me.height * 4)
+    for i in 0..me.numbers.len() {
+        let value = me.numbers[i]
+        value = value * (1.0 + value / 16.0) / (1.0 + value)
+        value = if value <= 0.0031308 { value * 12.92 } else { 1.055 * std.f32.pow(value, 1.0 / 2.4) - 0.055 }
+        pixels.push((std.f32.min(value, 1.0) * 255.0 + 0.5).to_u8())
+        if i % 3 == 2 { pixels.push(255) }
+    }
+    pixels
+}

@@ -225,11 +225,16 @@ fn Bench.add_material(mut bench: Bench, files: [(str, Meaning)], order: Order, n
 }
 
 fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
+    if own_light(file, order.texture.to_u64())? is .Some((bytes, first)) { return add_light(bytes, order, name, known, first)? }
     let raw = bench.picture(file, order.texture)?
     if raw.pictures.len() == 0 { fail Trouble { message: "${file_of(file)} has no picture" } }
     let first = "${raw.pictures[0].first_width}x${raw.pictures[0].first_height}"
     let (width, height) = (raw.pictures[0].width, raw.pictures[0].height)
-    if raw.pictures[0].wide_range { return bench.add_light(file, order, name, known, first)? }
+    if raw.pictures[0].wide_range { 
+        let made = bench.new_path("hdr")
+        let _ = bench.read("light", file, [made.clone(), "${order.texture}"])?
+        return add_light(std.sys.Fs.read(made) ?? fail Trouble { message: "the reader wrote nothing" }, order, name, known, first)?
+    }
     if first != "${width}x$height" { raw.note("was $first") }
     let painter = Painter {}
     let _ = painter.keep(name, width, height, raw.pictures[0].pixels, false)
@@ -242,14 +247,29 @@ fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known
 }
 
 /// A picture with light of any strength, mostly a sky all around.
-fn Bench.add_light(mut bench: Bench, file: str, order: Order, name: str, known: Source, first: str) -> Told needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+fn add_light(bytes: [u8], order: Order, name: str, known: Source, first: str) -> Told needs { std.sys.Fs } fails { Trouble } {
     let path = "${order.folder}/$name.hdr"
-    let made = bench.new_path("hdr")
-    let _ = bench.read("light", file, [made.clone(), "${order.texture}"])?
-    let bytes = std.sys.Fs.read(made) ?? fail Trouble { message: "the reader wrote nothing" }
     let size = bytes.len()
     save(path, bytes)?
     Told { path: path.clone(), lines: ["light of any strength, was $first, ${room(size)} on the disk"], use_: "app.scene.sky = .Some(bloodbit.Sky { picture: .Some(app.texture(\"$path\")) })", source: source_of(order, [], known, name), notes: [] }
+}
+
+/// The bytes of a Radiance picture, not wider than `most`, and its first size. `.None` when the file is of another kind.
+fn own_light(file: str, most: u64) -> Option<(Vec<u8>, str)> needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(file) ?? fail Trouble { message: "cannot read $file" }
+    if !is_radiance(bytes) { return .None }
+    try {
+        let light = read_radiance(bytes)?
+        let first = "${light.width}x${light.height}"
+        light.fit(most)
+        .Some((light.write()?, first))
+    } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
+}
+
+fn own_font(file: str) -> (Vec<u8>, str) needs { std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(file) ?? fail Trouble { message: "cannot read $file" }
+    let font = try { read_font(bytes)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
+    (font.bytes.clone(), "glyphs ${font.glyphs}\n${if font.changed { "note its curves are quadratic now (OTF became TTF)\n" } else { "" }}")
 }
 
 /// A sound that needs no other program, with what to tell about it: Ogg Vorbis stays as it is, and WAV, FLAC and MP3 become that.
@@ -265,11 +285,11 @@ fn Bench.add_other(mut bench: Bench, file: str, order: Order, name: str, known: 
     let path = if kind == .Sound { "${order.folder}/$name.ogg" } else { "${order.folder}/$name.ttf" }
     try { std.sys.Fs.make_dir_all(order.folder)? } catch { _ => fail Trouble { message: "cannot make the folder ${order.folder}" } }
     let ending = ending_of(file).0
-    let own: Option<(Vec<u8>, str)> = if kind == .Sound { own_sound(file, ending)? } else { .None }
+    let own: Option<(Vec<u8>, str)> = if kind == .Sound { own_sound(file, ending)? } else { .Some(own_font(file)?) }
     let answer = if own is .Some((bytes, told)) {
         save(path, bytes)?
         Answer { code: 0, out: told, wrong: "" }
-    } else { bench.read(if kind == .Sound { "sound" } else { "font" }, file, [path.clone()])? }
+    } else { bench.read("sound", file, [path.clone()])? }
     let notes: Vec<str> = []
     let facts: Vec<str> = []
     for line in answer.out.split("\n") { if line.starts_with("note ") { notes.push(line[5..line.len].clone()) } else if line.len > 0 { facts.push(one_line(line)) } }
