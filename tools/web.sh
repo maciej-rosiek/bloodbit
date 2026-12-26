@@ -62,6 +62,8 @@ build_site() {
 }
 
 ls "$bloodbit"/packages/entry_* >/dev/null 2>&1 && { echo "Another tools/web.sh runs, or one was stopped. Then delete the folders packages/entry_*." >&2; exit 1; }
+# Before the entries are there: a workspace with the entry of another folder's game cannot build it.
+sh "$bloodbit/tools/bit" > /dev/null
 trap 'rm -r "$bloodbit"/packages/entry_*' EXIT
 for name; do write_entry "$name"; done
 for name; do build_site "$name"; done
