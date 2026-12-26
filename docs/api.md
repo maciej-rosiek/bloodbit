@@ -1,7 +1,7 @@
 # What a game can call
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
-`tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
+`tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. When you know the task but no name: `tools/bit how WORDS`, or its list [tasks.md](tasks.md). Other packages have their own page:
 [entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [playing together](peers.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [build tools and maps of values](plans.md), [people with a day, needs and a memory](folk.md), [roads, rails and pipes](roads.md), [goods and deliveries](goods.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md), [a program or a page round the game](messages.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else

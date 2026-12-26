@@ -1,6 +1,6 @@
 # bloodbit
 
-A small game engine in [Blood](https://blood-lang.org), for 3D and for [2D games of pixels](docs/pixel.md), made for agents: no editor, only code, text and pictures. New parts are written in Blood first: [the rule](AGENTS.md#rules).
+A small game engine in [Blood](https://blood-lang.org), for 3D and for [2D games of pixels](docs/pixel.md), made for agents: no editor, only code, text and pictures. New parts are written in Blood first: [the rule](docs/engine.md#rules).
 A game is one struct with two functions. `start` builds the scene, and `turn` comes before each frame.
 
 ![Spheres, bricks and glass](docs/pictures/materials.png)
@@ -93,7 +93,7 @@ cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 
 ## More
 
-- [docs/api.md](docs/api.md): what a game can call. [AGENTS.md](AGENTS.md): commands, facts and rules for agents and other contributors.
+- [docs/api.md](docs/api.md): what a game can call. [docs/tasks.md](docs/tasks.md): which part does what, with an example. [AGENTS.md](AGENTS.md): where agents and other contributors begin, with a page to [make a game](docs/games.md) and one to [work on the engine](docs/engine.md).
 - [docs/roadmap.md](docs/roadmap.md): what exists and what comes next. [docs/release.md](docs/release.md): what version 1.0 needs.
 
 ## Licence

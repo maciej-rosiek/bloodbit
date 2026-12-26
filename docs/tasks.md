@@ -1,0 +1,101 @@
+# What do you want to do?
+
+`tools/bit how WORDS` searches this list first, then the other pages, the examples and the names of the API. Each line is one task: its name, other words for it, the parts that do it, the page and an example.
+The page has the exact calls; `tools/bit api NAME` shows one from the code. A line without a page needs only [api.md](api.md).
+
+## Begin
+
+- **A new game** (start, project, template, hello world): `sh tools/new.sh ../my-game`, see [games.md](games.md), [cube](../examples/cube/cube.blood)
+- **A whole small game to learn from** (sample, tutorial, complete, win, lose, round, restart): one file with keys, words, a shader, saves and tests, [coins](../examples/coins/coins.blood), [its tests](../examples/coins/coins_tests.blood)
+- **Work on the engine** (feature, repair, contribute, renderer): [engine.md](engine.md), what is planned: [roadmap.md](roadmap.md), what is only an idea: [ideas.md](ideas.md)
+- **A package of my own or of somebody else** (plugin, library, extension, addon): `tools/bit package new NAME`, see [packages.md](packages.md)
+
+## The player moves
+
+- **Walk in first person** (fps, shooter, mouse look, eyes): `app.walk()`, with walls `Walk.step` and a `bump.Walker`, see [bump.md](bump.md), [walk](../examples/walk/walk.blood)
+- **Walk in third person** (character controller, run, jump, stairs, slope, gravity, ground): `bump.Walker` with a `bloodbit.Follow` camera, see [bump.md](bump.md), [court](../examples/court/court.blood), with an animated figure [trek](../examples/trek/trek.blood)
+- **Jump and run in 2D** (platformer, side scroller, jump, ladder, slope, tiles): `pixel` paints, `flat` moves the figure, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood)
+- **Move from above in 2D** (top down, stealth, twin stick, maze): `flat.Space` and `input.way`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood)
+- **Keys, gamepad and fingers at once** (controls, input, buttons, remap, touch, mobile, controller): `app.action`, `input.way`, `app.hints`, [coins](../examples/coins/coins.blood)
+- **A camera** (follow, orbit, top view, zoom, shake, cut, collision, cinematic): `app.orbit`, `app.walk`, `bloodbit.Follow`, `scene.shake`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **A camera over a town** (strategy, rts, top down, bird, pan, city builder): `app.survey`, `app.look_to`, `app.look_after`, [knoll](../examples/knoll/knoll.blood)
+- **Several views** (split screen, minimap, mirror, portal, security camera, two players): `scene.split`, `scene.inset`, `scene.mirror`, `scene.portal`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **Play over a network** (multiplayer, online, coop, versus, lan, rollback): the package `peers`, see [peers.md](peers.md), [puck](../examples/puck/puck.blood)
+
+## Others in the world
+
+- **An enemy that follows** (chase, pathfinding, navigation, monster, ai, path, hunt): the package `ways`, see [ways.md](ways.md), [town](../examples/town/town.blood); in 2D [sneak](../examples/sneak/sneak.blood)
+- **A figure goes to a place** (walk to, click to move, npc, route): `scene.go` with a path of the package `ways`, `scene.arrived`, see [ways.md](ways.md)
+- **An enemy that sees** (sight, vision, cone, line of sight, guard, stealth, patrol): in 2D `space.sees`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood); in 3D `space.ray` from the eyes, see [bump.md](bump.md)
+- **Waves of enemies** (spawn, spawner, horde, tower defence, timer): `app.every` or `app.timer` and `scene.add` in `turn`, for thousands entities, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood), ways for many [town](../examples/town/town.blood)
+- **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
+- **People with a day and needs** (npc, villager, schedule, behaviour, faction, crime): the package `folk`, see [folk.md](folk.md), [thorp](../examples/thorp/thorp.blood)
+
+## Hits, weight and force
+
+- **Things touch or stop each other** (collision, hitbox, trigger, overlap, wall, pickup, collect): `bump.Space` in 3D, `flat.Space` in 2D, see [bump.md](bump.md), [court](../examples/court/court.blood); for a round pickup the distance of two places is enough, [coins](../examples/coins/coins.blood)
+- **Shoot and aim** (gun, bullet, projectile, weapon, raycast, laser, crosshair, hitscan): `app.ray` or a ray from the eyes, then `space.ray` or `scene.cast`, see [bump.md](bump.md), [breach](../examples/breach/breach.blood)
+- **Bodies that fall and push** (physics, rigid body, gravity, joint, hinge, rope, motor, ragdoll, stack): `bump` with `heavy`, see [bump.md](bump.md), [tower](../examples/tower/tower.blood); in 2D [pixel.md](pixel.md), [toys](../examples/toys/toys.blood), [pinball](../examples/pinball/pinball.blood)
+- **Break and dig** (destruction, voxel, blocks, minecraft, mine, explode): the package `voxel`, see [voxel.md](voxel.md), [breach](../examples/breach/breach.blood), [valley](../examples/valley/valley.blood), [tarn](../examples/tarn/tarn.blood); in 2D [underbough](../examples/underbough/underbough.blood)
+- **Click on a thing** (pick, select, mouse, drag, point and click, hover, board game, grid): `app.pick`, `app.ray`, [pick](../examples/pick/pick.blood)
+
+## Rules of the game
+
+- **Health, damage and abilities** (hp, life, attack, mana, stats, buff, cooldown, spell, combat, fight, level up, experience): the package `rules`, numbers in a text file, see [rules.md](rules.md), [duel](../examples/duel/duel.blood)
+- **Inventory, loot and crafting** (bag, items, equipment, recipe, drop, chest, shop): rules in [rules.md](rules.md), [duel](../examples/duel/duel.blood); the cells on the window `menu.bag`, see [menus.md](menus.md), [bazaar](../examples/bazaar/bazaar.blood)
+- **Dialogue and quests** (talk, conversation, story, choice, npc speech, mission, visual novel): the packages `story` and `talk`, see [story.md](story.md), [tale](../examples/tale/tale.blood)
+- **Levels, doors and switches** (next level, room, scene change, event, signal, trigger, key, lever): `app.go_to`, `app.send`, `app.heard`, [gates](../examples/gates/gates.blood)
+- **Time** (timer, countdown, clock, delay, pause, slow motion, turn based, every second): `app.timer`, `app.every`, `app.speed`, [gates](../examples/gates/gates.blood)
+- **Chance** (random, dice, shuffle, seed, procedural, noise, roguelike): `app.chance`, `geo.Noise`, `geo.chance_at`, [land.blood of tarn](../examples/tarn/land.blood)
+- **Numbers and levels in text files** (data, config, balance, toml, tuning, hot reload): `app.content`, see [content.md](content.md), [golf](../examples/golf/golf.blood)
+- **High score and achievements** (score, best, leaderboard, trophy, statistics): `app.save("best", ..)`, `app.score`, `app.award`, see [shipping.md](shipping.md), [coins](../examples/coins/coins.blood)
+- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
+- **A world that remembers** (persistent, open world, chest stays open, differences, mods): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
+
+## Build and manage
+
+- **The player builds** (city builder, placement, blueprint, snap, undo, heat map): the packages `plans` and `spread`, see [plans.md](plans.md), [knoll](../examples/knoll/knoll.blood)
+- **Roads and rails** (traffic, cars, trains, junction, bridge, pipe): the package `roads`, see [roads.md](roads.md), [flyover](../examples/flyover/flyover.blood)
+- **Goods and factories** (economy, production, storage, delivery, resource, factory, money): the package `goods`, see [goods.md](goods.md), [loaf](../examples/loaf/loaf.blood)
+- **Orders with a price and undo** (command, strategy, simulation, fast forward, replay): the package `orders`, see [orders.md](orders.md), [hamlet](../examples/hamlet/hamlet.blood)
+
+## Places
+
+- **A level from parts** (level design, kit, curve, spline, fence, boolean, hole, prefab, tiled, ldtk, blender): the package `build`, see [building.md](building.md), [lane](../examples/lane/lane.blood)
+- **A large land** (terrain, heightmap, hills, mountains, landscape): the package `land`, see [land.md](land.md), [alps](../examples/alps/alps.blood)
+- **A forest or a city with many things** (trees, grass, instancing, culling, performance, open world): the same shape in a loop, see [drawing.md](drawing.md), [forest](../examples/forest/forest.blood), [city](../examples/city/city.blood), 100,000 nodes that rest [dominoes](../examples/dominoes/dominoes.blood), meshes with millions of triangles [rocks](../examples/rocks/rocks.blood)
+- **Load while the game runs** (loading screen, streaming, progress bar): `app.loading`, `app.ready`, `app.grow`, [arrive](../examples/arrive/arrive.blood)
+- **Water** (sea, lake, shore, foam, waves): a shader that reads the depth, [shore](../examples/shore/shore.blood); water that flows in 2D [underbough](../examples/underbough/underbough.blood)
+
+## On the window
+
+- **Main menu, pause and settings** (title screen, options, start screen, quit, volume): `app.pause_menu`, `app.settings`, `menu.panel`, see [menus.md](menus.md), [bazaar](../examples/bazaar/bazaar.blood)
+- **Words and bars on the window** (hud, ui, gui, interface, label, health bar, button, slider, text): `app.label`, `app.menu`, see [menus.md](menus.md), [paint](../examples/paint/paint.blood)
+- **Signs over things** (name tag, floating text, damage number, marker, decal, debug line): `app.sign`, `scene.decal`, `scene.lines`, see [menus.md](menus.md), [signs](../examples/signs/signs.blood)
+- **Charts and tables** (graph, statistics, list, history): `menu.chart`, `menu.table`, see [menus.md](menus.md), [loaf](../examples/loaf/loaf.blood)
+- **Languages, large words, subtitles** (translate, localisation, accessibility, colour blind, screen reader): `app.languages`, `app.subtitle`, see [people.md](people.md), [coins](../examples/coins/coins.blood)
+
+## Look
+
+- **Shapes and materials** (mesh, model from code, texture, metal, glass, colour, procedural): `scene.box`, `scene.sphere`, `scene.add`, [shapes](../examples/shapes/shapes.blood), [materials](../examples/materials/materials.blood), a tree of nodes [tree](../examples/tree/tree.blood)
+- **Models, pictures, sounds and fonts from the internet** (asset, download, import, gltf, fbx, obj, sprite sheet, free): `tools/bit search`, `tools/bit add`, see [assets.md](assets.md)
+- **A figure that moves its limbs** (animation, skeleton, clip, rig, walk cycle, blend, attack animation): `scene.play`, `scene.stride`, see [assets.md](assets.md), [hero](../examples/hero/hero.blood), feet on the ground [trek](../examples/trek/trek.blood), a mesh without bones [golem](../examples/golem/golem.blood), faces [faces](../examples/faces/faces.blood), clothes [outfit](../examples/outfit/outfit.blood)
+- **Smooth changes** (tween, ease, juice, bounce, fade, lerp): `scene.tween`, `menu.tween`, [tweens](../examples/tweens/tweens.blood)
+- **Fire, smoke, sparks and trails** (particles, explosion, effect, vfx, rain, dust, magic): [sparks](../examples/sparks/sparks.blood), particles that hit things [forge](../examples/forge/forge.blood)
+- **Light and shadow** (sun, lamp, night, torch, spot, day and night): `scene.sun`, [lights](../examples/lights/lights.blood), many lamps [relight](../examples/relight/relight.blood), [direct](../examples/direct/direct.blood), reflections [chrome](../examples/chrome/chrome.blood), path tracing [rays](../examples/rays/rays.blood)
+- **Fog, glow and other effects** (bloom, ambient occlusion, depth of field, motion blur, outline, toon, post processing, shader): [mist](../examples/mist/mist.blood), [studio](../examples/studio/studio.blood), [speed](../examples/speed/speed.blood), [comic](../examples/comic/comic.blood), old television [arcade](../examples/arcade/arcade.blood)
+- **Sharp 2D** (sprite, card game, puzzle, vector, parallax, drawing, cartoon): the package `drawn`, see [drawn.md](drawn.md), [stroll](../examples/stroll/stroll.blood)
+- **Pixel art** (retro, sprite, 8 bit, tilemap, 2d light): the packages `pixel` and `flat`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), soft light [glow](../examples/glow/glow.blood)
+- **The look of old computers** (racing, road, 256 colours, chiptune, vga): the package `retro`, see [retro.md](retro.md), [drive](../examples/drive/drive.blood), [chick](../examples/chick/chick.blood)
+
+## Sound
+
+- **Sounds and music** (audio, sfx, song, footsteps, echo, volume, 3d sound): `app.sound`, `app.play`, `app.music`, see [sound.md](sound.md), [hark](../examples/hark/hark.blood), [bells](../examples/bells/bells.blood)
+
+## Test, measure, bring to players
+
+- **Test a game** (unit test, bot, promise, invariant, playtest, balance, difficulty): `bloodbit.trial`, `fn promises`, `tools/bit GAME bots`, see [the loop](games.md#the-loop), [coins_tests.blood](../examples/coins/coins_tests.blood)
+- **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
+- **Web, phone, Windows, macOS** (browser, android, ios, platform, export, build, port): `tools/bit web`, `tools/bit pack`, see [platforms.md](platforms.md)
+- **Release** (steam, itch, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)
+- **Another program talks to the game** (server, script, api, messages, remote, embed, iframe): `app.messages`, `app.post`, see [messages.md](messages.md), [errands](../examples/errands/errands.blood)

@@ -12,4 +12,4 @@ git submodule add -q "$from" bloodbit
 . bloodbit/tools/env.sh
 blood pkg lock
 git add -A
-echo "Next: cd $to && sh bloodbit/tools/setup.sh && sh run.sh"
+echo "Next: cd $to && sh bloodbit/tools/setup.sh && sh run.sh. Agents begin in $to/AGENTS.md."

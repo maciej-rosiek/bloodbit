@@ -99,6 +99,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/bit pack` |
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
+| Two pages for the two kinds of work, a game and the engine, and an answer to "how do I make ..." with the part, its page and its example | (none) | [games.md](games.md), [engine.md](engine.md), `tools/bit how`, [tasks.md](tasks.md) |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
@@ -156,13 +157,16 @@ What works is in the table above. Open:
   request, if RenderDoc is installed.
 - **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
 
+- **Recipes** ([#112](https://github.com/maciej-rosiek/bloodbit/issues/112)): small whole games to begin with, one for each common kind.
+- **Five fixed tasks** ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)): what a new agent can do, and what it costs, for each version.
+
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
 
-1. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
-2. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture. `tools/bit GAME hear` is a first part of it.
-3. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
-4. **Time as a tree**: jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
+1. **Feel in numbers** ([#113](https://github.com/maciej-rosiek/bloodbit/issues/113)): turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
+2. **Ears** ([#115](https://github.com/maciej-rosiek/bloodbit/issues/115)): what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture. `tools/bit GAME hear` is a first part of it.
+3. **Places in words** ([#114](https://github.com/maciej-rosiek/bloodbit/issues/114)): "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
+4. **Time as a tree** ([#116](https://github.com/maciej-rosiek/bloodbit/issues/116)): jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
 5. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
 6. **Bots that know more**: they go on from the best moment for a goal, not yet from states that nobody saw. Clumsy, normal and good bots would give a curve of how hard a game is.
 
@@ -294,7 +298,7 @@ Optional packages and a tool. They wait until a game needs them:
 
 ## Next for tarn
 
-[`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](../AGENTS.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
+[`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](engine.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
 - **Camera framing** can fit a future overview of the island. Walking keeps the camera at eye level so it cannot back through walls.
 - **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
@@ -402,7 +406,7 @@ Factories for assets, worlds with proof, characters that think, and a video mode
 
 ## Later
 
-- **Consoles** ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)). Keep the way open by the [rules in AGENTS.md](../AGENTS.md#ready-for-phones-and-consoles). Each needs a contract with its maker and a target in Blood.
+- **Consoles** ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)). Keep the way open by the [rules in engine.md](engine.md#ready-for-phones-and-consoles). Each needs a contract with its maker and a target in Blood.
 - **Tests of macOS at home** ([#29](https://github.com/maciej-rosiek/bloodbit/issues/29)). It works on a true Mac, and the CI tests it.
 
 ## Not planned
