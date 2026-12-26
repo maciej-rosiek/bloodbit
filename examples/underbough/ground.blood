@@ -7,64 +7,64 @@ const LOOSE: u32 = 2
 const SMALL: u32 = 4
 const GHOSTS: u32 = 8
 
-const PART: i32 = 16
-const ACROSS: i32 = 20
-
-/// `dark` are the bodies that stop light.
-struct Part { bodies: Vec<flat.Body> = [], dark: Vec<flat.Body> = [] }
+/// The tag of the bodies that stop light.
+const DARK: u64 = 1
+/// Slopes of moss come after the kinds. They lie where a step of the open ground would be, and nothing of the land keeps them.
+const RISES: u8 = 36
+const SINKS: u8 = 37
 
 /// A lantern on a chain below a roof.
 struct Hung { cell: geo.Vec2i, body: flat.Body, link: flat.Link }
 
-struct Ground { space: flat.Space = flat.Space {}, parts: Vec<Part> = [], stale: Vec<bool> = [], hung: Vec<Hung> = [] }
+/// `touched` are the squares that changed since the last `settle`.
+struct Ground { space: flat.Space = flat.Space {}, squares: flat.Land = flat.Land {}, touched: Vec<geo.Vec2i> = [], hung: Vec<Hung> = [] }
 
-fn part_of(x: i32, y: i32) -> u64 { (y / PART * ACROSS + x / PART).to_u64() }
+fn tile_of(what: u8) -> flat.Tile {
+    match kind(what).stops {
+        .Nothing => flat.Tile { form: .Nothing }
+        .All => flat.Tile { kept: flat.Kept { tag: DARK } }
+        .NoLight => flat.Tile {}
+        .Above => flat.Tile { form: .Ledge }
+        .Belt => flat.Tile { kept: flat.Kept { belt: if what == BELT_LEFT { -46.0 } else { 46.0 }, grip: 1.0 } }
+    }
+}
+
+/// The kind of a square, or the slope that lies in it: on moss, beside higher moss with nothing on it.
+fn lies(land: Land, x: i32, y: i32) -> u8 {
+    let what = land.at(x, y)
+    if what != AIR || land.at(x, y + 1) != MOSS { return what }
+    let (left, right) = (land.at(x - 1, y) == MOSS && !land.stops(x - 1, y - 1), land.at(x + 1, y) == MOSS && !land.stops(x + 1, y - 1))
+    if left == right { AIR } else if right { RISES } else { SINKS }
+}
 
 fn Ground.of(land: Land) -> Ground {
-    let me = Ground {}
-    for _ in 0..ACROSS * (DEEP / PART) { me.parts.push(Part {}); me.stale.push(true) }
+    let tiles = [tile_of(what) for what in 1u8..RISES]
+    tiles.push(flat.Tile { form: .Slope { left: 0.0, right: 1.0 }, kept: flat.Kept { tag: DARK } })
+    tiles.push(flat.Tile { form: .Slope { left: 1.0, right: 0.0 }, kept: flat.Kept { tag: DARK } })
+    let me = Ground { squares: flat.land(WIDE, DEEP, TILE, tiles) }
+    for y in 0..DEEP { for x in 0..WIDE { me.touched.push(geo.vec2i(x, y)) } }
     me.settle(land)
     me
 }
 
-/// After a square changed. The part gets its bodies again in `settle`, once for all changes of a turn.
-fn Ground.touch(mut me: Ground, x: i32, y: i32) { if inside(x, y) { me.stale[part_of(x, y)] = true } }
+/// After a square changed. The bodies follow in `settle`, once for all changes of a turn.
+fn Ground.touch(mut me: Ground, x: i32, y: i32) { for down in -1i32..2 { for across in -1i32..2 { me.touched.push(geo.vec2i(x + across, y + down)) } } }
 
-fn Ground.settle(mut me: Ground, land: Land) { for i in 0..me.parts.len() { if me.stale[i] { me.stale[i] = false; me.build(land, i) } } }
-
-fn letter(what: u8) -> str { match kind(what).stops { .Nothing => ".", .All => "#", .NoLight => "g", .Above => "-", .Belt => if what == BELT_LEFT { "<" } else { ">" } } }
-
-fn Ground.build(mut me: Ground, land: Land, number: u64) {
-    let corner = geo.vec2i(number.to_i32() % ACROSS * PART, number.to_i32() / ACROSS * PART)
-    for body in me.parts[number].bodies { me.space.remove(body) }
-    let lines: Vec<str> = []
-    for y in corner.y..corner.y + PART { let line = ""; for x in corner.x..corner.x + PART { line.push(letter(land.at(x, y))) }; lines.push(line) }
-    let off = corner.real().scale(TILE)
-    let dark = me.space.tiles(lines, TILE, "#")
-    let bodies = dark.clone()
-    for body in me.space.tiles(lines, TILE, "g") { bodies.push(body) }
-    for body in me.space.tiles(lines, TILE, ">", belt: 46.0, grip: 1.0) { bodies.push(body) }
-    for body in me.space.tiles(lines, TILE, "<", belt: -46.0, grip: 1.0) { bodies.push(body) }
-    for body in bodies { me.space.move_to(body, me.space.at(body).add(off)) }
-    for at in pixel.places(lines, "-", TILE) { bodies.push(me.space.add(flat.Shape.Box { size: geo.vec2(TILE, 3.0) }, at.add(off).sub(geo.vec2(0.0, 4.5)), one_way: true)) }
-    me.parts[number] = Part { bodies, dark }
-    me.hang(land, corner)
+fn Ground.settle(mut me: Ground, land: Land) {
+    if me.touched.len() == 0 { return }
+    let cells = std.mem.take(mut me.touched)
+    for cell in cells { me.squares.set(cell.x, cell.y, lies(land, cell.x, cell.y)) }
+    me.squares.settle(mut me.space)
+    for one in me.hung { if !hangs(land, one.cell) { me.space.remove(one.body) } }
+    me.hung.retain { one => hangs(land, one.cell) }
+    for cell in cells { if hangs(land, cell) { me.hang(cell) } }
 }
 
 fn hangs(land: Land, cell: geo.Vec2i) -> bool { land.at(cell.x, cell.y) == LANTERN && land.stops(cell.x, cell.y - 1) }
 
-fn Ground.hang(mut me: Ground, land: Land, corner: geo.Vec2i) {
-    for one in me.hung { if !hangs(land, one.cell) { me.space.remove(one.body) } }
-    me.hung.retain { one => hangs(land, one.cell) }
-    for y in corner.y..corner.y + PART { for x in corner.x..corner.x + PART {
-        let cell = geo.vec2i(x, y)
-        if !hangs(land, cell) { continue }
-        let known = false
-        for one in me.hung { if one.cell == cell { known = true } }
-        if known { continue }
-        let at = middle(x, y)
-        let roof = at.sub(geo.vec2(0.0, TILE * 0.5))
-        let body = me.space.add(flat.Shape.Ball { radius: 4.0 }, at.add(geo.vec2(0.0, 5.0)), heavy: 0.6, layer: GHOSTS, meets: 0, drag: 0.5)
-        me.hung.push(Hung { cell, body, link: me.space.hinge(body, flat.Body.NONE, roof) })
-    } }
+fn Ground.hang(mut me: Ground, cell: geo.Vec2i) {
+    for one in me.hung { if one.cell == cell { return } }
+    let at = middle(cell.x, cell.y)
+    let body = me.space.add(flat.Shape.Ball { radius: 4.0 }, at.add(geo.vec2(0.0, 5.0)), heavy: 0.6, layer: GHOSTS, meets: 0, drag: 0.5)
+    me.hung.push(Hung { cell, body, link: me.space.hinge(body, flat.Body.NONE, at.sub(geo.vec2(0.0, TILE * 0.5))) })
 }

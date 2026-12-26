@@ -80,9 +80,9 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Chance that repeats in a run without a window | `MathUtils.seededRandom` | `App.chance` |
 | Worlds of voxels, hits that break them, loose parts that fall, files of MagicaVoxel, meshes as voxels (optional) | none | package `voxel`, [docs/voxel.md](voxel.md) |
 | A whole game of blocks in a land that is made while the player walks: dig, build, make tools, trees that fall, day and night, lakes, caves (4096 x 4096 blocks) | (none) | [tarn](../examples/tarn/tarn.blood), `World.wear` |
-| Games of pixels: sprites and maps from text, words, light, walls that stop it, dust, a picture that follows and takes the shape of the window or the phone (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
+| Games of pixels: sprites and maps from text, from picture files and from rules, words, light, walls that stop it, dust, a picture that follows and takes the shape of the window or the phone (optional) | (Phaser) | package `pixel`, [docs/pixel.md](pixel.md) |
 | Physics in two dimensions: weight, joints with motors, belts, platforms with one way, casts, who sees whom, a hero that runs and jumps (optional) | (Rapier 2D) | package `flat`, [docs/pixel.md](pixel.md) |
-| A land in two dimensions to dig and build in: ground that changes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
+| A land in two dimensions to dig and build in: a map of numbers whose bodies follow each change (`flat.Land`), slopes, water, trees that fall, wagons, day and night, a test yard | (none) | [underbough](../examples/underbough/underbough.blood), [docs/pixel.md](pixel.md) |
 | Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sky, walls that give their colour on (optional) | (none) | `Screen.radiance`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
@@ -195,13 +195,11 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone. A true phone and true gamepads must still try it.
 - **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
-  - maps of numbers that change: `space.tiles` and `screen.tiles` read only text, and `space.tiles` has no place, so a game makes the bodies at the corner and moves them;
   - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
     many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - water that carries and flows, and a `Runner` that swims and climbs: the game changes its gravity and throws it in each step;
   - ways over a flat map: `ways.Map.flat` counts in x and z, and a changed square needs a whole new map;
-  - pictures from a rule in place of a text, sprites and maps from picture files, and tiles that are slopes;
   - a step on many threads.
 - **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.

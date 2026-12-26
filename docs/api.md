@@ -17,7 +17,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Window: `app.size()` in points, `app.dense()` (2 on most phones, where words must be larger), `app.aspect()`, `app.full_screen(true)`, `app.resize(1280, 720)`. `app.catch_mouse(true)` hides the mouse and gives only its
   movement, `app.mouse_caught()` says whether it is so.
 - Mouse and scene: `app.pick()` is the node below the mouse with place and normal (`Hit`), `app.ray()` the ray.
-- Files (asked for in `start`, read before the next frame): `app.model("fox", at: .{ x: 2.0 })`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there.
+- Files (asked for in `start`, read before the next frame): `app.model("fox", at: .{ x: 2.0 })`, `app.material("bricks", 4.0)`, `app.texture("sign.png")`, `app.sound("hit.ogg")`. `app.bytes(path)` gives any file when it is there, `app.pixels(path)` the pixels of a picture.
   `app.font("pacifico")` gives all words on the window the letters of a TTF file. A name without an ending is a file in `assets` that [`tools/bit add`](assets.md) made.
 - Files and large shapes while the game runs: the same calls in `turn` read on other threads, get the shaders ready there, and give the card at most 4 MB in each frame, so the game goes on. `app.loading()` has `left` and `share` for a bar, and `app.ready(node)` tells when a model is seen.
   `app.grow(7, material)` does it for a mesh from code: another thread calls `fn grow(number: u64) -> stage.Mesh` of the game. `examples/arrive` has 1.28 million triangles coming beside a walking knight. A browser has no other threads here: it reads and builds in the frame, and only the way to the card goes in parts.

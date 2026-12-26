@@ -1,0 +1,166 @@
+/// A map of squares that changes while the game runs, with its bodies: ground, ledges and slopes.
+namespace flat
+
+@derive(Copy, Eq, std.Show) pub enum Form {
+    Full,
+    /// A thin platform along the upper side: others come through from below.
+    Ledge,
+    /// Ground up to a straight line: how high it is at the left and at the right side, from 0 to 1.
+    Slope { left: f32, right: f32 },
+    /// Only for the picture: it stops nothing.
+    Nothing,
+}
+
+/// One kind of square. `kept` is what its bodies have: layer, grip, belt, tag ...
+@derive(Copy, Eq, std.Show) pub struct Tile { pub form: Form = Form.Full, pub kept: Kept = Kept {} }
+
+/// Each square has a number. 0 is empty, 1 is the first of the tiles.
+pub struct Land {
+    pub across: i32 = 0
+    pub down: i32 = 0
+    /// How wide a square is.
+    pub size: f32 = 16.0
+    /// The left upper corner. Choose it before the first `settle`.
+    pub at: geo.Vec2 = geo.Vec2.ZERO
+    tiles: Vec<Tile> = []
+    /// The first tile with the same form and the same `kept`, so that grass and earth become one body.
+    twins: Vec<u64> = []
+    numbers: Vec<u8> = []
+    parts: Vec<Vec<Body>> = []
+    stale: Vec<u64> = []
+}
+
+impl std.Show for Land { fn show(land: Land, mut s: str) { s.push("${land.across} x ${land.down} squares") } }
+
+/// The bodies of so many squares are made new together.
+const PART: i32 = 16
+
+/// An empty map.
+pub fn land(across: i32, down: i32, size: f32, tiles: [Tile]) -> Land { land_of(Vec.zeroed_u8(more_of(across, 0).to_u64() * more_of(down, 0).to_u64()), across, size, tiles) }
+
+/// A map from numbers, row after row, for example of a file.
+pub fn land_of(numbers: [u8], across: i32, size: f32, tiles: [Tile]) -> Land {
+    let twins: Vec<u64> = []
+    for i in 0..tiles.len() { let twin = i; for k in 0..i { if tiles[k] == tiles[i] { twin = k; break } }; twins.push(twin) }
+    let wide = more_of(across, 0)
+    let me = Land { across: wide, down: if wide == 0 { 0 } else { (numbers.len() / wide.to_u64()).to_i32() }, size, tiles: tiles.to_vec(), twins, numbers: numbers.to_vec() }
+    for i in 0..(me.wide() * ((me.down + PART - 1) / PART)).to_u64() { me.parts.push([]); me.stale.push(i) }
+    me
+}
+
+/// A map written in lines of text: the first of the letters is tile 1. Other letters are empty.
+pub fn written(lines: [str], letters: str, size: f32, tiles: [Tile]) -> Land {
+    let names = std.bytes.of_str(letters)
+    let across: u64 = 0
+    for line in lines { across = std.num.max(across, line.len()) }
+    let numbers: Vec<u8> = []
+    for line in lines {
+        let row = std.bytes.of_str(line)
+        for x in 0..across {
+            let number: u8 = 0
+            if x < row.len() { for i in 0..names.len() { if names[i] == row[x] { number = (i + 1).to_u8(); break } } }
+            numbers.push(number)
+        }
+    }
+    land_of(numbers, across.to_i32(), size, tiles)
+}
+
+fn more_of(a: i32, b: i32) -> i32 { if a > b { a } else { b } }
+fn less_of(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+
+fn Land.wide(me: Land) -> i32 { (me.across + PART - 1) / PART }
+fn Land.inside(me: Land, x: i32, y: i32) -> bool { x >= 0 && y >= 0 && x < me.across && y < me.down }
+
+/// The number of a square. Outside of the map all is empty.
+pub fn Land.number(me: Land, x: i32, y: i32) -> u8 { if me.inside(x, y) { me.numbers[(y * me.across + x).to_u64()] } else { 0 } }
+/// All numbers, row after row: for `Screen.grid`, and to save them.
+pub fn Land.numbers(me: Land) -> [u8] from { me } { me.numbers }
+
+/// Changes a square. Its bodies follow in `settle`. True when it was another one.
+pub fn Land.set(mut me: Land, x: i32, y: i32, number: u8) -> bool {
+    if !me.inside(x, y) || me.number(x, y) == number { return false }
+    me.numbers[(y * me.across + x).to_u64()] = number
+    let part = (y / PART * me.wide() + x / PART).to_u64()
+    for one in me.stale { if one == part { return true } }
+    me.stale.push(part)
+    true
+}
+
+/// Which square is at this place of the world, and where the middle of a square is.
+pub fn Land.square(me: Land, at: geo.Vec2) -> geo.Vec2i { let inner = at.sub(me.at).over(me.size); geo.vec2i(geo.floor_whole(inner.x), geo.floor_whole(inner.y)) }
+pub fn Land.middle(me: Land, x: i32, y: i32) -> geo.Vec2 { me.at.add(geo.vec2(x.to_f32() + 0.5, y.to_f32() + 0.5).scale(me.size)) }
+
+/// Gives the changed parts their bodies again. Call it before `Space.step`; it costs nothing when nothing changed.
+pub fn Land.settle(mut me: Land, mut space: Space) {
+    for part in std.mem.take(mut me.stale) {
+        for body in me.parts[part] { space.remove(body) }
+        me.parts[part] = me.build(mut space, geo.vec2i(part.to_i32() % me.wide() * PART, part.to_i32() / me.wide() * PART))
+    }
+}
+
+/// The bodies of the parts that this room touches, and some round it: for `Screen.wall`.
+pub fn Land.bodies(me: Land, low: geo.Vec2, high: geo.Vec2) -> Vec<Body> {
+    let found: Vec<Body> = []
+    let (first, last) = (me.square(low), me.square(high))
+    for y in more_of(first.y, 0) / PART..less_of(last.y, me.down - 1) / PART + 1 {
+        for x in more_of(first.x, 0) / PART..less_of(last.x, me.across - 1) / PART + 1 { if last.x >= 0 && last.y >= 0 { for body in me.parts[(y * me.wide() + x).to_u64()] { found.push(body) } } }
+    }
+    found
+}
+
+/// The squares of one part that still need a body: 0, or the number of a tile that stands for all that are equal.
+struct Rest { squares: Vec<u64> }
+
+const WIDE: u64 = 16
+
+fn Rest.run(me: Rest, x: u64, y: u64) -> u64 { let end = x; while end < WIDE && me.squares[y * WIDE + end] == me.squares[y * WIDE + x] { end += 1 }; end }
+fn Rest.row(me: Rest, from_: u64, to: u64, y: u64, what: u64) -> bool { for x in from_..to { if me.squares[y * WIDE + x] != what { return false } }; true }
+
+/// Gentle slopes of more squares are one straight side: where it ends, and how high it is there.
+fn Land.side(me: Land, rest: Rest, x: u64, y: u64, first: Tile, left: f32, right: f32) -> (u64, f32) {
+    let (end, high) = (x + 1, right)
+    while end < WIDE {
+        let what = rest.squares[y * WIDE + end]
+        if what == 0 || me.tiles[what - 1].kept != first.kept { break }
+        let (from_, to) = match me.tiles[what - 1].form { .Slope { left: a, right: b } => (a, b), _ => { break } }
+        if std.f32.abs(from_ - high) > 1e-4 || std.f32.abs((to - from_) - (right - left)) > 1e-4 { break }
+        high = to
+        end += 1
+    }
+    (end, high)
+}
+
+fn Land.build(me: Land, mut space: Space, corner: geo.Vec2i) -> Vec<Body> {
+    let rest = Rest { squares: [] }
+    for y in 0..PART { for x in 0..PART {
+        let number = me.number(corner.x + x, corner.y + y).to_u64()
+        rest.squares.push(if number == 0 || number > me.tiles.len() || me.tiles[number - 1].form == .Nothing { 0 } else { me.twins[number - 1] + 1 })
+    } }
+    let made: Vec<Body> = []
+    for y in 0..WIDE { for x in 0..WIDE {
+        let what = rest.squares[y * WIDE + x]
+        if what == 0 { continue }
+        let tile = me.tiles[what - 1]
+        let (end, foot) = (rest.run(x, y), y + 1)
+        let size = geo.vec2((end - x).to_f32() * me.size, me.size)
+        let shape = Shape.Box { size }
+        match tile.form {
+            .Slope { left, right } => {
+                let (last, high) = me.side(rest, x, y, tile, left, right)
+                end = last
+                size = geo.vec2((end - x).to_f32() * me.size, me.size)
+                let half = size.scale(0.5)
+                shape = poly([geo.vec2(-half.x, half.y), half, geo.vec2(-half.x, half.y - left * me.size), geo.vec2(half.x, half.y - high * me.size)])
+            }
+            .Ledge => { size.y = me.size * 0.25; shape = .Box { size }; tile.kept.one_way = true }
+            _ => {
+                while foot < WIDE && rest.row(x, end, foot, what) { foot += 1 }
+                size.y = (foot - y).to_f32() * me.size
+                shape = .Box { size }
+            }
+        }
+        for j in y..foot { for i in x..end { rest.squares[j * WIDE + i] = 0 } }
+        made.push(space.add(shape, me.at.add(geo.vec2(corner.x.to_f32() + x.to_f32(), corner.y.to_f32() + y.to_f32()).scale(me.size)).add(size.scale(0.5)), tile.kept))
+    } }
+    made
+}

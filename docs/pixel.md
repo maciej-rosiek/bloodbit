@@ -46,7 +46,7 @@ screen.fade(top, bottom)                                                  // a s
 
 let hero = pixel.art(text)                                                // lines of letters: 0-9 and a-f are INK, others are clear, `|` parts frames
 screen.art(hero, at, frame: 1, flip: true)                                // the middle is at `at`; also turn, size, alpha, paint (all in one colour)
-screen.tiles(map, tiles, "#=")                                            // `#` in the map is frame 0, `=` is frame 1
+screen.tiles(map, tiles, "#=")                                            // `#` in the map is frame 0, `=` is frame 1; `screen.grid` for numbers
 for at in pixel.places(map, "o", 16.0) { ... }                            // where a letter stands
 screen.say("score 20", at, size: 2, middle: true, shade: .Some(0))        // `pixel.wide(words)` is the width
 
@@ -122,11 +122,36 @@ screen.radiance(0x101018, 0x80a0ff)                                       // the
 - An open place is as bright as the sky. The sky comes from above, and from the sides where nothing is above the edge of the picture. In a cave without a hole give it 0, or make it darker with the depth.
 - Light that goes from wall to wall takes one more step in each turn, so a room gets bright within some turns after a lamp goes on. The first picture is whole at once.
 
-## A land that changes
+## A land that changes, with slopes
 
-`examples/underbough/ground.blood` keeps the bodies of a large map in parts of 16 x 16 squares. A changed square makes only its part new, once in each step: `space.remove` for the old
-bodies, `space.tiles` for the new ones, and `space.move_to` to bring them to their place. `screen.wall` takes the outlines of the parts near the picture, so light goes down each new shaft.
+`flat.Land` is a map of numbers that keeps its bodies right while squares change. 0 is empty, 1 is the first of the tiles.
+
+```blood
+const TILES: [flat.Tile; 4] = [
+    flat.Tile {}                                                          // full; tiles that are equal become one body, so nothing catches between them
+    flat.Tile { form: flat.Form.Slope { left: 0.0, right: 1.0 } }         // how high it is at each side; 0.0 to 0.5 and 0.5 to 1.0 beside each other are one gentle slope
+    flat.Tile { form: flat.Form.Ledge }                                   // others come through from below
+    flat.Tile { kept: flat.Kept { belt: 40.0, grip: 1.0 } }               // all that `space.add` knows
+]
+let land = flat.land(320, 112, 12.0, TILES)                               // empty; also flat.written(lines, "#/-", 12.0, TILES) and flat.land_of(numbers, 320, 12.0, TILES)
+land.set(x, y, 0)                                                         // a hole; `land.number(x, y)`, `land.square(at)`, `land.middle(x, y)`
+land.settle(mut space)                                                    // before `space.step`: only parts of 16 x 16 squares that changed get new bodies
+screen.grid(land.numbers(), land.across, tiles)                           // number 1 is frame 0
+for one in land.bodies(low, high) { screen.wall(space.outline(one)) }     // those near the picture, for light
+```
+
+`examples/underbough` stands on one. Its hills are soft because a step of moss gets the number of a slope, and a pit that somebody digs stays square.
 The word `yard` in its menu opens a small land with all things in it, a full bag, and T for a fast day.
+
+## Pictures from files
+
+```blood
+let hero = pixel.file(mut app, "assets/hero.png", 4)                      // in `start`: four frames side by side; one more number for rows of them
+let hills = pixel.file(mut app, "assets/hills.png").squares([0x9fd06c, 0x67708c])   // a painted map, a pixel for each square: the numbers for `flat.land_of`
+let stone = pixel.ruled(12, 12, 4, { frame, x, y => .Some(0x808080) })    // a sprite from a rule; `.None` is clear
+```
+
+PNG, JPEG, WebP and SVG. A file that is missing or broken gives an empty sprite, and `tools/bit` says so. `app.pixels(path)` has the plain bytes. The hedgehog of `examples/underbough` comes from a file.
 
 ## A hero for a platform game
 
