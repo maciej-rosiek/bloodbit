@@ -205,7 +205,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
     many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - a step on many threads.
-- **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
@@ -220,6 +219,17 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - pictures on voxels, and another look for the top and the sides of one;
   - shapes smaller than a voxel: steps, fences, doors;
   - the bodies of small parts in the ground on other threads, and seams without tiny light dots where a large face meets small ones.
+
+## Worlds that live
+
+For large role-playing games, colonies, cities and factories. The parts are optional packages, and the rules of a game stay in the game. The order counts: the first two change how the others work.
+
+- **A world that remembers** ([#63](https://github.com/maciej-rosiek/bloodbit/issues/63)): lasting names, saves of only the differences, places that sleep, events, layers for packs. Before [#41](https://github.com/maciej-rosiek/bloodbit/issues/41), [#52](https://github.com/maciej-rosiek/bloodbit/issues/52) and [#56](https://github.com/maciej-rosiek/bloodbit/issues/56).
+- **Commands and a simulation beside the picture** ([#65](https://github.com/maciej-rosiek/bloodbit/issues/65)): ask for the price and the reason, do, undo; steps on other threads, up to 64 times as fast. It also helps [#43](https://github.com/maciej-rosiek/bloodbit/issues/43).
+- **People who live in it** ([#64](https://github.com/maciej-rosiek/bloodbit/issues/64)): states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does; schedules, simple steps for far people, factions and witnesses.
+- **Build tools and maps of values** ([#66](https://github.com/maciej-rosiek/bloodbit/issues/66)): a preview at the mouse, snap, rows and areas; noise or land value painted on the ground.
+- **Networks of ways** ([#67](https://github.com/maciej-rosiek/bloodbit/issues/67)): roads and rails as free curves with junctions, bridges, routes and traffic.
+- **Goods, stores and deliveries** ([#68](https://github.com/maciej-rosiek/bloodbit/issues/68)): reservations, carriers, the reason why a workplace stands still; charts and large tables for the player.
 
 ## Useful for fewer games
 
