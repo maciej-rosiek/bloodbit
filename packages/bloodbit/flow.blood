@@ -1,0 +1,203 @@
+/// What lies between the title and the end of a game: levels, timers, signals between things, and the pace of the time.
+namespace bloodbit
+
+/// A clock of `App.timer`. It counts the time of the game, so it waits in a pause and goes slowly when `app.speed` is low.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Timer { number: u32 = 0 }
+
+/// `again` rings each time that the seconds are over.
+@derive(Copy, std.Show, papers.Kept) pub struct Ring { pub again: bool = false }
+
+@derive(papers.Kept) struct Clock { number: u32, left: f32, each: Option<f32>, rang: bool = false }
+
+/// What `App.send` says beside its name: a number, and the thing that it comes from.
+@derive(Copy, std.Show, papers.Kept) pub struct Signal { pub value: f32 = 0.0, pub from: Node = Node.NONE }
+
+/// `before`: what was there when the level began, each thing by its place with its age.
+@derive(papers.Kept) struct Before { nodes: Vec<u32> = [], geometries: Vec<u32> = [], skins: Vec<u32> = [], textures: Vec<u32> = [], voice: u64 = 0, timer: u32 = 0 }
+
+@derive(papers.Kept) struct Flow {
+    level: str = ""
+    wish: Option<str> = Option.None
+    before: Before = Before {}
+    @papers.Kept(how: "not") controls: Vec<u64> = []
+    clocks: Vec<Clock> = []
+    last_timer: u32 = 0
+    sent: Vec<(str, Signal)> = []
+    heard: Vec<(str, Signal)> = []
+}
+
+/// Nobody is there.
+const EMPTY: u32 = 0xFFFF_FFFF
+
+/// Ends the level after this turn and begins another one, or the same again. All that the old level made is taken away: nodes, controls, sounds that play, timers, and geometries,
+/// materials and textures that nothing else uses. What `start` made stays, and what `app.stays` names. Then the engine calls `Game.enter`. In `start` it says where the game begins.
+pub fn App.go_to(mut app: App, level: str) { app.flow.wish = .Some(level.clone()) }
+
+/// The name of the level that is played.
+pub fn App.level(app: App) -> str { app.flow.level.clone() }
+
+/// The node and all that it carries belong to the game from now on, and not to the level.
+pub fn App.stays(mut app: App, node: Node) {
+    if app.scene.mine(node, "stays") == NOBODY { return }
+    let at = node.index.to_u64()
+    while app.flow.before.nodes.len() <= at { app.flow.before.nodes.push(EMPTY) }
+    app.flow.before.nodes[at] = node.age
+    for child in app.scene.children(node) { app.stays(child) }
+}
+
+/// A clock that rings after so many seconds of the game: `let fuse = app.timer(2.0)`, then `if app.rang(fuse) { ... }`. `app.timer(5.0, again: true)` rings each 5 seconds.
+pub fn App.timer(mut app: App, seconds: f32, how: Ring = Ring {}) -> Timer {
+    app.flow.last_timer += 1
+    app.flow.clocks.push(Clock { number: app.flow.last_timer, left: seconds, each: if how.again { .Some(seconds) } else { .None } })
+    Timer { number: app.flow.last_timer }
+}
+
+/// True in the one turn in which it rings.
+pub fn App.rang(app: App, timer: Timer) -> bool {
+    for one in app.flow.clocks { if one.number == timer.number { return one.rang } }
+    false
+}
+
+/// How many seconds are left. 0 when it is over or stopped.
+pub fn App.timer_left(app: App, timer: Timer) -> f32 {
+    for one in app.flow.clocks { if one.number == timer.number { return std.f32.max(one.left, 0.0) } }
+    0.0
+}
+
+pub fn App.stop_timer(mut app: App, timer: Timer) { app.flow.clocks.retain({ (one: Clock) -> bool => one.number != timer.number }) }
+
+/// Tells all parts of the game that something happened: `app.send("open", from: lever)`. They hear it in the next turn, whatever their order is, so the lever does not know the door.
+pub fn App.send(mut app: App, name: str, signal: Signal = Signal {}) { app.flow.sent.push((name.clone(), signal)) }
+
+/// Whether somebody sent this in the turn before.
+pub fn App.heard(app: App, name: str) -> bool {
+    for one in app.flow.heard { if one.0 == name { return true } }
+    false
+}
+
+/// All signals of this name from the turn before, the first one first.
+pub fn App.signals(app: App, name: str) -> Vec<Signal> {
+    let all: Vec<Signal> = []
+    for one in app.flow.heard { if one.0 == name { all.push(one.1) } }
+    all
+}
+
+/// The clocks and the signals of a turn.
+fn App.flow_on(mut app: App) {
+    app.flow.heard = std.mem.take(mut app.flow.sent)
+    app.flow.clocks.retain({ (one: Clock) -> bool => !one.rang || one.each is .Some(_) })
+    for one in mut app.flow.clocks {
+        one.left -= app.seconds
+        one.rang = one.left <= 0.0
+        if one.rang { if one.each is .Some(each) { one.left = std.f32.max(one.left + each, 0.0) } }
+    }
+}
+
+fn ages_of(places: Places) -> Vec<u32> {
+    let ages: Vec<u32> = []
+    for age in places.ages { ages.push(if age % 2 == 0 { age } else { EMPTY }) }
+    ages
+}
+
+/// The things that came after `before` was written.
+fn newer(now: [u32], before: [u32]) -> Vec<(u32, u32)> {
+    let found: Vec<(u32, u32)> = []
+    for i in 0..now.len() { if now[i] != EMPTY && (i >= before.len() || before[i] != now[i]) { found.push((i.to_u32(), now[i])) } }
+    found
+}
+
+fn Scene.ages(me: Scene) -> Vec<u32> {
+    let ages: Vec<u32> = [EMPTY]
+    for i in 1..me.entries.len() { ages.push(if me.entries[i].alive { me.entries[i].age } else { EMPTY }) }
+    ages
+}
+
+fn App.begin_level(mut app: App, level: str) {
+    app.flow.level = level.clone()
+    app.flow.before = Before { nodes: app.scene.ages(), geometries: ages_of(app.scene.geometry_places), skins: ages_of(app.scene.skin_places), textures: ages_of(app.scene.texture_places), voice: app.sounds.last, timer: app.flow.last_timer }
+    app.flow.controls = app.menu.ui.children(engine.ROOT)
+}
+
+fn App.end_level(mut app: App) {
+    let before = std.mem.replace(mut app.flow.before, Before {})
+    let nodes = newer(app.scene.ages(), before.nodes)
+    let gone: std.Set<u32> = std.Set.new()
+    for one in nodes { gone.insert(one.0) }
+    for i in 1..app.scene.entries.len() {
+        let node = Node { index: i.to_u32(), age: app.scene.entries[i].age }
+        if !app.scene.entries[i].alive || gone.contains(node.index) || !gone.contains(app.scene.entries[i].parent.index) { continue }
+        app.scene.leave_parent(node)
+    }
+    for one in nodes { app.scene.remove(Node { index: one.0, age: one.1 }) }
+    if !app.scene.alive(app.scene.eye) { app.scene.eye = Node.NONE }
+    app.scene.give_level_back(before)
+    for control in app.menu.ui.children(engine.ROOT) { if !app.flow.controls.contains(control) && control != app.menu.behind.number { app.menu.ui.node_queue_free(control) } }
+    app.hints.stale = true
+    app.sounds.voices.retain({ (one: Sung) -> bool => one.number <= before.voice })
+    app.flow.clocks.retain({ (one: Clock) -> bool => one.number <= before.timer })
+    app.flow.sent.clear()
+    app.flow.heard.clear()
+}
+
+/// Takes a node from its parent and leaves it where it is.
+fn Scene.leave_parent(mut me: Scene, node: Node) {
+    let i = node.index.to_u64()
+    let at = me.world(node).origin
+    let parent = me.entries[i].parent
+    while me.alive(parent) {
+        me.entries[i].turn = me.entries[parent.index.to_u64()].turn.mul(me.entries[i].turn)
+        me.entries[i].stretch = me.entries[i].stretch.mul(me.entries[parent.index.to_u64()].stretch)
+        parent = me.entries[parent.index.to_u64()].parent
+    }
+    me.detach(node)
+    me.entries[i].at = at
+}
+
+/// Frees what the level made and nothing uses any more. The parts of models stay with the model, because the next level may show it again.
+fn Scene.give_level_back(mut me: Scene, before: Before) {
+    let used: std.Set<(u32, u32)> = std.Set.new()
+    for one in me.entries { if one.alive { if one.what is .Mesh { geometry, material } { used.insert((0, geometry.index)); used.insert((1, material.index)) } } }
+    for one in me.clouds { if one.alive { used.insert((1, one.material.index)) } }
+    for (geometry, _) in me.shared.forms.values() { used.insert((0, geometry.index)) }
+    for (material, _) in me.shared.looks.values() { used.insert((1, material.index)) }
+    for i in 0..me.kits.len() {
+        if me.kit_places.ages[i] % 2 == 1 { continue }
+        for one in me.kits[i].geometries { used.insert((0, one.index)) }
+        for one in me.kits[i].materials { used.insert((1, one.index)) }
+        for one in me.kits[i].skinned { if one is .Some(material) { used.insert((1, material.index)) } }
+        for one in me.kits[i].textures { used.insert((2, one.index)) }
+    }
+    for one in me.shared_textures.values() { used.insert((2, one.index)) }
+    if me.sky is .Some(sky) { used.insert((2, sky.picture.index)) }
+    for one in newer(ages_of(me.geometry_places), before.geometries) { if !used.contains((0, one.0)) { me.free_geometry(Geometry { index: one.0, age: one.1 }) } }
+    for one in newer(ages_of(me.skin_places), before.skins) { if !used.contains((1, one.0)) { me.free_material(Material { index: one.0, age: one.1 }) } }
+    for i in 0..me.skins.len() { if me.skin_places.ages[i] % 2 == 0 { for one in me.skins[i].pictures { used.insert((2, one.1.index)) } } }
+    for one in me.written { if me.alive(one.node) { used.insert((2, one.texture.index)) } }
+    for one in newer(ages_of(me.texture_places), before.textures) { if !used.contains((2, one.0)) { me.free_texture(Texture { index: one.0, age: one.1 }) } }
+}
+
+/// How fast the time of a node and of all that it carries goes: 0.2 is slow, 1 is as usual, 0 stands. It counts for tweens, clips and the birth of particles; for movements of your own
+/// multiply `app.seconds` with `app.scene.pace_of(node)`.
+pub fn Scene.pace(mut me: Scene, node: Node, pace: f32) { let at = me.mine(node, "pace"); if at != NOBODY { me.entries[at].pace = pace } }
+
+pub fn Scene.pace_of(me: Scene, node: Node) -> f32 {
+    let (pace, at) = (1.0f32, node)
+    while me.alive(at) {
+        pace *= me.entries[at.index.to_u64()].pace
+        at = me.entries[at.index.to_u64()].parent
+    }
+    pace
+}
+
+/// Does the wishes of `App.go_to`.
+fn change_level<G: Game>(mut game: G, mut app: App) {
+    for _ in 0..8 {
+        let wish = std.mem.replace(mut app.flow.wish, Option.None) ?? return
+        if app.flow.level != "" { app.end_level() }
+        app.begin_level(wish)
+        G.enter(mut game, mut app, wish)
+        app.first_view()
+    }
+    app.flow.wish = .None
+    app.scene.trouble("`enter` calls `app.go_to` again and again, so no level begins")
+}

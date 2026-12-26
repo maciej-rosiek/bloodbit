@@ -6,6 +6,8 @@ pub trait Game {
     fn start(mut app: App) -> Self
     fn turn(mut me: Self, mut app: App) {}
     fn window() -> Window { Window {} }
+    /// Builds a level that `app.go_to` asked for: `app.go_to("cellar")`. What it makes goes away with the level.
+    fn enter(mut me: Self, mut app: App, level: str) {}
     /// How many large meshes the game wants after this turn. The engine calls `shape` for each of them on all threads at once, and then `shaped` with all, in their order.
     fn shapes(me: Self) -> u64 { 0 }
     fn shape(me: Self, number: u64) -> stage.Mesh { stage.Mesh {} }
@@ -28,6 +30,8 @@ pub struct App {
     /// How long this turn is, and how long the game runs, in seconds.
     pub seconds: f32 = 0.0
     pub time: f32 = 0.0
+    /// How fast the time of the game goes: 0.3 is slow motion. Menus and sounds keep their pace.
+    pub speed: f32 = 1.0
     /// The time of the turn before.
     before: f32 = -1.0
     hand: Hand = Hand.Game
@@ -46,6 +50,7 @@ pub struct App {
     meter: Meter = Meter {}
     place: Place = Place {}
     settings: Settings = Settings {}
+    flow: Flow = Flow {}
     pause: Pause = Pause {}
 }
 
@@ -171,17 +176,18 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.app.menu.signals = play.app.menu.ui.take_signals()
     play.app.press_hints()
     let stands = play.app.menus_first()
-    play.app.seconds = if stands { 0.0 } else { seconds.to_f32() }
+    play.app.seconds = if stands { 0.0 } else { seconds.to_f32() * play.app.speed }
     play.app.before = if play.app.time == 0.0 { -1.0 } else { play.app.time }
     play.app.time += play.app.seconds
     play.laps.end("input")
-    if !stands { play.app.scene.advance(play.app.seconds); play.app.move_camera() }
+    if !stands { play.app.flow_on(); play.app.scene.advance(play.app.seconds); play.app.move_camera() }
     play.laps.end("movements")
     if !stands { turn(mut play.game, mut play.app) }
     play.laps.end("game")
     let shapes = G.shapes(play.game)
     if shapes > 0 { let made = shape_all(play.game, shapes); G.shaped(mut play.game, mut play.app, move made) }
     play.laps.end("shapes")
+    change_level<G>(mut play.game, mut play.app)
     play.app.menus_last(seconds.to_f32())
     play.app.menu.read_awaited(play.app.place)
     play.app.menu.ui.turn(seconds)

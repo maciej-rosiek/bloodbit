@@ -30,6 +30,19 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   A run without a window saves nothing, unless `BLOODBIT_SAVES=file` names a file.
 - The whole game as a text file, with scene, camera and bodies: `app.save_game("quick", me)` and `app.load_game("quick", mut me)`, with `@derive(papers.Kept)` on the struct of the game: [saving](saving.md).
 
+## Levels, timers and signals
+
+- `app.go_to("cellar")` ends the level after this turn and calls `fn enter(mut me: Self, mut app: App, level: str)` of the game. In `start` it names the first level. The same name again is a
+  new start of the level, and `app.level()` is the name of the open one.
+- The engine takes away all that the old level made: nodes, controls, sounds that play, timers, and geometries, materials and textures that nothing else uses. What `start` made stays, and so does
+  a node after `app.stays(node)`. Bodies belong to the `bump.Space` of the game: begin with a new one in `enter`. Sounds from `app.sound` and `app.sounds.make` are not freed, so ask for them in `start`.
+- `let fuse = app.timer(2.0)`, then `if app.rang(fuse) { ... }` in the one turn in which it rings. `app.timer(5.0, again: true)` rings each 5 s. `app.timer_left(fuse)`, `app.stop_timer(fuse)`.
+- `app.send("open", value: 1.0, from: lever)` tells all parts of the game that something happened. They hear it in the next turn, whatever their order is: `if app.heard("open")`, or
+  `for one in app.signals("open")` with `one.value` and `one.from`.
+- `app.speed = 0.3` is slow motion for all: `app.seconds`, timers, tweens, clips. Menus and sounds keep their pace. `app.scene.pace(crowd, 0.2)` does it for one node and all that it carries; for
+  movements of your own multiply `app.seconds` with `app.scene.pace_of(node)`. Particles that fly already keep their pace. For a pause see `app.pause_menu()`.
+- A saved game knows its level, its timers and its pace. `tools/bit GAME level cellar` goes there at once, and `bots` begin in the open level. See [`examples/gates`](../examples/gates/gates.blood).
+
 ## Values
 
 - `vec2`, `vec3`, `ZERO`, `ONE`, `UP`, `DOWN`, `LEFT`, `RIGHT`, `AHEAD` (-z). Vectors have `add`, `sub`, `scale`, `dot`, `cross`, `length`, `normalized`, `lerp`.

@@ -1,0 +1,124 @@
+/// Roll the ball to the green light. A plate opens the gate of its colour, an hourglass slows the guards, and a guard sends the ball back. Escape stops the game.
+namespace gates
+
+/// `#` wall, `@` ball, small letter: plate, large letter: its gate, `*` guard, `%` hourglass, `!` way out.
+const LEVELS: [(str, str); 3] = [
+    ("Gate", "##############\n#.....#......#\n#.....#......#\n#..@..A...!..#\n#.....#......#\n#..a..#......#\n##############")
+    ("Guard", "##############\n#..@..#......#\n#.....#..*...#\n#.....#......#\n#.....A......#\n#..b..#......#\n#..a..#####B##\n#.....#......#\n#.....#.!....#\n##############")
+    ("Hourglass", "################\n#@..#....#.....#\n#...#....#.....#\n#..%#.a..#..!..#\n#...#....#.....#\n#.*.*.*..A.....#\n#........#.....#\n################")
+]
+const COLOURS: [u32; 2] = [0xffa94d, 0x4dabf7]
+
+struct Gates {
+    ball: bloodbit.Node, title: bloodbit.Control
+    map: Vec<str> = [], open: [bool; 2] = [false, false]
+    plates: Vec<(bloodbit.Node, u64)> = [], doors: Vec<(bloodbit.Node, u64)> = [], guards: Vec<bloodbit.Node> = []
+    crowd: bloodbit.Node = bloodbit.Node.NONE, glass: bloodbit.Node = bloodbit.Node.NONE, goal: geo.Vec3 = bloodbit.ZERO
+    speed: geo.Vec3 = bloodbit.ZERO, slow: bloodbit.Timer = bloodbit.Timer {}, hit: bloodbit.Timer = bloodbit.Timer {}, won: bool = false
+}
+
+fn Gates.sign(me: Gates, x: f32, z: f32) -> u8 {
+    let (column, row) = ((x + me.map[0].len().to_f32() * 0.5).to_i32(), (z + me.map.len().to_f32() * 0.5).to_i32())
+    if row < 0 || row >= me.map.len().to_i32() || column < 0 || column >= me.map[0].len().to_i32() { 35 } else { me.map[row.to_u64()].byte(column.to_u64()) }
+}
+
+fn Gates.stops(me: Gates, x: f32, z: f32) -> bool {
+    for (dx, dz) in [(-0.35f32, -0.35f32), (0.35, -0.35), (-0.35, 0.35), (0.35, 0.35)] {
+        let sign = me.sign(x + dx, z + dz)
+        if sign == 35 || sign >= 65 && sign <= 66 && !me.open[(sign - 65).to_u64()] { return true }
+    }
+    false
+}
+
+fn Gates.roll(mut me: Gates, mut app: bloodbit.App) {
+    let push = app.input.way()
+    me.speed = me.speed.add(bloodbit.vec3(push.x, 0.0, -push.y).scale(26.0 * app.seconds)).scale(1.0 - bloodbit.clamp(3.0 * app.seconds, 0.0, 1.0))
+    let old = app.scene.position(me.ball)
+    let at = old
+    if me.stops(at.x + me.speed.x * app.seconds, at.z) { me.speed.x *= -0.4 } else { at.x += me.speed.x * app.seconds }
+    if me.stops(at.x, at.z + me.speed.z * app.seconds) { me.speed.z *= -0.4 } else { at.z += me.speed.z * app.seconds }
+    app.scene.move_to(me.ball, at)
+    app.scene.turn_by(me.ball, bloodbit.UP.cross(at.sub(old)).scale(2.5))
+}
+
+fn Gates.watch(mut me: Gates, mut app: bloodbit.App) {
+    let at = app.scene.position(me.ball)
+    for (plate, colour) in me.plates {
+        if app.scene.position(plate).sub(at).length() < 0.7 && !me.open[colour] { app.send("open", value: colour.to_f32()); app.scene.tween(plate, .Size(bloodbit.vec3(1.0, 0.2, 1.0)), seconds: 0.2) }
+    }
+    for signal in app.signals("open") { for (door, colour) in me.doors {
+        if colour.to_f32() == signal.value && !me.open[colour] { me.open[colour] = true; app.scene.tween(door, .Move(app.scene.position(door).add(bloodbit.vec3(0.0, -1.05, 0.0))), seconds: 0.5) }
+    } }
+    if app.scene.alive(me.glass) && app.scene.position(me.glass).sub(at).length() < 0.8 { app.scene.remove(me.glass); app.scene.pace(me.crowd, 0.15); me.slow = app.timer(6.0) }
+    if app.rang(me.slow) { app.scene.pace(me.crowd, 1.0) }
+    for guard in me.guards {
+        app.scene.turn_by(guard, bloodbit.vec3(0.0, 3.4 * app.seconds * app.scene.pace_of(guard), 0.0))
+        let away = at.sub(app.scene.position(guard))
+        let arm = app.scene.world(guard).basis.apply(bloodbit.vec3(1.0, 0.0, 0.0))
+        let near = arm.scale(bloodbit.clamp(away.dot(arm), -1.4, 1.4))
+        if away.sub(near).length() < 0.5 && app.timer_left(me.hit) == 0.0 && !app.rang(me.hit) { app.speed = 0.15; me.hit = app.timer(0.12); app.scene.tint(me.ball, 0xff6b6b) }
+    }
+    if app.rang(me.hit) { app.go_to(app.level()) }
+}
+
+impl bloodbit.Game for Gates {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Gates" } }
+
+    fn start(mut app: bloodbit.App) -> Gates {
+        app.scene.background = 0x3b4252
+        app.scene.sky = .None
+        app.scene.ambient = 0x8a90a8
+        app.scene.sun(at: .{ x: 5.0, y: 11.0, z: 6.0 }, energy: 1.4, reach: 50.0)
+        app.scene.camera(at: .{ y: 14.0, z: 8.5 }, to: .{ z: 0.6 }, angle: 37.0)
+        let ball = app.scene.sphere(0.35, colour: 0xf1f3f5, roughness: 0.25)
+        app.scene.torus(0.33, 0.045, parent: ball, colour: 0xe03131)
+        app.pause_menu(title: "Gates")
+        app.go_to(LEVELS[0].0)
+        Gates { ball, title: app.label() }
+    }
+
+    fn enter(mut me: Gates, mut app: bloodbit.App, level: str) {
+        me = Gates { ball: me.ball, title: me.title }
+        app.speed = 1.0
+        for (name, map) in LEVELS { if name == level { me.map = map.split("\n") } }
+        app.say(me.title, level)
+        app.scene.tint(me.ball, 0xffffff)
+        me.crowd = app.scene.group()
+        let (wide, deep) = (me.map[0].len().to_f32(), me.map.len().to_f32())
+        app.scene.box(wide, 0.4, deep, at: .{ y: -0.2 }, colour: 0x495057)
+        for row in 0..me.map.len() { for column in 0..me.map[0].len() {
+            let at = bloodbit.vec3(column.to_f32() + 0.5 - wide * 0.5, 0.0, row.to_f32() + 0.5 - deep * 0.5)
+            let high = bloodbit.vec3(at.x, 0.5, at.z)
+            match me.map[row].byte(column) {
+                35 => { app.scene.box(1.0, 1.0, 1.0, at: high, colour: 0x868e96) }
+                64 => app.scene.move_to(me.ball, bloodbit.vec3(at.x, 0.35, at.z)),
+                33 => { me.goal = at; app.scene.cylinder(0.5, 0.05, at: at, colour: 0x51cf66, emission: 0x2b8a3e); app.scene.lamp(at: high, colour: 0x51cf66, energy: 2.0, reach: 5.0) }
+                37 => { me.glass = app.scene.cone(0.25, 0.5, at: high, colour: 0xffe066, emission: 0x665200); app.scene.tween(me.glass, .Move(high.add(bloodbit.vec3(0.0, 0.3, 0.0))), seconds: 0.8, repeat: .BackAndForth) }
+                42 => { let post = app.scene.cylinder(0.2, 0.9, at: high, parent: me.crowd, colour: 0xc92a2a); app.scene.box(2.8, 0.18, 0.18, parent: post, colour: 0xff6b6b, emission: 0x5c1010); me.guards.push(post) }
+                sign => {
+                    if sign >= 97 && sign <= 98 { let colour = (sign - 97).to_u64(); me.plates.push((app.scene.cylinder(0.45, 0.12, at: at, colour: COLOURS[colour]), colour)) }
+                    if sign >= 65 && sign <= 66 { let colour = (sign - 65).to_u64(); me.doors.push((app.scene.box(0.96, 0.96, 0.96, at: high, colour: COLOURS[colour]), colour)) }
+                }
+            }
+        } }
+    }
+
+    fn turn(mut me: Gates, mut app: bloodbit.App) {
+        if me.won { return }
+        me.roll(mut app)
+        me.watch(mut app)
+        if app.scene.position(me.ball).sub(me.goal).length() > 0.7 { return }
+        for i in 0..LEVELS.len { if LEVELS[i].0 == app.level() { if i + 1 < LEVELS.len { app.go_to(LEVELS[i + 1].0) } else { me.won = true; app.say(me.title, "All gates are behind you!") } } }
+    }
+
+    fn promises(me: Gates, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let at = app.scene.position(me.ball)
+        told.holds("the ball is in no wall", !me.stops(at.x, at.z), [at.x, at.z])
+        let left: f32 = 0.0
+        for i in 0..LEVELS.len { if LEVELS[i].0 == app.level() { left = (LEVELS.len - i).to_f32() * 10.0 } }
+        for (_, colour) in me.doors { if !me.open[colour] { left += 2.0 } }
+        told.goal(me.won, left + me.goal.sub(at).length() * 0.1)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Gates>() } }

@@ -105,6 +105,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
 | Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
 | Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
+| Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -207,7 +208,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
 - **More than one view** ([#45](https://github.com/maciej-rosiek/bloodbit/issues/45)): split screen, a small map, mirrors, a view as a picture, and cameras that follow, shake, avoid walls and blend.
 - **Levels from parts** ([#46](https://github.com/maciej-rosiek/bloodbit/issues/46)): curves for roads and fences, cut and extruded shapes, kits that snap, reusable things with variants, levels from Blender, Tiled and LDtk.
-- **Flow of a game** ([#47](https://github.com/maciej-rosiek/bloodbit/issues/47)): levels that start and end, pause, slow motion, timers, events between things.
 - **Release to players** ([#48](https://github.com/maciej-rosiek/bloodbit/issues/48)): achievements, cloud saves, crash reports, signing, small updates.
 - **Story as text** ([#49](https://github.com/maciej-rosiek/bloodbit/issues/49)): dialogue with choices and conditions, quests, and a check for branches that nobody can reach.
 - **Sharp 2D** ([#50](https://github.com/maciej-rosiek/bloodbit/issues/50)): large sprites, atlases, skeletons and layers of background, built on `Scene` with a flat camera. `pixel` stays the way for large pixels.

@@ -1,0 +1,111 @@
+namespace bloodbit
+
+/// Two levels: a crate, a lamp and words in each, and a hero that walks through both.
+@derive(papers.Kept) struct Halls { hero: Node, crate: Node = Node {}, paint: Material = Material.NONE, own: Material = Material.NONE, fuse: Timer = Timer {}, entered: Vec<str> = [], rings: u32 = 0, opened: u32 = 0 }
+
+impl Game for Halls {
+    fn start(mut app: App) -> Halls {
+        let own = app.scene.material(colour: 0x123456)
+        let hero = app.scene.sphere(0.5, material: own)
+        app.label("The game")
+        app.go_to("one")
+        Halls { hero, own }
+    }
+
+    fn enter(mut me: Halls, mut app: App, level: str) {
+        me.entered.push(level.clone())
+        me.paint = app.scene.material(colour: 0x654321)
+        me.crate = app.scene.box(1.0, 1.0, 1.0, at: .{ x: 5.0 }, material: me.paint)
+        app.scene.lamp(at: .{ y: 3.0 })
+        app.label("Level $level")
+        me.fuse = app.timer(0.5, again: true)
+    }
+
+    fn turn(mut me: Halls, mut app: App) {
+        if app.rang(me.fuse) { me.rings += 1 }
+        if app.heard("open") { me.opened += 1 }
+    }
+}
+
+fn alive_nodes(scene: Scene) -> u64 {
+    let count: u64 = 0
+    for one in scene.entries { if one.alive { count += 1 } }
+    count
+}
+
+fn used_places(places: Places) -> u64 { newer(ages_of(places), []).len() }
+
+test "a level gives back all that it made, and the game keeps its own" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Halls>()
+        assert trial.game.entered == ["one"] && trial.app.level() == "one"
+        trial.wait(0.2)
+        let (nodes, skins, shapes, controls) = (alive_nodes(trial.app.scene), used_places(trial.app.scene.skin_places), used_places(trial.app.scene.geometry_places), trial.app.menu.ui.children(engine.ROOT).len())
+        let old = (trial.game.crate, trial.game.paint)
+        for i in 0..20u32 {
+            assert trial.app.scene.attach(trial.game.hero, trial.game.crate)
+            trial.app.go_to(if i % 2 == 0 { "two" } else { "one" })
+            trial.wait(0.1)
+        }
+        assert trial.app.level() == "one" && trial.game.entered.len() == 21
+        assert !trial.app.scene.alive(old.0) && trial.app.scene.alive(trial.game.hero)
+        assert !trial.app.scene.skin_places.has(old.1.index, old.1.age) && trial.app.scene.skin_places.has(trial.game.own.index, trial.game.own.age)
+        assert alive_nodes(trial.app.scene) == nodes
+        assert used_places(trial.app.scene.skin_places) == skins
+        assert used_places(trial.app.scene.geometry_places) == shapes
+        assert trial.app.menu.ui.children(engine.ROOT).len() == controls
+        assert trial.app.scene.position(trial.game.hero).x == 100.0
+        assert trial.app.scene.troubles.len() == 0
+    }
+}
+
+test "timers ring in the time of the game, and a signal is heard in the next turn only" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Halls>()
+        trial.wait(2.1)
+        assert trial.game.rings == 4
+        trial.app.speed = 0.25
+        trial.wait(4.0)
+        assert trial.game.rings == 6
+        let once = trial.app.timer(0.1)
+        trial.app.speed = 1.0
+        trial.wait(0.2)
+        assert !trial.app.rang(once) && trial.app.timer_left(once) == 0.0
+        trial.app.stop_timer(trial.game.fuse)
+        trial.app.send("open", value: 2.0)
+        assert !trial.app.heard("open")
+        trial.wait(1.0)
+        assert trial.game.opened == 1 && trial.game.rings == 6
+    }
+}
+
+test "a node with a pace of its own moves slowly, with all that it carries" {
+    let scene = Scene {}
+    let group = scene.group()
+    let slow = scene.sphere(1.0, parent: group)
+    let fast = scene.sphere(1.0)
+    scene.pace(group, 0.5)
+    for node in [slow, fast] { scene.tween(node, .Move(vec3(10.0, 0.0, 0.0)), seconds: 1.0, ease: .Linear) }
+    for _ in 0..4u32 { scene.advance(0.125) }
+    assert scene.position(slow).x == 2.5 && scene.position(fast).x == 5.0
+}
+
+test "a saved game knows its level, its timers and what belongs to the level" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Halls>()
+        trial.wait(0.3)
+        trial.app.speed = 0.5
+        let text = trial.app.game_text(trial.game)
+        let crate = trial.game.crate
+        let nodes = alive_nodes(trial.app.scene)
+        trial.app.go_to("two")
+        trial.wait(1.0)
+        assert trial.app.read_game(text, mut trial.game)
+        assert trial.app.level() == "one" && trial.app.speed == 0.5 && trial.game.crate == crate && trial.app.scene.alive(crate)
+        trial.wait(0.5)
+        assert trial.game.rings == 1
+        trial.app.go_to("two")
+        trial.wait(0.1)
+        assert !trial.app.scene.alive(crate) && alive_nodes(trial.app.scene) == nodes
+    }
+}
