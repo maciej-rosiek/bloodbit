@@ -36,6 +36,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 | Feature | Like in three.js | Where |
 | --- | --- | --- |
+| Endless third-person shooting | Animated glTF models and lights | [temple](../examples/temple/temple.blood) |
 | Camera framing on narrow screens and pinch zoom | Camera distance and orthographic size | `Lens.fit`, `Orbit.fit`, [lane](../examples/lane/lane.blood), [wheel](../examples/wheel/wheel.blood) |
 | Box, sphere, plane, quad, cylinder, cone, torus, capsule | `BoxGeometry` and others | `bloodbit.box` ... |
 | Own meshes | `BufferGeometry` | `bloodbit.mesh`, `Mesh.corner`, `Mesh.triangle` |

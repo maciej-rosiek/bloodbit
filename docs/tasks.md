@@ -16,6 +16,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## The player moves
 
 - **Walk in first person** (fps, shooter, mouse look, eyes): `app.walk()`, with walls `Walk.step` and a `bump.Walker`, see [bump.md](bump.md), [walk](../examples/walk/walk.blood), a whole game [shooter](../recipes/shooter/shooter.blood)
+- **Endless third-person shooting** (auto aim, monster, guardian, temple): [temple](../examples/temple/temple.blood) follows a walking robot and brings back one slow guardian at a time.
 - **Walk in third person** (character controller, run, jump, stairs, slope, gravity, ground): `bump.Walker` with a `bloodbit.Follow` camera, see [bump.md](bump.md), [court](../examples/court/court.blood), with an animated figure [trek](../examples/trek/trek.blood), a whole game [adventure](../recipes/adventure/adventure.blood)
 - **Jump and run in 2D** (platformer, side scroller, jump, second jump in the air, double jump, late jump, coyote time, one way platform, ladder, slope, tiles): `pixel` paints, `flat` moves the figure, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), a whole game [platformer](../recipes/platformer/platformer.blood)
 - **Move from above in 2D** (top down, stealth, twin stick, maze): `flat.Space` and `input.way`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood)

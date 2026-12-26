@@ -8,6 +8,10 @@ name first: ``- `Scene.old_name(...)` is `Scene.new_name(...)` now``. `sh tools/
 
 Before version 1.0 the second number grows when a changed name can break a game, and the third one when no game must change.
 
+## Next
+
+- [Forgotten Temple](../examples/temple/temple.blood) shows a walking robot, automatic aim and returning guardians in scanned scenery.
+
 ## 0.1.0
 
 The first version with a number. It has all that [the roadmap](roadmap.md#have) lists under "Have".

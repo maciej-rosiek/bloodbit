@@ -107,3 +107,10 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 ```
+
+## Forgotten Temple
+
+[Poly Haven](https://polyhaven.com) models and materials are CC0 1.0.
+The two robots and their textures from the [Godot TPS demo](https://github.com/godotengine/tps-demo)
+are copyright 2018 Juan Linietsky and Fernando Miguel Calabró, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+Bloodbit converts the models, scales them and selects clips. See the example's CREDITS.txt for individual credits.
