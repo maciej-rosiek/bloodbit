@@ -113,7 +113,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
-| Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
+| Menus with a look of their own, lists that scroll, signs over things, movement, icons in words, Arabic and Chinese, shapes, bags, a small map, arrows to what is out of sight, a pause menu with settings | (HTML) | [bazaar](../examples/bazaar/bazaar.blood), [docs/menus.md](menus.md) |
 | Labels and buttons | (HTML) | `App.label`, `App.button` |
 | Shaders ready made with a finished game | | `tools/bit pack` |
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
@@ -123,7 +123,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
 | Frames a second in a corner of each example, and behind `debug` the longest and shortest frame, the processor, the card, draws and triangles | `stats.js` | `BLOODBIT_METER=1` |
-| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
+| What one picture does not show: flicker, jumps, menus that are cut or covered in five windows, late frames, clips that carry a body away from its node, a bad end | (none) | `tools/bit GAME check`, `checks/faulty` |
 | A wrong use of the engine is told once, with the name of the thing and the repair: a removed node, a freed texture, a number that is none, a wrong name of an action, a clip or a uniform, no camera | (warnings of Three.js) | `packages/bloodbit/faults.blood` |
 | Files that are damaged, a window that changes all the time, a lost card with words and a code of its own | (none) | `tools/broken.sh`, `tools/shake.sh` |
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |

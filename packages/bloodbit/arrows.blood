@@ -1,0 +1,69 @@
+/// Arrows round the middle of the window to things that the camera does not see.
+namespace bloodbit
+
+/// How the arrow of `App.point_to` looks: it is there while the node is nearer than `far` metres, and grows on the way.
+@derive(Copy) pub struct ArrowLook { pub colour: u32 = 0xff9a3c, pub far: f32 = 30.0 }
+
+struct Arrow { node: Node, around: Node, look: ArrowLook }
+
+/// So many points from the middle, and so many arrows at once, the nearest ones.
+const RING: f32 = 150.0
+const MOST_ARROWS: u64 = 6
+
+/// An arrow to a node while the camera does not see it: `app.point_to(enemy, hero, colour: 0xff3b26)`. It shows the way from `around`, mostly the player.
+/// The same node again changes its arrow. It goes when the node is hidden or removed, and with `far: 0.0` for good.
+pub fn App.point_to(mut app: App, node: Node, around: Node, look: ArrowLook = ArrowLook {}) {
+    app.menu.arrows.retain({ (one: Arrow) -> bool => one.node != node })
+    if look.far > 0.0 { app.menu.arrows.push(Arrow { node, around, look }) }
+}
+
+/// The way on the window to a thing that is `gap` away: up is ahead of the camera, or its upper edge when it looks down.
+fn way_on_window(camera: geo.Basis, gap: geo.Vec3) -> geo.Vec2 {
+    let ahead = camera.z.neg().with_y(0.0)
+    if ahead.length() < 0.2 { ahead = camera.y.with_y(0.0) }
+    ahead = ahead.normalized()
+    geo.vec2(-gap.x * ahead.z + gap.z * ahead.x, -gap.x * ahead.x - gap.z * ahead.z).normalized()
+}
+
+/// The arrows of this turn: how far the thing is, the way to it, and the look.
+fn App.pointed(app: App) -> Vec<(f32, geo.Vec2, ArrowLook)> {
+    let found: Vec<(f32, geo.Vec2, ArrowLook)> = []
+    let camera = app.scene.world(app.scene.eye).basis
+    for one in app.menu.arrows {
+        if !app.scene.alive(one.node) || !app.scene.alive(one.around) || !app.scene.shown(one.node) { continue }
+        let at = app.scene.world_position(one.node)
+        let gap = at.sub(app.scene.world_position(one.around)).with_y(0.0)
+        let seen = app.scene.seen(at, app.aspect())
+        if gap.length() > one.look.far || gap.length() < 0.01 || seen.z > 0.05 && std.f32.abs(seen.x - 0.5) < 0.5 && std.f32.abs(seen.y - 0.5) < 1.0 { continue }
+        found.push((gap.length(), way_on_window(camera, gap), one.look))
+    }
+    found.sort_by_key { one => (one.0 * 100.0).to_u64() }
+    found.truncate(MOST_ARROWS)
+    found
+}
+
+/// `near` goes from 0 to 1. A near thing has a larger arrow.
+fn arrow_shape(way: geo.Vec2, near: f32, rim: f32, colour: u32) -> Stroke {
+    let aside = geo.vec2(-way.y, way.x).scale(16.0 + near * 18.0 + rim * 2.0)
+    let middle = geo.vec2(RING, RING)
+    let back = middle.add(way.scale(RING - 18.0 - near * 8.0 - rim))
+    Stroke.shape([middle.add(way.scale(RING - 4.0 + rim)), back.add(aside), back.sub(aside)], colour, 0.4 - near * 0.4)
+}
+
+fn App.draw_arrows(mut app: App) {
+    let scene = app.scene
+    app.menu.arrows.retain({ (one: Arrow) -> bool => scene.alive(one.node) && scene.alive(one.around) })
+    let lives = app.menu.lives(app.menu.ring)
+    if app.menu.arrows.len() == 0 && !lives { return }
+    if !lives { app.menu.ring = app.menu.drawing(app.behind_menus(), RING * 2.0, RING * 2.0) }
+    let strokes: Vec<Stroke> = []
+    for (far, way, look) in app.pointed() {
+        let near = 1.0 - far / look.far
+        strokes.push(arrow_shape(way, near, 0.0, look.colour))
+        strokes.push(arrow_shape(way, near, 3.0, 0x14130f))
+    }
+    strokes.reverse()
+    app.menu.draw(app.menu.ring, strokes)
+    let window = app.menu.ui.whole_window()
+    app.menu.move_to(app.menu.ring, window.at.x + window.size.x * 0.5 - RING, window.at.y + window.size.y * 0.5 - RING)
+}

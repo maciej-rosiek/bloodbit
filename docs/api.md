@@ -207,7 +207,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Words in many languages from a file: `app.languages("words")`, `app.tell(label, "count", [("found", "3")])`, `app.word(name)`, `app.speak("de")`. Words for a sound: `app.subtitle(bark, "[A dog barks]")`.
   Words for a screen reader: `app.announce(words)`. See [people.md](people.md).
 - Ready: `app.pause_menu()` (go on, settings with sound, picture, language, size of words, subtitles and keys, start again, quit), `app.settings(panel)`, a check box of the game in them with `app.option("rain", "Rain")` and `app.chosen("rain")`, `menu.bag(panel, 6, 24)` with `menu.give`, `menu.take`, `menu.goods`, `menu.lay`,
-  and `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`.
+  `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`, and arrows to what the camera does not see with `app.point_to(enemy, hero)`.
 
 - Frames a second: `app.show_frames()` in `start`, or `BLOODBIT_METER=1`, shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
   the card, the draws and the triangles. All examples have it. For a finished game it is off.
@@ -233,7 +233,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
 the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys (`press` is one turn with the key and one more that lets it go, the step `press` of `tools/bit` has only one turn), `trial.hold_all([.Shift, .W], 1.0)` are several keys at once, `trial.down(.Right)` and `trial.up(.Right)` keep a key over several calls, `trial.act("jump")` is an action, also one of the mouse, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
 [`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). A function of a test that plays needs `{ std.sys.Host, std.tasks.Tasks }`, and the test provides `{ std.sys.Host, std.tasks.PoolTasks }`. For pictures, the state as text and the time of a frame use `tools/bit`, and
-`tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
+`tools/bit GAME check` looks for clips that carry a body away from its node, flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
 
 **Promises** are rules that hold after each turn. The game says them once, and `tools/bit`, tapes and `trial` ask for them after each turn:
 

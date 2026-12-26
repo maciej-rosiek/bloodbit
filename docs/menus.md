@@ -71,6 +71,7 @@ A field in which the player writes shows Arabic letters unjoined and from left t
   and `menu.goods(bag, cell)`. The player drags a thing to another cell, also of another bag, or presses one cell and then the other. `menu.changed(bag)` tells it to the game.
 - **Small map**: `let map = app.map(panel, hero, 170.0, metres: 60.0)` shows the hero in the middle. `app.map_mark(map, node, 0x7cc25a)` adds a dot, and `app.map_ground(map, shapes)` the ground in metres:
   `bloodbit.Stroke.box`, `disc`, `line` and `shape`. `turns: true` turns the map with the hero.
+- **Arrows** to enemies or goals out of sight: `app.point_to(enemy, hero, colour: 0xff3b26, far: 18.0)` stands round the middle of the window while the camera does not see the node. A near one is larger, and the six nearest are there.
 - **Charts**: `let chart = menu.chart(panel, 340.0, 110.0, .Lines)` (or `.Bars`, `.Shares`), then `menu.plot(chart, [bloodbit.Series { name: "bread", values }], days)` as often as it changes. The mouse over the chart or the slider below it
   chooses a time, and its values stand below in words, also for keys, a gamepad and a screen reader. `menu.chosen_time(chart)` tells it to the game. A series without a colour gets one that colour-blind players can tell from the others.
 - **Values over time**: a `bloodbit.History` in the world gets `add(value)` once a day. `last(30)` gives exact values, up to 64 of them. `all()` gives everything, the older days in stretches of 8, 64 and 512 with mean, lowest and highest.

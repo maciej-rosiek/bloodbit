@@ -97,6 +97,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Keys after a click on a button** (focus, Enter begins, button keeps the keys, Space): `menu.focus(button)` gives a button the keys, `menu.focus(bloodbit.Control {})` gives them back to the game, see [menus.md](menus.md)
 - **Menus on a phone** (tall window, portrait, upright, layout, narrow): `menu.anchor` moves a panel, `menu.text` fits its lines again, `app.size` tells the shape, look with `resize 390 844`, see [menus.md](menus.md)
 - **Show the way to the goal** (arrow, marker, compass, objective, map mark): `app.map` with `app.map_mark`, and a beam of light over the thing, [adventure](../recipes/adventure/adventure.blood)
+- **Show where enemies are that nobody sees** (off screen indicator, threat arrow, radar, danger behind): `app.point_to`, see [menus.md](menus.md), [temple](../examples/temple/radar.blood)
+- **The body is not where the game thinks it is** (root motion, a clip slides, attack moves the character): `scene.play` with `travels: true`, and `tools/bit GAME check clips` finds it, see [api.md](api.md)
 - **Signs over things** (name tag, floating text, damage number, marker, range circle, ring on the ground, decal, debug line): `app.sign`, `scene.decal`, `scene.lines`, see [menus.md](menus.md), [signs](../examples/signs/signs.blood)
 - **Charts and tables** (graph, statistics, list, history): `menu.chart`, `menu.table`, see [menus.md](menus.md), [loaf](../examples/loaf/loaf.blood)
 - **Languages, large words, subtitles** (translate, localisation, accessibility, colour blind, screen reader): `app.languages`, `app.subtitle`, see [people.md](people.md), [coins](../examples/coins/coins.blood)
