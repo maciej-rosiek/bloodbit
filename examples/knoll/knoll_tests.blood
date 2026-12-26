@@ -1,0 +1,61 @@
+namespace knoll
+
+fn count(village: orders.Simulation<Village, Order, View>, kind: Kind) -> u64 { village.look { one => [thing for thing in one.things if thing.kind == kind].len() } ?? 0 }
+fn all_of(village: orders.Simulation<Village, Order, View>) -> str {
+    village.look { one =>
+        let things = one.things.clone()
+        things.sort_by({ (a: Thing, b: Thing) -> std.Ordering => std.Ord.cmp(a.number, b.number) })
+        "${one.money} ${papers.text_of(things)} ${one.noise.whole()} ${one.noise.most().0}"
+    } ?? ""
+}
+
+test "a drag along the road builds a row, and Z takes it back with its trees" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Knoll>()
+        trial.game.village.speed = 0.0
+        trial.wait(0.1)
+        let before = all_of(trial.game.village)
+        trial.drag([(480.0, 160.0), (640.0, 340.0), (760.0, 420.0)])
+        trial.wait(0.1)
+        assert count(trial.game.village, .House) >= 8
+        trial.press(.Z)
+        trial.wait(0.1)
+        assert count(trial.game.village, .House) == 0 && all_of(trial.game.village) == before
+    }
+}
+
+test "the map of noise moves with the sawmill, and both come back" {
+    let village = Village.new()
+    let mill = village.things[village.things.len() - 1]
+    let (loud, quiet) = (village.noise.at(mill.x, mill.z), village.noise.at(-120.0, 110.0))
+    let before = village.noise.whole()
+    let back = orders.World.obey<Village>(mut village, move_to(mill.number, -120.0, 110.0, 0.0))
+    assert loud > 90.0 && quiet == 0.0
+    assert village.noise.at(mill.x, mill.z) == 0.0 && village.noise.at(-120.0, 110.0) > 90.0
+    let _ = orders.World.obey<Village>(mut village, back)
+    assert village.noise.whole() == before && village.things[village.things.len() - 1] != mill
+    assert village.find(mill.number) is .Some(i) && village.things[i] == mill
+}
+
+test "a gamepad alone builds in the middle, and a finger must say yes" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Knoll>()
+        trial.turn([.Seat { seat: 0, here: true }, .Stick { seat: 0, axis: 3, value: -0.6 }])
+        trial.wait(0.3)
+        trial.turn([.Stick { seat: 0, axis: 3, value: 0.0 }, .Pad { seat: 0, button: 0, pressed: true }])
+        trial.turn([.Stick { seat: 0, axis: 0, value: 1.0 }])
+        trial.wait(0.5)
+        trial.turn([.Stick { seat: 0, axis: 0, value: 0.0 }, .Pad { seat: 0, button: 0, pressed: false }])
+        trial.wait(0.2)
+        let built = count(trial.game.village, .House)
+        assert built >= 2
+        trial.fingers()
+        trial.wait(0.1)
+        trial.drag([(480.0, 160.0), (560.0, 260.0)])
+        trial.wait(0.2)
+        assert trial.game.plan.asks() && count(trial.game.village, .House) == built
+        trial.act("plan yes")
+        trial.wait(0.2)
+        assert !trial.game.plan.asks() && count(trial.game.village, .House) > built
+    }
+}

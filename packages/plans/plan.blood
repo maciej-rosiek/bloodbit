@@ -1,0 +1,350 @@
+/// A plan: what the next click would build. The player draws it with a mouse, a gamepad or fingers, and the game asks and shows before anything is built.
+namespace plans
+
+/// How a plan is drawn.
+/// `One`: a click, and a drag turns it. `Row`: a drag from the first to the last. `Area`: a drag over a rectangle. `Outline`: clicks or a free line round a place; the first corner ends it.
+/// `Curve`: clicks that a soft line goes through; a second click on the last one ends it. `Copy`: a drag over things that stand there, then a click for each copy.
+@derive(Copy, Eq, std.Show) pub enum Way { One, Row, Area, Outline, Curve, Copy }
+
+/// A place for a thing. `turn` is the angle round the up axis in radians, 0 looks to -z. `kind` is a number of the game, which a copy keeps.
+@derive(Copy, Eq, std.Show) pub struct Spot { pub at: geo.Vec3, pub turn: f32 = 0.0, pub kind: u32 = 0 }
+
+/// What pulls a place to it. The first one of `Plan.snaps` that reaches the pointer counts.
+pub enum Snap {
+    /// The middles of squares of `cell` metres.
+    Squares { cell: f32 }
+    /// A road or an edge. Things stand `beside` metres from its middle, on the side of the pointer, and look at it. With 0 they stand on it and look along it.
+    Line { line: build.Curve, beside: f32, near: f32 }
+    /// The four sides of each thing in `Plan.there`, for walls and houses without a gap.
+    Neighbour { wide: f32, long: f32, near: f32 }
+}
+
+/// What the hand of the player does in a turn. `Plan.turn` makes it from the mouse, the gamepad or the fingers, and a test or a bot can make its own.
+@derive(Copy, std.Show) pub struct Hand {
+    /// The place on the ground, or `.None` beside it.
+    pub at: Option<geo.Vec3> = Option.None
+    pub began: bool = false
+    pub held: bool = false
+    pub ended: bool = false
+    /// Ends an outline or a curve, and says yes to a plan that waits.
+    pub yes: bool = false
+    /// Drops what is drawn.
+    pub no: bool = false
+    /// Steps of `Plan.step` to turn by.
+    pub turns: i32 = 0
+    /// The hand hides what is below it, so a plan waits for `yes`.
+    pub waits: bool = false
+}
+
+/// The result of a snap: along which line, how far on it and on which side.
+@derive(Copy) struct Held { at: geo.Vec3, turn: Option<f32> = Option.None, line: Option<(u64, f32, f32)> = Option.None }
+
+pub struct Plan {
+    pub way: Way = Way.One
+    pub snaps: Vec<Snap> = []
+    /// From one thing to the next: `wide` along a row, `long` from row to row.
+    pub wide: f32 = 8.0
+    pub long: f32 = 8.0
+    /// The angle that the player gave, and by how much one press changes it.
+    pub facing: f32 = 0.0
+    pub step: f32 = 0.3926991
+    /// What stands there: for `Copy` and `Snap.Neighbour`. The game writes it.
+    pub there: Vec<Spot> = []
+    /// A plan has at most so many things.
+    pub most: u64 = 200
+    /// Where the plan would build, in each turn. The game shows them half clear.
+    pub spots: Vec<Spot> = []
+    /// Where the pointer is on the ground, after the snap.
+    pub at: Option<geo.Vec3> = Option.None
+    corners: Vec<geo.Vec3> = []
+    first: Option<Held> = Option.None
+    copy: Vec<Spot> = []
+    /// A drawn plan waits for `yes`.
+    waits: bool = false
+    drew: bool = false
+    pad: bool = false
+    aim: geo.Vec2 = geo.Vec2 {}
+    sign: bloodbit.Node = bloodbit.Node.NONE
+    label: bloodbit.Control = .{}
+    said: str = ""
+}
+
+fn metres(a: geo.Vec3, b: geo.Vec3) -> f32 { flat_way(a, b).length() }
+fn way_of(turn: f32) -> geo.Vec3 { geo.vec3(-std.f32.sin(turn), 0.0, -std.f32.cos(turn)) }
+fn side_of(turn: f32) -> geo.Vec3 { geo.vec3(std.f32.cos(turn), 0.0, -std.f32.sin(turn)) }
+
+/// Starts with another way, and drops what is drawn.
+pub fn Plan.start(mut me: Plan, way: Way) { me.way = way; me.drop(); me.copy = [] }
+
+fn Plan.drop(mut me: Plan) { me.corners = []; me.first = .None; me.waits = false; me.drew = false; me.spots = [] }
+
+/// Whether the player draws now, so that the camera can keep still.
+pub fn Plan.draws(me: Plan) -> bool { me.first.is_some() || me.corners.len() > 0 }
+/// Whether a drawn plan waits for a yes.
+pub fn Plan.asks(me: Plan) -> bool { me.waits }
+
+fn beside(spot: build.Spot, away: f32) -> Held {
+    let at = spot.beside(away)
+    Held { at, turn: .Some(if away == 0.0 { heading(spot.ahead) } else { heading(spot.side().scale(-geo.sign(away))) }) }
+}
+
+fn square_middle(at: geo.Vec3, cell: f32) -> geo.Vec3 { geo.vec3((std.f32.floor(at.x / cell) + 0.5) * cell, at.y, (std.f32.floor(at.z / cell) + 0.5) * cell) }
+
+/// Only squares pull the things in the middle of a row or an area.
+fn Plan.squared(me: Plan, at: geo.Vec3) -> geo.Vec3 { for one in me.snaps { if one is .Squares { cell } { return square_middle(at, cell) } }; at }
+
+fn Plan.snap(me: Plan, at: geo.Vec3) -> Held {
+    for i in 0..me.snaps.len() {
+        match me.snaps[i] {
+            .Squares { cell } => { return Held { at: square_middle(at, cell) } }
+            .Line { line, beside: away, near } => {
+                let spot = line.near(at)
+                let out = flat_way(spot.at, at)
+                if out.length() > near { continue }
+                let side = if out.dot(spot.side()) < 0.0 { -1.0f32 } else { 1.0 }
+                return Held { line: .Some((i, spot.along, side)), ..beside(spot, away * side) }
+            }
+            .Neighbour { wide, long, near } => {
+                let best: Option<Spot> = .None
+                for one in me.there {
+                    for way in [side_of(one.turn).scale(wide), side_of(one.turn).scale(-wide), way_of(one.turn).scale(long), way_of(one.turn).scale(-long)] {
+                        let place = one.at.add(way)
+                        if metres(place, at) < (if best is .Some(so_far) { metres(so_far.at, at) } else { near }) { best = .Some(Spot { at: place, turn: one.turn }) }
+                    }
+                }
+                if best is .Some(one) { return Held { at: one.at, turn: .Some(one.turn) } }
+            }
+        }
+    }
+    Held { at }
+}
+
+fn Plan.count(me: Plan, long: f32, step: f32) -> u64 { std.num.min((long / std.f32.max(step, 0.01) + 0.001).to_u64() + 1, me.most) }
+
+/// From the first to the last. When both hang on the same line, the row follows it.
+fn Plan.row(me: Plan, from_: Held, to: Held) -> Vec<Spot> {
+    if from_.line is .Some(start) && to.line is .Some(end) && start.0 == end.0 {
+        if me.snaps[start.0] is .Line { line, beside: away, .. } {
+            let sign = geo.sign(end.1 - start.1)
+            return [{ let held = beside(line.at(start.1 + sign * me.wide * i.to_f32()), away * start.2); Spot { at: held.at, turn: held.turn ?? me.facing } } for i in 0..me.count(std.f32.abs(end.1 - start.1), me.wide)]
+        }
+    }
+    let way = flat_way(from_.at, to.at)
+    let long = way.length()
+    if long < me.wide * 0.5 { return [Spot { at: from_.at, turn: from_.turn ?? me.facing }] }
+    let ahead = way.scale(1.0 / long)
+    let spots: Vec<Spot> = []
+    for i in 0..me.count(long, me.wide) {
+        let spot = Spot { at: me.squared(from_.at.add(ahead.scale(me.wide * i.to_f32()))), turn: from_.turn ?? me.facing }
+        if !spots.contains(spot) { spots.push(spot) }
+    }
+    spots
+}
+
+/// The corners of the rectangle between two places, with its sides along `facing`.
+fn Plan.square(me: Plan, a: geo.Vec3, b: geo.Vec3) -> Vec<geo.Vec3> {
+    let (side, way) = (side_of(me.facing), b.sub(a))
+    let across = side.scale(way.dot(side))
+    [a, a.add(across), b, b.sub(across)]
+}
+
+/// Whether a place lies in an outline.
+pub fn inside(corners: [geo.Vec3], at: geo.Vec3) -> bool {
+    let odd = false
+    let last = corners.len() - 1
+    for i in 0..corners.len() {
+        let (a, b) = (corners[i], corners[last])
+        if (a.z > at.z) != (b.z > at.z) && at.x < (b.x - a.x) * (at.z - a.z) / (b.z - a.z) + a.x { odd = !odd }
+        last = i
+    }
+    odd
+}
+
+/// Places in rows along `facing` that lie in an outline, the first half a step from its rim.
+fn Plan.filled(me: Plan, corners: [geo.Vec3]) -> Vec<Spot> {
+    let (side, back) = (side_of(me.facing), way_of(me.facing).neg())
+    let (left, right, top, low) = (std.f32.INFINITY, std.f32.NEG_INFINITY, std.f32.INFINITY, std.f32.NEG_INFINITY)
+    for one in corners {
+        left = std.f32.min(left, one.dot(side)); right = std.f32.max(right, one.dot(side))
+        top = std.f32.min(top, one.dot(back)); low = std.f32.max(low, one.dot(back))
+    }
+    let columns = ((right - left) / me.wide + 0.001).to_u64()
+    let rows = ((low - top) / me.long + 0.001).to_u64()
+    let (gap_x, gap_z) = ((right - left - columns.to_f32() * me.wide) * 0.5, (low - top - rows.to_f32() * me.long) * 0.5)
+    let spots: Vec<Spot> = []
+    for row in 0..rows {
+        for column in 0..columns {
+            let place = side.scale(left + gap_x + (column.to_f32() + 0.5) * me.wide).add(back.scale(top + gap_z + (row.to_f32() + 0.5) * me.long))
+            if !inside(corners, place) { continue }
+            let spot = Spot { at: me.squared(place), turn: me.facing }
+            if !spots.contains(spot) { spots.push(spot) }
+            if spots.len() >= me.most { return spots }
+        }
+    }
+    spots
+}
+
+fn Plan.along(me: Plan, corners: [geo.Vec3]) -> Vec<Spot> {
+    if corners.len() < 2 { return [Spot { at: one, turn: me.facing } for one in corners] }
+    let line = build.curve(corners)
+    [{ let spot = line.at(i.to_f32() * me.wide); Spot { at: spot.at, turn: heading(spot.ahead) + me.facing } } for i in 0..me.count(line.length(), me.wide)]
+}
+
+/// What is copied, round its middle.
+fn Plan.pick_up(mut me: Plan, corners: [geo.Vec3]) {
+    let found = [one for one in me.there if inside(corners, one.at)]
+    if found.len() == 0 { return }
+    let middle = geo.Vec3.ZERO
+    for one in found { middle = middle.add(one.at.scale(1.0 / found.len().to_f32())) }
+    me.copy = [Spot { at: one.at.sub(middle), ..one } for one in found]
+    me.facing = 0.0
+}
+
+fn Plan.copies(me: Plan, held: Held) -> Vec<Spot> {
+    let turn = geo.Quat.turned(geo.Vec3.UP, me.facing)
+    [Spot { at: held.at.add(turn.apply(one.at)), turn: one.turn + me.facing, kind: one.kind } for one in me.copy]
+}
+
+/// One turn with a hand. `ground` is the height at a place. The places come back when the player builds them.
+pub fn Plan.feel(mut me: Plan, hand: Hand, ground: |f32, f32| -> f32) -> Option<Vec<Spot>> {
+    if hand.turns != 0 { me.facing = geo.angle_between(0.0, me.facing + me.step * hand.turns.to_f32()) }
+    if hand.no { if me.draws() { me.drop() } else { me.copy = [] } }
+    if me.waits && hand.yes { return .Some(me.done()) }
+    if me.waits && !hand.began { return .None }
+    if hand.began && me.waits { me.drop() }
+    let at = hand.at ?? {
+        me.at = .None
+        if me.first.is_none() && me.corners.len() == 0 { me.spots = [] }
+        if hand.ended { me.drop() }
+        return .None
+    }
+    let held = me.snap(at)
+    me.at = .Some(held.at)
+    let ready = match me.way {
+        .Outline | .Curve => me.feel_corners(hand, held)
+        .Copy => if me.copy.len() == 0 { me.feel_pick(hand, at) } else { me.spots = me.copies(held); if hand.waits { me.first = .Some(held); hand.ended } else { hand.began } }
+        _ => me.feel_drag(hand, held)
+    }
+    for i in 0..me.spots.len() { let spot = me.spots[i]; me.spots[i].at.y = ground(spot.at.x, spot.at.z) }
+    if !ready { return .None }
+    if hand.waits { me.waits = true; return .None }
+    .Some(me.done())
+}
+
+fn Plan.done(mut me: Plan) -> Vec<Spot> { let spots = std.mem.take(mut me.spots); me.drop(); spots }
+
+fn Plan.feel_drag(mut me: Plan, hand: Hand, held: Held) -> bool {
+    if hand.began { me.first = .Some(held) }
+    let first = me.first ?? held
+    me.spots = match me.way {
+        .One => {
+            let way = flat_way(first.at, held.at)
+            if me.first.is_some() && first.turn.is_none() && way.length() > me.wide * 0.6 { me.facing = std.f32.round(heading(way) / me.step) * me.step }
+            [Spot { at: first.at, turn: first.turn ?? me.facing }]
+        }
+        .Row => me.row(first, held)
+        _ => { let all = me.filled(me.square(first.at, held.at)); if all.len() > 0 { move all } else { [Spot { at: first.at, turn: first.turn ?? me.facing }] } }
+    }
+    me.first.is_some() && hand.ended
+}
+
+fn Plan.feel_pick(mut me: Plan, hand: Hand, at: geo.Vec3) -> bool {
+    me.spots = []
+    if hand.began { me.first = .Some(Held { at }) }
+    if hand.ended && me.first is .Some(first) { me.pick_up(me.square(first.at, at)); me.first = .None }
+    false
+}
+
+fn Plan.feel_corners(mut me: Plan, hand: Hand, held: Held) -> bool {
+    let near = me.wide * 0.5
+    let ends = false
+    if hand.began {
+        let last = me.corners.len()
+        if last >= 3 && me.way == .Outline && metres(me.corners[0], held.at) < near { ends = true } else if last >= 2 && metres(me.corners[last - 1], held.at) < near { ends = true } else { me.corners.push(held.at) }
+        me.drew = false
+    }
+    if hand.held && !hand.began && me.corners.len() > 0 && metres(me.corners[me.corners.len() - 1], held.at) > me.wide { me.corners.push(held.at); me.drew = true }
+    if hand.ended && me.drew { ends = me.corners.len() >= 3 && (me.way == .Curve || metres(me.corners[0], held.at) < me.wide * 1.5) }
+    if hand.yes { ends = true }
+    let line = me.corners.clone()
+    if !ends && line.len() > 0 && metres(line[line.len() - 1], held.at) > 0.01 && (!me.drew || hand.held) { line.push(held.at) }
+    me.spots = if me.way == .Curve { me.along(line) } else if line.len() >= 3 { me.filled(line) } else { [] }
+    if ends && me.spots.len() == 0 { me.drop(); return false }
+    ends
+}
+
+/// Where a line meets the ground, found in steps along it.
+pub fn meets_ground(ray: geo.Ray, ground: |f32, f32| -> f32, far: f32 = 2000.0) -> Option<geo.Vec3> {
+    let way = ray.way.normalized()
+    let (before, now) = (0.0f32, 0.0f32)
+    while now < far {
+        let at = ray.from_.add(way.scale(now))
+        let above = at.y - ground(at.x, at.z)
+        if above <= 0.0 {
+            for _ in 0..24 {
+                let half = (before + now) * 0.5
+                let place = ray.from_.add(way.scale(half))
+                if place.y > ground(place.x, place.z) { before = half } else { now = half }
+            }
+            let place = ray.from_.add(way.scale(now))
+            return .Some(geo.vec3(place.x, ground(place.x, place.z), place.z))
+        }
+        before = now
+        now += std.f32.max(above * 0.4, 0.2)
+    }
+    .None
+}
+
+/// Gives the actions their buttons, in `start` of the game. The names are `plan yes`, `plan turn` and `plan no`.
+pub fn Plan.open(mut me: Plan, mut app: bloodbit.App, yes: str = "Build", turn: str = "Turn", no: str = "Drop") {
+    app.action("plan yes", yes, keys: [.Enter], pad: [.South])
+    app.action("plan turn", turn, keys: [.R], pad: [.RightShoulder])
+    app.action("plan no", no, keys: [.X], pad: [.East])
+    me.sign = app.scene.group()
+    me.label = app.menu.label(app.sign(me.sign, 3.0, 2000.0), "")
+}
+
+/// The point of the window that the player means: the mouse or the finger, and with a gamepad the middle, which the right stick moves.
+fn Plan.point(mut me: Plan, app: bloodbit.App) -> geo.Ray {
+    if app.fingers() { me.pad = false; return app.ray() }
+    let stick = app.input.stick(.Right)
+    if stick.length() > 0.2 || app.input.stick(.Left).length() > 0.2 || app.input.did("plan yes") && !app.input.pressed(.Enter) && app.input.pad_here() { me.pad = true }
+    if app.input.moved.length() > 0.5 || app.input.clicked(.Left) { me.pad = false }
+    if !me.pad { return app.ray() }
+    me.aim = geo.vec2(geo.clamp(me.aim.x + stick.x * app.seconds * 0.5, -0.45, 0.45), geo.clamp(me.aim.y + stick.y * app.seconds * 0.5, -0.45, 0.45))
+    app.scene.ray(geo.vec2(0.5 + me.aim.x, 0.5 + me.aim.y), app.aspect())
+}
+
+/// Reads the player, in each turn. The places come back in the turn in which the player builds them.
+pub fn Plan.turn(mut me: Plan, mut app: bloodbit.App, ground: |f32, f32| -> f32) -> Option<Vec<Spot>> {
+    let ray = me.point(app)
+    let pad = me.pad && !app.fingers()
+    let yes = app.input.did("plan yes")
+    let hand = Hand {
+        at: meets_ground(ray, ground)
+        began: if pad { yes } else { app.input.clicked(.Left) }
+        held: if pad { app.input.does("plan yes") } else { app.input.button(.Left) }
+        ended: if pad { app.input.pad_released(.South) } else { app.input.let_go(.Left) }
+        yes: yes && !pad, no: app.input.did("plan no"), turns: if app.input.did("plan turn") { 1 } else { 0 }, waits: app.fingers()
+    }
+    let done = me.feel(hand, ground)
+    if me.at is .Some(at) { app.scene.move_to(me.sign, at) }
+    app.scene.show(me.sign, me.at.is_some() && me.said != "")
+    done
+}
+
+/// Words beside the pointer: the price, or why it is not possible. Empty words show nothing.
+pub fn Plan.say(mut me: Plan, mut app: bloodbit.App, words: str) { if words != me.said { app.menu.say(me.label, words); me.said = words.clone() } }
+
+/// Marks the outline, the curve, the area or the place where the player draws.
+pub fn Plan.mark(me: Plan, mut marks: Marks, pen: Pen = Pen {}) {
+    let at = me.at ?? { return }
+    if me.pad { marks.ring(at, me.wide * 0.12, Pen { fill: 0.6, ..pen }) }
+    match me.way {
+        .Outline => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if line.len() > 1 { marks.area(line, pen) } }
+        .Curve => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if me.corners.len() > 0 && line.len() > 1 { marks.path([spot.at for spot in build.curve(line).spread(me.wide * 0.25)], pen) } }
+        .Area => if me.first is .Some(first) { marks.area(me.square(first.at, at), pen) }
+        .Copy => if me.first is .Some(first) && me.copy.len() == 0 { marks.area(me.square(first.at, at), pen) }
+        _ => {}
+    }
+}

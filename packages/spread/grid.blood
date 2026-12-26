@@ -1,0 +1,263 @@
+/// The numbers of a map of values. They are whole thousandths, so that the same changes give the same map in each order and on each computer.
+namespace spread
+
+/// What two sources do where both reach: noise adds up, and of two fire stations the nearer one counts.
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Sum { Added, Strongest }
+
+/// A thing that adds to a map: `strength` in its middle, and less and less up to `reach` metres away. In a map that flows it adds `strength` to its square in each step, and `reach` does not count.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Source { pub x: f32, pub z: f32, pub strength: f32, pub reach: f32 = 0.0 }
+
+/// Squares of `cell` metres round the middle of the world.
+@derive(papers.Kept, Eq, std.Show) pub struct Grid {
+    pub across: u64
+    pub along: u64
+    pub cell: f32
+    pub sum: Sum = Sum.Added
+    /// The share of each square that goes to its four neighbours in a step, and the share that is lost. From 0 to 1.
+    pub spreads: f32 = 0.0
+    pub fades: f32 = 0.0
+    /// Another number after each change, so that a picture knows when it is old.
+    pub age: u64 = 0
+    numbers: Vec<i32>
+    names: Vec<u64> = []
+    sources: Vec<Source> = []
+    /// The tiles whose squares changed in the last step.
+    changed: Vec<bool>
+}
+
+const WHOLE: f32 = 1000.0
+const TILE: u64 = 16
+
+/// The squares that a change touches; the last ones do not count.
+@derive(Copy, Eq, std.Show) struct Part { left: u64, right: u64, back: u64, front: u64 }
+
+fn tiles(count: u64) -> u64 { (count + TILE - 1) / TILE }
+fn share_of(part: f32) -> i64 { (geo.clamp(part, 0.0, 1.0) * WHOLE + 0.5).to_i64() }
+
+/// A map of the first kind changes at once with its sources: `spread.Grid.new(128, 128, 8.0)`.
+pub fn Grid.new(across: u64, along: u64, cell: f32, sum: Sum = Sum.Added) -> Grid requires across > 0 && along > 0 && cell > 0.0 {
+    Grid { across, along, cell, sum, numbers: Vec.filled(across * along, 0i32), changed: Vec.filled(tiles(across) * tiles(along), false) }
+}
+
+/// A map of the second kind goes on in `step`: dirt that spreads to its neighbours and fades.
+pub fn Grid.flowing(across: u64, along: u64, cell: f32, spreads: f32, fades: f32) -> Grid { Grid { spreads, fades, ..Grid.new(across, along, cell) } }
+
+fn Grid.flows(me: Grid) -> bool { me.spreads > 0.0 || me.fades > 0.0 }
+
+/// The square of a place, or `.None` beside the map.
+pub fn Grid.square(me: Grid, x: f32, z: f32) -> Option<(u64, u64)> {
+    let (column, row) = (std.f32.floor(x / me.cell + me.across.to_f32() * 0.5), std.f32.floor(z / me.cell + me.along.to_f32() * 0.5))
+    if column < 0.0 || row < 0.0 || column >= me.across.to_f32() || row >= me.along.to_f32() { return .None }
+    .Some((column.to_u64(), row.to_u64()))
+}
+/// The middle of a square, along x and z.
+pub fn Grid.middle(me: Grid, column: u64, row: u64) -> geo.Vec2 { geo.vec2((column.to_f32() + 0.5 - me.across.to_f32() * 0.5) * me.cell, (row.to_f32() + 0.5 - me.along.to_f32() * 0.5) * me.cell) }
+
+/// The value of a square.
+pub fn Grid.of(me: Grid, column: u64, row: u64) -> f32 { me.numbers[row * me.across + column].to_f32() / WHOLE }
+
+/// The value at a place, soft from square to square. Beside the map it is 0.
+pub fn Grid.at(me: Grid, x: f32, z: f32) -> f32 {
+    if me.square(x, z).is_none() { return 0.0 }
+    let u = geo.clamp(x / me.cell + me.across.to_f32() * 0.5 - 0.5, 0.0, (me.across - 1).to_f32())
+    let v = geo.clamp(z / me.cell + me.along.to_f32() * 0.5 - 0.5, 0.0, (me.along - 1).to_f32())
+    let (left, back) = (u.to_u64(), v.to_u64())
+    let (right, front) = (std.num.min(left + 1, me.across - 1), std.num.min(back + 1, me.along - 1))
+    let (p, q) = (u - left.to_f32(), v - back.to_f32())
+    let far = me.of(left, back) * (1.0 - p) + me.of(right, back) * p
+    let near = me.of(left, front) * (1.0 - p) + me.of(right, front) * p
+    far * (1.0 - q) + near * q
+}
+
+/// The highest value, and the middle of its square.
+pub fn Grid.most(me: Grid) -> (f32, geo.Vec2) {
+    let best = 0u64
+    for i in 0..me.numbers.len() { if me.numbers[i] > me.numbers[best] { best = i } }
+    (me.numbers[best].to_f32() / WHOLE, me.middle(best % me.across, best / me.across))
+}
+
+/// All values together.
+pub fn Grid.whole(me: Grid) -> f64 { let all = 0i64; for one in me.numbers { all += one.to_i64() }; all.to_f64() / WHOLE.to_f64() }
+
+/// Gives each square its value from the place of its middle: the quality of the soil, or a map that comes from two others.
+pub fn Grid.fill(mut me: Grid, make: |f32, f32| -> f32) {
+    for row in 0..me.along { for column in 0..me.across { let at = me.middle(column, row); me.numbers[row * me.across + column] = std.f32.round(make(at.x, at.y) * WHOLE).to_i32() } }
+    for i in 0..me.changed.len() { me.changed[i] = true }
+    me.age += 1
+}
+
+/// Adds to the square of one place, once. Less than 0 takes away, and no value goes below 0.
+pub fn Grid.add(mut me: Grid, x: f32, z: f32, much: f32) {
+    let (column, row) = me.square(x, z) ?? { return }
+    let i = row * me.across + column
+    me.numbers[i] = std.num.max(me.numbers[i] + std.f32.round(much * WHOLE).to_i32(), 0i32)
+    me.wake(column, row)
+    me.age += 1
+}
+
+fn Grid.wake(mut me: Grid, column: u64, row: u64) { me.changed[row / TILE * tiles(me.across) + column / TILE] = true }
+
+/// Puts a source on the map, or moves the one that has this name already. Only the squares that it reached or reaches now are calculated.
+pub fn Grid.put(mut me: Grid, name: u64, source: Source) {
+    for i in 0..me.names.len() {
+        if me.names[i] == name {
+            if me.sources[i] == source { return }
+            let old = me.sources[i]
+            me.sources[i] = source
+            me.swap(.Some(old), .Some(source))
+            return
+        }
+    }
+    me.names.push(name)
+    me.sources.push(source)
+    me.swap(.None, .Some(source))
+}
+
+/// Takes a source away with all that it added. What flowed already stays and fades.
+pub fn Grid.take(mut me: Grid, name: u64) -> bool {
+    for i in 0..me.names.len() {
+        if me.names[i] == name {
+            let old = me.sources[i]
+            let _ = me.names.remove(i) ?? return false
+            let _ = me.sources.remove(i) ?? return false
+            me.swap(.Some(old), .None)
+            return true
+        }
+    }
+    false
+}
+
+/// The source of a name.
+pub fn Grid.source(me: Grid, name: u64) -> Option<Source> { for i in 0..me.names.len() { if me.names[i] == name { return .Some(me.sources[i]) } }; .None }
+
+/// What the map would be at a place with one more source, without a change: to show it before the player builds.
+pub fn Grid.would(me: Grid, x: f32, z: f32, source: Source) -> f32 {
+    let more = source.gives(x, z).to_f32() / WHOLE
+    if me.sum == .Added { me.at(x, z) + more } else { std.f32.max(me.at(x, z), more) }
+}
+
+fn Source.gives(me: Source, x: f32, z: f32) -> i32 {
+    let (a, b) = (x - me.x, z - me.z)
+    let far = std.f32.sqrt(a * a + b * b)
+    if far >= me.reach { 0i32 } else { std.f32.round(me.strength * (1.0 - far / me.reach) * WHOLE).to_i32() }
+}
+
+fn column_of(at: f32, cell: f32, count: u64) -> u64 { geo.clamp(std.f32.floor(at / cell + count.to_f32() * 0.5), 0.0, count.to_f32()).to_u64() }
+
+fn Grid.part(me: Grid, one: Source) -> Part {
+    let (right, front) = (column_of(one.x + one.reach, me.cell, me.across), column_of(one.z + one.reach, me.cell, me.along))
+    Part { left: column_of(one.x - one.reach, me.cell, me.across), right: std.num.min(right + 1, me.across), back: column_of(one.z - one.reach, me.cell, me.along), front: std.num.min(front + 1, me.along) }
+}
+
+fn Grid.swap(mut me: Grid, old: Option<Source>, new: Option<Source>) {
+    if me.flows() {
+        for one in [old, new] { if one is .Some(source) && me.square(source.x, source.z) is .Some(at) { me.wake(at.0, at.1) } }
+        return
+    }
+    if old is .Some(one) { if me.sum == .Added { me.stir(one, -1) } else { me.again(me.part(one)) } }
+    if new is .Some(one) { if me.sum == .Added { me.stir(one, 1) } else { me.again(me.part(one)) } }
+    me.age += 1
+}
+
+fn Grid.stir(mut me: Grid, one: Source, sign: i32) {
+    let part = me.part(one)
+    for row in part.back..part.front { for column in part.left..part.right { let at = me.middle(column, row); me.numbers[row * me.across + column] += one.gives(at.x, at.y) * sign } }
+}
+
+/// The strongest source in each square of a part.
+fn Grid.again(mut me: Grid, part: Part) {
+    for row in part.back..part.front { for column in part.left..part.right { me.numbers[row * me.across + column] = 0 } }
+    for one in me.sources.clone() {
+        let own = me.part(one)
+        for row in std.num.max(own.back, part.back)..std.num.min(own.front, part.front) {
+            for column in std.num.max(own.left, part.left)..std.num.min(own.right, part.right) {
+                let at = me.middle(column, row)
+                let i = row * me.across + column
+                me.numbers[i] = std.num.max(me.numbers[i], one.gives(at.x, at.y))
+            }
+        }
+    }
+}
+
+/// One step of a map that flows. Tiles of 16 x 16 squares in which nothing changes any more cost nothing.
+pub fn Grid.step(mut me: Grid) -> u64 {
+    if !me.flows() { return 0 }
+    let (wide, long) = (tiles(me.across), tiles(me.along))
+    let extra: Vec<(u64, i32)> = []
+    for one in me.sources { if me.square(one.x, one.z) is .Some(at) { extra.push((at.1 * me.across + at.0, std.f32.round(one.strength * WHOLE).to_i32())) } }
+    let (goes, lost) = (share_of(me.spreads), share_of(me.fades))
+    let work: Vec<u64> = []
+    for row in 0..long {
+        for column in 0..wide {
+            let i = row * wide + column
+            if me.changed[i] || column > 0 && me.changed[i - 1] || column + 1 < wide && me.changed[i + 1] || row > 0 && me.changed[i - wide] || row + 1 < long && me.changed[i + wide] { work.push(i) }
+        }
+    }
+    let new: Vec<i32> = Vec.with_capacity(work.len() * TILE * TILE)
+    for tile in work {
+        let (left, back) = (tile % wide * TILE, tile / wide * TILE)
+        for row in back..std.num.min(back + TILE, me.along) { for column in left..std.num.min(left + TILE, me.across) { new.push(me.next(column, row, goes, lost)) } }
+    }
+    for i in 0..me.changed.len() { me.changed[i] = false }
+    let from_ = 0u64
+    let any = false
+    for tile in work {
+        let (left, back) = (tile % wide * TILE, tile / wide * TILE)
+        for row in back..std.num.min(back + TILE, me.along) {
+            for column in left..std.num.min(left + TILE, me.across) {
+                let i = row * me.across + column
+                let value = new[from_]
+                for one in extra { if one.0 == i { value += one.1 } }
+                from_ += 1
+                if value != me.numbers[i] { me.numbers[i] = value; me.changed[tile] = true; any = true }
+            }
+        }
+    }
+    if any { me.age += 1 }
+    work.len()
+}
+
+/// What is left of a value after it faded, and how much of that goes away. A higher value never leaves less, so a map with the same sources always comes to rest.
+fn faded(value: i32, lost: i64) -> i32 { if lost == 0 || value == 0 { value } else { value - std.num.max((value.to_i64() * lost / 1000).to_i32(), 1i32) } }
+fn gone(rest: i32, goes: i64) -> i32 { (rest.to_i64() * goes / 1000).to_i32() }
+
+/// What one of the four neighbours gets; the four parts together are all that goes.
+fn Grid.gift(me: Grid, i: u64, side: i32, goes: i64, lost: i64) -> i32 { (gone(faded(me.numbers[i], lost), goes) + side) / 4 }
+
+fn Grid.next(me: Grid, column: u64, row: u64, goes: i64, lost: i64) -> i32 {
+    let i = row * me.across + column
+    let rest = faded(me.numbers[i], lost)
+    let value = rest - gone(rest, goes)
+    value += me.gift(if column > 0 { i - 1 } else { i }, if column > 0 { 0 } else { 1 }, goes, lost)
+    value += me.gift(if column + 1 < me.across { i + 1 } else { i }, if column + 1 < me.across { 1 } else { 0 }, goes, lost)
+    value += me.gift(if row > 0 { i - me.across } else { i }, if row > 0 { 2 } else { 3 }, goes, lost)
+    value + me.gift(if row + 1 < me.along { i + me.across } else { i }, if row + 1 < me.along { 3 } else { 2 }, goes, lost)
+}
+
+/// Answers for `World.tell`, so that an agent reads the same numbers as the rules: `place 12 40`, `most`, `sources`, `rows 8` (the mean of so many squares each way as a table).
+pub fn Grid.tell(me: Grid, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .None }
+    if words[0] == "place" && words.len() == 3 { return .Some("${short(me.at(std.num.parse_f32(words[1]) ?? { return .None }, std.num.parse_f32(words[2]) ?? { return .None }))}") }
+    if words[0] == "most" { let (value, at) = me.most(); return .Some("${short(value)} at ${short(at.x)} ${short(at.y)}") }
+    if words[0] == "sources" { return .Some(std.text.join(["${me.names[i]}: strength ${short(me.sources[i].strength)} at ${short(me.sources[i].x)} ${short(me.sources[i].z)}" for i in 0..me.names.len()], "\n")) }
+    if words[0] == "rows" && words.len() == 2 { return .Some(me.table(std.num.max(std.num.parse_u64(words[1]) ?? { return .None }, 1))) }
+    .None
+}
+
+fn short(value: f32) -> str { "${std.f32.round(value * 10.0) / 10.0}" }
+
+fn Grid.table(me: Grid, wide: u64) -> str {
+    let text = ""
+    for back in 0..(me.along + wide - 1) / wide {
+        for left in 0..(me.across + wide - 1) / wide {
+            let all = 0.0f32
+            let count = 0.0f32
+            for row in back * wide..std.num.min((back + 1) * wide, me.along) { for column in left * wide..std.num.min((left + 1) * wide, me.across) { all += me.of(column, row); count += 1.0 } }
+            let mean = "${std.f32.round(all / count).to_i64()}"
+            for _ in mean.len()..5 { text.push(" ") }
+            text.push(mean)
+        }
+        text.push("\n")
+    }
+    text
+}

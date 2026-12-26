@@ -21,8 +21,10 @@ fn parts(...) { call.part(mut me.land, mut app) }
 
 ## Orders
 
+Tools to draw what the player wants to build, and marks and maps on the ground: [plans.md](plans.md).
+
 - `me.land.ask([build(3, 4)])` in each turn while the mouse is there, and `me.land.offer()` has the answer a frame or two later. A question changes nothing.
-- `give(order)` does one, `give_row([...])` does all of a row or none. `undo()` and `redo()` go through the last 200. `news()` says what came of each one, with its number.
+- `give(order)` does one, `give_row([...])` does all of a row or none. `give_row([...], true)` does those that fit; `Offer.fits` says which. `undo()` and `redo()` go through the last 200. `news()` says what came of each one, with its number.
 - An undo is an order too, so it is asked first. When it is not possible, `news()` says why, and it can be tried again. `Offer.never` says that it will not come back; then the next undo goes to the order before it.
 - `obey` must give an order that takes back everything, because a row that stops in the middle is taken back with it.
 - An order counts from the step that the clock had when it was given. So it does not matter how far the other thread is.
@@ -42,6 +44,7 @@ fn parts(...) { call.part(mut me.land, mut app) }
 ```sh
 tools/bit hamlet "orders ask build 3 4"          # can be done, price 100, removes a tree
 tools/bit hamlet "orders give build 3 4" "orders undo" "orders redo" "orders numbers"
+tools/bit knoll "orders tell noise most"          # what `World.tell` answers
 tools/bit hamlet "orders run 6000 every 1000"    # no picture, as fast as it can, a line of numbers every 1000 steps
 ```
 

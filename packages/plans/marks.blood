@@ -1,0 +1,179 @@
+/// Marks on the ground: lines, rings, areas and arrows. They lie on what is there, hills too, and a line keeps its width in pixels at each distance.
+namespace plans
+
+/// Blue and orange, which all eyes can tell apart: `FITS` for what is possible and `NOT` for what is not.
+pub const FITS: u32 = 0x4aa8ff
+pub const NOT: u32 = 0xff8a1f
+
+/// `width` in points of the window. `dashed` has gaps. `fill` is how much of the ground inside a ring or an area is hidden, from 0 to 1.
+@derive(Copy, std.Show) pub struct Pen { pub colour: u32 = 0xffffff, pub width: f32 = 3.0, pub dashed: bool = false, pub fill: f32 = 0.0 }
+
+@derive(Copy, Eq) enum Form { Line, Ring, Oblong, Corner }
+
+/// A box in the scene that throws the mark down. `room`: whether the box grows with the width of the line.
+@derive(Copy) struct Mark { form: Form, at: geo.Vec3, turn: f32, size: geo.Vec3, lean: f32 = 0.0, pen: Pen }
+
+/// A part of the game: `call.part(mut me.marks, mut app)` in `Game.parts`. A mark counts for one turn, so draw it in each.
+pub struct Marks {
+    /// How far above and below its places a mark still finds the ground, in metres. Large values reach over hills, and over the roofs of houses too.
+    pub tall: f32 = 4.0
+    all: Vec<Mark> = []
+    stamp: Option<bloodbit.Stamp> = Option.None
+    sheet: bloodbit.Sheet = .{}
+}
+
+const DRAW: str = "shader_type spatial;
+render_mode unshaded, cull_disabled, shadows_disabled, depth_test_disabled, depth_draw_never;
+uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
+uniform sampler2D normals : hint_normal_roughness_texture, filter_nearest, repeat_disable;
+varying vec3 up;
+varying vec4 to_x;
+varying vec4 to_y;
+varying vec4 to_z;
+varying vec4 how;
+varying vec2 size;
+void vertex() {
+    mat4 back = transpose(inverse(MODELVIEW_MATRIX));
+    to_x = back[0];
+    to_y = back[1];
+    to_z = back[2];
+    up = normalize(MODELVIEW_MATRIX[1].xyz);
+    how = INSTANCE_CUSTOM;
+    size = vec2(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[2].xyz));
+}
+void fragment() {
+    if (FRONT_FACING) discard;
+    float far = texture(depths, SCREEN_UV).r;
+    if (far <= 0.0) discard;
+    vec4 behind = INV_PROJECTION_MATRIX * vec4(SCREEN_UV * 2.0 - 1.0, far, 1.0);
+    vec4 place = vec4(behind.xyz / behind.w, 1.0);
+    vec3 at = vec3(dot(to_x, place), dot(to_y, place), dot(to_z, place));
+    if (any(greaterThan(abs(at), vec3(0.5)))) discard;
+    float pixel = (engine_parallel ? 1.0 : -place.z) * 2.0 / (abs(PROJECTION_MATRIX[1][1]) * VIEWPORT_SIZE.y);
+    float form = floor(how.x + 0.0005);
+    float fill = max(how.x - form, 0.0);
+    float wide = abs(how.y) * pixel * 0.5;
+    vec2 spot = at.xz * size;
+    float away = 0.0;
+    float along = 0.0;
+    if (form == 0.0) { float over = abs(spot.y) - how.z; away = over > 0.0 ? length(vec2(spot.x, over)) : abs(spot.x); along = spot.y + how.w; }
+    else if (form == 1.0) { away = length(spot) - how.z; along = atan(spot.y, spot.x) * how.z; }
+    else if (form == 2.0) { vec2 over = abs(spot) - how.zw; away = max(over.x, over.y) > 0.0 ? length(max(over, vec2(0.0))) : max(over.x, over.y); along = over.x > over.y ? spot.y : spot.x; }
+    else if (at.x + at.z > 0.0) discard;
+    float line = form == 3.0 ? 0.0 : 1.0 - smoothstep(wide - pixel * 0.5, wide + pixel * 0.5, abs(away));
+    if (how.y < 0.0) line *= smoothstep(0.42, 0.5, abs(fract(along / max(wide * 14.0, 0.05)) - 0.5) * 2.0);
+    float inside = form == 0.0 ? 0.0 : form == 3.0 ? 1.0 : step(away, 0.0);
+    ALBEDO = COLOR.rgb;
+    ALPHA = max(line, inside * fill) * smoothstep(0.5, 0.45, abs(at.y)) * smoothstep(0.4, 0.55, dot(normalize(texture(normals, SCREEN_UV).xyz * 2.0 - 1.0), up));
+}
+"
+
+pub fn heading(way: geo.Vec3) -> f32 { std.f32.atan2(-way.x, -way.z) }
+
+fn flat_way(from_: geo.Vec3, to: geo.Vec3) -> geo.Vec3 { geo.vec3(to.x - from_.x, 0.0, to.z - from_.z) }
+
+/// A line from place to place. Over hills take `path` with many places.
+pub fn Marks.line(mut me: Marks, from_: geo.Vec3, to: geo.Vec3, pen: Pen = Pen {}) { me.piece(from_, to, pen, 0.0) }
+
+fn Marks.piece(mut me: Marks, from_: geo.Vec3, to: geo.Vec3, pen: Pen, along: f32) {
+    let way = flat_way(from_, to)
+    me.all.push(Mark { form: .Line, at: from_.lerp(to, 0.5), turn: heading(way), size: geo.vec3(0.0, std.f32.abs(to.y - from_.y), way.length() * 0.5), lean: -along - way.length() * 0.5, pen })
+}
+
+/// A line through many places.
+pub fn Marks.path(mut me: Marks, places: [geo.Vec3], pen: Pen = Pen {}, closed: bool = false) {
+    let along = 0.0f32
+    let count = if closed { places.len() } else { std.num.max(places.len(), 1) - 1 }
+    for i in 0..count {
+        let to = places[(i + 1) % places.len()]
+        me.piece(places[i], to, pen, along)
+        along += flat_way(places[i], to).length()
+    }
+}
+
+pub fn Marks.ring(mut me: Marks, at: geo.Vec3, radius: f32, pen: Pen = Pen {}) { me.all.push(Mark { form: .Ring, at, turn: 0.0, size: geo.vec3(radius, radius * 0.5, radius), pen }) }
+
+/// A rectangle, `wide` to the sides and `long` ahead, with its middle at a place.
+pub fn Marks.oblong(mut me: Marks, at: geo.Vec3, wide: f32, long: f32, pen: Pen = Pen {}, turn: f32 = 0.0) { me.all.push(Mark { form: .Oblong, at, turn, size: geo.vec3(wide * 0.5, 0.0, long * 0.5), pen }) }
+
+/// The inside of any outline, and a line round it.
+pub fn Marks.area(mut me: Marks, corners: [geo.Vec3], pen: Pen = Pen {}) {
+    if corners.len() >= 3 && pen.fill > 0.0 {
+        let (low, high) = (std.f32.INFINITY, std.f32.NEG_INFINITY)
+        for one in corners { low = std.f32.min(low, one.y); high = std.f32.max(high, one.y) }
+        let flat = [geo.vec2(one.x, one.z) for one in corners]
+        let triangles = build.fill(flat, [])
+        for i in 0..triangles.len() / 3 { me.triangle(triangles[i * 3], triangles[i * 3 + 1], triangles[i * 3 + 2], (low + high) * 0.5, high - low, pen) }
+    }
+    me.path(corners, pen, true)
+}
+
+/// Each triangle is half of a leaning square: `size` holds one side, and `at` and the next mark the others.
+fn Marks.triangle(mut me: Marks, a: geo.Vec2, b: geo.Vec2, c: geo.Vec2, middle: f32, high: f32, pen: Pen) {
+    let (to_b, to_c) = (b.sub(a), c.sub(a))
+    let centre = b.add(c).scale(0.5)
+    me.all.push(Mark { form: .Corner, at: geo.vec3(centre.x, middle, centre.y), turn: to_b.x, lean: to_b.y, size: geo.vec3(to_c.x, high, to_c.y), pen })
+}
+
+/// A line with a point at its end, `head` metres long.
+pub fn Marks.arrow(mut me: Marks, from_: geo.Vec3, to: geo.Vec3, pen: Pen = Pen {}, head: f32 = 2.0) {
+    let way = flat_way(from_, to)
+    let long = way.length()
+    if long < 0.001 { return }
+    let ahead = way.scale(1.0 / long)
+    let neck = to.sub(ahead.scale(std.f32.min(head, long)))
+    let side = geo.vec3(-ahead.z, 0.0, ahead.x).scale(std.f32.min(head, long) * 0.5)
+    me.line(from_, neck, pen)
+    let (left, right) = (neck.add(side), neck.sub(side))
+    me.triangle(geo.vec2(to.x, to.z), geo.vec2(left.x, left.z), geo.vec2(right.x, right.z), to.y, 0.0, Pen { fill: 1.0, ..pen })
+}
+
+/// How many metres one point of the window is at a place, for the camera of the scene.
+pub fn metres_of_point(app: bloodbit.App, at: geo.Vec3) -> f32 {
+    let (middle, top) = (app.scene.ray(geo.vec2(0.5, 0.5), 1.0), app.scene.ray(geo.vec2(0.5, 0.0), 1.0))
+    let high = app.size().y
+    let far = std.f32.max(at.sub(middle.from_).dot(middle.way.normalized()), 0.0)
+    let lean = top.way.normalized().cross(middle.way.normalized()).length()
+    let up = top.from_.sub(middle.from_).length()
+    (up + lean / std.f32.sqrt(std.f32.max(1.0 - lean * lean, 0.0001)) * far) * 2.0 / high
+}
+
+fn Mark.lay(me: Mark, mut sheet: bloodbit.Sheet, stamp: bloodbit.Stamp, tall: f32, point: f32, scale: f32) {
+    let colour = geo.hex(me.pen.colour).nearly_linear()
+    let high = me.size.y + tall * 2.0
+    let fill = geo.clamp(me.pen.fill, 0.0, 0.99)
+    let width = me.pen.width * scale * (if me.pen.dashed { -1.0 } else { 1.0 })
+    if me.form == .Corner {
+        let basis = geo.Basis { x: geo.vec3(me.turn, 0.0, me.lean), y: geo.vec3(0.0, high, 0.0), z: geo.vec3(me.size.x, 0.0, me.size.z) }
+        sheet.lay(stamp, geo.Transform { basis, origin: me.at }, colour, geo.vec4(3.0 + fill, 0.0, 0.0, 0.0))
+        return
+    }
+    let room = (me.pen.width + 2.0) * point * 2.0
+    let size = geo.vec3(me.size.x * 2.0 + room, high, me.size.z * 2.0 + room)
+    let form = match me.form { .Line => 0.0f32, .Ring => 1.0, _ => 2.0 }
+    let (first, second): (f32, f32) = match me.form { .Line => (me.size.z, me.lean), .Ring => (me.size.x, 0.0f32), _ => (me.size.x, me.size.z) }
+    sheet.lay(stamp, geo.placed(me.at, geo.Quat.turned(geo.Vec3.UP, me.turn), size), colour, geo.vec4(form + fill, width, first, second))
+}
+
+impl bloodbit.Part for Marks {
+    fn about() -> bloodbit.About { bloodbit.About { name: "marks", fits: "0.1", asks: "count" } }
+    fn start(mut me: Marks, mut app: bloodbit.App) {
+        let material = app.scene.shader(DRAW)
+        let box = app.scene.geometry(stage.box(geo.Vec3.ONE))
+        me.stamp = .Some(bloodbit.Stamp { shadow: false, ..app.scene.stamp_of(box, material) })
+    }
+    fn after(mut me: Marks, mut app: bloodbit.App) {
+        let stamp = me.stamp ?? { return }
+        let scale = app.menu.ui.screen.size.y / app.size().y
+        for one in me.all {
+            let reach = std.f32.max(std.f32.abs(one.size.x), std.f32.abs(one.size.z))
+            let eye = app.scene.world_position(app.scene.eye)
+            let far = eye.sub(one.at)
+            let point = metres_of_point(app, one.at.sub(far.normalized().scale(reach)))
+            one.lay(mut me.sheet, stamp, me.tall, point, scale)
+        }
+        me.all.clear()
+        app.lay(mut me.sheet)
+    }
+    fn answer(mut me: Marks, mut app: bloodbit.App, words: [str]) -> Option<str> { if words.len() == 1 && words[0] == "count" { .Some("${me.all.len()} marks wait for the picture") } else { .None } }
+}

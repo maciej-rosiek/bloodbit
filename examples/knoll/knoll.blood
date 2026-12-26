@@ -1,0 +1,224 @@
+/// A village in the hills. Drag along the road for a row of houses, draw a free line round a place for a wood, copy what stands there, and move the loud sawmill.
+/// 1 to 5 or Tab choose the tool, M shows the noise and the smoke on the ground, R turns, X drops, Z and Y undo and redo. W, A, S, D move the camera, Q and E turn it, the wheel goes near.
+namespace knoll
+
+@derive(Copy, Eq) enum Tool { Houses, Trees, Wood, Copies, Sawmill }
+const TOOLS: [(Tool, plans.Way, str, bloodbit.Key); 5] = [(.Houses, .Row, "Houses", .One), (.Trees, .Curve, "Trees in a line", .Two), (.Wood, .Outline, "Wood", .Three), (.Copies, .Copy, "Copy", .Four), (.Sawmill, .One, "Move the sawmill", .Five)]
+
+@derive(Copy) struct Shapes { walls: bloodbit.Stamp, roof: bloodbit.Stamp, door: bloodbit.Stamp, trunk: bloodbit.Stamp, crown: bloodbit.Stamp, barn: bloodbit.Stamp, barn_roof: bloodbit.Stamp, chimney: bloodbit.Stamp, logs: bloodbit.Stamp }
+
+struct Knoll {
+    village: orders.Simulation<Village, Order, View>
+    plan: plans.Plan = plans.Plan {}
+    marks: plans.Marks = plans.Marks {}
+    hills: land.Land
+    noise: spread.Sight
+    smoke: spread.Sight
+    /// 0 shows no map, 1 the noise and 2 the smoke.
+    map: u32 = 1
+    tool: u64 = 0
+    solid: Shapes
+    clear: Shapes
+    sheet: bloodbit.Sheet = .{}
+    puffs: bloodbit.Node
+    middle: geo.Vec3 = geo.Vec3 { x: 6.0, y: 0.0, z: 6.0 }
+    away: f32 = 150.0
+    turned: f32 = 0.35
+    buttons: Vec<bloodbit.Control>
+    money: bloodbit.Control
+    news: bloodbit.Control
+}
+
+fn gable(wide: f32, high: f32, long: f32) -> stage.Mesh { build.extrude([geo.vec2(-wide, 0.0), geo.vec2(wide, 0.0), geo.vec2(0.0, high)], long) }
+
+fn shapes(mut scene: bloodbit.Scene, alpha: f32) -> Shapes {
+    let look = bloodbit.Standard { roughness: 0.9, alpha }
+    let logs = stage.Mesh {}
+    for i in 0..6i32 { logs.join(bloodbit.cylinder(0.55, 7.0), geo.placed(geo.vec3((i % 3).to_f32() * 1.15 - 1.15, 0.55 + (i / 3).to_f32() * 1.0, 0.0), geo.Quat.turned(geo.Vec3.RIGHT, geo.PI / 2.0), geo.Vec3.ONE)) }
+    let shadow = alpha == 1.0
+    let meshes: Vec<stage.Mesh> = [
+        bloodbit.box(7.0, 7.0, 6.0), gable(4.1, 3.2, 6.8), bloodbit.box(1.3, 2.3, 0.2), bloodbit.cylinder(0.3, 2.4), bloodbit.cone(1.9, 6.0)
+        bloodbit.box(11.0, 9.0, 15.0), gable(6.2, 4.0, 16.0), bloodbit.box(1.8, 14.0, 1.8), move logs
+    ]
+    let all: Vec<bloodbit.Stamp> = []
+    for mesh in move meshes { all.push(scene.stamp(move mesh, look)) }
+    for i in 0..all.len() { all[i].shadow = shadow }
+    Shapes { walls: all[0], roof: all[1], door: all[2], trunk: all[3], crown: all[4], barn: all[5], barn_roof: all[6], chimney: all[7], logs: all[8] }
+}
+
+const WALLS: [u32; 4] = [0xf0e4cc, 0xe6cfb0, 0xd6e0e2, 0xefd9d0]
+const LEAVES: [u32; 3] = [0x3c6a3a, 0x4a7a40, 0x35603c]
+const ROOFS: [u32; 3] = [0xa8543c, 0x8c4a3a, 0x6a5a58]
+
+/// One thing in its colours, or all of it in one colour as a plan.
+fn lay(mut sheet: bloodbit.Sheet, with_: Shapes, kind: Kind, at: geo.Vec3, turn: f32, number: u64, plan: Option<u32> = Option.None) {
+    let round = geo.Quat.turned(geo.Vec3.UP, turn)
+    let parts: Vec<(bloodbit.Stamp, geo.Vec3, u32)> = []
+    match kind {
+        .House => {
+            parts.push((with_.walls, geo.vec3(0.0, 0.8, 0.0), WALLS[number % 4]))
+            parts.push((with_.roof, geo.vec3(0.0, 4.2, 0.0), ROOFS[number % 3]))
+            parts.push((with_.door, geo.vec3(1.0, 1.2, -3.0), 0x5a4030))
+        }
+        .Tree => {
+            let size = 0.8 + (number * 7 % 10).to_f32() * 0.06
+            sheet.put(with_.trunk, at: at.add(.{ y: 1.0 }), turn: round, colour: plan ?? 0x6a4c34)
+            sheet.put(with_.crown, at: at.add(.{ y: 1.2 + 3.4 * size }), turn: round, size: geo.vec3(size, size, size), colour: plan ?? LEAVES[number % 3])
+        }
+        .Mill => {
+            parts.push((with_.barn, geo.vec3(0.0, 1.5, 0.0), 0x8a5a3c))
+            parts.push((with_.barn_roof, geo.vec3(0.0, 5.9, 0.0), 0x4e4a50))
+            parts.push((with_.chimney, geo.vec3(3.4, 6.0, 4.6), 0x9a5648))
+            parts.push((with_.logs, geo.vec3(-8.0, 0.0, 1.0), 0xb08858))
+        }
+    }
+    for (stamp, place, colour) in parts { sheet.put(stamp, at: at.add(round.apply(place)), turn: round, colour: plan ?? colour) }
+}
+
+fn new_hills(mut scene: bloodbit.Scene) -> land.Land {
+    let hills = land.Land.new(mut scene, land.Field.new(241, 241, WIDE / 240.0, ground), [land.Paint { colour: 0x6e9150 }, land.Paint { colour: 0xb9a284 }, land.Paint { colour: 0x8b8478 }, land.Paint { colour: 0x88a058 }])
+    hills.cover(mut scene, { spot =>
+        let way = geo.smooth_step(5.4, 2.6, from_road(spot.x, spot.z))
+        let rock = geo.smooth_step(0.6, 0.85, spot.slope) * (1.0 - way)
+        let dry = geo.Noise { seed: 2, wide: 30.0, layers: 3 }.flat(spot.x, spot.z) * (1.0 - way) * (1.0 - rock)
+        [(1.0 - way) * (1.0 - rock) - dry, way, rock, dry]
+    })
+    hills
+}
+
+fn on(x: f32, z: f32) -> geo.Vec3 { geo.vec3(x, ground(x, z), z) }
+
+impl bloodbit.Game for Knoll {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Knoll", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Knoll {
+        app.hints(true, way: "Move the camera")
+        app.action("tool", "Next tool", keys: [.Tab], pad: [.North])
+        app.action("map", "Map", keys: [.M], pad: [.West])
+        app.action("undo", "Undo", keys: [.Z], pad: [.LeftShoulder])
+        app.action("redo", "", keys: [.Y], pad: [.Right])
+        app.scene.camera(angle: 42.0, near: 1.0, far: 1500.0)
+        app.scene.sun(at: .{ x: 60.0, y: 80.0, z: 30.0 }, colour: 0xfff0d8, energy: 1.7, reach: 420.0)
+        app.scene.fog = .Some(.{ colour: 0xc4d4e0, density: 0.0008 })
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        let village = Village.new()
+        let noise = spread.Sight.new(mut app, village.noise, .{ words: "Noise", unit: "dB", to: 100.0 }, ground)
+        let smoke = spread.Sight.new(mut app, village.smoke, .{ words: "Smoke", unit: "mg", to: 60.0, colours: spread.BLUE_TO_YELLOW.to_vec() }, ground)
+        let panel = app.menu.panel(.TopLeft)
+        let (money, news) = (app.menu.label(panel, ""), app.menu.text(panel, " ", 330.0))
+        let tools = app.menu.panel(.Left)
+        let me = Knoll {
+            hills: new_hills(mut app.scene)
+            noise: move noise, smoke: move smoke
+            solid: shapes(mut app.scene, 1.0), clear: shapes(mut app.scene, 0.7)
+            puffs: app.scene.particles(rate: 9.0, early: 12.0, life: 7.0, speed: 4.0, angle: 0.15, pull: .{ x: 0.5, y: 0.1 }, size: 1.6, size_end: 7.0, colour: 0x7e7a78, alpha: 0.5)
+            buttons: [app.menu.button(tools, words) for (_, _, words, _) in TOOLS]
+            money, news, village: orders.Simulation.new<Village, Order, View>(move village, EACH)
+        }
+        me.plan.open(mut app)
+        me.choose(mut app, 0)
+        me
+    }
+
+    fn job(box: u64) { let _ = orders.job<Village, Order, View>(box) }
+    fn parts(mut me: Knoll, mut app: bloodbit.App, mut call: bloodbit.Call) {
+        call.part(mut me.village, mut app)
+        call.part(mut me.hills, mut app)
+        call.part(mut me.marks, mut app)
+    }
+
+    fn turn(mut me: Knoll, mut app: bloodbit.App) {
+        me.look(mut app)
+        for i in 0..TOOLS.len() { if app.input.pressed(TOOLS[i].3) || app.menu.clicked(me.buttons[i]) { me.choose(mut app, i) } }
+        if app.input.did("tool") { me.choose(mut app, (me.tool + 1) % TOOLS.len()) }
+        if app.input.did("map") { me.map = (me.map + 1) % 3 }
+        if app.input.did("undo") { me.village.undo() }
+        if app.input.did("redo") { me.village.redo() }
+        for told in me.village.news() { app.menu.say(me.news, told.offer.words(match told.kind { .Do => "Done", .Undo => "Undone", .Redo => "Done again" })) }
+        let done = me.plan.turn(mut app, ground)
+        if done is .Some(spots) { me.village.give_row(me.orders_of(spots), true) }
+        me.village.ask(me.orders_of(me.plan.spots))
+        me.draw(mut app)
+    }
+
+    fn promises(me: Knoll, app: bloodbit.App, mut told: bloodbit.Promises) { let _ = me.village.look { village => told.between("the money is never below nothing", village.money.to_f32(), 0.0, 1.0e12) } }
+}
+
+fn Knoll.look(mut me: Knoll, mut app: bloodbit.App) {
+    let way = app.input.way()
+    me.turned += app.input.axis(.E, .Q) * app.seconds
+    me.away = geo.clamp(me.away * std.f32.pow(0.9, app.input.wheel), 40.0, 320.0)
+    let turn = geo.Quat.turned(geo.Vec3.UP, me.turned)
+    let to = me.middle.add(turn.apply(geo.vec3(way.x, 0.0, -way.y)).scale(me.away * 0.6 * app.seconds))
+    me.middle = on(geo.clamp(to.x, -HALF, HALF), geo.clamp(to.z, -HALF, HALF))
+    app.scene.move_to(app.scene.eye, me.middle.add(turn.apply(geo.vec3(0.0, 0.62, 0.78)).scale(me.away)))
+    app.scene.look_at(app.scene.eye, me.middle)
+}
+
+fn Knoll.choose(mut me: Knoll, mut app: bloodbit.App, tool: u64) {
+    me.tool = tool
+    me.plan.start(TOOLS[tool].1)
+    me.plan.facing = 0.0
+    me.plan.wide = match TOOLS[tool].0 { .Houses | .Copies => 12.0, .Sawmill => 18.0, _ => 5.0 }
+    me.plan.long = me.plan.wide
+    let road = build.curve([geo.vec3(x.to_f32() * 6.0 - HALF, 0.0, road_z(x.to_f32() * 6.0 - HALF)) for x in 0..81u32])
+    me.plan.snaps = if TOOLS[tool].0 == .Houses { [.Line { line: move road, beside: BESIDE, near: 22.0 }, .Neighbour { wide: 12.0, long: 12.0, near: 5.0 }] } else { [] }
+    for i in 0..me.buttons.len() { app.menu.letters(me.buttons[i], 16, if i == tool { 0xffc850 } else { 0xffffff }) }
+}
+
+fn Knoll.orders_of(me: Knoll, spots: [plans.Spot]) -> Vec<Order> {
+    if TOOLS[me.tool].0 == .Sawmill {
+        let mill = 0u64
+        me.village.see { _, new, _ => for one in new.things { if one.kind == .Mill { mill = one.number } } }
+        return [move_to(mill, spot.at.x, spot.at.z, spot.turn) for spot in spots]
+    }
+    [put(me.kind_of(spot), spot.at.x, spot.at.z, spot.turn) for spot in spots]
+}
+
+fn Knoll.kind_of(me: Knoll, spot: plans.Spot) -> Kind { match TOOLS[me.tool].0 { .Houses => .House, .Copies => if spot.kind == 0 { .House } else { .Tree }, .Sawmill => .Mill, _ => .Tree } }
+
+fn show_maps(village: orders.Simulation<Village, Order, View>, map: u32, at: Option<geo.Vec3>, mut noise: spread.Sight, mut smoke: spread.Sight, mut app: bloodbit.App) {
+    village.see { _, new, _ =>
+        if map == 1 { noise.show(mut app, new.noise, at) } else { noise.hide(mut app) }
+        if map == 2 { smoke.show(mut app, new.smoke, at) } else { smoke.hide(mut app) }
+    }
+}
+
+fn Knoll.draw(mut me: Knoll, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let offer = me.village.offer() ?? orders.Offer {}
+    let (solid, clear) = (me.solid, me.clear)
+    let there: Vec<plans.Spot> = []
+    let (coins, rent, mill) = (0i64, 0.0f32, geo.Vec3.ZERO)
+    let marks = std.mem.replace(mut me.marks, plans.Marks {})
+    me.village.see { _, new, _ =>
+        coins = new.money
+        rent = new.rent
+        for one in new.things {
+            let at = on(one.x, one.z)
+            lay(mut sheet, solid, one.kind, at, one.turn, one.number, if offer.gone.contains(one.number) { .Some(plans.NOT) } else { .None })
+            if one.kind == .Mill { mill = at.add(geo.Quat.turned(geo.Vec3.UP, one.turn).apply(geo.vec3(3.4, 13.4, 4.6))) } else { there.push(.{ at, turn: one.turn, kind: if one.kind == .House { 0 } else { 1 } }) }
+            if offer.gone.contains(one.number) { marks.ring(at, 2.4, .{ colour: plans.NOT, width: 2.0, fill: 0.35 }) }
+        }
+    }
+    show_maps(me.village, me.map, me.plan.at, mut me.noise, mut me.smoke, mut app)
+    app.scene.move_to(me.puffs, mill)
+    me.plan.there = move there
+    let good = offer.why == ""
+    for i in 0..me.plan.spots.len() {
+        let spot = me.plan.spots[i]
+        let kind = me.kind_of(spot)
+        lay(mut sheet, clear, kind, spot.at, spot.turn, 0, .Some(if offer.fits.get(i) ?? good { plans.FITS } else { plans.NOT }))
+        if kind == .Mill { marks.ring(spot.at, REACH, .{ colour: 0xffffff, dashed: true }); marks.ring(spot.at, REACH * (1.0 - LOUD / 100.0), .{ colour: plans.NOT, dashed: true }) }
+    }
+    me.plan.mark(mut marks, .{ colour: 0xffffff, fill: 0.15 })
+    me.marks = move marks
+    let few = [fit for fit in offer.fits if fit].len()
+    let words = if me.plan.spots.len() == 0 { "" } else if good { offer.words("${few}") } else if few > 0 { "$few of ${offer.fits.len()}, price ${offer.price.to_i64()}. The others: ${offer.why}" } else { offer.words("") }
+    me.plan.say(mut app, words)
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    app.menu.say(me.money, "Money $coins   rent ${std.f32.round(rent).to_i64()} each second")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Knoll>() } }

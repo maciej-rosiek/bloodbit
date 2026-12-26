@@ -1,0 +1,82 @@
+namespace plans
+
+fn flat(x: f32, z: f32) -> f32 { 0.0 }
+fn p(x: f32, z: f32) -> geo.Vec3 { geo.vec3(x, 0.0, z) }
+
+/// Presses at a place, goes to the other ones and lets go.
+fn drag(mut plan: Plan, places: [geo.Vec3]) -> Option<Vec<Spot>> {
+    if plan.feel(.{ at: .Some(places[0]), began: true, held: true }, flat) is .Some(spots) { return .Some(spots) }
+    for at in places { let _ = plan.feel(.{ at: .Some(at), held: true }, flat) }
+    plan.feel(.{ at: .Some(places[places.len() - 1]), ended: true }, flat)
+}
+fn click(mut plan: Plan, at: geo.Vec3) -> Option<Vec<Spot>> { drag(mut plan, [at]) }
+
+test "a click builds one, and a drag from there turns it" {
+    let plan = Plan {}
+    assert click(mut plan, p(3.0, 4.0)) == .Some([Spot { at: p(3.0, 4.0) }])
+    let turned = drag(mut plan, [p(0.0, 0.0), p(9.0, 0.0)]) ?? []
+    assert turned.len() == 1 && std.f32.abs(turned[0].turn + geo.PI / 2.0) < 0.001
+    let _ = plan.feel(.{ at: .Some(p(0.0, 0.0)), turns: 2 }, flat)
+    assert std.f32.abs(plan.facing + geo.PI / 4.0) < 0.001
+}
+
+test "a row along a road stands beside it and looks at it" {
+    let road = build.curve([p(-50.0, 0.0), p(50.0, 0.0)])
+    let plan = Plan { way: .Row, wide: 10.0, snaps: [.Line { line: move road, beside: 7.0, near: 12.0 }] }
+    let houses = drag(mut plan, [p(-20.0, 5.0), p(21.0, 9.0)]) ?? []
+    assert houses.len() == 5
+    for i in 0..5 { assert metres(houses[i].at, p(-20.0 + i.to_f32() * 10.0, 7.0)) < 0.01 && std.f32.abs(houses[i].turn) < 0.001 }
+    let other = drag(mut plan, [p(20.0, -5.0), p(9.0, -9.0)]) ?? []
+    assert other.len() == 2 && std.f32.abs(std.f32.abs(other[0].turn) - geo.PI) < 0.001 && other[1].at.z < -6.9
+}
+
+test "an area on squares has one in each, and an outline only what is inside" {
+    let plan = Plan { way: .Area, wide: 4.0, long: 4.0, snaps: [.Squares { cell: 4.0 }] }
+    let field = drag(mut plan, [p(1.0, 1.0), p(17.0, 9.0)]) ?? []
+    assert field.len() == 8
+    for one in field { assert geo.wrap(one.at.x, 4.0) == 2.0 }
+    plan.start(.Outline)
+    plan.snaps = []
+    for at in [p(0.0, 0.0), p(20.0, 0.0), p(0.0, 20.0)] { assert click(mut plan, at).is_none() }
+    let wood = click(mut plan, p(0.5, 0.5)) ?? []
+    assert wood.len() >= 8 && wood.len() <= 15
+    for one in wood { assert one.at.x + one.at.z <= 20.0 }
+}
+
+test "a curve goes through its clicks, and one more on the last place ends it" {
+    let plan = Plan { way: .Curve, wide: 5.0 }
+    for at in [p(0.0, 0.0), p(20.0, 10.0), p(40.0, 0.0)] { assert click(mut plan, at).is_none() }
+    assert plan.draws()
+    let trees = click(mut plan, p(40.0, 0.5)) ?? []
+    assert trees.len() >= 9 && metres(trees[0].at, p(0.0, 0.0)) < 0.01
+    assert !plan.draws()
+}
+
+test "copies keep their kinds and turn together" {
+    let plan = Plan { way: .Copy, step: geo.PI / 2.0, there: [Spot { at: p(-5.0, 0.0), kind: 3 }, Spot { at: p(5.0, 0.0), kind: 4 }, Spot { at: p(50.0, 0.0) }] }
+    assert drag(mut plan, [p(-10.0, -10.0), p(10.0, 10.0)]).is_none()
+    let _ = plan.feel(.{ at: .Some(p(0.0, 0.0)), turns: 1 }, flat)
+    assert (click(mut plan, p(100.0, 0.0)) ?? []).len() == 2
+    plan.start(.Copy)
+    assert drag(mut plan, [p(-10.0, -10.0), p(10.0, 10.0)]).is_none()
+    let _ = plan.feel(.{ at: .Some(p(100.0, 0.0)), turns: 1 }, flat)
+    assert plan.spots.len() == 2 && plan.spots[0].kind == 3 && metres(plan.spots[0].at, p(100.0, 5.0)) < 0.01
+    assert (plan.feel(.{ at: .Some(p(100.0, 0.0)), began: true, held: true }, flat) ?? []).len() == 2
+}
+
+test "a neighbour pulls, and a finger must say yes" {
+    let plan = Plan { snaps: [.Neighbour { wide: 6.0, long: 8.0, near: 4.0 }], there: [Spot { at: p(0.0, 0.0) }] }
+    let _ = plan.feel(.{ at: .Some(p(7.0, 1.0)) }, flat)
+    assert plan.spots == [Spot { at: p(6.0, 0.0) }]
+    let _ = plan.feel(.{ at: .Some(p(7.0, 1.0)), began: true, held: true, waits: true }, flat)
+    assert plan.feel(.{ at: .Some(p(7.0, 1.0)), ended: true, waits: true }, flat).is_none() && plan.asks()
+    assert plan.feel(.{ yes: true, waits: true }, flat) == .Some([Spot { at: p(6.0, 0.0) }])
+    assert !plan.asks()
+}
+
+fn hill(x: f32, z: f32) -> f32 { 10.0 - std.f32.abs(x) * 0.5 }
+
+test "the ground is found on a hill" {
+    let at = meets_ground(geo.Ray { from_: geo.vec3(40.0, 30.0, 0.0), way: geo.vec3(-1.0, -0.6, 0.0) }, hill) ?? geo.Vec3.ZERO
+    assert std.f32.abs(at.y - hill(at.x, at.z)) < 0.001 && std.f32.abs(30.0 - 0.6 * (40.0 - at.x) - at.y) < 0.01
+}

@@ -1,0 +1,197 @@
+/// The village as plain data: what stands where, the money, and the maps of noise and smoke. It knows nothing of the picture.
+namespace knoll
+
+pub const WIDE: f32 = 480.0
+const HALF: f32 = WIDE * 0.5
+pub const BESIDE: f32 = 12.0
+const HOUSE: i64 = 100
+const TREE: i64 = 4
+const MOVE: i64 = 50
+/// A house pays nothing when it is louder than this.
+pub const LOUD: f32 = 45.0
+pub const REACH: f32 = 90.0
+const EACH: f32 = 0.1
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Kind { House, Tree, Mill }
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Thing { pub number: u64 = 0, pub kind: Kind = Kind.Tree, pub x: f32 = 0.0, pub z: f32 = 0.0, pub turn: f32 = 0.0 }
+
+/// `Take` with all the money and the trees that fell is how `Put` is undone.
+@derive(papers.Kept, Eq, std.Show) pub enum Order { Put { thing: Thing, price: i64, back: Vec<Thing> }, Take { number: u64, price: i64, back: Vec<Thing> }, Move { number: u64, x: f32, z: f32, turn: f32, price: i64, back: Vec<Thing>, fells: bool } }
+
+@derive(papers.Kept) pub struct Village {
+    pub things: Vec<Thing> = []
+    last: u64 = 0
+    pub money: i64 = 2000
+    /// Cents that the houses paid since the last whole coin.
+    cents: i64 = 0
+    pub noise: spread.Grid
+    pub smoke: spread.Grid
+}
+
+pub struct View { pub things: Vec<Thing>, pub money: i64, pub rent: f32, pub noise: spread.Grid, pub smoke: spread.Grid }
+
+/// The middle of the road at a place along x.
+pub fn road_z(x: f32) -> f32 { 34.0 * std.f32.sin(x / 62.0) + 14.0 * std.f32.sin(x / 27.0 + 1.0) }
+fn from_road(x: f32, z: f32) -> f32 { let lean = (road_z(x + 1.0) - road_z(x - 1.0)) * 0.5; std.f32.abs(z - road_z(x)) / std.f32.sqrt(1.0 + lean * lean) }
+
+/// The hills, which are low beside the road.
+pub fn ground(x: f32, z: f32) -> f32 {
+    let hills = geo.Noise { seed: 5, wide: 130.0, layers: 4 }.flat(x, z)
+    let soft = geo.Noise { seed: 9, wide: 160.0, layers: 1 }.flat(x, road_z(x)) * 14.0
+    soft + (hills * 46.0 - 14.0) * geo.smooth_step(14.0, 120.0, from_road(x, z))
+}
+fn steep(x: f32, z: f32) -> f32 { let (a, b) = (ground(x + 3.0, z) - ground(x - 3.0, z), ground(x, z + 3.0) - ground(x, z - 3.0)); std.f32.sqrt(a * a + b * b) / 6.0 }
+
+pub fn Village.new() -> Village {
+    let me = Village { noise: spread.Grid.new(120, 120, 4.0), smoke: spread.Grid.flowing(120, 120, 4.0, 0.7, 0.012) }
+    let place = geo.Chance.new(3)
+    let wood = geo.Noise { seed: 21, wide: 70.0, layers: 2 }
+    for _ in 0..2600 {
+        let (x, z) = ((place.single() - 0.5) * (WIDE - 16.0), (place.single() - 0.5) * (WIDE - 16.0))
+        if from_road(x, z) > 9.0 && wood.flat(x, z) > 0.52 + 0.3 * geo.smooth_step(60.0, 12.0, from_road(x, z)) { me.stand(.{ x, z, turn: place.single() * 6.28 }) }
+    }
+    let x = 52.0f32
+    me.stand(.{ kind: .Mill, x, z: road_z(x) - 34.0, turn: 0.4 })
+    me
+}
+
+fn Village.stand(mut me: Village, thing: Thing) -> u64 {
+    let one = thing
+    if one.number == 0 { me.last += 1; one.number = me.last }
+    me.things.push(one)
+    me.hum(one)
+    one.number
+}
+
+/// A sawmill is loud and smokes; the leaves of a tree hold nothing back.
+fn Village.hum(mut me: Village, thing: Thing) {
+    if thing.kind == .Mill {
+        me.noise.put(thing.number, .{ x: thing.x, z: thing.z, strength: 100.0, reach: REACH })
+        me.smoke.put(thing.number, .{ x: thing.x, z: thing.z, strength: 40.0 })
+    }
+    if thing.kind == .House { me.noise.put(thing.number, .{ x: thing.x, z: thing.z, strength: 6.0, reach: 24.0 }) }
+}
+
+fn Village.find(me: Village, number: u64) -> Option<u64> { for i in 0..me.things.len() { if me.things[i].number == number { return .Some(i) } }; .None }
+
+fn half(kind: Kind) -> f32 { match kind { .House => 5.0, .Tree => 1.0, .Mill => 9.0 } }
+
+/// Why a thing cannot stand there, or which trees fall for it.
+fn Village.room(me: Village, thing: Thing) -> orders.Offer {
+    if std.f32.abs(thing.x) > HALF - 12.0 || std.f32.abs(thing.z) > HALF - 12.0 { return orders.Offer.no("this is the end of the land") }
+    if from_road(thing.x, thing.z) < 3.5 + half(thing.kind) { return orders.Offer.no("the road is here") }
+    if thing.kind != .Tree && steep(thing.x, thing.z) > 0.42 { return orders.Offer.no("the hill is too steep") }
+    let offer = orders.Offer {}
+    for one in me.things {
+        let (a, b) = (one.x - thing.x, one.z - thing.z)
+        let near = half(one.kind) + half(thing.kind)
+        if one.number == thing.number || a * a + b * b >= near * near * 0.9 { continue }
+        if one.kind == .Tree && thing.kind != .Tree { offer.gone.push(one.number) } else { return orders.Offer.no(match one.kind { .House => "a house stands here", .Tree => "a tree stands here", .Mill => "the sawmill stands here" }) }
+    }
+    if offer.gone.len() > 0 { offer.removes.push(if offer.gone.len() == 1 { "a tree" } else { "${offer.gone.len()} trees" }) }
+    offer
+}
+
+fn Village.fell(mut me: Village, numbers: [u64]) -> Vec<Thing> {
+    let gone = [one for one in me.things if numbers.to_vec().contains(one.number)]
+    let all = numbers.to_vec()
+    if all.len() > 0 { me.things.retain({ (one: Thing) -> bool => !all.contains(one.number) }) }
+    gone
+}
+
+pub fn price(kind: Kind) -> i64 { match kind { .House => HOUSE, .Tree => TREE, .Mill => 0 } }
+pub fn put(kind: Kind, x: f32, z: f32, turn: f32) -> Order { .Put { thing: .{ kind, x, z, turn }, price: price(kind), back: [] } }
+pub fn move_to(number: u64, x: f32, z: f32, turn: f32) -> Order { .Move { number, x, z, turn, price: MOVE, back: [], fells: true } }
+
+/// What a house pays in a step, in cents: all in silence, nothing where it is loud.
+fn Village.rent(me: Village, one: Thing) -> i64 {
+    if one.kind != .House { return 0 }
+    let bad = me.noise.at(one.x, one.z) / LOUD + me.smoke.at(one.x, one.z) / 60.0
+    (geo.clamp(1.2 - bad, 0.0, 1.0) * 20.0).to_i64()
+}
+
+fn Village.poor(me: Village, price: i64) -> bool { price > 0 && me.money < price }
+
+impl orders.World<Order, View> for Village {
+    fn step(mut me: Village, number: u64) {
+        let _ = me.smoke.step()
+        for one in me.things { me.cents += me.rent(one) }
+        me.money += me.cents / 100
+        me.cents = me.cents % 100
+    }
+
+    fn ask(me: Village, order: Order) -> orders.Offer {
+        match order {
+            .Put { thing, price, .. } => {
+                let offer = me.room(thing)
+                if offer.why == "" && me.poor(price) { return orders.Offer.no("it costs $price, and there are only ${me.money}") }
+                offer.price = price.to_f64()
+                offer
+            }
+            .Take { number, price, .. } => if me.find(number) is .Some(i) { if me.things[i].kind == .Mill { orders.Offer.no("the village needs its sawmill") } else { orders.Offer { price: -price.to_f64(), gone: [number], removes: [if me.things[i].kind == .House { "a house" } else { "a tree" }] } } } else { orders.Offer.no("nothing stands here", true) }
+            .Move { number, x, z, price, .. } => {
+                let i = me.find(number) ?? { return orders.Offer.no("nothing stands here", true) }
+                let offer = me.room(Thing { x, z, ..me.things[i] })
+                if offer.why == "" && me.poor(price) { return orders.Offer.no("it costs $price, and there are only ${me.money}") }
+                offer.price = price.to_f64()
+                offer
+            }
+        }
+    }
+
+    fn obey(mut me: Village, order: Order) -> Order {
+        match order {
+            .Put { thing, price, back } => {
+                me.money -= price
+                let fallen = me.fell(me.room(thing).gone)
+                for one in back { let _ = me.stand(one) }
+                let number = me.stand(thing)
+                .Take { number, price, back: move fallen }
+            }
+            .Take { number, price, back } => {
+                me.money += price
+                let gone = me.fell([number])
+                let _ = me.noise.take(number)
+                for one in back { let _ = me.stand(one) }
+                .Put { thing: gone[0], price, back: [] }
+            }
+            .Move { number, x, z, turn, price, back, fells } => {
+                me.money -= price
+                let i = me.find(number) ?? 0
+                let old = me.things[i]
+                let new = Thing { x, z, turn, ..old }
+                let fallen = if fells { me.fell(me.room(new).gone) } else { [] }
+                for one in back { let _ = me.stand(one) }
+                let place = me.find(number) ?? 0
+                me.things[place] = new
+                me.hum(new)
+                .Move { number, x: old.x, z: old.z, turn: old.turn, price: -price, back: move fallen, fells: !fells }
+            }
+        }
+    }
+
+    fn show(me: Village) -> View {
+        let rent = 0i64
+        for one in me.things { rent += me.rent(one) }
+        View { things: me.things.clone(), money: me.money, rent: rent.to_f32() / 100.0 / EACH, noise: me.noise.clone(), smoke: me.smoke.clone() }
+    }
+
+    fn values(me: Village) -> Vec<(str, f64)> {
+        let houses = 0u32
+        for one in me.things { if one.kind == .House { houses += 1 } }
+        [("money", me.money.to_f64()), ("houses", houses.to_f64()), ("smoke", me.smoke.whole())]
+    }
+
+    fn order(words: [str]) -> Option<Order> {
+        if words.len() < 3 { return .None }
+        let (x, z) = (std.num.parse_f32(words[1]) ?? { return .None }, std.num.parse_f32(words[2]) ?? { return .None })
+        let turn = if words.len() > 3 { std.num.parse_f32(words[3]) ?? 0.0 } else { 0.0 }
+        match words[0] { "house" => .Some(put(.House, x, z, turn)), "tree" => .Some(put(.Tree, x, z, turn)), _ => .None }
+    }
+
+    fn tell(me: Village, words: [str]) -> Option<str> {
+        if words.len() == 0 { return .None }
+        let rest = words[1..words.len()]
+        match words[0] { "noise" => me.noise.tell(rest), "smoke" => me.smoke.tell(rest), _ => .None }
+    }
+}

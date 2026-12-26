@@ -15,6 +15,8 @@ pub trait World<O, V> {
     fn values(me: Self) -> Vec<(str, f64)> { [] }
     /// An order from the words of an agent: `tools/bit GAME "orders give build 3 4"`.
     fn order(words: [str]) -> Option<O> { .None }
+    /// What an agent wants to know of the world: `tools/bit GAME "orders tell noise place 12 40"`.
+    fn tell(me: Self, words: [str]) -> Option<str> { .None }
 }
 
 /// The answer to an order that is not given yet. An empty `why` says that it is possible.
@@ -23,6 +25,10 @@ pub trait World<O, V> {
     /// What goes away with it, in words.
     pub removes: Vec<str> = []
     pub why: str = ""
+    /// The numbers of the things that go away with it, so that the game can mark them. The game chooses the numbers.
+    pub gone: Vec<u64> = []
+    /// For a row: which of its orders fit.
+    pub fits: Vec<bool> = []
     /// It will never be possible again, so `undo` forgets it.
     pub never: bool = false
 }
@@ -34,8 +40,8 @@ pub fn Offer.no(why: str, never: bool = false) -> Offer { Offer { why: why.clone
 /// What came of a wish: the offer that was taken, or the reason why nothing happened.
 @derive(std.Show) pub struct Told { pub number: u64, pub kind: Kind, pub step: u64, pub offer: Offer }
 
-/// A wish of the player, and the step at which the world hears it. An undo has no orders.
-struct Wish<O> { number: u64 = 0, step: u64 = 0, kind: Kind = Kind.Do, row: Vec<O> = [] }
+/// A wish of the player, and the step at which the world hears it. An undo has no orders. `loose`: what fits of the row is enough.
+struct Wish<O> { number: u64 = 0, step: u64 = 0, kind: Kind = Kind.Do, row: Vec<O> = [], loose: bool = false }
 
 /// What was done and can be undone, the newest last.
 struct History<O> { done: Vec<Vec<O>> = [], undone: Vec<Vec<O>> = [] }
@@ -43,34 +49,41 @@ struct History<O> { done: Vec<Vec<O>> = [], undone: Vec<Vec<O>> = [] }
 /// So many wishes can be undone.
 const MOST_UNDO: u64 = 200
 
-/// Does all orders of a row, or none of them. It gives the orders that take them back.
+/// Does the orders of a row that fit, and gives the orders that take them back. `why` is the first reason against one of them.
 fn do_row<O, V, W: World<O, V>>(mut world: W, row: Vec<O>) -> (Vec<O>, Offer) {
     let back: Vec<O> = []
     let whole = Offer {}
     for one in row {
         let offer = World.ask<W>(world, one)
-        if offer.why != "" { take_back<O, V, W>(mut world, back); return ([], offer) }
+        whole.fits.push(offer.why == "")
+        if offer.why != "" {
+            if whole.why == "" { whole.why = offer.why.clone(); whole.never = offer.never }
+            continue
+        }
         whole.price += offer.price
         for name in offer.removes { whole.removes.push(name.clone()) }
+        for number in offer.gone { whole.gone.push(number) }
         back.push(World.obey<W>(mut world, one))
     }
     back.reverse()
     (move back, whole)
 }
 
-fn take_back<O, V, W: World<O, V>>(mut world: W, back: Vec<O>) { for i in 0..back.len() { let _ = World.obey<W>(mut world, back[back.len() - 1 - i]) } }
+fn take_back<O, V, W: World<O, V>>(mut world: W, back: Vec<O>) { for one in back { let _ = World.obey<W>(mut world, one) } }
 
 fn ask_row<O, V, W: World<O, V>>(mut world: W, row: Vec<O>) -> Offer {
-    if row.len() == 1 { return World.ask<W>(world, row[0]) }
+    if row.len() == 1 { let offer = World.ask<W>(world, row[0]); offer.fits = [offer.why == ""]; return offer }
     let (back, offer) = do_row<O, V, W>(mut world, row)
-    for one in back { let _ = World.obey<W>(mut world, one) }
+    take_back<O, V, W>(mut world, back)
     offer
 }
 
 fn History.take<O, V, W: World<O, V>>(mut me: History<O>, mut world: W, wish: Wish<O>) -> Offer {
     if wish.kind == .Do {
         let (back, offer) = do_row<O, V, W>(mut world, wish.row)
-        if offer.why != "" { return offer }
+        if back.len() == 0 { return offer }
+        if offer.why != "" && !wish.loose { take_back<O, V, W>(mut world, back); return offer }
+        offer.why = ""
         me.undone = []
         me.remember(move back)
         return offer
@@ -78,6 +91,7 @@ fn History.take<O, V, W: World<O, V>>(mut me: History<O>, mut world: W, wish: Wi
     let row = if wish.kind == .Undo { me.done.pop() ?? { return Offer.no("there is nothing to undo") } } else { me.undone.pop() ?? { return Offer.no("there is nothing to redo") } }
     let (back, offer) = do_row<O, V, W>(mut world, row)
     if offer.why != "" {
+        take_back<O, V, W>(mut world, back)
         if !offer.never { if wish.kind == .Undo { me.done.push(move row) } else { me.undone.push(move row) } }
         return offer
     }
