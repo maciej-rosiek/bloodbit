@@ -1,4 +1,4 @@
-# bloodbit
+# <img src="packages/bit/site/drop.svg" height="32" alt=""> bloodbit
 
 **Tell an agent what game you want. It writes the game, plays it, looks at the picture and repairs what is wrong.**
 
