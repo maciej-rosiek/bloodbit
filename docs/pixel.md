@@ -105,6 +105,20 @@ screen.shape(space.sight(eye, layers: 1), 0xfff0a0, 0.3)                  // the
 The bodies that the eye and the place are in hide nothing, and a platform with `one_way` hides nobody. For fog, light the hero with a far `screen.light` between walls and call
 `screen.dark`; paint other people only when `space.sees` finds them, as `examples/sneak` does.
 
+## Ways round walls
+
+```blood
+let floor = flat.floor(MAP, 16.0, "#", 5.0)                              // the lines, the size of a square, the walls, and the radius of the body
+let route = flat.Route { path: floor.path(at, goal) }                     // the shortest way, with room for the body at each corner; empty when there is none
+space.set_speed(guard, route.way(space.at(guard)).scale(58.0), 0.0)       // in each turn; the way is zero at the end
+let flow = floor.flow([goal]); floor.along(flow, at); floor.far(flow, at) // many with one goal: one flow for all
+floor.set(5, 3, 0)                                                        // a door shuts: 0 is a wall, 1 good, more is slower
+floor.near(at); floor.clear(at, goal); floor.cost(5, 3)                   // the nearest free place, whether one can go straight, what a square costs
+```
+
+The radius is at most half of a square, so a body fits through each gap of one square. `flat.floor_of(costs, across, size, radius)` takes numbers in place of letters. After `set` make flows new; a known path
+stays as it was, so ask for a new one. The guards of `examples/sneak` hunt this way. It is the package `ways` ([ways.md](ways.md)) for a map seen from above.
+
 ## Soft light
 
 `light` and `dark` make the look of an old screen: circles of light with hard shadows. `lamp`, `glow` and `radiance` make light that goes from each place to each other one, as in a true room:

@@ -25,7 +25,7 @@ const FLOORS: i32 = 16
 @derive(Copy, Eq) struct Plate { x: i32, z: i32, end_x: i32, end_z: i32, cost: u32, first: u32 = 0, end: u32 = 0 }
 
 /// The squares through which one goes from one plate to the next: the ends of the border, as one sees them who goes through.
-@derive(Copy, Eq) struct Door { to: u32, right: geo.Vec2, left: geo.Vec2 }
+@derive(Copy, Eq) struct Door { to: u32, side: u64, right: geo.Vec2, left: geo.Vec2 }
 
 /// `version` grows when `refresh` finds other squares here, so that numbers of the old squares are not used for the new ones.
 struct Chunk { version: u32 = 0, columns: Vec<u32> = [], cells: Vec<Cell> = [], plates: Vec<Plate> = [], doors: Vec<Door> = [] }
@@ -57,19 +57,27 @@ pub fn Map.of(space: bump.Space, area: geo.Aabb, person: Person = Person {}) -> 
 pub fn Map.flat(costs: [u8], wide: i32, cell: f32 = 1.0) -> Map {
     let deep = costs.len().to_i32() / wide
     let map = blank(Person { cell }, geo.Aabb { at: geo.Vec3.ZERO, size: geo.vec3(wide.to_f32() * cell, 1.0, deep.to_f32() * cell) })
-    for i in 0..map.chunks.len() {
-        let chunk = Chunk {}
-        for (x, z) in map.squares(i) {
-            chunk.columns.push(chunk.cells.len().to_u32())
-            if x >= wide || z >= deep { continue }
-            let cost = costs[(z * wide + x).to_u64()].to_u32()
-            if cost > 0 { chunk.cells.push(Cell { x, z, y: 0.0, cost }) }
-        }
-        chunk.columns.push(chunk.cells.len().to_u32())
-        map.chunks[i] = move chunk
-    }
+    for i in 0..map.chunks.len() { map.chunks[i] = map.painted(costs, i) }
     map.join(bump.Space {}, Vec.filled(map.chunks.len(), true))
     map
+}
+
+/// The squares of one chunk from the numbers of a flat map.
+fn Map.painted(map: Map, costs: [u8], i: u64) -> Chunk {
+    let chunk = Chunk {}
+    for (x, z) in map.squares(i) {
+        chunk.columns.push(chunk.cells.len().to_u32())
+        if x >= map.wide || z >= map.deep { continue }
+        let cost = costs[(z * map.wide + x).to_u64()].to_u32()
+        if cost > 0 { chunk.cells.push(Cell { x, z, y: 0.0, cost }) }
+    }
+    chunk.columns.push(chunk.cells.len().to_u32())
+    chunk
+}
+
+/// Takes the numbers of a flat map again after some of them changed: those from this square on, so many across and down.
+pub fn Map.repaint(mut map: Map, costs: [u8], x: i32, z: i32, across: i32 = 1, down: i32 = 1) {
+    map.renew(x, z, x + across - 1, z + down - 1) { map, i => (map.painted(costs, i), true) }
 }
 
 /// Looks again at this part of the space after something changed there.
@@ -77,14 +85,19 @@ pub fn Map.refresh(mut map: Map, space: bump.Space, room: geo.Aabb) {
     let wide = room.grow(map.person.radius + map.person.cell * 4.0)
     let (low_x, low_z) = map.square(wide.at)
     let (high_x, high_z) = map.square(wide.end())
+    map.renew(low_x, low_z, high_x, high_z, space) { map, i => (map.look(space, i), false) }
+}
+
+/// Makes the chunks new that have one of these squares, and joins them with their neighbours. `always`: the old numbers of its squares mean nothing any more, even if as many squares are there.
+fn Map.renew(mut map: Map, low_x: i32, low_z: i32, high_x: i32, high_z: i32, space: bump.Space = bump.Space {}, made: |Map, u64| -> (Chunk, bool)) {
     let changed: Vec<bool> = Vec.filled(map.chunks.len(), false)
     map.refreshes += 1
     for i in 0..map.chunks.len() {
         let (x, z) = map.corner(i)
         if x > high_x || z > high_z || x + SIDE <= low_x || z + SIDE <= low_z { continue }
-        let chunk = map.look(space, i)
+        let (chunk, always) = made(map, i)
         let old = map.chunks[i].version
-        chunk.version = if chunk.columns == map.chunks[i].columns { old } else { old + 1 }
+        chunk.version = if !always && chunk.columns == map.chunks[i].columns { old } else { old + 1 }
         map.chunks[i] = move chunk
         changed[i] = true
         if x > 0 { changed[i - 1] = true }
@@ -294,7 +307,7 @@ fn Map.open(mut map: Map, index: u64) {
                 let to = if beyond == NOTHING { NOTHING } else { map.cell(beyond).plate }
                 if to != NOTHING {
                     let middle = map.middle(x, z).add(geo.vec2(STEP_X[side].to_f32(), STEP_Z[side].to_f32()).scale(map.person.cell * 0.5))
-                    if to != before { doors.push(Door { to, right: middle, left: middle }) } else if side == 0 || side == 3 { doors[doors.len() - 1].left = middle } else { doors[doors.len() - 1].right = middle }
+                    if to != before { doors.push(Door { to, side, right: middle, left: middle }) } else if side == 0 || side == 3 { doors[doors.len() - 1].left = middle } else { doors[doors.len() - 1].right = middle }
                 }
                 before = to
             }

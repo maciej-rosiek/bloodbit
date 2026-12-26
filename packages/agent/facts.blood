@@ -16,11 +16,20 @@ fn Reader.here(me: Reader) -> u8 { if me.at < me.text.len() { me.text[me.at] } e
 fn Reader.follows(me: Reader, letter: u8) -> bool { me.here() == letter }
 fn Reader.skip(mut me: Reader) { while me.here() == 32 || me.here() == 44 { me.at += 1 } }
 
+/// A lone bracket in a text of the game must not hold the reader.
+fn Reader.past(mut me: Reader, before: u64) { if me.at == before { me.at += 1 } }
+
 /// Up to one of the signs that end a word: `, ] } )` or ` {`.
 fn Reader.word(mut me: Reader) -> str {
     let from_ = me.at
+    let hidden = std.bytes.of_str("hidden: ")
+    // The type of a hidden field can have brackets.
+    let typed = me.text.len() - me.at > hidden.len() && me.text[me.at..me.at + hidden.len()] == hidden
+    let open: u64 = 0
     while me.at < me.text.len() {
         let letter = me.here()
+        if typed && (letter == 91 || letter == 40) { open += 1 }
+        if open > 0 { if letter == 93 || letter == 41 { open -= 1 }; me.at += 1; continue }
         if letter == 44 || letter == 93 || letter == 125 || letter == 41 || letter == 32 && me.at + 1 < me.text.len() && (me.text[me.at + 1] == 123 || me.text[me.at + 1] == 125) { break }
         me.at += 1
     }
@@ -51,9 +60,11 @@ fn Reader.items(mut me: Reader, path: str, end: u8, dotted: bool, mut to: Facts)
         me.skip()
         if me.at >= me.text.len() { return }
         if me.follows(end) { me.at += 1; return }
+        let before = me.at
         let key = if dotted { "" } else { me.name() }
         me.value(if dotted { "$path.$count" } else if key == "" { "$path[$count]" } else { "$path[$key]" }, mut to)
         count += 1
+        me.past(before)
     }
 }
 
@@ -78,8 +89,10 @@ fn Reader.value(mut me: Reader, path: str, mut to: Facts) {
         me.skip()
         if me.at >= me.text.len() { break }
         if me.follows(125) { me.at += 1; break }
+        let before = me.at
         let field = me.name()
         me.value(if word == "Option.Some" { above.clone() } else { "$above$field" }, mut inner)
+        me.past(before)
     }
     if kind == "Node" && inner.all.len() == 2 {
         let index = std.num.parse_u64(inner.all[0].value) ?? 0

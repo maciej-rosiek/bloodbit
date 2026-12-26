@@ -1,0 +1,119 @@
+/// Ways over a map that one sees from above: round walls, with room for the body that goes there.
+namespace flat
+
+/// The floor of a map. Each square has a cost: 0 is a wall, 1 good, more is slower.
+pub struct Floor { map: ways.Map, costs: Vec<u8>, across: i32, down: i32, size: f32, radius: f32 }
+
+impl std.Show for Floor { fn show(floor: Floor, mut s: str) { s.push("${floor.across} x ${floor.down} squares") } }
+
+/// The floor of a map in lines of text, as for `Space.tiles`: `solid` has the letters that stop others. `radius` is that of the body, at most half of a square.
+pub fn floor(lines: [str], size: f32, solid: str, radius: f32) -> Floor {
+    let walls = std.bytes.of_str(solid)
+    let across: u64 = 0
+    for line in lines { across = std.num.max(across, line.len()) }
+    let costs: Vec<u8> = []
+    for line in lines { let row = std.bytes.of_str(line); for x in 0..across { costs.push(if x < row.len() && walls.contains(row[x]) { 0 } else { 1 }) } }
+    floor_of(costs, across.to_i32(), size, radius)
+}
+
+/// A floor from the costs, row after row.
+pub fn floor_of(costs: [u8], across: i32, size: f32, radius: f32) -> Floor {
+    let wide = more_of(across, 1)
+    let down = costs.len().to_i32() / wide
+    Floor { map: ways.Map.flat(costs, wide), costs: costs.to_vec(), across: wide, down, size, radius: std.f32.min(radius / size, 0.5) }
+}
+
+/// What a square costs. Outside of the map all is wall.
+pub fn Floor.cost(me: Floor, x: i32, y: i32) -> u8 { if x < 0 || y < 0 || x >= me.across || y >= me.down { 0 } else { me.costs[(y * me.across + x).to_u64()] } }
+
+/// Changes squares: a door opens, a wall falls. Only this part of the map is made new. Paths that are known stay as they are, and flows must be made new.
+pub fn Floor.set(mut me: Floor, x: i32, y: i32, cost: u8, across: i32 = 1, down: i32 = 1) {
+    let changed = false
+    for j in more_of(y, 0)..less_of(y + down, me.down) { for i in more_of(x, 0)..less_of(x + across, me.across) {
+        let at = (j * me.across + i).to_u64()
+        if me.costs[at] != cost { me.costs[at] = cost; changed = true }
+    } }
+    if changed { me.map.repaint(me.costs, x, y, across, down) }
+}
+
+fn Floor.inner(me: Floor, at: geo.Vec2) -> geo.Vec3 { geo.vec3(at.x / me.size, 0.0, at.y / me.size) }
+
+/// The nearest place, up to two squares away, where the body fits.
+pub fn Floor.near(me: Floor, at: geo.Vec2) -> Option<geo.Vec2> {
+    let place = me.inner(at)
+    let (x, y) = (geo.floor_whole(place.x), geo.floor_whole(place.z))
+    if me.cost(x, y) == 0 {
+        let free = me.map.near(place) ?? return .None
+        x = geo.floor_whole(free.x)
+        y = geo.floor_whole(free.z)
+    }
+    let r = me.radius
+    let (left, top) = (x.to_f32(), y.to_f32())
+    let low = geo.vec2(if me.cost(x - 1, y) == 0 { left + r } else { left }, if me.cost(x, y - 1) == 0 { top + r } else { top })
+    let high = geo.vec2(if me.cost(x + 1, y) == 0 { left + 1.0 - r } else { left + 1.0 }, if me.cost(x, y + 1) == 0 { top + 1.0 - r } else { top + 1.0 })
+    let free = geo.vec2(geo.clamp(place.x, low.x, high.x), geo.clamp(place.z, low.y, high.y))
+    for (i, j) in [(-1i32, -1i32), (1, -1), (-1, 1), (1, 1)] {
+        if me.cost(x + i, y + j) != 0 { continue }
+        let edge = geo.vec2(if i < 0 { left + r } else { left + 1.0 - r }, if j < 0 { top + r } else { top + 1.0 - r })
+        let (deep_x, deep_y) = ((free.x - edge.x) * i.to_f32(), (free.y - edge.y) * j.to_f32())
+        if deep_x > 0.0 && deep_y > 0.0 { if deep_x < deep_y { free.x = edge.x } else { free.y = edge.y } }
+    }
+    .Some(free.scale(me.size))
+}
+
+/// Whether the body can go straight from one place to the other, over squares that all cost the same.
+pub fn Floor.clear(me: Floor, from_: geo.Vec2, to: geo.Vec2) -> bool {
+    let (a, b) = (me.inner(from_).flat(), me.inner(to).flat())
+    let r = me.radius - 0.001
+    let way = b.sub(a)
+    let cost = me.cost(geo.floor_whole(a.x), geo.floor_whole(a.y))
+    for y in geo.floor_whole(std.f32.min(a.y, b.y) - r)..=geo.floor_whole(std.f32.max(a.y, b.y) + r) {
+        let (first, last) = (0.0f32, 1.0f32)
+        if way.y != 0.0 {
+            let (one, two) = ((y.to_f32() - r - a.y) / way.y, (y.to_f32() + 1.0 + r - a.y) / way.y)
+            first = geo.clamp(std.f32.min(one, two), 0.0, 1.0)
+            last = geo.clamp(std.f32.max(one, two), 0.0, 1.0)
+        }
+        let (one, two) = (a.x + way.x * first, a.x + way.x * last)
+        for x in geo.floor_whole(std.f32.min(one, two) - r)..=geo.floor_whole(std.f32.max(one, two) + r) { if me.cost(x, y) != cost { return false } }
+    }
+    cost != 0
+}
+
+/// The corners of the shortest way, and the goal last. Empty when there is none.
+pub fn Floor.path(me: Floor, from_: geo.Vec2, to: geo.Vec2) -> Vec<geo.Vec2> {
+    let goal = me.near(to) ?? return []
+    let corners = me.map.path(me.inner(from_), me.inner(goal), me.radius)
+    let path: Vec<geo.Vec2> = []
+    let at = from_
+    for i in 0..corners.len() {
+        if i + 1 == corners.len() { path.push(goal); break }
+        let next = if i + 2 == corners.len() { goal } else { corners[i + 1].flat().scale(me.size) }
+        if me.clear(at, next) { continue }
+        at = corners[i].flat().scale(me.size)
+        path.push(at)
+    }
+    path
+}
+
+/// The directions to the nearest of these places, for many who go there. One is enough for all of them.
+pub fn Floor.flow(me: Floor, goals: [geo.Vec2]) -> ways.Flow { me.map.flow([me.inner(goal) for goal in goals]) }
+
+/// The direction to go from here, one long. Zero at the goal, and where no way leads to it.
+pub fn Floor.along(me: Floor, flow: ways.Flow, at: geo.Vec2) -> geo.Vec2 { flow.way(me.map, me.inner(at)).flat() }
+
+/// How far it is from here on the way, or infinity.
+pub fn Floor.far(me: Floor, flow: ways.Flow, at: geo.Vec2) -> f32 { flow.metres(me.map, me.inner(at)) * me.size }
+
+/// Somebody who goes along a path, corner by corner.
+@derive(std.Show) pub struct Route { pub path: Vec<geo.Vec2> = [], pub next: u64 = 0 }
+
+/// The direction to go from here, one long. Zero when the last corner is nearer than `close`.
+pub fn Route.way(mut me: Route, at: geo.Vec2, close: f32 = 2.0) -> geo.Vec2 {
+    while me.next < me.path.len() {
+        let way = me.path[me.next].sub(at)
+        if way.length() > close { return way.normalized() }
+        me.next += 1
+    }
+    geo.Vec2.ZERO
+}

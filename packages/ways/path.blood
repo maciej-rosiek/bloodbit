@@ -2,7 +2,7 @@
 namespace ways
 
 /// A plate that the search came to: from which one, through which door and where.
-@derive(Copy) struct Visit { plate: u32, from_: u32, right: geo.Vec2, left: geo.Vec2, at: geo.Vec2, cost: f32, done: bool = false }
+@derive(Copy) struct Visit { plate: u32, from_: u32, side: u64 = 0, right: geo.Vec2, left: geo.Vec2, at: geo.Vec2, cost: f32, done: bool = false }
 
 /// The largest is the next to look at: the one with the least cost.
 @derive(Copy, Eq, Ord) struct Next { saved: u32, visit: u32 }
@@ -59,11 +59,11 @@ pub fn Search.work(mut search: Search, map: Map, most: i32) -> bool {
             let old = search.seen.get(door.to) ?? NOTHING
             if old != NOTHING {
                 if search.visits[old.to_u64()].done || search.visits[old.to_u64()].cost <= cost { continue }
-                search.visits[old.to_u64()] = Visit { plate: door.to, from_: next.visit, right: door.right, left: door.left, at, cost }
+                search.visits[old.to_u64()] = Visit { plate: door.to, from_: next.visit, side: door.side, right: door.right, left: door.left, at, cost }
                 search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: old })
             } else {
                 let new = search.visits.len().to_u32()
-                search.visits.push(Visit { plate: door.to, from_: next.visit, right: door.right, left: door.left, at, cost })
+                search.visits.push(Visit { plate: door.to, from_: next.visit, side: door.side, right: door.right, left: door.left, at, cost })
                 search.seen.insert(door.to, new)
                 search.heap.push(Next { saved: std.u32.MAX - rank(cost + at.distance_to(goal)), visit: new })
             }
@@ -86,30 +86,47 @@ fn through(from_: geo.Vec2, goal: geo.Vec2, door: Door) -> geo.Vec2 {
     geo.vec2(geo.clamp(x, std.f32.min(door.right.x, door.left.x), std.f32.max(door.right.x, door.left.x)), door.right.y)
 }
 
-/// The corners of the way, the goal last. Empty when there is no way, when the search has not ended, or when the map changed after its last `work`.
-pub fn Search.path(search: Search, map: Map) -> Vec<geo.Vec3> {
+/// The corners of the way, the goal last. Empty when there is no way, when the search has not ended, or when the map changed after its last `work`. `room` is for a flat map: how far a body stays from the walls, at most half of a square.
+pub fn Search.path(search: Search, map: Map, room: f32 = 0.0) -> Vec<geo.Vec3> {
     if search.found == NOTHING || search.refreshes != map.refreshes { return [] }
     let doors: Vec<Visit> = []
     let at = search.found
     while at != NOTHING { let visit = search.visits[at.to_u64()]; if visit.from_ != NOTHING { doors.push(visit) }; at = visit.from_ }
     doors.reverse()
-    pull(map, search.start, search.goal, doors)
+    pull(map, search.start, search.goal, doors, room)
 }
 
-/// The corners of the shortest way, the goal last. Empty when there is none.
-pub fn Map.path(map: Map, from_: geo.Vec3, to: geo.Vec3) -> Vec<geo.Vec3> {
+/// The corners of the shortest way, the goal last. Empty when there is none. `room` as for `Search.path`.
+pub fn Map.path(map: Map, from_: geo.Vec3, to: geo.Vec3, room: f32 = 0.0) -> Vec<geo.Vec3> {
     let search = map.search(from_, to)
     while !search.work(map, 100000) {}
-    search.path(map)
+    search.path(map, room)
 }
 
 fn side_of(a: geo.Vec2, b: geo.Vec2, c: geo.Vec2) -> f32 { b.sub(a).cross(c.sub(a)) }
 
+/// Whether a place in the opening of a gate lies beyond it already.
+fn passed(gate: (geo.Vec2, geo.Vec2), on: geo.Vec2, at: geo.Vec2) -> bool { at.sub(gate.0).dot(on) > 0.0 && at.sub(gate.0).dot(at.sub(gate.1)) <= at.sub(gate.0).dot(on) * at.sub(gate.0).dot(on) }
+
 /// Pulls the way tight like a rope through all doors.
-fn pull(map: Map, start: geo.Vec3, goal: geo.Vec3, doors: Vec<Visit>) -> Vec<geo.Vec3> {
+fn pull(map: Map, start: geo.Vec3, goal: geo.Vec3, doors: Vec<Visit>, room: f32) -> Vec<geo.Vec3> {
     let path: Vec<geo.Vec3> = []
-    let gates: Vec<(geo.Vec2, geo.Vec2)> = Vec.with_capacity(doors.len() + 1)
-    for door in doors { gates.push((door.right, door.left)) }
+    let gates: Vec<(geo.Vec2, geo.Vec2)> = Vec.with_capacity(doors.len() * 2 + 1)
+    let owners: Vec<u64> = Vec.with_capacity(doors.len() * 2 + 1)
+    for i in 0..doors.len() {
+        let door = doors[i]
+        if room <= 0.0 { gates.push((door.right, door.left)); owners.push(i); continue }
+        let on = geo.vec2(STEP_X[door.side].to_f32(), STEP_Z[door.side].to_f32())
+        let wider = geo.vec2(-on.y, on.x).scale(std.f32.max(map.person.cell * 0.5 - room, 0.0))
+        for ahead in [-room, room] {
+            let gate = (door.right.sub(wider).add(on.scale(ahead)), door.left.add(wider).add(on.scale(ahead)))
+            if i == 0 && ahead < 0.0 && passed(gate, on, start.flat()) { continue }
+            if i + 1 == doors.len() && ahead > 0.0 && passed(gate, on.scale(-1.0), goal.flat()) { continue }
+            gates.push(gate)
+            owners.push(i)
+        }
+    }
+    let count = gates.len()
     gates.push((goal.flat(), goal.flat()))
     let tip = start.flat()
     let (right, left) = (tip, tip)
@@ -120,8 +137,8 @@ fn pull(map: Map, start: geo.Vec3, goal: geo.Vec3, doors: Vec<Visit>) -> Vec<geo
         let (new_right, new_left) = gates[i]
         if side_of(tip, right, new_right) >= 0.0 {
             if tip == right || side_of(tip, left, new_right) < 0.0 { right = new_right; right_at = i } else {
-                if left_at == doors.len() { break }
-                path.push(corner(map, left, doors, left_at))
+                if left_at == count { break }
+                path.push(corner(map, left, doors, owners[left_at]))
                 tip = left
                 right = tip
                 right_at = left_at
@@ -131,8 +148,8 @@ fn pull(map: Map, start: geo.Vec3, goal: geo.Vec3, doors: Vec<Visit>) -> Vec<geo
         }
         if side_of(tip, left, new_left) <= 0.0 {
             if tip == left || side_of(tip, right, new_left) > 0.0 { left = new_left; left_at = i } else {
-                if right_at == doors.len() { break }
-                path.push(corner(map, right, doors, right_at))
+                if right_at == count { break }
+                path.push(corner(map, right, doors, owners[right_at]))
                 tip = right
                 left = tip
                 left_at = right_at

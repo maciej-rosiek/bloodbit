@@ -6,7 +6,7 @@ const PACE: f32 = 66.0
 /// Walls have the layer 1. People are in others, so that they hide nobody.
 const WALLS: u32 = 1
 
-@derive(Copy, Eq) enum Mood { Walks, Hunts, Looks, Returns }
+@derive(Copy, Eq) enum Mood { Walks, Hunts, Looks }
 
 struct Guard {
     body: flat.Body
@@ -17,8 +17,9 @@ struct Guard {
     /// From 0 to 1: how sure it is that somebody is there.
     sure: f32 = 0.0
     last: geo.Vec2 = geo.Vec2.ZERO
-    /// The way back to its round.
-    trail: Vec<geo.Vec2> = []
+    route: flat.Route = flat.Route {}
+    /// Where the route leads.
+    aim: geo.Vec2 = geo.Vec2.ZERO
     rest: f32 = 0.0
 }
 
@@ -27,6 +28,7 @@ struct Sneak {
     space: flat.Space
     beat: bloodbit.Steady = bloodbit.Steady {}
     walls: Vec<flat.Body>
+    floor: flat.Floor
     hero: flat.Body
     start: geo.Vec2
     way: geo.Vec2 = geo.Vec2.RIGHT
@@ -53,7 +55,7 @@ fn begin(mut app: bloodbit.App) -> Sneak {
     let start = pixel.places(MAP, "@", TILE)[0]
     let gems = pixel.places(MAP, "o", TILE)
     let me = Sneak {
-        screen: pixel.screen(mut app, 320, 180), walls, hero: person(mut space, start, 2), start, all: gems.len(), gems, door: pixel.places(MAP, "D", TILE)[0], space
+        screen: pixel.screen(mut app, 320, 180), walls, floor: flat.floor(MAP, TILE, "#", 5.0), hero: person(mut space, start, 2), start, all: gems.len(), gems, door: pixel.places(MAP, "D", TILE)[0], space
         art: Pictures { hero: pixel.art(HERO), guard: pixel.art(GUARD), gem: pixel.art(GEM), door: pixel.art(DOOR), tiles: pixel.art(TILES) }
         sounds: [app.sounds.make(pixel.blip(900.0, 1800.0, 0.16, .Triangle, 0.5)), app.sounds.make(pixel.blip(400.0, 60.0, 0.4)), app.sounds.make(pixel.blip(500.0, 1000.0, 0.2, .Square, 0.3)), app.sounds.make(pixel.blip(300.0, 340.0, 0.1, .Triangle, 0.3))]
     }
@@ -67,42 +69,39 @@ fn begin(mut app: bloodbit.App) -> Sneak {
 
 fn Guard.eye(me: Guard, space: flat.Space) -> flat.Eye { flat.Eye { at: space.at(me.body), way: me.way, wide: 1.1, reach: 88.0 } }
 
-/// Walks to a place. True when it is there.
-fn Guard.go(mut me: Guard, mut space: flat.Space, to: geo.Vec2, pace: f32, seconds: f32) -> bool {
-    let off = to.sub(space.at(me.body))
-    if off.length() < 2.0 { return true }
+/// Walks to a place, round the walls. True when it is there.
+fn Guard.go(mut me: Guard, mut space: flat.Space, floor: flat.Floor, to: geo.Vec2, pace: f32, seconds: f32) -> bool {
+    let at = space.at(me.body)
+    if me.aim.distance_to(to) > 4.0 { me.aim = to; me.route = flat.Route { path: floor.path(at, to) } }
+    let off = me.route.way(at)
+    if off == geo.Vec2.ZERO { return true }
     me.face(off, seconds)
     // It slows down to turn round.
-    let ahead = std.f32.max(me.way.dot(off.normalized()), 0.0)
-    space.set_speed(me.body, off.normalized().scale(pace * ahead), 0.0)
+    let ahead = std.f32.max(me.way.dot(off), 0.0)
+    space.set_speed(me.body, off.scale(pace * ahead), 0.0)
     false
 }
 
 fn Guard.face(mut me: Guard, to: geo.Vec2, seconds: f32) { me.way = me.way.rotated(geo.clamp(me.way.angle_to(to), -4.0 * seconds, 4.0 * seconds)).normalized() }
 
 /// One turn of a guard. True when it begins to hunt.
-fn Guard.step(mut me: Guard, mut space: flat.Space, hero: geo.Vec2, seconds: f32) -> bool {
+fn Guard.step(mut me: Guard, mut space: flat.Space, floor: flat.Floor, hero: geo.Vec2, seconds: f32) -> bool {
     let at = space.at(me.body)
     let sees = space.sees(me.eye(space), hero, layers: WALLS)
     space.set_speed(me.body, geo.Vec2.ZERO, 0.0)
     me.rest -= seconds
     if sees { me.last = hero; me.sure += seconds * (1.0 + 3.0 * (1.0 - at.distance_to(hero) / 88.0)) } else { me.sure -= seconds * 0.4 }
     me.sure = geo.clamp(me.sure, 0.0, 1.0)
-    if me.mood != .Walks && (me.trail.len() == 0 || me.mood == .Hunts && me.trail[me.trail.len() - 1].distance_to(at) > 8.0) { me.trail.push(at) }
     if me.sure >= 1.0 && me.mood != .Hunts { me.mood = .Hunts; me.rest = 3.0; return true }
     match me.mood {
         .Walks => {
-            if sees { me.face(me.last.sub(at), seconds) } else if me.rest > 0.0 { me.way = me.way.rotated(geo.sin(me.rest * 4.0) * seconds * 1.5) } else if me.go(mut space, me.ends[me.goes], 34.0, seconds) { me.goes = 1 - me.goes; me.rest = 1.2 }
+            if sees { me.face(me.last.sub(at), seconds) } else if me.rest > 0.0 { me.way = me.way.rotated(geo.sin(me.rest * 4.0) * seconds * 1.5) } else if me.go(mut space, floor, me.ends[me.goes], 34.0, seconds) { me.goes = 1 - me.goes; me.rest = 1.2 }
         }
         .Hunts => {
             if sees { me.rest = 3.0 }
-            if me.go(mut space, me.last, 58.0, seconds) || me.rest <= 0.0 { me.mood = .Looks; me.rest = 2.5 }
+            if me.go(mut space, floor, me.last, 58.0, seconds) || me.rest <= 0.0 { me.mood = .Looks; me.rest = 2.5 }
         }
-        .Looks => { me.way = me.way.rotated(geo.sin(me.rest * 2.5) * seconds * 3.0); if me.rest <= 0.0 { me.mood = .Returns } }
-        .Returns => {
-            if me.go(mut space, me.trail[me.trail.len() - 1], 34.0, seconds) { let _ = me.trail.pop() ?? at }
-            if me.trail.len() == 0 { me.mood = .Walks; me.rest = 0.0 }
-        }
+        .Looks => { me.way = me.way.rotated(geo.sin(me.rest * 2.5) * seconds * 3.0); if me.rest <= 0.0 { me.mood = .Walks } }
     }
     false
 }
@@ -121,7 +120,7 @@ fn Sneak.step(mut me: Sneak, mut app: bloodbit.App, wish: geo.Vec2, seconds: f32
     me.space.set_speed(me.hero, wish.scale(PACE), 0.0)
     let hero = me.space.at(me.hero)
     for i in 0..me.guards.len() {
-        if me.guards[i].step(mut me.space, hero, seconds) { app.play(me.sounds[2]) }
+        if me.guards[i].step(mut me.space, me.floor, hero, seconds) { app.play(me.sounds[2]) }
         if me.space.at(me.guards[i].body).distance_to(hero) < 11.0 { me.lose(mut app); return }
     }
     me.space.step(seconds)

@@ -1,0 +1,97 @@
+namespace flat
+
+const HOUSE: [str; 7] = [
+    "###########"
+    "#....#....#"
+    "#....#....#"
+    "#.........#"
+    "#....#....#"
+    "#....#....#"
+    "###########"
+]
+
+fn long(from_: geo.Vec2, path: [geo.Vec2]) -> f32 { let sum: f32 = 0.0; let at = from_; for one in path { sum += at.distance_to(one); at = one }; sum }
+
+/// A ball that follows a path between true walls. How long it took, or nothing when it got stuck.
+fn goes(lines: [str], radius: f32, from_: geo.Vec2, path: [geo.Vec2]) -> Option<f32> {
+    let space = Space { gravity: geo.Vec2.ZERO }
+    let _ = space.tiles(lines, 16.0, "#", grip: 0.0)
+    let ball = space.add(Shape.Ball { radius }, from_, heavy: 10.0, grip: 0.0, upright: true)
+    let goal = path[path.len() - 1]
+    let route = Route { path: path.to_vec() }
+    let most = (long(from_, route.path) / 60.0 * 1.15 + 0.6) * 60.0
+    for turn in 0..most.to_i32() {
+        let way = route.way(space.at(ball))
+        if way == geo.Vec2.ZERO { return if space.at(ball).distance_to(goal) < 3.0 { .Some(turn.to_f32() / 60.0) } else { .None } }
+        space.set_speed(ball, way.scale(60.0), 0.0)
+        space.step(1.0 / 60.0)
+    }
+    .None
+}
+
+test "a way goes round a wall with room for the body" {
+    let me = floor(HOUSE, 16.0, "#", 5.0)
+    let (from_, to) = (v(24.0, 24.0), v(152.0, 24.0))
+    let path = me.path(from_, to)
+    assert path == [v(75.0, 53.0), v(101.0, 53.0), to]
+    assert goes(HOUSE, 5.0, from_, path) is .Some(_)
+    assert me.path(from_, v(24.0, 40.0)) == [v(24.0, 40.0)]
+    assert me.path(from_, v(17.0, 90.0)) == [v(21.0, 90.0)]
+}
+
+test "a door that shuts takes the way, and one that opens gives it back" {
+    let me = floor(HOUSE, 16.0, "#", 5.0)
+    let (from_, to) = (v(24.0, 24.0), v(152.0, 24.0))
+    let old = me.path(from_, to)
+    me.set(5, 3, 0)
+    assert me.cost(5, 3) == 0 && me.path(from_, to).is_empty() && me.far(me.flow([to]), from_) == std.f32.INFINITY
+    me.set(5, 1, 1)
+    assert me.path(from_, to).len() == 1
+    me.set(5, 1, 0)
+    me.set(5, 3, 1)
+    assert me.path(from_, to) == old
+}
+
+test "a map that changed square by square has the same ways as a new one" {
+    let chance = geo.Chance.new(3)
+    let costs: Vec<u8> = Vec.filled(70 * 50, 1)
+    let me = floor_of(costs, 70, 16.0, 6.0)
+    for _ in 0..40 {
+        let (x, y, cost) = (chance.below(70), chance.below(50), chance.below(3).to_u8())
+        let (across, down) = (1 + chance.below(9), 1 + chance.below(9))
+        me.set(x, y, cost, across, down)
+        for j in y..less_of(y + down, 50) { for i in x..less_of(x + across, 70) { costs[(j * 70 + i).to_u64()] = cost } }
+        let new = floor_of(costs, 70, 16.0, 6.0)
+        let (from_, to) = (v(chance.single() * 1120.0, chance.single() * 800.0), v(chance.single() * 1120.0, chance.single() * 800.0))
+        assert me.path(from_, to) == new.path(from_, to) && me.far(me.flow([to]), from_) == new.far(new.flow([to]), from_)
+    }
+}
+
+test "bodies of any width go every way without getting stuck" {
+    let chance = geo.Chance.new(11)
+    let (gone, stuck) = (0i32, 0i32)
+    for _ in 0..400 {
+        let lines: Vec<str> = []
+        for y in 0..14 { let line = ""; for x in 0..22 { line.push(if x == 0 || y == 0 || x == 21 || y == 13 || chance.below(100) < 27 { "#" } else { "." }) }; lines.push(line) }
+        for radius in [3.0f32, 5.0, 7.0, 7.9] {
+            let me = floor(lines, 16.0, "#", radius)
+            let from_ = me.near(v(chance.single() * 352.0, chance.single() * 224.0)) ?? continue
+            let path = me.path(from_, v(chance.single() * 352.0, chance.single() * 224.0))
+            if path.len() < 3 { continue }
+            if goes(lines, radius, from_, path) is .Some(_) { gone += 1 } else { stuck += 1 }
+        }
+    }
+    assert gone > 600
+    assert stuck == 0
+}
+
+test "a crowd follows one flow, and each comes to the goal" {
+    let me = floor(HOUSE, 16.0, "#", 5.0)
+    let goal = v(152.0, 88.0)
+    let flow = me.flow([goal])
+    for from_ in [v(24.0, 24.0), v(72.0, 88.0), v(120.0, 24.0)] {
+        let at = from_
+        for _ in 0..400 { at = at.add(me.along(flow, at)) }
+        assert at.distance_to(goal) < 12.0 && me.far(flow, from_) >= from_.distance_to(goal) * 0.9
+    }
+}
