@@ -35,7 +35,7 @@ Ideas from December 2026. 1 to 8 are now in [roadmap.md](roadmap.md), which coun
 | 4 | Feel in numbers | controls and camera that feel good | `follow`, tapes | small |
 | 5 | Ears | sound that an agent can judge | `BLOODBIT_SOUND` | small |
 | 6 | Time as a tree | the cause of a fault, not only its picture | tapes, `mark` | large |
-| 7 | Players send tapes | each fault of a player becomes a test | `BLOODBIT_TAPE` | middle |
+| 7 | Players send tapes ([done](shipping.md)) | each fault of a player becomes a test | `BLOODBIT_TAPE` | middle |
 | 8 | Play together | multiplayer without code for the network | same input, same state | large |
 | 9 | A factory for assets | generated things that fit the game | `tools/bit add` | large |
 | 10 | Worlds with proof | large lands where each place can be reached | `ways`, `voxel`, the sieve | large |

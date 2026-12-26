@@ -1,4 +1,4 @@
-/// Find all coins. The arrow keys or a gamepad roll the ball. The button "Again" puts the coins back. The best time stays for the next start.
+/// Find all coins. The arrow keys or a gamepad roll the ball. The button "Again" puts the coins back. The best time and the achievements (awards.toml) stay for the next start, and go to the shop that sold the game.
 /// Escape opens a menu with the language, the size of the words and the subtitles. The words are in words.toml.
 namespace coins
 
@@ -22,39 +22,36 @@ fn Coins.begin(mut me: Coins, mut app: bloodbit.App) {
     app.scene.move_to(me.ball, y: 0.5)
     for i in 0..me.coins.len() {
         let way = i.to_f32() * bloodbit.TAU / COINS.to_f32()
-        let far = if i % 2 == 0 { 6.0 } else { 3.5 }
         app.scene.stop(me.coins[i])
         app.scene.size_to(me.coins[i], 1.0)
-        app.scene.move_to(me.coins[i], bloodbit.around(way, far, 0.6))
+        app.scene.move_to(me.coins[i], bloodbit.around(way, if i % 2 == 0 { 6.0 } else { 3.5 }, 0.6))
     }
     me.count(mut app)
 }
 
 fn Coins.roll(mut me: Coins, mut app: bloodbit.App) {
     let time = app.seconds
-    let slower = 1.0 - bloodbit.clamp(DRAG * time, 0.0, 1.0)
+    let slow = 1.0 - bloodbit.clamp(DRAG * time, 0.0, 1.0)
     let push = app.input.way()
-    me.x = (me.x + push.x * PUSH * time) * slower
-    me.z = (me.z + -push.y * PUSH * time) * slower
+    me.x = (me.x + push.x * PUSH * time) * slow
+    me.z = (me.z - push.y * PUSH * time) * slow
     let old = app.scene.position(me.ball)
     let rim = FIELD - 0.5
     let next = bloodbit.vec3(bloodbit.clamp(old.x + me.x * time, -rim, rim), 0.5, bloodbit.clamp(old.z + me.z * time, -rim, rim))
     if std.f32.abs(next.x) == rim { me.x = -me.x }
     if std.f32.abs(next.z) == rim { me.z = -me.z }
     app.scene.move_to(me.ball, next)
-    let way = next.sub(old)
-    app.scene.turn_by(me.ball, bloodbit.UP.cross(way).scale(2.0))
+    app.scene.turn_by(me.ball, bloodbit.UP.cross(next.sub(old)).scale(2.0))
 }
 
 fn Coins.win(mut me: Coins, mut app: bloodbit.App) {
-    let took = app.time - me.began
-    let best = app.saved<f32>("best") ?? took
-    app.save("best", std.f32.min(best, took))
-    app.tell(me.words, if took < best { "record" } else { "won" }, [("all", "$COINS"), ("seconds", "${took.round()}"), ("best", "${best.round()}")])
+    let time = (app.time - me.began).to_i64()
+    let _ = app.award("all_coins")
+    app.tell(me.words, if app.score("round", time, true) { "record" } else { "won" }, [("all", "$COINS"), ("seconds", "$time"), ("best", "${app.best("round") ?? time}")])
 }
 
 impl bloodbit.Game for Coins {
-    fn window() -> bloodbit.Window { bloodbit.Window { width: 1200, height: 800 } }
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Coins", width: 1200, height: 800 } }
 
     fn start(mut app: bloodbit.App) -> Coins {
         let grass = app.scene.shader("shader_type spatial;\nvarying vec3 world;\nvoid vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }\nvoid fragment() { float tile = mod(floor(world.x) + floor(world.z), 2.0); ALBEDO = mix(vec3(0.1, 0.27, 0.06), vec3(0.14, 0.35, 0.08), tile); }")
@@ -65,6 +62,7 @@ impl bloodbit.Game for Coins {
         app.scene.torus(0.47, 0.06, parent: ball, roughness: 0.3)
         let coins = [app.scene.cylinder(0.35, 0.08, colour: 0xffc94d, roughness: 0.3, metalness: 0.4) for _ in 0..COINS]
         app.languages("examples/coins/words.toml")
+        app.awards("examples/coins/awards.toml")
         app.pause_menu()
         let game = Coins { ball, coins, words: app.label(), again: app.button("", 16.0, 44.0), ding: app.sounds.make(ding()) }
         app.tell(game.again, "again")
@@ -85,6 +83,7 @@ impl bloodbit.Game for Coins {
             app.scene.tween(coin, .Size(bloodbit.ZERO), seconds: 0.3)
             app.rumble(0.0, 0.6, 0.1)
             me.found += 1
+            app.count("coins")
             app.play(me.ding, bloodbit.Playback { from: coin, near: 20.0 })
             me.count(mut app)
             if me.found == COINS { me.win(mut app) }

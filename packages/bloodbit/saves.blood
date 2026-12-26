@@ -2,7 +2,7 @@
 namespace bloodbit
 
 /// All that the game saved lies in one file: these bytes, a sum of the rest, and the rest.
-struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [] }
+struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [] }
 
 const SAVE_MARK: str = "bloodbit save 1\n"
 
@@ -140,6 +140,50 @@ fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
 fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
     let fresh = std.mem.take(mut saves.fresh)
     if !std.mem.replace(mut saves.changed, false) || saves.path == "" { return }
-    for name in fresh { if saves.games.lookup_str(name) is .Some(text) { put_file(saves.game_file(name), std.bytes.of_str(text)) } }
+    for name in fresh {
+        if saves.games.lookup_str(name) is .Some(text) { put_file(saves.game_file(name), std.bytes.of_str(text)) }
+        if !saves.cloud.contains(name) { saves.cloud.push(name.clone()) }
+    }
+    if !saves.cloud.contains("") { saves.cloud.push("") }
+    let number = number_of(number_in_saves(saves.kept) + 1)
+    let _ = saves.kept.put(NUMBER.clone(), move number)
     put_file(saves.path, saves.whole())
+}
+
+/// How often the saves were written. The saves of the cloud take the place of those of the computer when they have a higher number.
+const NUMBER: str = "bloodbit.number"
+
+fn number_of(number: u64) -> Vec<u8> { let bytes: Vec<u8> = []; bind.Pack.pack<u64>(number, mut bytes.items); bytes }
+
+fn number_in_saves(kept: std.Map<str, Vec<u8>>) -> u64 { value_of<u64>(kept.lookup_str(NUMBER) ?? return 0) ?? 0 }
+
+/// The name of the saves in the cloud, and of a saved game there.
+fn cloud_name(name: str) -> str { if name == "" { "game.save" } else { "${file_name(name)}.scene" } }
+
+/// Before the game starts: takes the saves of the cloud when somebody played on another computer since. The old ones stay beside them as `.before`.
+fn Saves.meet(mut saves: Saves, shop: window.Shop) needs { std.sys.Fs, std.sys.Stdio, window.Sdl } {
+    let kept = kept_in(shop.kept(cloud_name(""))) ?? { if saves.kept.len() > 0 { saves.cloud.push(""); for name in saves.games.keys() { saves.cloud.push(name.clone()) } }; return }
+    let (here, there) = (number_in_saves(saves.kept), number_in_saves(kept))
+    if there < here { saves.cloud.push(""); for name in saves.games.keys() { saves.cloud.push(name.clone()) } }
+    if there <= here { return }
+    if saves.path != "" && saves.kept.len() > 0 { put_file("${saves.path}.before", saves.whole()) }
+    saves.kept = move kept
+    saves.games = std.Map.new()
+    for name in value_of<Vec<str>>(saves.kept.lookup_str(GAMES) ?? []) ?? [] {
+        let text = std.text.from_utf8(shop.kept(cloud_name(name))) ?? ""
+        if text == "" { continue }
+        if saves.path != "" { put_file(saves.game_file(name), std.bytes.of_str(text)) }
+        let _ = saves.games.insert(name.clone(), move text)
+    }
+    if saves.path != "" { put_file(saves.path, saves.whole()) }
+}
+
+/// Gives the cloud what changed. Not in each turn: a shop does not want that.
+fn Saves.rise(mut saves: Saves, shop: window.Shop) needs { std.sys.Fs, window.Sdl } {
+    let left: Vec<str> = []
+    for name in std.mem.take(mut saves.cloud) {
+        let bytes = if name == "" { saves.whole() } else { std.bytes.of_str(saves.games.lookup_str(name) ?? continue) }
+        if !shop.keep(cloud_name(name), bytes) { left.push(name.clone()) }
+    }
+    saves.cloud = move left
 }

@@ -1,0 +1,82 @@
+# Release to players
+
+From the finished folder to the shop, and what comes back from the players. `examples/coins` has the achievements and the saves of this page.
+
+| What | How |
+| --- | --- |
+| A finished game | `sh tools/pack.sh coins`, on Windows `tools\bloodbit.ps1 pack coins`, for browsers `sh tools/web.sh coins` |
+| Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
+| Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
+| Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
+| Signed programs | `SIGN=...` for `pack` |
+| Upload, small updates | `tools/bit ship coins itch USER/PAGE`, `tools/bit ship coins steam APP linux=DEPOT` |
+
+## Achievements
+
+`assets/awards.toml` has them. The names in `[ ]` must be the same as the "API Name" in the shop.
+
+```toml
+[all_coins]
+title = "All mine"
+about = "Find every coin of a round"
+
+[hundred]
+title = "Collector"
+about = "Find 100 coins"
+count = "coins"
+goal = 100.0
+```
+
+- `app.awards("awards")` in `start` reads the file. `app.award("all_coins")` gives one; only the first time counts, so a game can say it in each turn. A wrong name is a fault that says the right one.
+- `app.count("coins")` adds to a statistic, and gives the achievements that wait for it. `app.score(board, points, true)` keeps the best result of a leaderboard; `true` means that less is better.
+- `app.standings()` is the list for a menu: title, words, done or not, and how much of it. An achievement with `hidden = true` has no words until it is done.
+- The game keeps all this in its saves, also without a shop. A shop that comes later gets all that was done before. A new achievement shows at the top of the picture; with Steam, Steam shows it.
+- The words of other languages stand in the file of the languages: `[de.award]` with `all_coins = "..."` and `all_coins_about = "..."`.
+
+## Steam
+
+The repository has no file of Steam. Get the [Steamworks SDK](https://partner.steamgames.com/doc/sdk) with your partner account, version 1.58 or newer, and unpack it.
+
+1. `STEAMWORKS=~/sdk sh tools/pack.sh coins` puts the library of Steam beside the program. The game finds it there; without it the game runs as always, so one build is good for all shops.
+2. In the settings of your game on Steam: make the achievements, the statistics (type FLOAT or INT), and turn on Steam Cloud with some megabytes and at least 20 files.
+3. To try it before the game is on Steam, put a `steam_appid.txt` with the number of your game beside the program, and start Steam. `ship` refuses a folder with this file.
+
+`BLOODBIT_SHOP=folder` puts a folder in the place of a shop: `deeds.txt` has what the game told, and `cloud/` is the cloud. Two games with two files in `BLOODBIT_SAVES` and one such folder are two computers of one player.
+
+**The cloud:** each write of the saves counts. When the game starts and the cloud has a higher number, its saves are taken, and those of the computer stay beside them as `.before`. The game gives its saves to the cloud each 10 seconds
+at most, and at its end. When somebody played on two computers without a network, the one with more writes wins.
+
+## Reports after a crash
+
+With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
+the player, and says what is in the report, also that it has all that was typed. The game stands still for so long. Nothing goes out without a click on "Send"; "Never ask again" also ends the tapes.
+
+- The program `curl` sends it as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. Windows, macOS and most Linux systems have `curl`; without it the player gets the path of the file.
+- **Play it again:** `tools/bit coins "load /path/of/the.report"`. The game starts with the seed and the saves of the player and comes to the same turn, when the code is the same version. A crash then happens before your eyes.
+- `app.reports.words` changes the words in `start`, and `[de.reports]` in the file of the languages: `title`, `about`, `send`, `not_now`, `never`, `thanks`, `failed`.
+- `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer.
+- The tape has up to 32 MB, some hours; after that a session goes on without one. A saved game that the player loaded by its name is not in the report.
+- A report holds what a person did and typed. Say in your privacy notes what you keep and for how long.
+
+## Signed programs
+
+| System | How | Without it |
+| --- | --- | --- |
+| macOS | `SIGN="Developer ID Application: ..." NOTARY=profile sh tools/pack.sh coins`; make the profile once with `xcrun notarytool store-credentials` | signed for this computer only: others must allow the first start by hand |
+| Windows | `$env:SIGN = "thumbprint"` before `tools\bloodbit.ps1 pack coins`; needs `signtool` of the Windows SDK | SmartScreen warns the player |
+| Linux | nothing | |
+
+A game that comes through Steam needs no signature on Windows.
+
+## Upload and small updates
+
+`tools/bit ship` shows what would go out; the same words with `now` at the end send it. It takes each folder that is there: `dist/coins-linux`, `-windows`, `-macos`, `-web`. The version comes from `Window`.
+
+- **itch.io:** get [butler](https://itch.io/docs/butler/), and `butler login` once. `tools/bit ship coins itch USER/PAGE now`. Players see it at once.
+- **Steam:** get [steamcmd](https://developer.valvesoftware.com/wiki/SteamCMD). `STEAM_USER=account tools/bit ship coins steam 480 linux=481 windows=482 now`. It asks for the password itself. The new build is not live until you say so on the page of the game.
+
+Both send only the parts of files that changed, and players also load only these. So the engine has no updater of its own.
+
+## Not tried
+
+This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.

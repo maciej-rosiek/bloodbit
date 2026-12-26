@@ -1,0 +1,108 @@
+/// `tools/bit ship`: brings the finished games of dist/ to a shop, with the program of that shop, which sends only what changed.
+namespace bit
+
+/// A finished game for one system: its folder in dist/, and the name that itch.io has for the system.
+struct Parcel { system: str, folder: str, version: str }
+
+const SYSTEMS: [str; 4] = ["linux", "windows", "macos", "web"]
+const SHIP: str = r#"tools/bit ship GAME itch USER/PAGE [now]                       needs `butler`, after `butler login`
+tools/bit ship GAME steam APP linux=DEPOT windows=DEPOT [now]   needs `steamcmd`, and the account in STEAM_USER
+
+Without `now` nothing goes out: it shows what would. Make the folders before: tools/pack.sh, tools\bloodbit.ps1 pack, tools/web.sh."#
+
+/// Files that stand in a folder after a test, and are not for players.
+const NOT_FOR_PLAYERS: [str; 4] = ["steam_appid.txt", ".tape", ".report", ".pdb"]
+
+fn parcels(game: str, root: str) -> Vec<Parcel> needs { std.sys.Fs } {
+    let made: Vec<Parcel> = []
+    for system in SYSTEMS {
+        let folder = "$root/$game-$system"
+        if !(std.sys.Fs.exists(folder) ?? false) { continue }
+        let inside = if system == "macos" { "$folder/$game.app/Contents/Resources" } else { folder.clone() }
+        made.push(Parcel { system: system.clone(), folder, version: (std.sys.Fs.read_text("$inside/shaders/version") ?? "").trim() })
+    }
+    made
+}
+
+/// What must not go to a shop, as whole paths.
+fn left_over(folder: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for one in std.sys.Fs.list(folder) ?? [] {
+        let path = "$folder/${one.name}"
+        for ending in NOT_FOR_PLAYERS { if one.name.ends_with(ending) { found.push(path.clone()) } }
+        for inner in left_over(path) { found.push(inner.clone()) }
+    }
+    found
+}
+
+fn itch_words(parcel: Parcel, page: str, now: bool) -> Vec<str> {
+    let channel = if parcel.system == "macos" { "mac" } else if parcel.system == "web" { "html5" } else { parcel.system.clone() }
+    let words: Vec<str> = ["push", "--if-changed", parcel.folder.clone(), "$page:$channel"]
+    if parcel.version != "" { words.push("--userversion"); words.push(parcel.version.clone()) }
+    if !now { words.push("--dry-run") }
+    words
+}
+
+/// The description that `steamcmd` reads. `depots` has the system and the number of each depot.
+fn steam_paper(app: str, depots: [(str, str)], about: str, root: str) -> str {
+    let paper = "\"AppBuild\"\n{\n\t\"AppID\" \"$app\"\n\t\"Desc\" \"$about\"\n\t\"ContentRoot\" \"$root\"\n\t\"BuildOutput\" \"$root/steam\"\n\t\"Depots\"\n\t{\n"
+    for (system, depot) in depots { paper.push("\t\t\"$depot\" { \"FileMapping\" { \"LocalPath\" \"$system/*\" \"DepotPath\" \".\" \"recursive\" \"1\" } }\n") }
+    paper.push("\t}\n}\n")
+    paper
+}
+
+fn is_number(word: str) -> bool { for one in std.bytes.of_str(word) { if one < '0' || one > '9' { return false } }; word != "" }
+
+fn run_with(program: str, words: [str]) -> u8 needs { std.sys.Process } fails { Trouble } {
+    let command = std.sys.command(program)
+    command.args = words.to_vec()
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Inherit, stdout: .Inherit, stderr: .Inherit, own_group: false, reset_sigpipe: false })?
+        if std.sys.IoChild.wait(move child)? is .Code { code } { code } else { 1 }
+    } catch { std.sys.IoError { kind, .. } => fail Trouble { message: "`$program` does not start: $kind. `docs/shipping.md` says where it comes from." } }
+}
+
+fn ship(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble } {
+    let words = words.to_vec()
+    let now = words.contains("now")
+    words.retain({ (one: str) -> bool => one != "now" })
+    if words.len() < 3 { say(SHIP); return if words.len() == 0 { 0 } else { 1 } }
+    let (game, shop, goal) = (words[0].clone(), words[1].clone(), words[2].clone())
+    let all = parcels(game, "dist")
+    if all.len() == 0 { fail Trouble { message: "there is no finished game dist/$game-linux, -windows, -macos or -web. `sh tools/pack.sh $game` makes one." } }
+    for parcel in all {
+        let rest = left_over(parcel.folder)
+        if rest.len() > 0 { fail Trouble { message: "this is not for players: ${std.text.join(rest, ", ")}. Take it out first." } }
+    }
+    match shop {
+        "itch" => {
+            if goal.split("/").len() != 2 { fail Trouble { message: "`$goal` is no page of itch.io. It is USER/PAGE, as in https://USER.itch.io/PAGE" } }
+            for parcel in all {
+                let code = run_with("butler", itch_words(parcel, goal, now))?
+                if code != 0 { return code }
+            }
+        }
+        "steam" => {
+            let depots: Vec<(str, str)> = []
+            for word in words[3..words.len()] {
+                let parts = word.split("=")
+                if parts.len() != 2 || !is_number(parts[1]) { fail Trouble { message: "`$word` is no depot. It is SYSTEM=NUMBER, for example linux=481" } }
+                let folder = ""
+                for parcel in all { if parcel.system == parts[0] { folder = parcel.folder.replace("dist/", "") } }
+                if folder == "" { fail Trouble { message: "there is no dist/$game-${parts[0]}" } }
+                depots.push((folder, parts[1].clone()))
+            }
+            if !is_number(goal) || depots.len() == 0 { say(SHIP); return 1 }
+            let root = (std.sys.Fs.resolve("dist") ?? "dist").replace("\\", "/")
+            let paper = "$root/$game-steam.vdf"
+            std.sys.Fs.write(paper, std.bytes.of_str(steam_paper(goal, depots, "$game ${all[0].version}".trim(), root))) ?? fail Trouble { message: "cannot write $paper" }
+            let account = std.sys.Env.var("STEAM_USER") ?? ""
+            if !now { say("$paper says what goes to Steam:\n${std.sys.Fs.read_text(paper) ?? ""}\nWith `now`: steamcmd +login ${if account == "" { "STEAM_USER" } else { account }} +run_app_build $paper +quit"); return 0 }
+            if account == "" { fail Trouble { message: "put the name of the account that may upload into STEAM_USER. `steamcmd` asks for its password itself." } }
+            return run_with("steamcmd", ["+login", account, "+run_app_build", paper, "+quit"])?
+        }
+        _ => fail Trouble { message: "`$shop` is no shop; there are: itch, steam" },
+    }
+    if !now { say("Nothing went out. The same with `now` sends it.") }
+    0
+}

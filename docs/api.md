@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [2D games of pixels](pixel.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -29,6 +29,8 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   of Blood. `app.unsave("best")` throws it away. It lies in one file of the system, in a browser in the storage of the page.
   A run without a window saves nothing, unless `BLOODBIT_SAVES=file` names a file.
 - The whole game as a text file, with scene, camera and bodies: `app.save_game("quick", me)` and `app.load_game("quick", mut me)`, with `@derive(papers.Kept)` on the struct of the game: [saving](saving.md).
+- Achievements from `assets/awards.toml` with `app.awards("awards")`: `app.award("first")`, `app.awarded("first")`, `app.standings()` for a menu. Statistics `app.count("coins")` and `app.counted("coins")`, best results `app.score("round", 43232, true)` and `app.best("round")`.
+  The shop gets them, and `app.shop()` is its name. `Window.reports` is the address for reports after a crash, and `app.reports.words` its words: [release to players](shipping.md).
 
 ## Levels, timers and signals
 

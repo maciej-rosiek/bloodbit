@@ -17,7 +17,7 @@ Examples without a twin use what three.js alone does not have: bodies, voxels, e
 | bells | 2309 | 3696 | 62 % |
 | chrome | 1884 | 3378 | 55 % |
 | city | 2371 | 4345 | 54 % |
-| coins | 4174 | 4196 | 99 % |
+| coins | 4195 | 4196 | 99 % |
 | cube | 537 | 1520 | 35 % |
 | hero | 1546 | 3584 | 43 % |
 | lights | 1198 | 2238 | 53 % |
@@ -29,4 +29,4 @@ Examples without a twin use what three.js alone does not have: bodies, voxels, e
 | tree | 1236 | 2299 | 53 % |
 | tweens | 1116 | 2707 | 41 % |
 | walk | 1713 | 3524 | 48 % |
-| **all** | 27512 | 47420 | 58 % |
+| **all** | 27533 | 47420 | 58 % |

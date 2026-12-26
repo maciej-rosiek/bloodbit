@@ -1,0 +1,80 @@
+/// The shop that sold the game: achievements, statistics, leaderboards and saved games in the cloud.
+namespace window
+
+/// Something that the game tells the shop. A score is better when it is higher, or lower when `low` says so.
+pub enum Deed { Award(str), Count(str, f64), Score { board: str, points: i32, low: bool } }
+
+/// `Folder` is a stand-in for tests: what the game tells lies in the file `deeds.txt` of a folder, and the cloud is the folder beside it.
+pub enum Shop { None, Folder(str), Steam }
+
+/// The file of the shop beside the program. The developer of the game takes it from the Steamworks SDK.
+pub fn steam_library() -> str { match std.os.target() { .Windows => "steam_api64.dll", .MacOs => "libsteam_api.dylib", _ => "libsteam_api.so" } }
+
+/// Looks for the shop. The text says why one that is there does not work.
+pub fn open_shop(folder: str, library: str) -> (Shop, str) needs { Sdl } {
+    if folder != "" { return (Shop.Folder(folder.clone()), "") }
+    let found = Sdl.shop_open(std.bytes.of_str(library))
+    if found == 1 { return (Shop.Steam, "") }
+    if found == 0 { return (Shop.None, "") }
+    let text: [u8; 1024] = [0; 1024]
+    let length = Sdl.shop_trouble(mut text)
+    (Shop.None, text_of(text, length))
+}
+
+pub fn Shop.there(shop: Shop) -> bool { !(shop is .None) }
+
+pub fn Shop.name(shop: Shop) -> str { match shop { .None => "", .Folder(_) => "a folder", .Steam => "Steam" } }
+
+/// Once a frame.
+pub fn Shop.turn(shop: Shop) needs { Sdl } { if shop is .Steam { Sdl.shop_turn() } }
+
+pub fn Shop.close(shop: Shop) needs { Sdl } { if shop is .Steam { Sdl.shop_close() } }
+
+/// False when the shop does not know the name, or cannot take it now.
+pub fn Shop.tell(shop: Shop, deed: Deed) -> bool needs { std.sys.Fs, Sdl } {
+    match shop {
+        .None => false
+        .Folder(folder) => {
+            let line = match deed { .Award(name) => "award $name", .Count(name, value) => "count $name $value", .Score { board, points, low } => "score $board $points${if low { " low" } else { "" }}" }
+            std.sys.Fs.make_dir_all(folder) ?? {}
+            let old = std.sys.Fs.read_text("$folder/deeds.txt") ?? ""
+            std.sys.Fs.write_atomic("$folder/deeds.txt", std.bytes.of_str("$old$line\n")) ?? { return false }
+            true
+        }
+        .Steam => match deed {
+            .Award(name) => Sdl.shop_award(std.bytes.of_str(name)) != 0
+            .Count(name, value) => Sdl.shop_count(std.bytes.of_str(name), value) != 0
+            .Score { board, points, low } => Sdl.shop_score(std.bytes.of_str(board), points, if low { 1 } else { 0 }) != 0
+        }
+    }
+}
+
+/// Puts a file into the cloud.
+pub fn Shop.keep(shop: Shop, name: str, bytes: [u8]) -> bool needs { std.sys.Fs, Sdl } {
+    match shop {
+        .None => false
+        .Folder(folder) => {
+            std.sys.Fs.make_dir_all("$folder/cloud") ?? {}
+            std.sys.Fs.write_atomic("$folder/cloud/$name", bytes) ?? { return false }
+            true
+        }
+        .Steam => Sdl.shop_keep(std.bytes.of_str(name), bytes) != 0
+    }
+}
+
+/// A file of the cloud, empty when it is not there.
+pub fn Shop.kept(shop: Shop, name: str) -> Vec<u8> needs { std.sys.Fs, Sdl } {
+    match shop {
+        .None => []
+        .Folder(folder) => std.sys.Fs.read("$folder/cloud/$name") ?? []
+        .Steam => {
+            let word = std.bytes.of_str(name)
+            let small: [u8; 1] = [0]
+            let size = Sdl.shop_kept(word, mut small)
+            if size < 2 { return [] }
+            let bytes: Vec<u8> = Vec.filled(size, 0)
+            if Sdl.shop_kept(word, mut bytes) != size { return [] }
+            bytes
+        }
+    }
+}

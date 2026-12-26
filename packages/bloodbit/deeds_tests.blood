@@ -1,0 +1,65 @@
+namespace bloodbit
+
+fn some_awards() -> App needs { engine.Os } {
+    let app = some_app()
+    app.files.bytes.insert("assets/awards.toml", std.bytes.of_str("[first]\ntitle = \"The first\"\n\n[rich]\ntitle = \"Rich\"\nabout = \"10 coins\"\ncount = \"coins\"\ngoal = 10.0\n\n[secret]\ntitle = \"Nobody knows\"\nhidden = true\n"))
+    app.awards("awards")
+    app
+}
+
+test "an award counts once, and a statistic gives its award at the goal" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_awards()
+        assert app.award("first") && !app.award("first") && app.awarded("first")
+        app.count("coins", 9.0)
+        assert !app.awarded("rich") && app.standings()[1].part == 0.9
+        app.count("coins")
+        assert app.awarded("rich") && app.counted("coins") == 10.0
+        let secret = app.standings()[2]
+        assert secret.title == "?" && !secret.done
+        assert app.award("secret") && app.standings()[2].title == "Nobody knows"
+    }
+}
+
+test "a wrong name of an award is a fault that says the right one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_awards()
+        assert !app.award("frist")
+        assert app.faults.len() == 1 && app.faults[0].contains("did you mean \"first\"?")
+    }
+}
+
+test "only a better result is a best one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = some_app()
+        assert app.score("points", 10) && !app.score("points", 9) && app.score("points", 11) && app.best("points") == .Some(11)
+        assert app.score("time", 900, true) && !app.score("time", 901, true) && app.score("time", 800, true)
+    }
+}
+
+fn no_folder(path: str) needs { std.sys.Fs } { std.sys.Fs.remove_tree(path) ?? {} }
+
+test "the saves of the cloud come to the second computer, and the old ones stay beside them" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, window.Sdl } {
+        no_folder(".cache/test/cloud")
+        let (shop, _) = window.open_shop(".cache/test/cloud/shop", "")
+        let (one, two) = (some_app(), some_app())
+        one.saves = Saves.read(".cache/test/cloud/one.save")
+        one.saves.meet(shop)
+        one.save("level", 3u32)
+        one.saves.write()
+        one.save("level", 4u32)
+        one.saves.write()
+        one.saves.rise(shop)
+        two.saves = Saves.read(".cache/test/cloud/two.save")
+        two.save("level", 1u32)
+        two.saves.write()
+        two.saves.meet(shop)
+        assert two.saved<u32>("level") == .Some(4)
+        assert value_of<u32>(Saves.read(".cache/test/cloud/two.save.before").kept.lookup_str("level") ?? []) == .Some(1)
+        for _ in 0..3 { two.save("level", 7u32); two.saves.write() }
+        two.saves.rise(shop)
+        one.saves.meet(shop)
+        assert one.saved<u32>("level") == .Some(7)
+    }
+}

@@ -153,6 +153,7 @@ function Copy-CRuntime([string]$to) {
     foreach ($file in "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll") { Copy-Item (Join-Path $crt.FullName $file) $to }
 }
 
+# $env:STEAMWORKS, the folder of the unpacked SDK of Steam, puts its library beside the program. $env:SIGN, the thumbprint of a certificate, signs the program with signtool.
 # In a game of your own, call it from the folder of the game: bloodbit\tools\bloodbit.ps1 pack game
 function Build-Finished {
     if ($Name -eq "") { throw "Give the name of the package with the game." }
@@ -173,6 +174,10 @@ function Build-Finished {
     $env:BLOODBIT_SHADERS = "$to\shaders"
     & "$to\$Name.exe"; Stop-OnFailure "compiling the shaders"
     $env:BLOODBIT_SHADERS = $null
+    if ($env:STEAMWORKS) { Copy-Item "$env:STEAMWORKS\redistributable_bin\win64\steam_api64.dll" $to }
+    if ($env:SIGN) {
+        signtool sign /sha1 $env:SIGN /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 "$to\$Name.exe"; Stop-OnFailure "signing $Name.exe"
+    }
     Write-Host "The game is in $to"
 }
 

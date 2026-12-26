@@ -1,0 +1,155 @@
+/// When a game ended in the middle, its next start asks the player for a report: what computer it was, the saves, and the tape of all that the player did, which plays the fault again.
+namespace bloodbit
+
+/// What stands in the question. The names for `words.toml` begin with `reports.`: `reports.title`, `reports.about` and so on.
+pub struct ReportWords {
+    pub title: str = "The game did not end well last time"
+    pub about: str = "Do you want to send a report to the makers of the game? It has the version of the game, the system, the graphics card, your saved game, and all keys and clicks of that session, also what you typed."
+    pub send: str = "Send"
+    pub not_now: str = "Not this time"
+    pub never: str = "Never ask again"
+    pub thanks: str = "Thank you. The report is on its way."
+    pub failed: str = "The report could not be sent. It is in this file:"
+}
+
+pub struct Reports {
+    pub words: ReportWords = ReportWords {}
+    /// The file of the report that waits for an answer, and where it goes to.
+    waits: str = ""
+    /// The game has an address for reports.
+    wished: bool = false
+    address: str = ""
+    /// The report that is on its way. Beside it lies the answer of the server.
+    sends: str = ""
+    spent: f32 = 0.0
+    layer: Control = Control {}
+    send: Control = Control {}
+    not_now: Control = Control {}
+    never: Control = Control {}
+    open: bool = false
+    answer: Option<bool> = Option.None
+}
+
+const REPORT: str = "bloodbit report 1"
+const NEVER_ASK: str = "bloodbit.never_ask"
+const QUESTIONS: i32 = 45
+/// A session that wrote its tape so many nanoseconds ago still runs in another window.
+const ALIVE: i64 = 5000000000
+/// So long is a tape at most, in letters.
+const LONGEST_TAPE: u64 = 33554432
+const PATIENCE: f32 = 70.0
+
+/// The name of the session files: beside the saves, without their ending.
+fn session_of(path: str) -> str { if path.ends_with(".save") { path[0..path.len() - 5].clone() } else { path.clone() } }
+
+fn no_file(path: str) needs { std.sys.Fs } { if there(path) { std.sys.Fs.remove(path) ?? {} } }
+
+/// Makes a report of a session that has no end, and begins the tape of this one. Gives the file of the tape, empty when there is none.
+fn App.begin_session(mut app: App, wish: Window, seed: i32) -> str needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    let given = app.place.variable("BLOODBIT_REPORTS")
+    let address = if given == "" { wish.reports.clone() } else { given }
+    if address == "" || app.saves.path == "" || std.os.target() is .Wasm || (app.saved<bool>(NEVER_ASK) ?? false) { return "" }
+    let name = session_of(app.saves.path)
+    let (tape, report, sending) = ("$name.tape", "$name.report", "$name.sending")
+    if there(tape) {
+        let written = try { std.sys.Fs.stat(tape)?.modified.ns } catch { _ => 0 }
+        if std.sys.Clock.wall().ns - written < ALIVE { return "" }
+        no_file(sending)
+        std.sys.Fs.rename(tape, report) ?? { return "" }
+    }
+    if there(sending) {
+        if arrived(answer_of(sending)) { no_file(sending) } else if !there(report) { std.sys.Fs.rename(sending, report) ?? {} }
+        no_file("$sending.answer")
+    }
+    app.reports.address = address
+    if there(report) { app.reports.waits = report }
+    let screen = app.menu.ui.screen
+    let facts = "$REPORT\ngame: ${wish.title}\nversion: ${wish.version}\nsystem: ${"${std.os.target()}".replace("Os.", "")}\ncard: ${screen.card}\n0 seed $seed\n0 resize ${screen.size.x.to_i32()} ${screen.size.y.to_i32()}\n0 saves ${papers.sixty_four(app.saves.whole())}\n"
+    put_file(tape, std.bytes.of_str(facts))
+    tape
+}
+
+fn answer_of(sending: str) -> str needs { std.sys.Fs } { (std.sys.Fs.read_text("$sending.answer") ?? "").trim() }
+
+fn arrived(answer: str) -> bool { answer.len() == 3 && answer.starts_with("2") }
+
+/// Asks the player, once, over everything else. True while the question stands there: then the game stands still.
+fn App.asks(mut app: App) -> bool {
+    if app.reports.waits == "" { return false }
+    if !app.reports.open { app.open_question(); return true }
+    let never = app.menu.clicked(app.reports.never)
+    let yes = app.menu.clicked(app.reports.send)
+    if !never && !yes && !app.menu.clicked(app.reports.not_now) && !app.input.pressed(.Escape) { return true }
+    if never { app.save(NEVER_ASK, true) }
+    app.reports.open = false
+    app.reports.answer = .Some(yes)
+    app.menu.ui.keep_keys_in(0)
+    app.menu.remove(app.reports.layer)
+    app.menu.signals.clear()
+    app.input.next_frame()
+    app.input.drop_all()
+    true
+}
+
+/// Does what the player said, and looks if the report arrived.
+fn App.work_reports(mut app: App, seconds: f64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if std.mem.take(mut app.reports.answer) is .Some(yes) {
+        let report = std.mem.replace(mut app.reports.waits, "")
+        if yes { app.send_report(report) } else { no_file(report) }
+        return
+    }
+    if app.reports.sends == "" { return }
+    app.reports.spent += seconds.to_f32()
+    let answer = answer_of(app.reports.sends)
+    if answer.len() < 3 && app.reports.spent < PATIENCE { return }
+    let sending = std.mem.replace(mut app.reports.sends, "")
+    no_file("$sending.answer")
+    if arrived(answer) { no_file(sending); let words = app.own_word("reports.thanks", app.reports.words.thanks); app.tell_player(words, "") } else { app.report_failed(sending) }
+}
+
+/// The report stays where it is, under another name, so that the game does not ask again.
+fn App.report_failed(mut app: App, sending: str) needs { std.sys.Fs } {
+    let kept = sending.replace(".sending", ".unsent")
+    std.sys.Fs.rename(sending, kept) ?? {}
+    let words = app.own_word("reports.failed", app.reports.words.failed)
+    app.tell_player(words, kept)
+}
+
+/// The program `curl` sends it, which Windows, macOS and most Linux systems have. The game does not wait for it, and its end does not stop it.
+fn App.send_report(mut app: App, report: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let sending = report.replace(".report", ".sending")
+    std.sys.Fs.rename(report, sending) ?? return
+    let answer = "$sending.answer"
+    std.sys.Fs.write(answer, []) ?? {}
+    let command = std.sys.command("curl")
+    let nothing = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
+    command.args = ["--silent", "--max-time", "60", "--proto", "=https,http", "--output", nothing, "--write-out", "%{http_code}", "--header", "Content-Type: text/plain; charset=utf-8", "--data-binary", "@$sending", app.reports.address.clone()]
+    try {
+        let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .File { path: answer, append: false }, stderr: .Null, own_group: true, reset_sigpipe: false, detached: true })?
+        if move std.sys.IoChild.detach(move child) is .Err(std.sys.IoDetachError { child, .. }) { std.sys.IoChild.abort(move child) }
+        app.reports.sends = sending
+        app.reports.spent = 0.0
+    } catch { _ => app.report_failed(sending) }
+}
+
+fn App.open_question(mut app: App) {
+    app.reports.open = true
+    let layer = app.menu.ui.new_canvas_layer()
+    app.menu.ui.canvas_layer_set_layer_(layer, QUESTIONS)
+    app.reports.layer = app.menu.put(Control {}, layer)
+    app.menu.ui.keep_keys_in(layer)
+    let panel = app.menu.panel_on(app.reports.layer, .Middle, 0.0, 22.0)
+    let words = app.reports.words.title.clone()
+    let title = app.menu.label(panel, words)
+    app.tell_own(title, "reports.title", words)
+    app.menu.big(title)
+    let about = app.own_word("reports.about", app.reports.words.about)
+    let _ = app.menu.text(panel, about, 420.0)
+    app.announce("${app.own_word("reports.title", words)}. $about")
+    for (name, first) in [("send", app.reports.words.send.clone()), ("not_now", app.reports.words.not_now.clone()), ("never", app.reports.words.never.clone())] {
+        let made = app.menu.wide_button(panel, first)
+        app.tell_own(made, "reports.$name", first)
+        if name == "send" { app.reports.send = made } else if name == "not_now" { app.reports.not_now = made } else { app.reports.never = made }
+    }
+    app.menu.focus(app.reports.not_now)
+}

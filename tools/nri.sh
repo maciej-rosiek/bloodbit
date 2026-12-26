@@ -29,6 +29,10 @@ for folder in $HEADERS; do flags="$flags -I$folder"; done
 cmake -G Ninja -S "$work/src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DNRI_STATIC_LIBRARY=ON $extra -DNRI_ENABLE_NVTX_SUPPORT=OFF \
     -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_METAL_SUPPORT=OFF -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 -DCMAKE_PREFIX_PATH="$HEADERS" -DCMAKE_CXX_FLAGS="$flags"
 cmake --build "$work/build"
+if [ "$(uname)" = Linux ] && ! grep -q "vkCreateWaylandSurfaceKHR\|vkCreateXlibSurfaceKHR" "$work"/build/*.a "$work"/src/_Bin/*.a; then
+    echo "The headers of X11 and Wayland are missing, so no game could open a window. Install them, or name their include folders in HEADERS." >&2
+    exit 1
+fi
 mkdir -p "$here/packages/gpu/vendor/nri/include/Extensions" "$here/packages/gpu/vendor/nri/lib"
 cp "$work"/src/Include/*.h "$here/packages/gpu/vendor/nri/include/"
 cp "$work"/src/Include/Extensions/*.h "$here/packages/gpu/vendor/nri/include/Extensions/"

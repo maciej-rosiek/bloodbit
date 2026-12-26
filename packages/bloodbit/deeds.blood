@@ -1,0 +1,149 @@
+/// Achievements, statistics and best scores. The game keeps them itself, and tells the shop that sold it, when there is one.
+namespace bloodbit
+
+/// An achievement in `assets/awards.toml`, under the name that it has in the shop too: `[first_coin]`. With `count` and `goal` it comes by itself when the statistic is that high.
+@derive(Content) pub struct Award { pub title: str, pub about: str = "", pub hidden: bool = false, pub count: str = "", pub goal: f64 = 0.0 }
+
+/// How a player stands with an achievement, for a list in a menu.
+@derive(std.Show) pub struct Standing { pub name: str, pub title: str, pub about: str, pub done: bool, pub part: f32 }
+
+/// What stays when the game ends.
+@derive(bind.Pack) struct Record { done: Vec<str> = [], counts: std.Map<str, f64> = std.Map.new(), best: std.Map<str, i64> = std.Map.new() }
+
+struct Deeds {
+    list: Book<Award> = Book<Award> {}
+    file: str = ""
+    record: Record = Record {}
+    read: bool = false
+    /// The record changed, and so many seconds ago it was written.
+    changed: bool = false
+    since: f32 = 0.0
+    /// For the shop.
+    told: Vec<window.Deed> = []
+    /// What the player did not see yet, the panel that shows one, and how long it stays.
+    fresh: Vec<(str, str)> = []
+    panel: Control = Control {}
+    stays: f32 = 0.0
+    shop: str = ""
+}
+
+const RECORD: str = "bloodbit.deeds"
+/// Statistics that change in each turn go to the disk only now and then.
+const PAUSE_BETWEEN: f32 = 5.0
+const SHOWN_FOR: f32 = 4.0
+const AWARDS: i32 = 38
+
+/// Reads the achievements, in `start`: `app.awards("awards")` takes `assets/awards.toml`.
+pub fn App.awards(mut app: App, name: str) {
+    app.deeds.file = asset(name, "toml")
+    app.deeds.list = app.content(name)
+}
+
+/// All achievements with what is reached of them. One that is hidden has no words until it is done.
+pub fn App.standings(mut app: App) -> Vec<Standing> {
+    app.read_deeds()
+    let made: Vec<Standing> = []
+    for i in 0..app.deeds.list.names.len() {
+        let (name, one) = (app.deeds.list.names[i].clone(), app.deeds.list.all[i].clone())
+        let done = app.deeds.record.done.contains(name)
+        let veiled = one.hidden && !done
+        let part = if done { 1.0 } else if one.goal > 0.0 { geo.clamp(((app.deeds.record.counts.get(one.count) ?? 0.0) / one.goal).to_f32(), 0.0, 1.0) } else { 0.0 }
+        made.push(Standing { title: if veiled { "?" } else { app.own_word("award.$name", one.title) }, about: if veiled { "" } else { app.own_word("award.${name}_about", one.about) }, name, done, part })
+    }
+    made
+}
+
+fn App.read_deeds(mut app: App) {
+    if app.deeds.read { return }
+    app.deeds.read = true
+    app.deeds.record = app.saved<Record>(RECORD) ?? Record {}
+}
+
+/// The player has done it: `app.award("first_coin")`. Only the first time counts, so a game can say it in each turn. True when it was the first time.
+pub fn App.award(mut app: App, name: str) -> bool {
+    app.read_deeds()
+    if app.deeds.record.done.contains(name) { return false }
+    if app.deeds.file != "" && !app.deeds.list.names.contains(name) {
+        let best = papers.near_name(name, app.deeds.list.names)
+        app.fault("there is no award \"$name\" in ${app.deeds.file}${if best == "" { "" } else { ": did you mean \"$best\"?" }}")
+        return false
+    }
+    app.deeds.record.done.push(name.clone())
+    app.deeds.told.push(.Award(name.clone()))
+    if app.deeds.shop != "Steam" && app.deeds.list.get(name) is .Some(one) { app.tell_player(app.own_word("award.$name", one.title), app.own_word("award.${name}_about", one.about)) }
+    app.write_deeds()
+    true
+}
+
+pub fn App.awarded(mut app: App, name: str) -> bool { app.read_deeds(); app.deeds.record.done.contains(name) }
+
+/// Adds to a statistic, and gives the achievements that wait for it: `app.count("coins")`.
+pub fn App.count(mut app: App, name: str, more: f64 = 1.0) {
+    app.read_deeds()
+    let whole = (app.deeds.record.counts.get(name) ?? 0.0) + more
+    if !std.f64.is_finite(whole) { return }
+    let _ = app.deeds.record.counts.insert(name.clone(), whole)
+    app.deeds.changed = true
+    for i in 0..app.deeds.list.all.len() {
+        let one = app.deeds.list.all[i]
+        if one.count == name && one.goal > 0.0 && whole >= one.goal { let award = app.deeds.list.names[i].clone(); let _ = app.award(award) }
+    }
+}
+
+pub fn App.counted(mut app: App, name: str) -> f64 { app.read_deeds(); app.deeds.record.counts.get(name) ?? 0.0 }
+
+/// A result for a leaderboard in whole numbers, for example milliseconds. True when it is the best one of this player. With `low`, less is better: `app.score("lap", time, true)`. Only a best one goes to the shop.
+pub fn App.score(mut app: App, board: str, points: i64, low: bool = false) -> bool {
+    app.read_deeds()
+    if app.deeds.record.best.lookup_str(board) is .Some(old) { if if low { points >= old } else { points <= old } { return false } }
+    let _ = app.deeds.record.best.insert(board.clone(), points)
+    app.deeds.told.push(.Score { board: board.clone(), points: std.num.max(std.num.min(points, 2147483647), -2147483647).to_i32(), low })
+    app.write_deeds()
+    true
+}
+
+/// The best result of this player.
+pub fn App.best(mut app: App, board: str) -> Option<i64> { app.read_deeds(); app.deeds.record.best.lookup_str(board) }
+
+/// The name of the shop that the game talks to, empty when there is none.
+pub fn App.shop(app: App) -> str { app.deeds.shop.clone() }
+
+fn App.write_deeds(mut app: App) {
+    app.save(RECORD, app.deeds.record)
+    if app.deeds.changed { for (name, value) in app.deeds.record.counts.entries() { app.deeds.told.push(.Count(name.clone(), value)) } }
+    app.deeds.changed = false
+    app.deeds.since = 0.0
+}
+
+/// All that the player did before, for a shop that was not there then.
+fn App.tell_all(mut app: App) {
+    app.read_deeds()
+    for name in app.deeds.record.done { app.deeds.told.push(.Award(name.clone())) }
+    for (name, value) in app.deeds.record.counts.entries() { app.deeds.told.push(.Count(name.clone(), value)) }
+}
+
+/// A few words at the edge, which go away by themselves.
+fn App.tell_player(mut app: App, title: str, about: str) { app.deeds.fresh.push((title.clone(), about.clone())) }
+
+/// Writes statistics now and then, and shows a new achievement at the edge. Steam does that itself.
+fn App.work_deeds(mut app: App, seconds: f32) {
+    app.deeds.since += seconds
+    if app.deeds.changed && app.deeds.since > PAUSE_BETWEEN { app.write_deeds() }
+    if app.deeds.stays > 0.0 {
+        app.deeds.stays -= seconds
+        if app.deeds.stays > 0.0 { return }
+        app.menu.remove(app.deeds.panel)
+        app.deeds.panel = Control {}
+    }
+    if app.deeds.fresh.len() == 0 { return }
+    let (title, about) = app.deeds.fresh.remove(0) ?? return
+    app.announce(if about == "" { title } else { "$title. $about" })
+    let layer = app.menu.ui.new_canvas_layer()
+    app.menu.ui.canvas_layer_set_layer_(layer, AWARDS)
+    app.deeds.panel = app.menu.put(Control {}, layer)
+    let panel = app.menu.panel_on(app.deeds.panel, .Top, 18.0, 14.0)
+    app.menu.big(app.menu.label(panel, title))
+    if about != "" { app.menu.label(panel, about) }
+    app.menu.open(panel, .Top, 0.25)
+    app.deeds.stays = SHOWN_FOR
+}

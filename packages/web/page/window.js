@@ -341,6 +341,15 @@ export function windowCalls({ memory, canvas }) {
         window_rumble(seat, low, high, seconds) {
             navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
         },
+        window_shop_open: () => 0,
+        window_shop_trouble: () => 0n,
+        window_shop_turn() {},
+        window_shop_close() {},
+        window_shop_award: () => 0,
+        window_shop_count: () => 0,
+        window_shop_score: () => 0,
+        window_shop_keep: () => 0,
+        window_shop_kept: () => 0n,
         window_change(how) {
             if (how === 1) canvas.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();

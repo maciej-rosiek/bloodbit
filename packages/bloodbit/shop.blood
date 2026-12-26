@@ -1,0 +1,36 @@
+/// The way from the deeds of the player to the shop that sold the game.
+namespace bloodbit
+
+/// So many frames lie between two copies of the saves for the cloud.
+const CLOUD_REST: u64 = 600
+
+/// Looks for the shop, and takes the saves of its cloud when they are newer. `BLOODBIT_SHOP=folder` puts a folder in its place, for tests without a shop, and `BLOODBIT_SHOP=Steam` asks Steam also in a run without a window.
+fn App.meet_shop(mut app: App, hidden: bool) -> window.Shop needs { std.sys.Fs, std.sys.Stdio, window.Sdl } {
+    let folder = app.place.variable("BLOODBIT_SHOP")
+    if folder == "" && hidden { return .None }
+    if folder == "Steam" { folder = "" }
+    let (shop, trouble) = window.open_shop(folder, "${app.place.program}/${window.steam_library()}")
+    if trouble != "" { std.sys.Stdio.eprintln("The library of Steam is there, but does not work: $trouble. The game goes on without it.") }
+    app.deeds.shop = shop.name()
+    if shop.there() { app.saves.meet(shop) }
+    shop
+}
+
+fn Place.variable(place: Place, name: str) -> str { for one in place.variables { if one.0 == name { return one.1.clone() } }; "" }
+
+fn Play.work_shop<G>(mut play: Play<G>) needs { std.sys.Fs, window.Sdl } {
+    let deeds = std.mem.take(mut play.app.deeds.told)
+    if !play.shop.there() { return }
+    for deed in deeds { let _ = play.shop.tell(deed) }
+    play.shop.turn()
+    if play.app.saves.cloud.len() > 0 && play.app.menu.ui.screen.frames % CLOUD_REST == 0 { play.app.saves.rise(play.shop) }
+}
+
+/// The last word before the game ends.
+fn Play.end_shop<G>(mut play: Play<G>) needs { std.sys.Fs, std.sys.Stdio, window.Sdl } {
+    if play.app.deeds.changed { play.app.write_deeds() }
+    play.app.saves.write()
+    play.work_shop()
+    if play.shop.there() { play.app.saves.rise(play.shop) }
+    play.shop.close()
+}

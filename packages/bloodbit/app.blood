@@ -18,7 +18,8 @@ pub trait Game {
     fn promises(me: Self, app: App, mut told: Promises) {}
 }
 
-pub struct Window { pub title: str = "Bloodbit", pub width: u32 = 1280, pub height: u32 = 720 }
+/// `reports` is an address: when the game ended in the middle, its next start asks the player for a report and sends it there, see `docs/shipping.md`. `version` stands in it.
+pub struct Window { pub title: str = "Bloodbit", pub width: u32 = 1280, pub height: u32 = 720, pub version: str = "", pub reports: str = "" }
 
 pub struct App {
     pub scene: Scene = Scene {}
@@ -40,6 +41,8 @@ pub struct App {
     /// The mistakes in the content files, each with its file and line.
     pub faults: Vec<str> = []
     saves: Saves = Saves {}
+    /// The question for a report after a crash. Its words can change in `start`.
+    pub reports: Reports = Reports {}
     caught: bool = false
     wishes: Vec<window.Change> = []
     /// Shakes of gamepads: the seat, the two motors, the seconds.
@@ -55,6 +58,7 @@ pub struct App {
     speech: Speech = Speech {}
     flow: Flow = Flow {}
     pause: Pause = Pause {}
+    deeds: Deeds = Deeds {}
 }
 
 /// The size of the picture in points.
@@ -110,11 +114,16 @@ pub struct Play<G> {
     game: G
     /// The file where a normal run writes down what the player does.
     tape: str = ""
+    /// The tape for a report has an end, and it starts after the question for the last one.
+    session: bool = false
+    begins: u64 = 0
+    long: u64 = 0
+    shop: window.Shop = window.Shop.None
     pub laps: Laps = Laps {}
 }
 
 fn new_app(wish: Window, place: Place) -> App needs { engine.Os } {
-    App { place: place.clone(), menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
+    App { place: place.clone(), reports: Reports { wished: wish.reports != "" }, menu: Menu { ui: engine.Engine.new(place.words.clone(), place.variables.clone(), wish.title, place.home, place.root, place.parts) } }
 }
 
 fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
@@ -130,18 +139,21 @@ fn open<G: Game>() -> Play<G> needs { engine.Os, std.sys.Env, gpu.Native, std.Un
     if tape != "" { std.sys.Fs.write_atomic(tape, std.bytes.of_str("0 seed $seed\n")) ?? { std.sys.Stdio.eprintln("no tape in $tape") } }
     let kept = std.sys.Env.var("BLOODBIT_SAVES") ?? ""
     if kept != "" { app.saves = Saves.read(kept) } else if !machine.hidden { app.saves = Saves.read(app.place.saves(wish.title)) }
+    let shop = app.meet_shop(machine.hidden)
     let wanted = std.sys.Env.var("BLOODBIT_METER") ?? "0"
     app.meter.on = wanted != "0" && !machine.hidden && tape == "" && std.sys.Env.var("BLOODBIT_PICTURE") is .None
+    let session = if tape == "" && (!machine.hidden || app.place.variable("BLOODBIT_REPORTS") != "") { app.begin_session(wish, seed) } else { "" }
     let game = begin_game<G>(mut app, wish)
     machine.start_clock()
-    Play { app: move app, machine: move machine, game: move game, tape }
+    app.tell_all()
+    Play { app: move app, machine: move machine, game: move game, session: session != "", tape: if session == "" { tape } else { session }, shop }
 }
 
 /// One turn and its picture. False when it was the last one.
 fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut App| -> ()) -> bool needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
     let time = play.machine.next(lines, mut play.app.menu.ui)
     let events = play.machine.events([], play.app.menu.ui)
-    if play.tape != "" { play.write_down(events, time.seconds) }
+    if play.app.reports.waits != "" { play.begins = play.app.menu.ui.screen.frames + 1 } else if play.tape != "" { play.write_down(events, time.seconds) }
     play.show_meter(events)?
     play.turn_with(events, time.seconds, lines, turn)?
     let painted = play.paint(time.seconds)?
@@ -153,10 +165,12 @@ fn Play.frame<G: Game>(mut play: Play<G>, lines: host.Lines, turn: |mut G, mut A
 }
 
 /// The turn comes to the file before it happens, so that a crash has it.
-fn Play.write_down<G>(play: Play<G>, events: [window.Event], seconds: f64) needs { std.sys.Fs } {
-    let turn = play.app.menu.ui.screen.frames
+fn Play.write_down<G>(mut play: Play<G>, events: [window.Event], seconds: f64) needs { std.sys.Fs } {
+    let turn = play.app.menu.ui.screen.frames - std.num.min(play.begins, play.app.menu.ui.screen.frames)
     let lines = "$turn took $seconds\n"
     for event in events { lines.push("$turn ${host.written(event)}\n") }
+    play.long += lines.len()
+    if play.session && play.long > LONGEST_TAPE { return }
     host.put_down(play.tape, lines)
 }
 
@@ -201,6 +215,8 @@ fn Play.turn_with<G: Game>(mut play: Play<G>, events: [window.Event], seconds: f
     play.laps.end("coarse geometries")
     play.app.read_beside<G>(lines, play.machine.hidden, play.machine.alone)
     play.app.saves.write()
+    play.work_shop()
+    play.app.work_reports(seconds)
     play.app.menu.read_pictures(play.app.place)
     play.app.paint_words()
     play.app.read_sounds()
@@ -232,6 +248,8 @@ pub fn Play.paint<G>(mut play: Play<G>, seconds: f64) -> bool needs { engine.Os,
 fn run<G: Game>(lines: host.Lines, turn: |mut G, mut App| -> ()) needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error, window.Error } {
     let play = open<G>()?
     while play.frame(lines, turn)? {}
+    play.end_shop()
+    if play.session { no_file(play.tape) }
     play.machine.forget(lines)
     play.machine.close()
 }
@@ -267,7 +285,7 @@ pub fn play<G: Game>() -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Uns
 
 fn play_with<G: Game>(turn: |mut G, mut App| -> ()) -> u8 needs { engine.Os, std.sys.Env, gpu.Native, std.Unsafe, window.Sdl } {
     if std.sys.Env.var("BLOODBIT_SHADERS") is .Some(folder) {
-        return try { compile_shaders<G>(folder)?; 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
+        return try { compile_shaders<G>(folder)?; put_file("$folder/version", std.bytes.of_str(G.window().version)); 0 } catch { gpu.Error { message } => { std.sys.Stdio.eprintln(message); 1 } }
     }
     let lines = host.Lines.new()
     lines.give(window.new_mixer())
