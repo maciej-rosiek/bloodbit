@@ -32,6 +32,8 @@ const LINES_IN_A_NOTCH = 3;
 const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
+/// Those of the numbers of `window.Ask` that a page can do.
+const ASKS = { page: 0, share: 1 };
 /// What the unseen field has at first, so that the key that takes a letter away always finds one.
 const FILLER = " ".repeat(32);
 const PINCH = 11;
@@ -400,7 +402,18 @@ export function windowCalls({ memory, canvas }) {
         },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_rumble(seat, low, high, seconds) {
-            navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
+            const pad = navigator.getGamepads?.()[seat];
+            pad?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
+            if (!pad && seat === 0 && matchMedia("(pointer: coarse)").matches) navigator.vibrate?.(seconds * 1000);
+        },
+        window_ask(what, name, nameLength, title, titleLength, words, wordsLength) {
+            if (what === ASKS.page) {
+                open(memory.text(name, nameLength), "_blank", "noopener");
+                return 1;
+            }
+            if (what !== ASKS.share || !navigator.share) return 0;
+            navigator.share({ text: memory.text(words, wordsLength) }).catch(() => {});
+            return 1;
         },
         window_shop_open: () => 0,
         window_shop_trouble: () => 0n,

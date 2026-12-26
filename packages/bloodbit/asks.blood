@@ -1,0 +1,52 @@
+/// What a game asks of the system round it: a page, the share sheet, a review, a reminder. A system that cannot do one does nothing, so a game needs no question about it.
+namespace bloodbit
+
+/// One wish. `app.wished()` has those of this turn, for the tests of a game.
+@derive(Eq, std.Show)
+pub enum Ask {
+    Page(str)
+    Share { words: str, picture: bool }
+    Review
+    Remind { name: str, title: str, words: str, seconds: f64 }
+    Forget(str)
+}
+
+/// Opens a page in the browser of the system: `app.open_page("https://example.org")`. A page in a browser can do it only after a key or a click.
+pub fn App.open_page(mut app: App, address: str) {
+    if !address.starts_with("https://") && !address.starts_with("http://") { app.fault("open_page needs an address with https://, and got `$address`"); return }
+    app.asks.push(.Page(address.clone()))
+}
+
+/// Opens the sheet where the player sends words to friends or into another app, and with `true` also the picture of the window. On phones, and on a page the words only.
+pub fn App.share(mut app: App, words: str, picture: bool = false) { app.asks.push(.Share { words: words.clone(), picture }) }
+
+/// Asks for a review in the shop. The system decides whether it shows its window, and it does so only a few times a year: call it after a good moment, never from a button.
+pub fn App.ask_review(mut app: App) { app.asks.push(.Review) }
+
+/// The phone shows these words after so many seconds when the player is not in the game, also when the game is closed: `app.remind("mill", "The mill is full", "Come and fetch the flour", 3600.0)`.
+/// The first one asks the player for the right to do so. Another one with the same name takes its place.
+pub fn App.remind(mut app: App, name: str, title: str, words: str, seconds: f64) { app.asks.push(.Remind { name: name.clone(), title: title.clone(), words: words.clone(), seconds: std.f64.max(seconds, 1.0) }) }
+
+/// Takes back the reminder of this name.
+pub fn App.forget_reminder(mut app: App, name: str) { app.asks.push(.Forget(name.clone())) }
+
+/// What the game asked of the system in this turn.
+pub fn App.wished(app: App) -> [Ask] { app.asks }
+
+fn Play.work_asks<G>(mut play: Play<G>) needs { engine.Os, gpu.Native, std.Unsafe, window.Sdl } fails { gpu.Error } {
+    let asks = std.mem.take(mut play.app.asks)
+    if !play.machine.shows() { return }
+    for one in asks {
+        let _ = match one {
+            .Page(address) => window.ask(.Page, address)
+            .Share { words, picture } => {
+                let path = "${play.app.place.home}/share.png"
+                if picture { play.machine.look(mut play.app.menu.ui)?; host.save_shot(path, mut play.app.menu.ui) }
+                window.ask(.Share, if picture { path } else { "" }, "", words)
+            }
+            .Review => window.ask(.Review)
+            .Remind { name, title, words, seconds } => window.ask(.Remind, name, title, words, seconds)
+            .Forget(name) => window.ask(.Forget, name)
+        }
+    }
+}

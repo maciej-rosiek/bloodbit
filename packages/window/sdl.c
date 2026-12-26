@@ -328,7 +328,46 @@ uint64_t window_languages(uint8_t* text, uint64_t room) {
     return length;
 }
 
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+uint32_t phone_ask(uint32_t what, const char* name, const char* title, const char* words, double seconds);
+#endif
+
+#if defined(SDL_PLATFORM_IOS)
+void phone_shake(float low, float high, float seconds);
+#elif defined(SDL_PLATFORM_ANDROID)
+static void phone_shake(float low, float high, float seconds) {
+    static SDL_Haptic* motor;
+    if (!motor && SDL_InitSubSystem(SDL_INIT_HAPTIC)) {
+        int count = 0;
+        SDL_HapticID* all = SDL_GetHaptics(&count);
+        if (count > 0) motor = SDL_OpenHaptic(all[0]);
+        SDL_free(all);
+        if (motor) SDL_InitHapticRumble(motor);
+    }
+    if (motor) SDL_PlayHapticRumble(motor, SDL_max(low, high), (Uint32)(seconds * 1000));
+}
+#endif
+
+// The numbers of `window.Ask`.
+enum { ASK_PAGE };
+
+uint32_t window_ask(uint32_t what, const uint8_t* name, uint64_t name_length, const uint8_t* title, uint64_t title_length, const uint8_t* words, uint64_t words_length, double seconds) {
+    char* texts[3] = {SDL_strndup((const char*)name, name_length), SDL_strndup((const char*)title, title_length), SDL_strndup((const char*)words, words_length)};
+    uint32_t done = 0;
+    if (what == ASK_PAGE) done = SDL_OpenURL(texts[0]);
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    else done = phone_ask(what, texts[0], texts[1], texts[2], seconds);
+#else
+    (void)seconds;
+#endif
+    for (int i = 0; i < 3; i++) SDL_free(texts[i]);
+    return done;
+}
+
 void window_rumble(uint32_t seat, float low, float high, float seconds) {
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    if (seat == 0 && !seats[0]) phone_shake(low, high, seconds);
+#endif
     if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
 }
 

@@ -29,7 +29,7 @@ cd "$out"
 abi=lib/arm64-v8a
 mkdir -p "$abi"
 cp "$root/sdl-build/libSDL3.so" "$abi/"
-"$bin/aarch64-linux-android28-clang" -shared -fPIC -O2 -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$abi/libmain.so" obj/*.o "$bloodbit/packages/gpu/nri.c" "$bloodbit/packages/window/sdl.c" "$bloodbit/packages/window/shop.c" "$bloodbit/packages/window/mobile.c" -I"$root/SDL/include" -I"$root/NRI/Include" "$abi/libSDL3.so" "$root/NRI/_Bin/libNRI.a" "$root"/nri-build/libNRI*.a -lc++_static -lc++abi -landroid -llog -lm -ldl
+"$bin/aarch64-linux-android28-clang" -shared -fPIC -O2 -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$abi/libmain.so" obj/*.o "$bloodbit/packages/gpu/nri.c" "$bloodbit/packages/window/sdl.c" "$bloodbit/packages/window/shop.c" "$bloodbit/packages/window/mobile.c" "$bloodbit/packages/window/android.c" -I"$root/SDL/include" -I"$root/NRI/Include" "$abi/libSDL3.so" "$root/NRI/_Bin/libNRI.a" "$root"/nri-build/libNRI*.a -lc++_static -lc++abi -landroid -llog -lm -ldl
 mkdir -p res/values
 xml() { printf '%s' "$1" | sed "s/&/\&amp;/g; s/</\&lt;/g; s/[\"'\\\\@?]/\\\\&/g"; }
 echo "<resources><string name=\"app_name\">$(xml "$title")</string></resources>" >res/values/words.xml

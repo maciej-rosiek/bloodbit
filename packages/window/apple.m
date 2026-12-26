@@ -1,9 +1,11 @@
 /* Game Center, iCloud and purchases, in place of the library of Steam in shop.c. Only Objective-C reaches these parts of iOS, so this is not Blood.
    `BloodbitShop` in Info.plist says what the profile of the app allows: `tools/bit pack NAME ios` writes it. Without it there is no Game Center and no iCloud. Purchases need no such right.
    StoreKit 1, because StoreKit 2 has no Objective-C. */
+#import <CoreHaptics/CoreHaptics.h>
 #import <GameKit/GameKit.h>
 #import <StoreKit/StoreKit.h>
 #import <UIKit/UIKit.h>
+#import <UserNotifications/UserNotifications.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -273,5 +275,70 @@ void window_shop_close(void) {
     @autoreleasepool {
         if (seller) [SKPaymentQueue.defaultQueue removeTransactionObserver:seller];
         send_waiting();
+    }
+}
+
+/* What a game asks of iOS, with the numbers of `window.Ask`. */
+void phone_shake(float low, float high, float seconds) {
+    @autoreleasepool {
+        static CHHapticEngine* engine;
+        if (!CHHapticEngine.capabilitiesForHardware.supportsHaptics) return;
+        if (!engine) {
+            engine = [[CHHapticEngine alloc] initAndReturnError:nil];
+            engine.playsHapticsOnly = YES;
+            engine.autoShutdownEnabled = YES;
+        }
+        const float hard = low > high ? low : high;
+        if (hard <= 0 || ![engine startAndReturnError:nil]) return;
+        NSArray* parts = @[
+            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticIntensity value:hard],
+            [[CHHapticEventParameter alloc] initWithParameterID:CHHapticEventParameterIDHapticSharpness value:high / (low + high)],
+        ];
+        CHHapticEvent* shake = [[CHHapticEvent alloc] initWithEventType:CHHapticEventTypeHapticContinuous parameters:parts relativeTime:0 duration:seconds];
+        CHHapticPattern* pattern = [[CHHapticPattern alloc] initWithEvents:@[shake] parameters:@[] error:nil];
+        [[engine createPlayerWithPattern:pattern error:nil] startAtTime:0 error:nil];
+    }
+}
+
+static uint32_t share(NSString* picture, NSString* words) {
+    UIViewController* top = front();
+    if (!top) return 0;
+    NSMutableArray* things = [NSMutableArray new];
+    if (words.length) [things addObject:words];
+    UIImage* image = picture.length ? [UIImage imageWithContentsOfFile:picture] : nil;
+    if (image) [things addObject:image];
+    UIActivityViewController* sheet = [[UIActivityViewController alloc] initWithActivityItems:things applicationActivities:nil];
+    // An iPad wants to know where the sheet comes from.
+    sheet.popoverPresentationController.sourceView = top.view;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(top.view.bounds), CGRectGetMidY(top.view.bounds), 1, 1);
+    [top presentViewController:sheet animated:YES completion:nil];
+    return 1;
+}
+
+static void remind(NSString* name, NSString* title, NSString* words, double seconds) {
+    UNUserNotificationCenter* center = UNUserNotificationCenter.currentNotificationCenter;
+    UNMutableNotificationContent* says = [UNMutableNotificationContent new];
+    says.title = title;
+    says.body = words;
+    says.sound = UNNotificationSound.defaultSound;
+    UNTimeIntervalNotificationTrigger* when = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:seconds > 1 ? seconds : 1 repeats:NO];
+    [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound completionHandler:^(BOOL agreed, NSError* error) {
+        (void)error;
+        if (agreed) [center addNotificationRequest:[UNNotificationRequest requestWithIdentifier:name content:says trigger:when] withCompletionHandler:nil];
+    }];
+}
+
+uint32_t phone_ask(uint32_t what, const char* name, const char* title, const char* words, double seconds) {
+    enum { SHARE = 1, REVIEW, REMIND, FORGET };
+    @autoreleasepool {
+        if (what == SHARE) return share(@(name), @(words));
+        if (what == REVIEW) {
+            UIWindowScene* scene = front().view.window.windowScene;
+            if (scene) [SKStoreReviewController requestReviewInScene:scene];
+            return scene != nil;
+        }
+        if (what == REMIND) remind(@(name), @(title), @(words), seconds);
+        if (what == FORGET) [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:@[@(name)]];
+        return what <= FORGET;
     }
 }

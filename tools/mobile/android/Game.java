@@ -6,6 +6,11 @@ import java.io.*;
 import org.libsdl.app.SDLActivity;
 
 public final class Game extends SDLActivity {
+    static volatile boolean inFront;
+
+    @Override protected void onResume() { super.onResume(); inFront = true; }
+    @Override protected void onPause() { inFront = false; super.onPause(); }
+
     private void unpack(String path) throws IOException {
         File target = new File(getFilesDir(), path);
         String[] children = getAssets().list(path);

@@ -37,6 +37,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 - **[faces](https://anything-that-has-blood.github.io/bloodbit/faces/)**: robots that are angry, surprised and sad ([code](../examples/faces/faces.blood))
 - **[bazaar](https://anything-that-has-blood.github.io/bloodbit/bazaar/)**: a market with menus: own style, lists, bags, signs, icons, three languages, a map, a pause ([code](../examples/bazaar/bazaar.blood))
 - **[lane](https://anything-that-has-blood.github.io/bloodbit/lane/)**: a road, bridges and a house from curves, outlines and cuts ([code](../examples/lane/lane.blood))
+- **[pocket](https://anything-that-has-blood.github.io/bloodbit/pocket/)**: what a phone can do beside the game: shake, share, remind ([code](../examples/pocket/pocket.blood))
 - **[hark](https://anything-that-has-blood.github.io/bloodbit/hark/)**: music that follows the danger, sounds behind walls, an echo, a cart that drives by ([code](../examples/hark/hark.blood))
 
 ## Looks and effects

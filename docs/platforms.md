@@ -66,6 +66,25 @@ From the [targets of Blood 0.0.23](https://github.com/anomalyco/blood/blob/v0.0.
 
 The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). Games keep the same entry point, assets, actions and saves. The packer compiles the shaders on the host. SDL calls the game with the files in the app and a separate writable folder. Use `app.action`, `app.touch` and `app.fingers()` as on the web.
 
+### What a phone does for a game
+
+[`pocket`](../examples/pocket/pocket.blood) uses all of it. A system that cannot do one of them does nothing, so the game asks no question about the system.
+
+| Call | Android and iPhone | In a browser | Windows, macOS, Linux |
+| --- | --- | --- | --- |
+| `app.rumble(0.4, 0.8, 0.08)` | the phone shakes; with a gamepad, the gamepad does | the same, not in Safari | the gamepad |
+| `app.open_page("https://...")` | the browser of the system | a new tab | the browser of the system |
+| `app.share("I won", true)` | the sheet of the system, with the words and the picture of the window | the sheet of the system, words only | nothing |
+| `app.ask_review()` | Google Play or the App Store shows its question a few times a year, when it wants | nothing | nothing |
+| `app.remind("mill", "The mill is full", "Fetch the flour", 3600.0)` | a notification at that time, also when the game is closed or the phone started again. No server | nothing | nothing |
+| `app.forget_reminder("mill")` | takes it back | nothing | nothing |
+
+- The first reminder asks the player for the right to send them. So give the first one after the player did something that takes time, not at the start. Without the right nothing comes.
+- A reminder does not show while the player is in the game. Android may be some minutes late to save the battery.
+- A game without a window (`tools/bit`, tests) asks nothing of the system. A test reads the wishes of the turn: `trial.app.wished() == [.Review]`.
+
+**Tried on the emulator:** the phone shakes for 80 ms, the sheet shows the words and the picture, the page opens, the question for the right comes, and the notification comes after a minute with the game in the background. The question for a review reaches the library of Google, but the emulator has no Google Play. **Not tried:** a true phone.
+
 ### Android from Linux x86-64
 
 Run the usual setup first. Install JDK 21 (or 17), zip, unzip, Clang with ARM64 support, and the [command line tools of Android](https://developer.android.com/studio#command-line-tools-only). Set `ANDROID_HOME` to the SDK, and get these packages with its `sdkmanager`. Gradle comes by itself at a fixed version.
