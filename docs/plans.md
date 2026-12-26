@@ -27,6 +27,7 @@ me.plan.say(mut app, "9, price 900")                                            
 | `Area` | a drag over a rectangle, filled with rows |
 | `Outline` | clicks from corner to corner, or a free line round the place. A click on the first or the last corner ends it |
 | `Curve` | clicks that a soft line goes through. One more click on the last place ends it |
+| `Line` | the same as `Curve`, but it gives the clicks themselves: for a road, a wall or a pipe ([roads](roads.md)) |
 | `Copy` | a drag over things in `plan.there`, then a click for each copy, which can be turned |
 
 - `Snap`: `Squares` pulls to a grid, `Line` to a road (`beside` it, and the thing looks at it) or an edge (`beside: 0.0`), `Neighbour` to the sides of what stands there. The first in the list that reaches the pointer counts.

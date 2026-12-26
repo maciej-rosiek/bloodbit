@@ -3,8 +3,8 @@ namespace plans
 
 /// How a plan is drawn.
 /// `One`: a click, and a drag turns it. `Row`: a drag from the first to the last. `Area`: a drag over a rectangle. `Outline`: clicks or a free line round a place; the first corner ends it.
-/// `Curve`: clicks that a soft line goes through; a second click on the last one ends it. `Copy`: a drag over things that stand there, then a click for each copy.
-@derive(Copy, Eq, std.Show) pub enum Way { One, Row, Area, Outline, Curve, Copy }
+/// `Curve`: clicks that a soft line goes through; a second click on the last one ends it. `Line`: the same, but it gives the clicks themselves, for a road or a wall. `Copy`: a drag over things that stand there, then a click for each copy.
+@derive(Copy, Eq, std.Show) pub enum Way { One, Row, Area, Outline, Curve, Line, Copy }
 
 /// A place for a thing. `turn` is the angle round the up axis in radians, 0 looks to -z. `kind` is a number of the game, which a copy keeps.
 @derive(Copy, Eq, std.Show) pub struct Spot { pub at: geo.Vec3, pub turn: f32 = 0.0, pub kind: u32 = 0 }
@@ -221,7 +221,7 @@ pub fn Plan.feel(mut me: Plan, hand: Hand, ground: |f32, f32| -> f32) -> Option<
     let held = me.snap(at)
     me.at = .Some(held.at)
     let ready = match me.way {
-        .Outline | .Curve => me.feel_corners(hand, held)
+        .Outline | .Curve | .Line => me.feel_corners(hand, held)
         .Copy => if me.copy.len() == 0 { me.feel_pick(hand, at) } else { me.spots = me.copies(held); if hand.waits { me.first = .Some(held); hand.ended } else { hand.began } }
         _ => me.feel_drag(hand, held)
     }
@@ -264,12 +264,12 @@ fn Plan.feel_corners(mut me: Plan, hand: Hand, held: Held) -> bool {
         me.drew = false
     }
     if hand.held && !hand.began && me.corners.len() > 0 && metres(me.corners[me.corners.len() - 1], held.at) > me.wide { me.corners.push(held.at); me.drew = true }
-    if hand.ended && me.drew { ends = me.corners.len() >= 3 && (me.way == .Curve || metres(me.corners[0], held.at) < me.wide * 1.5) }
+    if hand.ended && me.drew { ends = me.corners.len() >= 3 && (me.way != .Outline || metres(me.corners[0], held.at) < me.wide * 1.5) }
     if hand.yes { ends = true }
     let line = me.corners.clone()
     if !ends && line.len() > 0 && metres(line[line.len() - 1], held.at) > 0.01 && (!me.drew || hand.held) { line.push(held.at) }
-    me.spots = if me.way == .Curve { me.along(line) } else if line.len() >= 3 { me.filled(line) } else { [] }
-    if ends && me.spots.len() == 0 { me.drop(); return false }
+    me.spots = if me.way == .Line { [Spot { at } for at in line] } else if me.way == .Curve { me.along(line) } else if line.len() >= 3 { me.filled(line) } else { [] }
+    if ends && me.spots.len() < (if me.way == .Line { 2u64 } else { 1 }) { me.drop(); return false }
     ends
 }
 
@@ -342,7 +342,7 @@ pub fn Plan.mark(me: Plan, mut marks: Marks, pen: Pen = Pen {}) {
     if me.pad { marks.ring(at, me.wide * 0.12, Pen { fill: 0.6, ..pen }) }
     match me.way {
         .Outline => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if line.len() > 1 { marks.area(line, pen) } }
-        .Curve => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if me.corners.len() > 0 && line.len() > 1 { marks.path([spot.at for spot in build.curve(line).spread(me.wide * 0.25)], pen) } }
+        .Curve | .Line => { let line = me.corners.clone(); if !me.waits { line.push(at) }; if me.corners.len() > 0 && line.len() > 1 { marks.path([spot.at for spot in build.curve(line).spread(me.wide * 0.25)], pen) } }
         .Area => if me.first is .Some(first) { marks.area(me.square(first.at, at), pen) }
         .Copy => if me.first is .Some(first) && me.copy.len() == 0 { marks.area(me.square(first.at, at), pen) }
         _ => {}

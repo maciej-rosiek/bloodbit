@@ -1,0 +1,282 @@
+/// The picture of a net: roads with their lines, rails, junctions, bridges with pillars, and the mouths of tunnels. Only what changed is made again.
+namespace roads
+
+const KERB: u32 = 0x9a9a94
+const WHITE_LINE: u32 = 0xe8e6da
+const CONCRETE: u32 = 0xb4b0a6
+const DARK: u32 = 0x14161a
+const STEEL: u32 = 0x9aa3ad
+const WOOD: u32 = 0x5c4636
+const STONES: u32 = 0x77716a
+
+struct Shown { node: bloodbit.Node, shape: bloodbit.Geometry }
+
+/// `sight: roads.Sight` in the game, `me.sight.show(mut app.scene, net, hills)` in each turn, and `me.sight.lamps(mut sheet, net, time)` for the traffic lights.
+pub struct Sight {
+    ways: Vec<Option<Shown>> = []
+    nodes: Vec<Option<Shown>> = []
+    seen: u64 = 0
+    material: Option<bloodbit.Material> = Option.None
+    post: Option<bloodbit.Stamp> = Option.None
+    bulb: Option<bloodbit.Stamp> = Option.None
+}
+
+struct Drawing { mesh: stage.Mesh, colour: geo.Colour = geo.Colour.WHITE }
+
+/// Four corners in the order in which one sees them, to the right round.
+fn Drawing.plate(mut me: Drawing, a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) { me.mesh.quad(a, b, c, d, me.colour) }
+fn Drawing.in_(mut me: Drawing, colour: u32) { me.colour = geo.hex(colour) }
+
+/// The points to the left and to the right of a place on a way.
+struct Cut { at: geo.Vec3, side: geo.Vec3, along: f32 }
+fn Cut.out(me: Cut, right: f32, up: f32 = 0.0) -> geo.Vec3 { geo.vec3(me.at.x + me.side.x * right, me.at.y + up, me.at.z + me.side.z * right) }
+
+fn Net.cuts_of(me: Net, way: u32, from_: f32, to: f32) -> Vec<Cut> {
+    let one = me.ways[way.to_u64()]
+    let count = std.num.max(std.f32.round((to - from_) / STEP).to_u64(), 1)
+    let all: Vec<Cut> = []
+    for i in 0..=count {
+        let along = from_ + (to - from_) * i.to_f32() / count.to_f32()
+        let (at, ahead) = one.at(along)
+        let before = one.at(along - 0.8).1
+        let mean = flat(ahead.add(before).add(one.at(along + 0.8).1)).normalized()
+        all.push(Cut { at, side: geo.vec3(-mean.z, 0.0, mean.x), along })
+    }
+    all
+}
+
+/// A band along a way, from one distance beside its middle to another one.
+fn Drawing.band(mut me: Drawing, cuts: [Cut], left: f32, right: f32, up: f32) { me.slant(cuts, left, up, right, up) }
+fn Drawing.slant(mut me: Drawing, cuts: [Cut], left: f32, left_up: f32, right: f32, right_up: f32) {
+    for i in 1..cuts.len() { me.plate(cuts[i].out(left, left_up), cuts[i].out(right, right_up), cuts[i - 1].out(right, right_up), cuts[i - 1].out(left, left_up)) }
+}
+
+/// A line in pieces.
+fn Drawing.dashes(mut me: Drawing, cuts: [Cut], at: f32, wide: f32, up: f32) {
+    for i in 1..cuts.len() { if i % 3 != 0 { me.slant(cuts[i - 1..i + 1], at - wide, up, at + wide, up) } }
+}
+
+fn Drawing.box(mut me: Drawing, at: geo.Vec3, side: geo.Vec3, wide: f32, high: f32, long: f32) {
+    let ahead = geo.vec3(side.z, 0.0, -side.x)
+    me.mesh.join(painted(stage.box(geo.vec3(wide, high, long)), me.colour), geo.transform(geo.Basis { x: side, y: geo.Vec3.UP, z: ahead.neg() }, at))
+}
+
+fn painted(mesh: stage.Mesh, colour: geo.Colour) -> stage.Mesh {
+    let made = stage.Mesh {}
+    for i in 0..mesh.indices.len() / 3 { let (a, b, c) = (mesh.indices[i * 3], mesh.indices[i * 3 + 1], mesh.indices[i * 3 + 2]); made.facet(mesh.place(a), mesh.place(b), mesh.place(c), colour) }
+    made
+}
+
+/// Shows the net as it is now. `ground` is the land without the ways.
+pub fn Sight.show(mut me: Sight, mut scene: bloodbit.Scene, net: Net, ground: |f32, f32| -> f32) {
+    if me.seen == net.version { return }
+    let first = me.seen
+    if first > net.version { first = 0 }
+    me.seen = net.version
+    let material = me.material ?? scene.material(roughness: 0.92)
+    me.material = .Some(material)
+    while me.ways.len() < net.ways.len() { me.ways.push(.None) }
+    while me.nodes.len() < net.nodes.len() { me.nodes.push(.None) }
+    let (ways, nodes): (Vec<bool>, Vec<bool>) = (Vec.filled(net.ways.len(), false), Vec.filled(net.nodes.len(), false))
+    for i in 0..net.nodes.len() { if net.node_new[i] > first || first == 0 { nodes[i] = true; for way in net.joins[i] { ways[way.to_u64()] = true } } }
+    for i in 0..net.ways.len() { if net.way_new[i] > first || first == 0 { ways[i] = true } }
+    for i in 0..ways.len() { if ways[i] && net.has(i.to_u32()) { let span = net.ways[i].span; nodes[span.from_.to_u64()] = true; nodes[span.to.to_u64()] = true } }
+    for i in 0..ways.len() { if ways[i] { me.ways[i] = change(mut scene, material, me.ways[i], if net.has(i.to_u32()) { net.way_mesh(i.to_u32(), ground) } else { stage.Mesh {} }) } }
+    for i in 0..nodes.len() { if nodes[i] { me.nodes[i] = change(mut scene, material, me.nodes[i], net.node_mesh(i.to_u32(), ground)) } }
+    for i in net.ways.len()..me.ways.len() { me.ways[i] = change(mut scene, material, me.ways[i], stage.Mesh {}) }
+    for i in net.nodes.len()..me.nodes.len() { me.nodes[i] = change(mut scene, material, me.nodes[i], stage.Mesh {}) }
+}
+
+fn change(mut scene: bloodbit.Scene, material: bloodbit.Material, old: Option<Shown>, move mesh: stage.Mesh) -> Option<Shown> {
+    if mesh.empty() {
+        if old is .Some(shown) { scene.remove(shown.node); scene.free_geometry(shown.shape) }
+        return .None
+    }
+    if old is .Some(shown) { scene.reshape(shown.shape, move mesh); return .Some(shown.clone()) }
+    let shape = scene.geometry(move mesh)
+    .Some(Shown { node: scene.mesh(shape, material: material), shape })
+}
+
+/// The mesh of one way, between its junctions.
+pub fn Net.way_mesh(me: Net, way: u32, ground: |f32, f32| -> f32) -> stage.Mesh {
+    let to = Drawing { mesh: stage.Mesh {} }
+    let one = me.ways[way.to_u64()]
+    let law = me.kinds.all[one.span.kind.to_u64()].clone()
+    if law.under { return to.mesh }
+    let cuts = me.cuts_of(way, me.cuts[one.span.from_.to_u64()], one.length - me.cuts[one.span.to.to_u64()])
+    let half = law.half()
+    if law.net == "rail" { to.rails(cuts, half) } else { to.street(me, way, cuts, law) }
+    me.carriers(mut to, way, cuts, half, ground)
+    if one.span.shut { me.closed(mut to, cuts, half) }
+    to.mesh
+}
+
+fn Drawing.street(mut me: Drawing, net: Net, way: u32, cuts: [Cut], law: Kind) {
+    let half = law.half()
+    let inner = half - law.edge * 0.7
+    me.in_(law.colour)
+    me.band(cuts, -inner, inner, 0.0)
+    me.in_(KERB)
+    for side in [-1.0f32, 1.0] {
+        let (a, b) = if side < 0.0 { (-half, -inner) } else { (inner, half) }
+        me.band(cuts, a, b, 0.12)
+        me.in_(KERB)
+        if side < 0.0 { me.slant(cuts, a, -0.9, a, 0.12); me.slant(cuts, b, 0.12, b, 0.0) } else { me.slant(cuts, b, 0.12, b, -0.9); me.slant(cuts, a, 0.0, a, 0.12) }
+    }
+    me.in_(WHITE_LINE)
+    let first = -law.lanes.to_f32() * law.lane * 0.5
+    for lane in 1..law.lanes {
+        let at = first + lane.to_f32() * law.lane
+        if !law.one_way && lane * 2 == law.lanes && law.lanes > 2 { me.band(cuts, at - 0.22, at - 0.1, 0.03); me.band(cuts, at + 0.1, at + 0.22, 0.03) } else { me.dashes(cuts, at, 0.07, 0.03) }
+    }
+    let span = net.ways[way.to_u64()].span
+    for (node, back, i) in [(span.to, false, cuts.len() - 1), (span.from_, true, 0)] {
+        if net.is_free(node) || net.lanes(edge_of(way, back)) == 0 { continue }
+        let cut = cuts[i]
+        let ahead = geo.vec3(cut.side.z, 0.0, -cut.side.x).scale(if back { 1.0 } else { -1.0 })
+        let (a, b): (f32, f32) = if law.one_way { (-inner + 0.3, inner - 0.3) } else if back { (-inner + 0.3, -0.2) } else { (0.2, inner - 0.3) }
+        let (near, far) = (ahead.scale(0.3), ahead.scale(0.8))
+        let corners = [cut.out(a, 0.03).add(far), cut.out(b, 0.03).add(far), cut.out(b, 0.03).add(near), cut.out(a, 0.03).add(near)]
+        if back { me.plate(corners[0], corners[1], corners[2], corners[3]) } else { me.plate(corners[3], corners[2], corners[1], corners[0]) }
+    }
+}
+
+fn Drawing.rails(mut me: Drawing, cuts: [Cut], half: f32) {
+    me.in_(STONES)
+    me.band(cuts, -half * 0.75, half * 0.75, -0.02)
+    me.slant(cuts, -half - 0.3, -0.7, -half * 0.75, -0.02)
+    me.slant(cuts, half * 0.75, -0.02, half + 0.3, -0.7)
+    me.in_(WOOD)
+    for i in 1..cuts.len() { for part in [0.25f32, 0.75] { me.box(cuts[i - 1].at.lerp(cuts[i].at, part).add(.{ y: 0.02 }), cuts[i].side, 2.4, 0.12, 0.3) } }
+    me.in_(STEEL)
+    for side in [-0.72f32, 0.72] {
+        me.band(cuts, side - 0.05, side + 0.05, 0.22)
+        me.slant(cuts, side - 0.05, 0.04, side - 0.05, 0.22)
+        me.slant(cuts, side + 0.05, 0.22, side + 0.05, 0.04)
+    }
+}
+
+/// Bridges with rails and pillars, and the mouths of tunnels.
+fn Net.carriers(me: Net, mut to: Drawing, way: u32, cuts: [Cut], half: f32, ground: |f32, f32| -> f32) {
+    let since = 0.0f32
+    let was_deep = false
+    for i in 0..cuts.len() {
+        let cut = cuts[i]
+        let high = cut.at.y - ground(cut.at.x, cut.at.z)
+        let deep = high < -TUNNEL
+        if i > 0 && deep != was_deep { to.mouth(cuts[if deep { i } else { i - 1 }], half) }
+        was_deep = deep
+        if i == 0 || high < BRIDGE - 0.6 { since = 9.0; continue }
+        let pair = cuts[i - 1..i + 1]
+        to.in_(CONCRETE)
+        if me.kind(way).net == "rail" { to.band(pair, -half, half, -0.08) }
+        to.slant(pair, half, -0.95, -half, -0.95)
+        to.slant(pair, -half - 0.15, -0.95, -half - 0.15, 0.95)
+        to.slant(pair, half + 0.15, 0.95, half + 0.15, -0.95)
+        to.slant(pair, -half + 0.05, 0.95, -half + 0.05, 0.1)
+        to.slant(pair, half - 0.05, 0.1, half - 0.05, 0.95)
+        to.band(pair, -half - 0.15, -half + 0.05, 0.95)
+        to.band(pair, half - 0.05, half + 0.15, 0.95)
+        since += cuts[i].along - cuts[i - 1].along
+        if since > 15.0 && me.stands(way, cut.at, half) {
+            since = 0.0
+            let tall = high + 0.6
+            to.box(cut.at.sub(.{ y: 0.9 + tall * 0.5 }), cut.side, half * 1.1, tall, 1.1)
+            to.box(cut.at.sub(.{ y: 1.25 }), cut.side, half * 1.7, 0.7, 1.5)
+        }
+    }
+}
+
+/// Whether a pillar can stand there: no way lies below.
+fn Net.stands(me: Net, way: u32, at: geo.Vec3, half: f32) -> bool {
+    for other in me.about(at) {
+        if other == way || me.kinds.all[me.law(other)].under { continue }
+        let (along, far) = me.ways[other.to_u64()].near(at)
+        if far < me.half(other) + half * 0.6 + 1.0 && me.ways[other.to_u64()].at(along).0.y < at.y - 1.0 { return false }
+    }
+    true
+}
+
+fn Drawing.mouth(mut me: Drawing, cut: Cut, half: f32) {
+    me.in_(CONCRETE)
+    for side in [-1.0f32, 1.0] { me.box(cut.at.add(cut.side.scale(side * (half + 0.9))).add(.{ y: 2.4 }), cut.side, 1.6, 6.4, 2.4) }
+    me.box(cut.at.add(.{ y: 6.2 }), cut.side, half * 2.0 + 3.6, 1.6, 2.6)
+    me.in_(DARK)
+    me.box(cut.at.add(.{ y: 2.8 }), cut.side, half * 2.0 + 0.4, 5.6, 0.6)
+}
+
+fn Net.closed(me: Net, mut to: Drawing, cuts: [Cut], half: f32) {
+    for i in [1u64, cuts.len() - 2] {
+        if i >= cuts.len() { continue }
+        for k in 0..4u32 { to.in_(if k % 2 == 0 { 0xd8412f } else { 0xf2efe6 }); to.box(cuts[i].out((k.to_f32() - 1.5) * half * 0.45, 0.9), cuts[i].side, half * 0.45, 0.4, 0.2) }
+        to.in_(STEEL)
+        for side in [-0.8f32, 0.8] { to.box(cuts[i].out(side * half, 0.5), cuts[i].side, 0.15, 1.0, 0.15) }
+    }
+}
+
+/// The mesh of a junction, or the round end of a road.
+pub fn Net.node_mesh(me: Net, node: u32, ground: |f32, f32| -> f32) -> stage.Mesh {
+    let to = Drawing { mesh: stage.Mesh {} }
+    let ways = me.joins[node.to_u64()]
+    if ways.len() == 0 || me.cuts[node.to_u64()] < 0.05 { return to.mesh }
+    let law = me.kinds.all[me.law(ways[0])].clone()
+    if law.under || law.net == "rail" { return to.mesh }
+    let middle = me.nodes[node.to_u64()].at
+    let edge: Vec<geo.Vec3> = []
+    let mouths: Vec<(f32, geo.Vec3, geo.Vec3, geo.Vec3)> = []
+    for way in ways {
+        let one = me.ways[way.to_u64()]
+        let goes_out = one.span.from_ == node
+        let (at, ahead) = one.at(if goes_out { me.cuts[node.to_u64()] } else { one.length - me.cuts[node.to_u64()] })
+        let out = flat(if goes_out { ahead } else { ahead.neg() }).normalized()
+        let side = geo.vec3(-out.z, 0.0, out.x).scale(me.half(way))
+        mouths.push((std.f32.atan2(out.x, -out.z), at.sub(side), at.add(side), out))
+    }
+    mouths.sort_by({ (a: (f32, geo.Vec3, geo.Vec3, geo.Vec3), b: (f32, geo.Vec3, geo.Vec3, geo.Vec3)) -> std.Ordering => std.Ord.cmp((a.0 * 10000.0).to_i64(), (b.0 * 10000.0).to_i64()) })
+    for i in 0..mouths.len() {
+        let (_, left, right, out) = mouths[i]
+        let (_, next, _, next_out) = mouths[(i + 1) % mouths.len()]
+        edge.push(left)
+        edge.push(right)
+        let far = right.distance_to(next)
+        let hold = if ways.len() == 1 { me.cuts[node.to_u64()] * 1.36 } else { std.f32.min(far * 0.36, 3.5) }
+        for k in 1..8u32 { edge.push(curve_at(right, right.sub(out.scale(hold)), next.sub(next_out.scale(hold)), next, k.to_f32() / 8.0)) }
+    }
+    let over = middle.y - ground(middle.x, middle.z) > BRIDGE - 0.6
+    for i in 0..edge.len() {
+        let (a, b) = (edge[i], edge[(i + 1) % edge.len()])
+        if a.distance_to(b) < 0.01 { continue }
+        to.in_(law.colour)
+        to.mesh.facet(middle, a, b, to.colour)
+        let mouth = i % 9 == 0
+        if !mouth {
+            to.in_(KERB)
+            let up = geo.vec3(0.0, 0.12, 0.0)
+            let (c, d) = (a.lerp(middle, 0.5 / std.f32.max(a.distance_to(middle), 0.5)), b.lerp(middle, 0.5 / std.f32.max(b.distance_to(middle), 0.5)))
+            to.plate(a.add(up), b.add(up), d.add(up), c.add(up))
+            to.plate(c.add(up), d.add(up), d, c)
+            to.plate(b.add(up), a.add(up), a.sub(.{ y: 0.9 }), b.sub(.{ y: 0.9 }))
+            if over { to.in_(CONCRETE); to.plate(b.add(.{ y: 0.95 }), a.add(.{ y: 0.95 }), a, b); to.plate(a.add(.{ y: 0.95 }), b.add(.{ y: 0.95 }), b, a) }
+        }
+        if over { to.in_(CONCRETE); to.mesh.facet(middle.sub(.{ y: 0.95 }), b.sub(.{ y: 0.95 }), a.sub(.{ y: 0.95 }), to.colour) }
+    }
+    to.mesh
+}
+
+/// The traffic lights, a post for each way into a junction.
+pub fn Sight.lamps(mut me: Sight, mut scene: bloodbit.Scene, mut sheet: bloodbit.Sheet, net: Net, time: f64) {
+    let post = me.post ?? scene.stamp(bloodbit.box(0.16, 4.0, 0.16), roughness: 0.6)
+    let bulb = me.bulb ?? scene.stamp(stage.box(geo.vec3(0.5, 0.9, 0.5)), roughness: 0.4, emission: 0xffffff, emission_energy: 0.35)
+    me.post = .Some(post)
+    me.bulb = .Some(bulb)
+    for i in 0..net.nodes.len() {
+        if !net.nodes[i].lights || net.nodes[i].gone { continue }
+        for way in net.joins[i] {
+            let edge = edge_of(way, net.ways[way.to_u64()].span.to != i.to_u32())
+            let (at, ahead) = net.on_edge(edge, net.ends(edge))
+            let place = at.add(geo.vec3(-ahead.z, 0.0, ahead.x).scale(net.half(way) + 0.5))
+            sheet.put(post, at: place.add(.{ y: 2.0 }), colour: 0x3a3f46)
+            sheet.put(bulb, at: place.add(.{ y: 4.2 }), turn: geo.Quat.looking(flat(ahead), geo.Vec3.UP), colour: if net.green(edge, time) { 0x37d067 } else { 0xf0412c })
+        }
+    }
+}

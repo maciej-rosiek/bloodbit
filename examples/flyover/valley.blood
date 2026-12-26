@@ -1,0 +1,212 @@
+/// The world: the ways, who drives on them, and the money. It knows nothing of the picture: all that happens comes from `step` and from the orders.
+namespace flyover
+
+pub const HALF: f32 = 240.0
+pub const EACH: f32 = 0.1
+const CARS: u64 = 200
+const TRAIN: f32 = 58.0
+/// What a trip pays.
+const TRIP: i64 = 5
+
+@derive(papers.Kept, Eq, std.Show) pub enum Order {
+    /// `y` of a point is its height over the ground.
+    Lay { kind: u32, points: Vec<geo.Vec3> }
+    Remove { way: u32 }
+    Shut { way: u32 }
+    Lights { node: u32 }
+    /// How the others are undone.
+    Put { change: roads.Change, price: i64 }
+}
+
+@derive(papers.Kept) pub struct Valley {
+    pub net: roads.Net
+    pub traffic: roads.Traffic = roads.Traffic {}
+    pub trains: roads.Trains = roads.Trains {}
+    pub money: i64 = 20000
+    pub trips: u64 = 0
+    /// What of the first ways could not be laid.
+    faults: Vec<str> = []
+    wanted: u64 = CARS
+    luck: u64 = 11
+}
+
+/// Something on wheels in one step.
+@derive(Copy) pub struct Seen { pub number: u32, pub at: geo.Vec3, pub ahead: geo.Vec3, pub tag: u32 }
+
+pub struct View { pub cars: Vec<Seen>, pub wagons: Vec<Seen>, pub version: u64, pub money: i64, pub trips: u64, pub time: f64, pub stuck: Vec<geo.Vec3> }
+
+/// The land before anybody built on it.
+pub fn hills(x: f32, z: f32) -> f32 {
+    let far = std.f32.max(std.f32.abs(x), std.f32.abs(z))
+    6.0 * std.f32.sin(x * 0.013 + 0.6) * std.f32.cos(z * 0.015) + 2.0 * std.f32.sin(z * 0.045 + x * 0.03) + geo.smooth_step(190.0, 330.0, far) * 14.0
+}
+
+fn on(x: f32, z: f32, high: f32 = 0.0) -> geo.Vec3 { geo.vec3(x, high, z) }
+fn land_at(x: f32, z: f32) -> geo.Vec3 { geo.vec3(x, hills(x, z), z) }
+
+pub fn Valley.new(move kinds: roads.Kinds, cars: u64 = CARS) -> Valley {
+    let me = Valley { net: roads.Net.of(move kinds), wanted: cars }
+    if me.net.kinds.all.len() < 3 { me.faults.push("ways.toml has no kinds"); return me }
+    let (street, avenue, rails) = (0u32, 1u32, 2u32)
+    let ways: Vec<(u32, Vec<geo.Vec3>)> = [
+        (avenue, [on(-238.0, 34.0), on(-120.0, 16.0), on(0.0, 0.0), on(120.0, -14.0), on(238.0, -10.0)])
+        (street, [on(-14.0, -150.0), on(-10.0, -70.0), on(4.0, 60.0), on(0.0, 150.0)])
+        (street, [on(-14.0, -150.0), on(-80.0, -146.0), on(-140.0, -110.0), on(-152.0, -40.0), on(-150.0, 21.0)])
+        (street, [on(-14.0, -150.0), on(70.0, -146.0), on(136.0, -110.0), on(142.0, -13.0)])
+        (street, [on(0.0, 150.0), on(-80.0, 150.0), on(-140.0, 110.0), on(-150.0, 21.0)])
+        (street, [on(0.0, 150.0), on(76.0, 146.0), on(136.0, 100.0), on(142.0, -13.0)])
+        (street, [on(-146.0, -80.0), on(-100.0, -66.0, 1.0), on(-44.0, -32.0, 6.5), on(40.0, 34.0, 6.5), on(96.0, 72.0), on(137.0, 90.0)])
+        (rails, [on(-205.0, 29.0, 7.0), on(-196.0, -110.0, 2.0), on(-110.0, -196.0), on(0.0, -200.0), on(110.0, -196.0), on(196.0, -110.0, 2.0), on(205.0, -11.0, 7.0), on(196.0, 110.0, 2.0), on(110.0, 196.0), on(0.0, 200.0), on(-110.0, 196.0), on(-196.0, 110.0, 2.0), on(-205.0, 29.0, 7.0)])
+    ]
+    for (kind, points) in ways {
+        let laid = me.net.lay(kind, points, { x, z => hills(x, z) })
+        if laid.why != "" { me.faults.push("${me.net.kinds.names[kind.to_u64()]} from ${points[0].x} ${points[0].z}: ${laid.why}") }
+    }
+    for (x, z) in [(0.0f32, 0.0f32), (-150.0, 21.0), (142.0, -13.0)] { if me.crossing(on(x, z), 20.0) is .Some(node) { let _ = me.net.set_lights(node, true) } }
+    let stops = [me.net.goal(me.ground(x, z), "rail") ?? roads.Goal {} for (x, z) in [(0.0f32, -200.0f32), (0.0, 200.0)]]
+    for i in 0..2u32 { let _ = me.trains.add(me.net, stops[i.to_u64()], stops, TRAIN, i) }
+    for i in 0..500u64 { orders.World.step<Valley>(mut me, i) }
+    me
+}
+
+/// The land as the ways left it.
+pub fn Valley.ground(me: Valley, x: f32, z: f32) -> geo.Vec3 { geo.vec3(x, me.net.ground(x, z, hills(x, z)), z) }
+
+/// The nearest place where three ways or more meet.
+pub fn Valley.crossing(me: Valley, at: geo.Vec3, reach: f32) -> Option<u32> { crossing(me.net, at, reach) }
+pub fn crossing(net: roads.Net, at: geo.Vec3, reach: f32) -> Option<u32> {
+    let best = (reach, roads.NONE)
+    for i in 0..net.nodes.len() {
+        if net.joins[i].len() < 3 || net.nodes[i].gone { continue }
+        let far = net.nodes[i].at.with_y(0.0).distance_to(at.with_y(0.0))
+        if far < best.0 && net.kind(net.joins[i][0]).net == "road" { best = (far, i.to_u32()) }
+    }
+    if best.1 == roads.NONE { .None } else { .Some(best.1) }
+}
+
+fn Valley.draw(mut me: Valley, count: u64) -> u64 {
+    me.luck = me.luck ^ (me.luck << 13)
+    me.luck = me.luck ^ (me.luck >> 7)
+    me.luck = me.luck ^ (me.luck << 17)
+    (me.luck >> 16) % count
+}
+
+/// A place on some road.
+fn Valley.somewhere(mut me: Valley, roads_: [u32]) -> roads.Goal {
+    let way = roads_[me.draw(roads_.len())]
+    let along = me.net.ways[way.to_u64()].length * (0.2 + me.draw(60).to_f32() * 0.01)
+    roads.Goal { way, along, at: me.net.ways[way.to_u64()].at(along).0 }
+}
+
+/// Does something to the net, and takes those who drive with it.
+fn Valley.change(mut me: Valley, move change: roads.Change, price: i64) -> Order {
+    let (cars, trains) = (me.traffic.places(me.net), me.trains.places(me.net))
+    let back = me.net.put(change)
+    me.traffic.move_on(me.net, cars)
+    me.trains.move_on(me.net, trains)
+    me.money -= price
+    .Put { change: move back, price: -price }
+}
+
+fn Valley.lay_price(laid: roads.Laid) -> i64 { std.f64.round(laid.price).to_i64() }
+
+impl orders.World<Order, View> for Valley {
+    fn step(mut me: Valley, number: u64) {
+        me.traffic.step(me.net, EACH)
+        me.trains.step(me.net, EACH)
+        let _ = me.trains.take_stopped()
+        let done = me.traffic.take_arrived().len()
+        me.trips += done
+        me.money += done.to_i64() * TRIP
+        if me.traffic.cars.len() >= me.wanted { return }
+        let all = [way for way in me.net.all() if me.net.kind(way).net == "road" && me.net.ways[way.to_u64()].length > 20.0]
+        if all.len() < 2 { return }
+        for _ in 0..4u32 {
+            if me.traffic.cars.len() >= me.wanted { return }
+            let (from_, to) = (me.somewhere(all), me.somewhere(all))
+            if from_.way != to.way { let kind = me.draw(12).to_u32(); let _ = me.traffic.send(me.net, from_, to, if kind == 0 { 8.6 } else { 4.4 }, kind) }
+        }
+    }
+
+    fn ask(me: Valley, order: Order) -> orders.Offer {
+        match order {
+            .Lay { kind, points } => {
+                let laid = me.net.try_lay(kind, points, { x, z => hills(x, z) })
+                if laid.why != "" { return orders.Offer.no(laid.why) }
+                me.costs(Valley.lay_price(laid), [])
+            }
+            .Remove { way } => {
+                if !me.net.has(way) { return orders.Offer.no("no way is there") }
+                if me.trains.is_on(way) { return orders.Offer.no("a train is on it") }
+                orders.Offer { price: -me.worth(way).to_f64(), removes: ["${me.net.kinds.names[me.net.ways[way.to_u64()].span.kind.to_u64()]}"], gone: [way.to_u64()] }
+            }
+            .Shut { way } => if me.net.has(way) { orders.Offer {} } else { orders.Offer.no("no way is there") }
+            .Lights { node } => if node.to_u64() < me.net.nodes.len() && me.net.joins[node.to_u64()].len() > 2 { me.costs(if me.net.nodes[node.to_u64()].lights { 0 } else { 300 }, []) } else { orders.Offer.no("lights need a crossing") }
+            .Put { change, price } => {
+                for step in change.steps { if step is .Way(way, _) { if me.trains.is_on(way) && me.gone_after(way, change) { return orders.Offer.no("a train is on it") } } }
+                me.costs(price, [])
+            }
+        }
+    }
+
+    fn obey(mut me: Valley, order: Order) -> Order {
+        match order {
+            .Lay { kind, points } => {
+                let copy = me.net.clone()
+                let laid = copy.lay(kind, points, { x, z => hills(x, z) })
+                me.change(copy.put(laid.back), Valley.lay_price(laid))
+            }
+            .Remove { way } => { let worth = me.worth(way); let copy = me.net.clone(); let back = copy.remove([way]); me.change(copy.put(back), -worth) }
+            .Shut { way } => { let copy = me.net.clone(); let back = copy.shut([way], !me.net.ways[way.to_u64()].span.shut); me.change(copy.put(back), 0) }
+            .Lights { node } => { let on = !me.net.nodes[node.to_u64()].lights; let copy = me.net.clone(); let back = copy.set_lights(node, on); me.change(copy.put(back), if on { 300 } else { 0 }) }
+            .Put { change, price } => me.change(change.clone(), price)
+        }
+    }
+
+    fn show(me: Valley) -> View {
+        let wagons: Vec<Seen> = []
+        for train in me.trains.trains {
+            for i in 0..4u32 { let (at, ahead) = me.trains.place(me.net, train, 7.0 + i.to_f32() * 14.6); wagons.push(Seen { number: train.number * 8 + i, at, ahead, tag: if i == 0 { 0 } else { train.tag + 1 } }) }
+        }
+        View {
+            cars: [me.seen(car) for car in me.traffic.cars]
+            wagons, version: me.net.version, money: me.money, trips: me.trips, time: me.traffic.time
+            stuck: [me.traffic.place(me.net, car).0 for car in me.traffic.cars if car.waits > 60.0]
+        }
+    }
+
+    fn values(me: Valley) -> Vec<(str, f64)> {
+        let longest = 0.0f32
+        for car in me.traffic.cars { longest = std.f32.max(longest, car.waits) }
+        [("money", me.money.to_f64()), ("cars", me.traffic.cars.len().to_f64()), ("trips", me.trips.to_f64()), ("longest wait", longest.to_f64()), ("trains", me.trains.trains.len().to_f64()), ("ways", me.net.all().len().to_f64())]
+    }
+
+    fn order(words: [str]) -> Option<Order> {
+        if words.len() < 2 { return .None }
+        let numbers = [std.num.parse_f64(word) ?? 0.0 for word in words[1..words.len()]]
+        let number = numbers[0].to_u32()
+        match words[0] {
+            "remove" => .Some(.Remove { way: number })
+            "close" => .Some(.Shut { way: number })
+            "lights" => .Some(.Lights { node: number })
+            "street" | "avenue" | "rails" => .Some(.Lay { kind: if words[0] == "street" { 0 } else if words[0] == "avenue" { 1 } else { 2 }, points: [on(numbers[i * 3].to_f32(), numbers[i * 3 + 1].to_f32(), numbers[i * 3 + 2].to_f32()) for i in 0..numbers.len() / 3] })
+            _ => .None
+        }
+    }
+
+    fn tell(me: Valley, words: [str]) -> Option<str> { roads.tell(me.net, me.traffic, me.trains, words) }
+}
+
+fn Valley.seen(me: Valley, car: roads.Car) -> Seen { let (at, ahead) = me.traffic.place(me.net, car); Seen { number: car.number, at, ahead, tag: car.tag } }
+
+fn Valley.costs(me: Valley, price: i64, removes: Vec<str>) -> orders.Offer { if price > me.money { orders.Offer.no("it costs $price, and there are only ${me.money}") } else { orders.Offer { price: price.to_f64(), removes: removes.clone() } } }
+/// Half of what it cost on the ground.
+fn Valley.worth(me: Valley, way: u32) -> i64 { (me.net.ways[way.to_u64()].length * me.net.kind(way).price * 0.5).to_i64() }
+/// Whether the rails go away and none lie in their place.
+fn Valley.gone_after(me: Valley, way: u32, change: roads.Change) -> bool {
+    let one = me.net.ways[way.to_u64()]
+    let copy = me.net.clone()
+    let _ = copy.put(change)
+    for part in [0.1f32, 0.5, 0.9] { if copy.near(one.at(one.length * part).0, 1.0, "rail") is .None { return true } }
+    false
+}

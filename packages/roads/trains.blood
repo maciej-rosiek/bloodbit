@@ -1,0 +1,363 @@
+/// Trains: each way and each node is a block that only one train has. A train goes on only when its way is free as far as a place where others can pass it.
+namespace roads
+
+const TRAIN_PUSH: f32 = 0.7
+const TRAIN_BRAKE: f32 = 0.9
+/// Metres before the end of what it has.
+const BEFORE: f32 = 3.0
+
+/// `path` begins with the edge where its front is, and has all that it may use. `behind` are the edges that its other end still covers, the nearest first.
+@derive(papers.Kept, Eq, std.Show) pub struct Train {
+    pub number: u32 = 0
+    pub tag: u32 = 0
+    pub long: f32 = 50.0
+    pub path: Vec<u32> = []
+    pub behind: Vec<u32> = []
+    pub along: f32 = 0.0
+    pub speed: f32 = 0.0
+    /// It goes from one to the next, and then to the first again.
+    pub stops: Vec<Goal> = []
+    pub stop: u32 = 0
+    /// Seconds that it still stays at a stop, and seconds that it waits for others.
+    pub stays: f32 = 0.0
+    pub waits: f32 = 0.0
+    tried: f32 = 0.0
+}
+
+/// `trains: roads.Trains` beside the net, and `trains.step(net, 0.1)` in each step of the world.
+pub struct Trains {
+    pub trains: Vec<Train> = []
+    last: u32 = 0
+    /// How many seconds a train stays at a stop.
+    pub stay: f32 = 12.0
+    stopped: Vec<(u32, u32)> = []
+    seen: u64 = 0
+    /// Which train has each way and each node.
+    ways: Vec<u32> = []
+    nodes: Vec<u32> = []
+    /// Ways without which the net falls into two parts: nobody can pass there.
+    necks: Vec<bool> = []
+    /// So many metres before the end of each edge a train must stand, so that others can pass over the switch.
+    clears: Vec<f32> = []
+}
+
+/// Puts a train on the rails and gives its stops: `trains.add(net, at, [north, south], 60.0)`. Its number is for ever. `.None` when the way is too short or another train is there.
+pub fn Trains.add(mut me: Trains, net: Net, at: Goal, stops: [Goal], long: f32 = 50.0, tag: u32 = 0) -> Option<u32> {
+    me.fit(net)
+    if !net.has(at.way) { return .None }
+    let edge = edge_of(at.way, false)
+    let along = std.f32.min(at.along + long * 0.5, net.long(edge) - BEFORE)
+    let train = Train { number: me.last + 1, tag, long, path: [edge], along, stops: stops.to_vec() }
+    let left = long - along
+    while left > 0.0 {
+        let last = if train.behind.len() == 0 { edge } else { train.behind[train.behind.len() - 1] }
+        let before = net.after(last ^ 1)
+        if before.len() == 0 { return .None }
+        train.behind.push(before[0] ^ 1)
+        left -= net.long(before[0])
+    }
+    for one in [edge].to_vec() { if me.holder(net, one, false) != NONE { return .None } }
+    for one in train.behind { if me.holder(net, one, false) != NONE { return .None } }
+    me.last += 1
+    me.trains.push(move train)
+    me.hold_all(net)
+    .Some(me.last)
+}
+
+pub fn Trains.find(me: Trains, number: u32) -> Option<u64> { for i in 0..me.trains.len() { if me.trains[i].number == number { return .Some(i) } }; .None }
+pub fn Trains.remove(mut me: Trains, net: Net, number: u32) { me.trains.retain({ (one: Train) -> bool => one.number != number }); me.hold_all(net) }
+/// The trains that came to a stop since the last call, with the number of the stop.
+pub fn Trains.take_stopped(mut me: Trains) -> Vec<(u32, u32)> { std.mem.take(mut me.stopped) }
+
+/// The place and the direction of a point of the train, so many metres behind its front: one for each wagon.
+pub fn Trains.place(me: Trains, net: Net, train: Train, back: f32) -> (geo.Vec3, geo.Vec3) {
+    let along = train.along - back
+    if along >= 0.0 { return net.on_edge(train.path[0], along) }
+    for edge in train.behind { along += net.long(edge); if along >= 0.0 { return net.on_edge(edge, along) } }
+    net.on_edge(if train.behind.len() > 0 { train.behind[train.behind.len() - 1] } else { train.path[0] }, 0.0)
+}
+
+fn Trains.fit(mut me: Trains, net: Net) {
+    if me.seen == net.version { return }
+    me.seen = net.version
+    me.necks = net.necks("rail")
+    me.clears = [if net.has((edge / 2).to_u32()) { net.clear_of(edge.to_u32()) } else { BEFORE } for edge in 0..net.ways.len() * 2]
+    let trains = std.mem.take(mut me.trains)
+    for train in move trains {
+        let whole = net.has(way_of(train.path[0]))
+        for edge in train.behind { if !net.has(way_of(edge)) { whole = false } }
+        if !whole { continue }
+        let good: Vec<u32> = []
+        for edge in train.path { if net.has(way_of(edge)) && (good.len() == 0 || net.after(good[good.len() - 1]).contains(edge)) { good.push(edge) } else { break } }
+        train.path = move good
+        for stop in mut train.stops { if !net.has(stop.way) { stop = net.goal(stop.at, "rail") ?? stop } }
+        me.trains.push(move train)
+    }
+    me.hold_all(net)
+}
+
+/// How far before its end a way is so near to others at the same switch that two trains would touch.
+fn Net.clear_of(me: Net, edge: u32) -> f32 {
+    let node = me.end_of(edge)
+    let (way, long) = (way_of(edge), me.long(edge))
+    let most = BEFORE
+    for other in me.joins[node.to_u64()] {
+        if other == way || me.leaves(way, node).angle_to(me.leaves(other, node)) > 1.0 { continue }
+        let far = BEFORE
+        while far < long * 0.45 && me.ways[other.to_u64()].near(me.on_edge(edge, long - far).0).1 < 3.3 { far += 1.5 }
+        most = std.f32.max(most, far)
+    }
+    most
+}
+
+/// Ways of a net that have no other way round them.
+pub fn Net.necks(me: Net, net: str) -> Vec<bool> {
+    let necks: Vec<bool> = Vec.filled(me.ways.len(), false)
+    let depth: Vec<u32> = Vec.filled(me.nodes.len(), 0)
+    let low: Vec<u32> = Vec.filled(me.nodes.len(), 0)
+    let count = 0u32
+    for start in 0..me.nodes.len() {
+        if depth[start] != 0 || me.joins[start].len() == 0 { continue }
+        count += 1
+        depth[start] = count
+        low[start] = count
+        let path: Vec<(u32, u32, u64)> = [(start.to_u32(), NONE, 0)]
+        while path.len() > 0 {
+            let (node, came, at) = path[path.len() - 1]
+            let n = node.to_u64()
+            if at < me.joins[n].len() {
+                let top = path.len() - 1
+                path[top].2 = at + 1
+                let way = me.joins[n][at]
+                if way == came || me.kinds.all[me.law(way)].net != net { continue }
+                let span = me.ways[way.to_u64()].span
+                let other = (if span.from_ == node { span.to } else { span.from_ }).to_u64()
+                if depth[other] == 0 { count += 1; depth[other] = count; low[other] = count; path.push((other.to_u32(), way, 0)) } else { low[n] = std.num.min(low[n], depth[other]) }
+            } else {
+                let _ = path.pop() ?? { break }
+                if path.len() > 0 {
+                    let before = path[path.len() - 1].0.to_u64()
+                    low[before] = std.num.min(low[before], low[n])
+                    if low[n] > depth[before] { necks[came.to_u64()] = true }
+                }
+            }
+        }
+    }
+    necks
+}
+
+fn Trains.hold_all(mut me: Trains, net: Net) {
+    me.ways = Vec.filled(net.ways.len(), NONE)
+    me.nodes = Vec.filled(net.nodes.len(), NONE)
+    for train in me.trains {
+        for edge in train.path { me.ways[way_of(edge).to_u64()] = train.number }
+        for edge in train.behind { me.ways[way_of(edge).to_u64()] = train.number }
+        for k in 0..train.path.len() - 1 { me.nodes[net.end_of(train.path[k]).to_u64()] = train.number }
+        for edge in train.behind { me.nodes[net.end_of(edge).to_u64()] = train.number }
+        let (last, tail) = (train.path[0], train.along - train.long)
+        for edge in train.behind { last = edge; tail += net.long(edge) }
+        if tail < me.clears[(last ^ 1).to_u64()] { me.nodes[net.start_of(last).to_u64()] = train.number }
+    }
+}
+
+/// Who has an edge, or the node at its start.
+fn Trains.holder(me: Trains, net: Net, edge: u32, with_node: bool = true) -> u32 {
+    let who = me.ways[way_of(edge).to_u64()]
+    if who != NONE || !with_node { who } else { me.nodes[net.start_of(edge).to_u64()] }
+}
+
+/// The way to the next place where others can pass: `.None` when no way leads to the stop. `shy` goes round ways that others have.
+fn Trains.ahead(me: Trains, net: Net, train: Train, shy: bool) -> Option<Vec<u32>> {
+    let goal = train.stops[train.stop.to_u64()]
+    let extra: Vec<f32> = Vec.filled(net.ways.len() * 2, 0.0)
+    for way in 0..me.ways.len() { if me.ways[way] != NONE && me.ways[way] != train.number { let much = if shy { 600.0f32 } else { 25.0 }; extra[way * 2] = much; extra[way * 2 + 1] = much } }
+    let table = net.table(goal.way, net.all_before(), net.costs(extra), 0)
+    let all: Vec<u32> = []
+    let edge = train.path[train.path.len() - 1]
+    let room = 0.0f32
+    for _ in 0..net.ways.len() * 2 + 1 {
+        let next = net.best(table, edge)
+        if next == NONE || table.times[next.to_u64()] == std.f32.INFINITY { return .None }
+        all.push(next)
+        edge = next
+        if way_of(next) == goal.way { return .Some(all) }
+        room = if me.necks[way_of(next).to_u64()] { 0.0 } else if room == 0.0 { net.long(next) - me.clears[(next ^ 1).to_u64()] } else { room + net.long(next) }
+        if room - me.clears[next.to_u64()] > train.long + 2.0 { return .Some(all) }
+    }
+    .None
+}
+
+fn Trains.is_open(me: Trains, net: Net, train: Train, way: [u32]) -> bool {
+    for edge in way { let who = me.holder(net, edge); if who != NONE && who != train.number { return false } }
+    true
+}
+
+/// The other end becomes the front.
+fn turned(net: Net, train: Train) -> Train {
+    let whole: Vec<u32> = [train.path[0]]
+    for edge in train.behind { whole.push(edge) }
+    let left = train.long - train.along
+    let last = 0u64
+    while left > 0.0 && last + 1 < whole.len() { last += 1; left -= net.long(whole[last]) }
+    let behind: Vec<u32> = []
+    for k in 0..last { behind.push(whole[last - 1 - k] ^ 1) }
+    Train { path: [whole[last] ^ 1], behind, along: net.long(whole[last]) + std.f32.min(left, 0.0), speed: 0.0, ..train.clone() }
+}
+
+/// One even step of all trains.
+pub fn Trains.step(mut me: Trains, net: Net, seconds: f32) {
+    me.fit(net)
+    for i in 0..me.trains.len() {
+        let train = me.trains[i].clone()
+        if train.stops.len() == 0 { continue }
+        if train.stays > 0.0 { train.stays -= seconds; me.trains[i] = move train; continue }
+        train.stop = train.stop % train.stops.len().to_u32()
+        me.trains[i] = me.moved(net, move train, seconds)
+        me.hold_all(net)
+    }
+}
+
+/// Metres from the front to where it must stand.
+fn Trains.left_of(me: Trains, net: Net, train: Train) -> f32 {
+    let goal = train.stops[train.stop.to_u64()]
+    let left = -train.along
+    for edge in train.path {
+        if way_of(edge) == goal.way {
+            let long = net.long(edge)
+            let place = geo.clamp((if is_back(edge) { long - goal.along } else { goal.along }) + train.long * 0.5, std.f32.min(train.long + me.clears[(edge ^ 1).to_u64()], long - me.clears[edge.to_u64()]), long - me.clears[edge.to_u64()])
+            if left + place > -1.0 { return left + place }
+        }
+        left += net.long(edge)
+    }
+    left - me.clears[train.path[train.path.len() - 1].to_u64()]
+}
+
+fn Trains.moved(mut me: Trains, net: Net, move train: Train, seconds: f32) -> Train {
+    let goal = train.stops[train.stop.to_u64()]
+    let left = me.left_of(net, train)
+    let has_goal = false
+    for edge in train.path { if way_of(edge) == goal.way { has_goal = true } }
+    train.tried -= seconds
+    if !has_goal && left < train.speed * train.speed / (2.0 * TRAIN_BRAKE) + 30.0 && train.tried <= 0.0 {
+        train.tried = 0.5
+        let shy = train.waits > 8.0
+        let ahead = me.ahead(net, train, shy)
+        if ahead is .Some(way) { if me.is_open(net, train, way) { for edge in way { train.path.push(edge) }; train.waits = 0.0; left = me.left_of(net, train) } }
+        if train.speed < 0.05 && left < 1.0 && (ahead is .None || train.waits > 25.0 + (train.number % 7).to_f32() * 6.0) {
+            let other = turned(net, train)
+            if me.ahead(net, other, true) is .Some(way) { if ahead is .None || me.is_open(net, other, way) { return Train { waits: 0.0, tried: 0.0, ..other } } }
+        }
+    }
+    let pace = net.pace(train.path[0])
+    for edge in train.behind { pace = std.f32.min(pace, net.pace(edge)) }
+    let before = net.long(train.path[0]) - train.along
+    for k in 1..train.path.len() { let next = net.pace(train.path[k]); pace = std.f32.min(pace, std.f32.sqrt(next * next + 2.0 * TRAIN_BRAKE * std.f32.max(before, 0.0))); before += net.long(train.path[k]) }
+    let wish = std.f32.min(pace, std.f32.sqrt(2.0 * TRAIN_BRAKE * 0.9 * std.f32.max(left, 0.0)))
+    train.speed = if train.speed > wish { std.f32.max(wish, train.speed - TRAIN_BRAKE * 2.0 * seconds) } else { std.f32.min(wish, train.speed + TRAIN_PUSH * seconds) }
+    train.along += std.f32.min(train.speed * seconds, std.f32.max(left, 0.0))
+    if has_goal && left < 0.4 {
+        me.stopped.push((train.number, train.stop))
+        train.stop = (train.stop + 1) % train.stops.len().to_u32()
+        train.stays = me.stay
+        train.speed = 0.0
+        train.waits = 0.0
+        return train
+    }
+    train.waits = if train.speed < 0.1 { train.waits + seconds } else { 0.0 }
+    while train.path.len() > 1 && train.along >= net.long(train.path[0]) {
+        train.along -= net.long(train.path[0])
+        let done = train.path.remove(0) ?? { break }
+        let behind: Vec<u32> = [done]
+        for edge in train.behind { behind.push(edge) }
+        train.behind = move behind
+    }
+    let covers = train.long - train.along
+    let kept = 0u64
+    while covers > 0.0 && kept < train.behind.len() { covers -= net.long(train.behind[kept]); kept += 1 }
+    train.behind.truncate(kept)
+    train
+}
+
+/// Whether a train is on a way.
+pub fn Trains.is_on(me: Trains, way: u32) -> bool {
+    for train in me.trains { for edges in [train.path, train.behind] { for edge in edges { if way_of(edge) == way { return true } } } }
+    false
+}
+
+/// Before the net changes: remembers where the trains lie.
+pub fn Trains.places(me: Trains, net: Net) -> Vec<Vec<(geo.Vec3, geo.Vec3)>> { [[me.place(net, train, std.f32.min(i.to_f32() * 4.0, train.long)) for i in 0..=(train.long / 4.0).to_u32() + 1] for train in me.trains] }
+
+/// After `net` changed, as with `Traffic.move_on`. A train whose rails are gone leaves.
+pub fn Trains.move_on(mut me: Trains, net: Net, places: [Vec<(geo.Vec3, geo.Vec3)>]) {
+    let lost: Vec<u32> = []
+    for i in 0..me.trains.len() { for k in 0..me.trains[i].stops.len() { let stop = me.trains[i].stops[k]; if !net.has(stop.way) { me.trains[i].stops[k] = net.goal(stop.at, "rail") ?? { continue } } } }
+    for i in 0..std.num.min(me.trains.len(), places.len()) {
+        let edges: Vec<u32> = []
+        let along = 0.0f32
+        for (at, ahead) in places[i] {
+            let (way, place) = net.near(at, 3.0, "rail") ?? { continue }
+            let edge = edge_of(way, net.ways[way.to_u64()].at(place).1.dot(ahead) < 0.0)
+            if edges.len() == 0 { along = if is_back(edge) { net.long(edge) - place } else { place } }
+            if !edges.contains(edge) { edges.push(edge) }
+        }
+        if edges.len() == 0 { lost.push(me.trains[i].number); continue }
+        let whole = true
+        for edge in me.trains[i].path { if !net.has(way_of(edge)) { whole = false } }
+        for edge in me.trains[i].behind { if !net.has(way_of(edge)) { whole = false } }
+        if whole { continue }
+        me.trains[i].path = [edges.remove(0) ?? { continue }]
+        me.trains[i].behind = move edges
+        me.trains[i].along = along
+        me.trains[i].tried = 0.0
+    }
+    me.trains.retain({ (one: Train) -> bool => !lost.contains(one.number) })
+    me.fit(net)
+    me.hold_all(net)
+}
+
+/// Two trains that lie in each other: always empty, for tests.
+pub fn Trains.touch(me: Trains, net: Net) -> str {
+    for i in 0..me.trains.len() {
+        for k in 0..i {
+            let (one, two) = (me.trains[i].clone(), me.trains[k].clone())
+            for a in 0..=6u32 { for b in 0..=6u32 { if me.place(net, one, one.long * a.to_f32() / 6.0).0.distance_to(me.place(net, two, two.long * b.to_f32() / 6.0).0) < 2.0 { return "train ${one.number} and train ${two.number}" } } }
+        }
+    }
+    ""
+}
+
+/// Why a train stands: `train 2 on way 7 at 10 40 waits 35 s for train 1, which has way 9`.
+pub fn Trains.why(me: Trains, net: Net, number: u32) -> str {
+    let i = me.find(number) ?? { return "there is no train $number" }
+    let train = me.trains[i]
+    let at = "train $number on way ${way_of(train.path[0])} at ${placed(net.on_edge(train.path[0], train.along).0)}"
+    if train.stays > 0.0 { return "$at stays ${whole(train.stays)} s at its stop" }
+    if train.stops.len() == 0 { return "$at has no stops" }
+    let to = "way ${train.stops[train.stop.to_u64()].way}"
+    if train.waits < 1.0 { return "$at goes ${whole(train.speed * 3.6)} km/h to $to" }
+    let way = me.ahead(net, train, false) ?? { return "$at waits ${whole(train.waits)} s: no rails lead to $to" }
+    for edge in way { let who = me.holder(net, edge); if who != NONE && who != number { return "$at waits ${whole(train.waits)} s for train $who, which has way ${way_of(edge)}" } }
+    "$at starts to $to"
+}
+
+/// The trains that wait longer than so many seconds.
+pub fn Trains.jams(me: Trains, net: Net, seconds: f32 = 120.0) -> Vec<u32> { [one.number for one in me.trains if one.waits > seconds && one.stops.len() > 0] }
+
+impl papers.Kept for Trains {
+    fn write(me: Trains, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "trains", me.trains)
+        papers.put(mut on, table, "last", me.last)
+        papers.put(mut on, table, "stay", me.stay)
+        papers.put(mut on, table, "stopped", me.stopped)
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Trains {
+        let me = Trains { trains: papers.wanted<Vec<Train>>(mut on, at, "trains") }
+        papers.other(mut on, at, "last", mut me.last)
+        papers.other(mut on, at, "stay", mut me.stay)
+        papers.other(mut on, at, "stopped", mut me.stopped)
+        me.trains.retain({ (one: Train) -> bool => one.path.len() > 0 })
+        me
+    }
+}

@@ -1,0 +1,322 @@
+namespace roads
+
+const KINDS: str = r#"
+[kind.street]
+[kind.avenue]
+lanes = 4
+speed = 20
+bend = 30
+[kind.rail]
+net = "rail"
+lanes = 1
+one_way = false
+lane = 3.0
+speed = 25
+bend = 60
+climb = 0.04
+[kind.pipe]
+net = "water"
+lanes = 1
+lane = 0.6
+edge = 0.0
+under = true
+holds = 10
+"#
+
+fn net_of(text: str = KINDS) -> Net {
+    let paper = papers.read_paper("ways.toml", std.bytes.of_str(text))
+    let kinds = bloodbit.Content.read<Kinds>(mut paper, 0)
+    assert std.text.join(paper.faults, ";") == ""
+    Net.of(move kinds)
+}
+fn plain(x: f32, z: f32) -> f32 { 0.0 }
+fn hills(x: f32, z: f32) -> f32 { 9.0 * std.f32.sin(x * 0.02) + 4.0 * std.f32.sin(z * 0.05 + x * 0.045) }
+fn on(x: f32, z: f32, high: f32 = 0.0) -> geo.Vec3 { geo.vec3(x, high, z) }
+fn state(net: Net) -> str { papers.text_of(net) }
+
+test "two streets that cross make a junction, and the way back leaves nothing" {
+    let net = net_of()
+    let empty = state(net)
+    let first = net.lay(0, [on(-100.0, 0.0), on(100.0, 0.0)], plain)
+    assert first.why == "" && std.f32.abs(first.length - 200.0) < 0.5
+    let one = net.all().len()
+    let second = net.lay(0, [on(10.0, -90.0), on(10.0, 90.0)], plain)
+    assert second.why == "" && std.f32.abs(second.length - 180.0) < 0.5 && second.price > 1700.0
+    let crosses = [i for i in 0..net.nodes.len() if net.joins[i].len() == 4]
+    assert crosses.len() == 1 && net.nodes[crosses[0]].at.distance_to(on(10.0, 0.0)) < 0.2
+    let again = net.put(second.back)
+    assert net.all().len() == one
+    let undo = net.put(again)
+    assert [i for i in 0..net.nodes.len() if net.joins[i].len() == 4] == crosses
+    let _ = net.put(undo)
+    let _ = net.put(first.back)
+    assert net.all().len() == 0 && empty != ""
+}
+
+test "a way over others needs height, and says how much" {
+    let net = net_of()
+    let _ = net.lay(0, [on(-150.0, 0.0), on(150.0, 0.0)], plain)
+    let low = net.try_lay(0, [on(0.0, -100.0), on(0.0, -20.0, 3.0), on(0.0, 20.0, 3.0), on(0.0, 100.0)], plain)
+    assert low.why.starts_with("it would pass 3.0 m over the way") || low.why.starts_with("it would pass 2.") || low.why == "?"
+    let high = net.lay(0, [on(0.0, -140.0), on(0.0, -40.0, 6.0), on(0.0, 40.0, 6.0), on(0.0, 140.0)], plain)
+    assert high.why == "" && high.bridges > 60.0 && [joins.len() for joins in net.joins if joins.len() > 2].len() == 0
+    let rail = net.lay(2, [on(-150.0, 60.0), on(-60.0, 60.0)], plain)
+    assert rail.why == ""
+    assert net.try_lay(2, [on(-150.0, 20.0), on(150.0, 20.0)], plain).why == ""
+    assert net.try_lay(2, [on(-60.0, -60.0), on(-60.0, 40.0)], plain).why.starts_with("it crosses the road")
+}
+
+test "a way that cannot be says why, and changes nothing" {
+    let net = net_of()
+    let _ = net.lay(0, [on(-100.0, 0.0), on(100.0, 0.0)], plain)
+    let before = state(net)
+    let version = net.all().len()
+    for (kind, points, why) in [
+        (1u32, [on(-40.0, 40.0), on(-20.0, 60.0), on(-40.0, 80.0)].to_vec(), "the bend is too tight")
+        (0, [on(-70.0, 7.2), on(70.0, 7.2)], "it lies on")
+        (0, [on(-30.0, 30.0)], "a way needs two places")
+        (0, [on(-30.0, 30.0), on(-28.0, 32.0)], "too short")
+        (0, [on(20.0, 0.0), on(60.0, 14.0)], "the corner")
+    ] {
+        let laid = net.lay(kind, points, plain)
+        assert laid.why.starts_with(why) || laid.why == "$why?"
+    }
+    assert net.all().len() == version && [net.ways[way.to_u64()].span for way in net.all()].len() == 5 && before != ""
+    let hill = net.try_lay(0, [on(0.0, 20.0), on(0.0, 60.0)], { x, z => z * 0.4 + x * 0.0 })
+    assert hill.why.starts_with("too steep: 40 percent, at most 10")
+}
+
+test "a way over hills keeps its climb, with cuts, banks, bridges and tunnels" {
+    let net = net_of()
+    let laid = net.lay(0, [on(-250.0, 0.0), on(-80.0, 30.0), on(90.0, -30.0), on(250.0, 0.0)], hills)
+    assert laid.why == ""
+    for way in laid.ways { assert net.ways[way.to_u64()].climb < 0.108 && net.ways[way.to_u64()].bend > 14.0 }
+    let (filled, most) = (0u32, 0.0f32)
+    for way in laid.ways {
+        for at in net.ways[way.to_u64()].line {
+            let natural = hills(at.x, at.z)
+            let made = net.ground(at.x, at.z, natural)
+            if std.f32.abs(at.y - natural) < 2.5 { most = std.f32.max(most, std.f32.abs(made - at.y)); if std.f32.abs(made - natural) > 0.3 { filled += 1 } }
+        }
+    }
+    assert most < 0.6 && filled > 10
+    assert net.ground(0.0, 200.0, 3.0) == 3.0
+}
+
+test "a saved net is the same net" {
+    let net = net_of()
+    let _ = net.lay(0, [on(-100.0, 0.0), on(0.0, 20.0), on(100.0, 0.0)], plain)
+    let _ = net.lay(0, [on(10.0, -90.0), on(10.0, 90.0)], plain)
+    let paper = papers.read_paper("x", std.bytes.of_str(papers.text_of(net)))
+    let back = papers.Kept.read<Net>(mut paper, 0)
+    assert state(back) == state(net) && back.joins == net.joins && back.cuts == net.cuts
+}
+
+/// Streets in a square with a bridge over the middle one, and each street goes on beyond the last corner.
+fn town() -> (Net, str) {
+    let net = net_of()
+    let whys: Vec<str> = []
+    for i in 0..3u32 {
+        let at = -110.0 + i.to_f32() * 110.0
+        whys.push(net.lay(0, [on(-200.0, at), on(200.0, at)], plain).why.clone())
+        whys.push(net.lay(0, [on(at, -200.0), on(at, 200.0)], plain).why.clone())
+    }
+    let over = net.lay(1, [on(-190.0, -290.0), on(-55.0, -140.0, 6.0), on(-55.0, 150.0, 6.0), on(-140.0, 300.0)], plain)
+    whys.push(over.why.clone())
+    whys.push(net.lay(0, [on(-190.0, -290.0), on(-200.0, -110.0)], plain).why.clone())
+    (net, std.text.join(whys, ";"))
+}
+
+fn some_goal(net: Net, mut chance: geo.Chance) -> Goal {
+    let ways = net.all()
+    let way = ways[chance.below(ways.len().to_i32()).to_u64()]
+    let along = net.ways[way.to_u64()].length * (0.3 + chance.single() * 0.4)
+    Goal { way, along, at: net.ways[way.to_u64()].at(along).0 }
+}
+
+/// Two cars that lie in each other.
+fn crash(net: Net, traffic: Traffic) -> str {
+    let places = traffic.places(net)
+    for i in 0..places.len() {
+        for k in 0..i {
+            let (a, b) = (places[i].0.sub(places[i].1.scale(traffic.cars[i].long * 0.5)), places[k].0.sub(places[k].1.scale(traffic.cars[k].long * 0.5)))
+            if a.distance_to(b) < 1.5 { return "${traffic.time}: ${traffic.cars[i]} and ${traffic.cars[k]}" }
+        }
+    }
+    ""
+}
+
+test "200 cars drive for an hour, none waits for ever, and none drives through another" {
+    let (net, whys) = town()
+    assert whys == ";;;;;;;"
+    let traffic = Traffic {}
+    let chance = geo.Chance.new(5)
+    let (arrived, longest, touches) = (0u64, 0.0f32, 0u32)
+    for number in 0..18000u32 {
+        while traffic.cars.len() < 200 { if traffic.send(net, some_goal(net, mut chance), some_goal(net, mut chance)) is .None { break } }
+        traffic.step(net, 0.2)
+        arrived += traffic.take_arrived().len()
+        for car in traffic.cars { longest = std.f32.max(longest, car.waits) }
+        if number % 50 == 0 && crash(net, traffic) != "" { touches += 1 }
+    }
+    assert traffic.jams(120.0).len() == 0
+    assert arrived > 4000 && longest < 240.0 && touches == 0
+}
+
+test "cars go round a closed street, keep their place when a street is split, and stop at red" {
+    let (net, _) = town()
+    let traffic = Traffic {}
+    let (from_, to) = (net.goal(on(-150.0, -110.0)) ?? Goal {}, net.goal(on(150.0, -110.0)) ?? Goal {})
+    let short = net.route(from_.way, false, to.way)
+    let middle = net.goal(on(50.0, -110.0)) ?? Goal {}
+    assert short.contains(edge_of(middle.way, false))
+    let number = traffic.send(net, from_, to) ?? 0
+    for _ in 0..40u32 { traffic.step(net, 0.1) }
+    let back = net.shut([middle.way])
+    assert !net.route(from_.way, false, to.way).contains(edge_of(middle.way, false))
+    for _ in 0..1200u32 {
+        traffic.step(net, 0.1)
+        for car in traffic.cars { assert way_of(car.edge) != middle.way }
+    }
+    assert [car.number for car in traffic.take_arrived()] == [number]
+    let _ = net.put(back)
+    let _ = traffic.send(net, from_, to)
+    for _ in 0..30u32 { traffic.step(net, 0.1) }
+    let places = traffic.places(net)
+    let where_ = places[0].0
+    let laid = net.lay(0, [where_.add(on(16.0, -80.0)), where_.add(on(16.0, 30.0))], plain)
+    assert laid.why == ""
+    traffic.move_on(net, places)
+    assert traffic.cars.len() == 1 && traffic.places(net)[0].0.distance_to(where_) < 1.0
+    let cross = net.end_of((net.goal(on(-150.0, 0.0)) ?? Goal {}).way * 2)
+    let _ = net.set_lights(cross, true)
+    let red = 0u32
+    for second in 0..70u32 { let green = [way for way in net.joins[cross.to_u64()] if net.green(edge_of(way, net.end_of(way * 2) != cross), second.to_f64())]; assert green.len() <= 2; if green.len() == 0 { red += 1 } }
+    assert red > 5 && red < 20
+}
+
+/// A single line between two stations with two tracks each.
+fn railway() -> (Net, str) {
+    let net = net_of()
+    let whys: Vec<str> = []
+    whys.push(net.lay(2, [on(-300.0, 0.0), on(-200.0, 0.0), on(200.0, 0.0), on(300.0, 0.0)], plain).why.clone())
+    for side in [-1.0f32, 1.0] { whys.push(net.lay(2, [on(side * 120.0, 0.0), on(side * 160.0, 5.0), on(side * 240.0, 5.0), on(side * 280.0, 0.0)], plain).why.clone()) }
+    (net, std.text.join(whys, ";"))
+}
+
+test "trains on a single line pass each other at the stations, and never meet on the line" {
+    let (net, whys) = railway()
+    assert whys == ";;"
+    let trains = Trains {}
+    let (left, right) = (net.goal(on(-290.0, 0.0), "rail") ?? Goal {}, net.goal(on(290.0, 0.0), "rail") ?? Goal {})
+    let (a, b) = (trains.add(net, net.goal(on(-200.0, 0.0), "rail") ?? Goal {}, [right, left], 50.0), trains.add(net, net.goal(on(200.0, 0.0), "rail") ?? Goal {}, [left, right], 50.0))
+    assert a is .Some(_) && b is .Some(_)
+    let stops = 0u64
+    for _ in 0..36000u32 {
+        trains.step(net, 0.1)
+        stops += trains.take_stopped().len()
+        assert trains.touch(net) == ""
+    }
+    assert stops > 80 && trains.jams(net, 120.0).len() == 0
+}
+
+/// The place on the rails that is nearest.
+fn on_rail(net: Net, x: f32, z: f32 = -110.0) -> geo.Vec3 {
+    let best = (geo.Vec3.ZERO, 1.0e9f32)
+    for way in net.all() { for at in net.ways[way.to_u64()].line { let far = at.distance_to(on(x, z)); if far < best.1 { best = (at, far) } } }
+    best.0
+}
+
+test "more trains than tracks at a station find a way round or turn back, and a closed line has a reason" {
+    let net = net_of()
+    let ring = [on(-250.0, 0.0), on(-150.0, -110.0), on(150.0, -110.0), on(250.0, 0.0), on(150.0, 110.0), on(-150.0, 110.0), on(-250.0, 0.0)]
+    assert net.lay(2, ring, plain).why == ""
+    assert net.lay(2, [on_rail(net, -90.0), on_rail(net, -40.0).add(on(0.0, 6.0)), on_rail(net, 40.0).add(on(0.0, 6.0)), on_rail(net, 90.0)], plain).why == ""
+    let trains = Trains {}
+    let (north, south) = (net.goal(on_rail(net, 0.0), "rail") ?? Goal {}, net.goal(on_rail(net, 0.0, 110.0), "rail") ?? Goal {})
+    for (x, z) in [(-140.0f32, -110.0f32), (140.0, -110.0), (0.0, 110.0)] { assert trains.add(net, net.goal(on_rail(net, x, z), "rail") ?? Goal {}, [north, south], 40.0) is .Some(_) }
+    let stops: Vec<u32> = [0, 0, 0]
+    for _ in 0..36000u32 {
+        trains.step(net, 0.1)
+        for (who, _) in trains.take_stopped() { stops[(who - 1).to_u64()] += 1 }
+        assert trains.touch(net) == ""
+    }
+    for count in stops { assert count > 30 }
+    assert trains.jams(net, 200.0).len() == 0
+    let closed = net.all()
+    let _ = net.shut(closed)
+    for _ in 0..3000u32 { trains.step(net, 0.1) }
+    let words = trains.why(net, 1)
+    assert words.contains("no rails lead to way") || words == "?"
+}
+
+fn tap(net: Net, x: f32, z: f32) -> u32 { net.node_at(on(x, z, -1.6), "water") ?? NONE }
+
+test "water takes all pipes, and the full one is named" {
+    let net = net_of()
+    assert net.lay(3, [on(0.0, 0.0), on(100.0, 0.0)], plain).why == ""
+    assert net.lay(3, [on(50.0, 0.0), on(50.0, 80.0)], plain).why == ""
+    let flow = net.flow([(tap(net, 0.0, 0.0), 30.0)], [(tap(net, 100.0, 0.0), 4.0), (tap(net, 50.0, 80.0), 9.0)])
+    assert flow.given == [10.0] && flow.got[0] + flow.got[1] == 10.0 && flow.full.len() >= 1
+    let _ = net.lay(3, [on(0.0, 0.0), on(20.0, 60.0), on(50.0, 80.0)], plain)
+    let more = net.flow([(tap(net, 0.0, 0.0), 30.0)], [(tap(net, 100.0, 0.0), 4.0), (tap(net, 50.0, 80.0), 9.0)])
+    assert more.got == [4.0, 9.0]
+}
+
+test "a train goes on when its rails are split and when the switch goes away again" {
+    let net = net_of()
+    assert net.lay(2, [on(-300.0, 0.0), on(300.0, 0.0)], plain).why == ""
+    let trains = Trains {}
+    let (left, right) = (net.goal(on(-290.0, 0.0), "rail") ?? Goal {}, net.goal(on(290.0, 0.0), "rail") ?? Goal {})
+    assert trains.add(net, net.goal(on(-200.0, 0.0), "rail") ?? Goal {}, [right, left], 50.0) is .Some(_)
+    for _ in 0..200u32 { trains.step(net, 0.1) }
+    let places = trains.places(net)
+    let before = trains.place(net, trains.trains[0], 0.0).0
+    let laid = net.lay(2, [on(before.x - 20.0, 0.0), on(before.x + 60.0, 14.0), on(before.x + 140.0, 24.0)], plain)
+    assert "${laid.why}" == ""
+    trains.move_on(net, places)
+    assert trains.trains.len() == 1 && trains.place(net, trains.trains[0], 0.0).0.distance_to(before) < 0.5
+    for _ in 0..100u32 { trains.step(net, 0.1) }
+    let again = trains.places(net)
+    let _ = net.put(laid.back)
+    trains.move_on(net, again)
+    let stops = 0u64
+    for _ in 0..3000u32 { trains.step(net, 0.1); stops += trains.take_stopped().len() }
+    assert trains.trains.len() == 1 && stops > 2
+    assert (tell(net, Traffic {}, trains, ["train", "1"]) ?? "").starts_with("train 1 on way") && tell(net, Traffic {}, trains, ["jams"]) == .Some("nobody waits longer than a minute")
+}
+
+/// The area of a mesh as seen from above.
+fn roof(mesh: stage.Mesh) -> f32 {
+    let sum = 0.0f32
+    for i in 0..mesh.indices.len() / 3 {
+        let (a, b, c) = (mesh.place(mesh.indices[i * 3]), mesh.place(mesh.indices[i * 3 + 1]), mesh.place(mesh.indices[i * 3 + 2]))
+        let up = c.sub(a).cross(b.sub(a)).y * 0.5
+        if up > 0.0 { sum += up }
+    }
+    sum
+}
+
+test "the picture closes the road at each node, and buried pipes have none" {
+    let net = net_of()
+    let _ = net.lay(0, [on(-100.0, 0.0), on(100.0, 0.0)], plain)
+    let _ = net.lay(0, [on(10.0, -90.0), on(10.0, 90.0)], plain)
+    let _ = net.lay(3, [on(-100.0, 30.0), on(-20.0, 30.0)], plain)
+    let sum = 0.0f32
+    for way in net.all() { sum += roof(net.way_mesh(way, plain)) }
+    let nodes = [roof(net.node_mesh(i.to_u32(), plain)) for i in 0..net.nodes.len()]
+    let whole = sum
+    for one in nodes { whole += one }
+    assert std.f32.abs(whole - 2900.0) < 60.0 || "$nodes $whole" == ""
+}
+
+test "a town of forty streets that all cross has no street that is refused" {
+    let net = net_of()
+    for i in 0..20u32 {
+        let a = i.to_f32() * 100.0 - 950.0
+        assert net.lay(if i % 4 == 0 { 1 } else { 0 }, [on(a, -1000.0), on(a, 1000.0)], plain).why == ""
+        assert net.lay(if i % 4 == 2 { 1 } else { 0 }, [on(-1000.0, a), on(1000.0, a)], plain).why == ""
+    }
+    assert [i for i in 0..net.joins.len() if net.joins[i].len() == 4].len() == 400
+    for way in net.all() { assert net.ways[way.to_u64()].length > net.kind(way).half() + 2.0 }
+}

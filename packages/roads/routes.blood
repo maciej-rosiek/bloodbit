@@ -1,0 +1,98 @@
+/// Routes by time. One table for each goal serves all who go there, so a thousand cars to the same place cost one search.
+namespace roads
+
+/// A way in one direction: twice its number, and one more when it goes back.
+pub fn edge_of(way: u32, back: bool) -> u32 { way * 2 + (if back { 1u32 } else { 0 }) }
+/// The way of an edge. An edge is a way in one direction: `edge_of(way, true)` goes back.
+pub fn way_of(edge: u32) -> u32 { edge / 2 }
+fn is_back(edge: u32) -> bool { edge % 2 == 1 }
+
+pub fn Net.lanes(me: Net, edge: u32) -> u32 { me.kinds.all[me.law(way_of(edge))].lanes_of(is_back(edge)) }
+/// The node where a direction of a way begins, and where it ends.
+pub fn Net.start_of(me: Net, edge: u32) -> u32 { let span = me.ways[way_of(edge).to_u64()].span; if is_back(edge) { span.to } else { span.from_ } }
+/// The nodes at both ends of an edge.
+pub fn Net.end_of(me: Net, edge: u32) -> u32 { me.start_of(edge ^ 1) }
+fn Net.long(me: Net, edge: u32) -> f32 { me.ways[way_of(edge).to_u64()].length }
+
+/// The place and the direction so many metres after the start of an edge.
+pub fn Net.on_edge(me: Net, edge: u32, along: f32) -> (geo.Vec3, geo.Vec3) {
+    let one = me.ways[way_of(edge).to_u64()]
+    if !is_back(edge) { return one.at(along) }
+    let (at, ahead) = one.at(one.length - along)
+    (at, ahead.neg())
+}
+
+/// How fast a kind goes on this way: slower in its bends.
+fn Net.pace(me: Net, edge: u32) -> f32 {
+    let way = way_of(edge)
+    let speed = me.kinds.all[me.law(way)].speed
+    std.f32.min(speed, std.f32.max(std.f32.sqrt(me.ways[way.to_u64()].bend * 2.6), 4.0))
+}
+
+/// Where one can go on from the end of an edge. Only at a dead end one turns round; rails go on without a corner and never turn round.
+pub fn Net.after(me: Net, edge: u32) -> Vec<u32> {
+    let node = me.end_of(edge)
+    let rail = me.kinds.all[me.law(way_of(edge))].net == "rail"
+    let all: Vec<u32> = []
+    for way in me.joins[node.to_u64()] {
+        for back in [false, true] {
+            let next = edge_of(way, back)
+            if next == edge ^ 1 || next == edge && me.end_of(edge) != me.start_of(edge) || me.start_of(next) != node || me.lanes(next) == 0 || me.ways[way.to_u64()].span.shut { continue }
+            if rail && me.leaves(way_of(edge), node).angle_to(me.leaves(way, node)) < geo.PI - RAIL { continue }
+            all.push(next)
+        }
+    }
+    if all.len() == 0 && !rail && me.lanes(edge ^ 1) > 0 { all.push(edge ^ 1) }
+    all
+}
+
+/// The seconds from the start of each edge to one goal.
+struct Table { times: Vec<f32> = [], made: u64 = 0 }
+@derive(Copy, Eq, Ord) struct Open { first: u64, edge: u32 }
+
+/// For each edge those from which one comes onto it.
+fn Net.all_before(me: Net) -> Vec<Vec<u32>> {
+    let before: Vec<Vec<u32>> = Vec.filled(me.ways.len() * 2, [])
+    for way in me.all() { for back in [false, true] { let edge = edge_of(way, back); if me.lanes(edge) > 0 { for next in me.after(edge) { before[next.to_u64()].push(edge) } } } }
+    before
+}
+
+/// The seconds that each edge takes. `extra` is what it takes longer than an empty one; an infinite one is closed.
+fn Net.costs(me: Net, extra: [f32]) -> Vec<f32> { [if me.has(way_of(i.to_u32())) { me.long(i.to_u32()) / me.pace(i.to_u32()) + 1.5 + (if i < extra.len() { extra[i] } else { 0.0 }) } else { std.f32.INFINITY } for i in 0..me.ways.len() * 2] }
+
+fn Net.table(me: Net, goal: u32, before: [Vec<u32>], costs: [f32], made: u64) -> Table {
+    let times: Vec<f32> = Vec.filled(me.ways.len() * 2, std.f32.INFINITY)
+    let open: std.BinaryHeap<Open> = std.BinaryHeap.new<Open>()
+    for back in [false, true] { let edge = edge_of(goal, back); if me.lanes(edge) > 0 { times[edge.to_u64()] = 0.0; open.push(Open { first: std.u64.MAX, edge }) } }
+    while true {
+        let one = open.pop() ?? { break }
+        let time = times[one.edge.to_u64()]
+        if std.u64.MAX - (time * 1000.0).to_u64() != one.first { continue }
+        for edge in before[one.edge.to_u64()] {
+            let i = edge.to_u64()
+            let whole = time + costs[i]
+            if whole < times[i] - 0.001 { times[i] = whole; open.push(Open { first: std.u64.MAX - (whole * 1000.0).to_u64(), edge }) }
+        }
+    }
+    Table { times, made }
+}
+
+/// The best way on from the end of an edge to the goal of a table. `but` is an edge that is full now.
+fn Net.best(me: Net, table: Table, edge: u32, but: u32 = NONE) -> u32 {
+    let best = (NONE, std.f32.INFINITY)
+    for next in me.after(edge) { if next != but && table.times[next.to_u64()] < best.1 { best = (next, table.times[next.to_u64()]) } }
+    best.0
+}
+
+/// The edges from one way to another one, the fastest without traffic: for a line on a map, or to ask whether there is a way at all.
+pub fn Net.route(me: Net, from_: u32, back: bool, to: u32) -> Vec<u32> {
+    if !me.has(from_) || !me.has(to) { return [] }
+    let table = me.table(to, me.all_before(), me.costs([]), 0)
+    let all: Vec<u32> = [edge_of(from_, back)]
+    while way_of(all[all.len() - 1]) != to {
+        let next = me.best(table, all[all.len() - 1])
+        if next == NONE || all.len() > me.ways.len() * 2 { return [] }
+        all.push(next)
+    }
+    all
+}

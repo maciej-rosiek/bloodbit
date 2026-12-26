@@ -1,0 +1,594 @@
+/// Cars: each one keeps its distance, gives way, stops at lights, does not stand on a junction, and changes the lane.
+namespace roads
+
+/// Metres in a second for each second.
+const PUSH: f32 = 2.2
+const BRAKE: f32 = 3.0
+/// Between two cars that stand.
+const GAP: f32 = 2.0
+/// Seconds behind the car before.
+const BEHIND: f32 = 1.1
+const MOST_LANES: u32 = 4
+/// A light is green for so many seconds, and then all are red for some.
+const GREEN: f32 = 14.0
+const CLEARS: f32 = 3.5
+
+/// A place on a net where somebody wants to go.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Goal { pub way: u32 = NONE, pub along: f32 = 0.0, pub at: geo.Vec3 = geo.Vec3.ZERO }
+
+/// `edge` is where it is, or the one that it left when it is on a junction to `into`.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Car {
+    pub number: u32 = 0
+    /// For the game: which one it is, or whom it brings.
+    pub tag: u32 = 0
+    pub long: f32 = 4.4
+    pub edge: u32 = 0
+    pub lane: u32 = 0
+    pub along: f32 = 0.0
+    pub speed: f32 = 0.0
+    pub goal: Goal = Goal {}
+    into: u32 = NONE
+    into_lane: u32 = 0
+    /// Metres on the junction.
+    gone: f32 = 0.0
+    /// It may go on the junction.
+    may: bool = false
+    /// Seconds that it stands, and the edge that was full for too long.
+    pub waits: f32 = 0.0
+    avoids: u32 = NONE
+    /// How far it still is beside its lane after a change.
+    side: f32 = 0.0
+    change: f32 = 0.0
+}
+
+/// A line over a junction from a lane to another one.
+struct Link { from_: (u32, u32), to: (u32, u32), line: Vec<geo.Vec3>, length: f32, pace: f32, node: u32 }
+
+/// `traffic: roads.Traffic` beside the net. `traffic.step(net, 0.1)` in each step of the world.
+pub struct Traffic {
+    pub cars: Vec<Car> = []
+    last: u32 = 0
+    /// Seconds since the start.
+    pub time: f64 = 0.0
+    /// For each edge how many seconds more than in an empty one it takes now.
+    extra: Vec<f32> = []
+    arrived: Vec<Car> = []
+    /// The version of the net that the lists below fit.
+    seen: u64 = 0
+    /// The cars in each lane, the first one first.
+    rows: Vec<Vec<u32>> = []
+    /// The cars on each junction, or allowed to go on it.
+    inside: Vec<Vec<u32>> = []
+    links: Vec<Link> = []
+    link_of: std.Map<(u32, u32, u32, u32), u32> = std.Map.new()
+    meets: std.Map<(u32, u32), bool> = std.Map.new()
+    tables: std.Map<u32, Table> = std.Map.new()
+    before: Vec<Vec<u32>> = []
+    costs: Vec<f32> = []
+}
+
+/// A goal on the way that is nearest to a place.
+pub fn Net.goal(me: Net, at: geo.Vec3, net: str = "road") -> Option<Goal> {
+    let (way, along) = me.near(at, 8.0, net) ?? { return .None }
+    .Some(Goal { way, along, at: me.ways[way.to_u64()].at(along).0 })
+}
+
+/// The middle of a lane, to the right of the middle of the way.
+fn Net.beside(me: Net, edge: u32, lane: u32) -> f32 {
+    let law = me.kinds.all[me.law(way_of(edge))]
+    if law.one_way { (lane.to_f32() + 0.5 - law.lanes.to_f32() * 0.5) * law.lane } else { (lane.to_f32() + 0.5) * law.lane }
+}
+
+fn Net.lane_at(me: Net, edge: u32, lane: u32, along: f32) -> (geo.Vec3, geo.Vec3) {
+    let (at, ahead) = me.on_edge(edge, along)
+    (at.add(geo.vec3(-ahead.z, 0.0, ahead.x).normalized().scale(me.beside(edge, lane))), ahead)
+}
+
+/// Where the lanes of an edge begin and end between the junctions.
+fn Net.begins(me: Net, edge: u32) -> f32 { me.cuts[me.start_of(edge).to_u64()] }
+fn Net.ends(me: Net, edge: u32) -> f32 { me.long(edge) - me.cuts[me.end_of(edge).to_u64()] }
+
+/// Nobody has to ask at a dead end, or where a way goes on with as many lanes.
+fn Net.is_free(me: Net, node: u32) -> bool {
+    let ways = me.joins[node.to_u64()]
+    ways.len() < 2 || ways.len() == 2 && me.kinds.all[me.law(ways[0])].lanes == me.kinds.all[me.law(ways[1])].lanes
+}
+
+fn Traffic.row(me: Traffic, edge: u32, lane: u32) -> u64 { (edge * MOST_LANES + lane).to_u64() }
+
+/// Puts a car on the road, if there is room and the road is not full: `traffic.send(net, from, to)`. Its number is for ever.
+pub fn Traffic.send(mut me: Traffic, net: Net, from_: Goal, to: Goal, long: f32 = 4.4, tag: u32 = 0) -> Option<u32> {
+    me.fit(net)
+    if !net.has(from_.way) || !net.has(to.way) || net.ways[from_.way.to_u64()].span.shut { return .None }
+    me.plan_to(net, to.way)
+    let table = me.tables.lookup(to.way) ?? { return .None }
+    let best = (NONE, 0u32, 0.0f32, std.f32.INFINITY)
+    for back in [false, true] {
+        let edge = edge_of(from_.way, back)
+        let lanes = net.lanes(edge)
+        if lanes == 0 { continue }
+        let next = net.best(table, edge)
+        let time = if next == NONE { std.f32.INFINITY } else { table.times[next.to_u64()] }
+        if time >= best.3 { continue }
+        let along = geo.clamp(if back { net.long(edge) - from_.along } else { from_.along }, net.begins(edge) + long, std.f32.max(net.ends(edge) - 1.0, net.begins(edge) + long))
+        best = (edge, lanes - 1, along, time)
+    }
+    if best.0 == NONE { return .None }
+    let row = me.row(best.0, best.1)
+    let full = long + GAP
+    for i in me.rows[row] { full += me.cars[i.to_u64()].long + GAP }
+    if full > std.f32.max((net.ends(best.0) - net.begins(best.0)) * 0.6, long + GAP) { return .None }
+    for i in me.rows[row] { let one = me.cars[i.to_u64()]; if one.along - one.long < best.2 + 3.0 && one.along + one.speed * 2.0 > best.2 - long - 3.0 { return .None } }
+    me.last += 1
+    me.cars.push(Car { number: me.last, tag, long, edge: best.0, lane: best.1, along: best.2, goal: to })
+    me.sort_rows(net)
+    .Some(me.last)
+}
+
+pub fn Traffic.find(me: Traffic, number: u32) -> Option<u64> { for i in 0..me.cars.len() { if me.cars[i].number == number { return .Some(i) } }; .None }
+/// Another goal for a car on its way.
+pub fn Traffic.lead(mut me: Traffic, number: u32, to: Goal) { if me.find(number) is .Some(i) { me.cars[i].goal = to } }
+/// The cars that came to their goal since the last call. They are not on the road any more.
+pub fn Traffic.take_arrived(mut me: Traffic) -> Vec<Car> { std.mem.take(mut me.arrived) }
+
+/// Where a car is, and where it looks to.
+pub fn Traffic.place(me: Traffic, net: Net, car: Car) -> (geo.Vec3, geo.Vec3) {
+    if car.into != NONE {
+        if me.link_of.lookup((car.edge, car.lane, car.into, car.into_lane)) is .Some(number) {
+            let link = me.links[number.to_u64()]
+            let part = geo.clamp(car.gone / std.f32.max(link.length, 0.01), 0.0, 1.0) * (link.line.len() - 1).to_f32()
+            let i = std.num.min(part.to_u64(), link.line.len() - 2)
+            let way = link.line[i + 1].sub(link.line[i])
+            if way.length() > 0.001 { return (link.line[i].lerp(link.line[i + 1], part - i.to_f32()), way.normalized()) }
+        }
+    }
+    let (at, ahead) = net.lane_at(car.edge, car.lane, car.along)
+    (at.add(geo.vec3(-ahead.z, 0.0, ahead.x).normalized().scale(car.side)), ahead)
+}
+
+/// Makes the lists new after the net changed, and puts all cars on the ways that are there now.
+fn Traffic.fit(mut me: Traffic, net: Net) {
+    if me.seen == net.version { return }
+    me.seen = net.version
+    me.tables = std.Map.new()
+    me.before = net.all_before()
+    me.links = []
+    me.link_of = std.Map.new()
+    me.meets = std.Map.new()
+    me.extra = Vec.filled(net.ways.len() * 2, 0.0)
+    me.costs = net.costs(me.extra)
+    let kept: Vec<Car> = []
+    for car in me.cars { if me.settled(net, car) is .Some(new) { kept.push(new) } }
+    me.cars = move kept
+    me.sort_rows(net)
+}
+
+fn Traffic.settled(me: Traffic, net: Net, car: Car) -> Option<Car> {
+    let one = car
+    one.may = false
+    one.avoids = NONE
+    if !net.has(one.goal.way) { one.goal = net.goal(one.goal.at) ?? { return .None } }
+    if one.into != NONE {
+        if net.has(way_of(one.edge)) && net.has(way_of(one.into)) && net.end_of(one.edge) == net.start_of(one.into) && one.lane < net.lanes(one.edge) && one.into_lane < net.lanes(one.into) { one.may = true; return .Some(one) }
+        if !net.has(way_of(one.into)) { return .None }
+        one = Car { edge: one.into, lane: std.num.min(one.into_lane, std.num.max(net.lanes(one.into), 1) - 1), into: NONE, along: net.begins(one.into), gone: 0.0, ..one }
+    }
+    if net.has(way_of(one.edge)) && one.lane < net.lanes(one.edge) { return .Some(one) }
+    .None
+}
+
+/// Before the net changes: remembers where the cars are, so that `after_change` can put those on the ways that took the place of a split one.
+pub fn Traffic.places(me: Traffic, net: Net) -> Vec<(geo.Vec3, geo.Vec3)> { [me.place(net, car) for car in me.cars] }
+
+/// After `net` changed: `let where = traffic.places(net); let laid = net.lay(...); traffic.move_on(net, where)`. A car whose way is gone looks for the one that lies there now, or leaves the road.
+pub fn Traffic.move_on(mut me: Traffic, net: Net, places: [(geo.Vec3, geo.Vec3)]) {
+    for i in 0..std.num.min(me.cars.len(), places.len()) {
+        let car = me.cars[i]
+        let edge = if car.into == NONE { car.edge } else { car.into }
+        if net.has(way_of(edge)) { continue }
+        let (way, along) = net.near(places[i].0, 8.0, "road") ?? { continue }
+        let back = net.ways[way.to_u64()].at(along).1.dot(places[i].1) < 0.0
+        let new = edge_of(way, back)
+        if net.lanes(new) == 0 { continue }
+        me.cars[i] = Car { edge: new, lane: std.num.min(car.lane, net.lanes(new) - 1), along: geo.clamp(if back { net.long(new) - along } else { along }, net.begins(new), net.ends(new)), into: NONE, gone: 0.0, side: 0.0, ..car }
+    }
+    me.fit(net)
+}
+
+fn Traffic.sort_rows(mut me: Traffic, net: Net) {
+    let count = net.ways.len() * 2 * MOST_LANES.to_u64()
+    while me.rows.len() < count { me.rows.push([]) }
+    while me.inside.len() < net.nodes.len() { me.inside.push([]) }
+    for row in mut me.rows { row.clear() }
+    for list in mut me.inside { list.clear() }
+    for i in 0..me.cars.len() {
+        let car = me.cars[i]
+        if car.may || car.into != NONE { me.inside[net.end_of(car.edge).to_u64()].push(i.to_u32()) }
+        if car.into != NONE { continue }
+        let row = me.row(car.edge, car.lane)
+        let at = me.rows[row].len()
+        me.rows[row].push(i.to_u32())
+        while at > 0 && me.cars[me.rows[row][at - 1].to_u64()].along < car.along { me.rows[row].swap(at, at - 1); at -= 1 }
+    }
+}
+
+/// Makes the time table to a way, if there is none or it is old.
+fn Traffic.plan_to(mut me: Traffic, net: Net, way: u32) {
+    if me.tables.lookup(way) is .Some(table) { if me.time - table.made.to_f64() < 25.0 + (way % 16).to_f64() { return } }
+    let _ = me.tables.insert(way, net.table(way, me.before, me.costs, me.time.to_u64()))
+}
+
+/// The next edge of a car after `edge`.
+fn Traffic.next_of(me: Traffic, net: Net, car: Car, edge: u32) -> u32 { if me.tables.lookup(car.goal.way) is .Some(table) { net.best(table, edge, car.avoids) } else { NONE } }
+
+/// The lane from which one goes on to an edge, and the lane there: the right one to the right, the left one to the left.
+fn Net.lanes_to(me: Net, edge: u32, next: u32, lane: u32) -> (u32, u32) {
+    let (here, there) = (me.lanes(edge), me.lanes(next))
+    if there == 0 { return (0, 0) }
+    let node = me.end_of(edge)
+    let (out, on) = (me.leaves(way_of(edge), node).neg(), me.leaves(way_of(next), node))
+    let turn = std.f32.atan2(out.cross(on).y, out.dot(on))
+    if me.is_free(node) || std.f32.abs(turn) < 0.5 { return (std.num.min(lane, there - 1), std.num.min(lane, there - 1)) }
+    if turn > 0.0 { (0, 0) } else { (here - 1, there - 1) }
+}
+
+fn Traffic.link(mut me: Traffic, net: Net, from_: (u32, u32), to: (u32, u32)) -> u32 {
+    let key = (from_.0, from_.1, to.0, to.1)
+    if me.link_of.lookup(key) is .Some(number) { return number }
+    let (a, out) = net.lane_at(from_.0, from_.1, net.ends(from_.0))
+    let (d, into) = net.lane_at(to.0, to.1, net.begins(to.0))
+    let far = a.distance_to(d)
+    let line: Vec<geo.Vec3> = []
+    let turns = from_.0 == to.0 ^ 1
+    let hold = if turns { 3.5f32 } else { far * 0.42 }
+    for i in 0..=10u32 { line.push(curve_at(a, a.add(out.scale(hold)), d.sub(into.scale(hold)), d, i.to_f32() * 0.1)) }
+    let length = 0.0f32
+    for i in 1..line.len() { length += line[i].distance_to(line[i - 1]) }
+    let angle = flat(out).angle_to(flat(into))
+    let pace = if angle < 0.06 { 99.0 } else { std.f32.max(std.f32.sqrt(2.4 * length / angle), 2.5) }
+    let number = me.links.len().to_u32()
+    me.links.push(Link { from_, to, line, length, pace, node: net.end_of(from_.0) })
+    let _ = me.link_of.insert(key, number)
+    number
+}
+
+/// Whether two cars could touch when they use these lines at the same time.
+fn Traffic.meet(mut me: Traffic, a: u32, b: u32) -> bool {
+    if a == b { return false }
+    let key = (std.num.min(a, b), std.num.max(a, b))
+    if me.meets.lookup(key) is .Some(known) { return known }
+    let one = me.links[a.to_u64()].clone()
+    let two = me.links[b.to_u64()].clone()
+    let near = one.to == two.to
+    if one.from_ != two.from_ { for p in one.line { for q in two.line { if flat_far(p, q) < 2.3 { near = true } } } }
+    let _ = me.meets.insert(key, near)
+    near
+}
+
+/// Whether the light of an edge is green. Ways that come from opposite sides have it together.
+pub fn Net.green(me: Net, edge: u32, time: f64) -> bool {
+    let node = me.end_of(edge)
+    if !me.nodes[node.to_u64()].lights || me.is_free(node) { return true }
+    let turns: Vec<u32> = []
+    let mine = 0u64
+    for way in me.joins[node.to_u64()] {
+        let group = turns.len()
+        for i in 0..turns.len() { if me.leaves(way, node).angle_to(me.leaves(turns[i], node)) > 2.6 { group = i } }
+        if group == turns.len() { turns.push(way) }
+        if way == way_of(edge) { mine = group }
+    }
+    let whole = (GREEN + CLEARS).to_f64()
+    let now = time + node.to_f64() * 5.0
+    let round = now - std.f64.floor(now / (whole * turns.len().to_f64())) * whole * turns.len().to_f64()
+    let part = round - mine.to_f64() * whole
+    part >= 0.0 && part < GREEN.to_f64()
+}
+
+@derive(Copy) struct Asks { car: u32, link: u32, rank: f32, time: f32 }
+
+/// Who may go on the junctions now. Faster roads first, then who is there first; who waited long goes before all. Nobody goes where there is no room behind.
+fn Traffic.ask_all(mut me: Traffic, net: Net) {
+    let asks: Vec<Vec<Asks>> = []
+    let nodes: Vec<u32> = []
+    for edge in 0..(net.ways.len() * 2).to_u32() {
+        if !net.has(way_of(edge)) { continue }
+        let node = net.end_of(edge)
+        if net.is_free(node) { continue }
+        for lane in 0..net.lanes(edge) {
+            let row = me.row(edge, lane)
+            for k in 0..std.num.min(me.rows[row].len(), 3) {
+                let i = me.rows[row][k]
+                let car = me.cars[i.to_u64()]
+                if car.may { continue }
+                let left = net.ends(edge) - car.along
+                if left > car.speed * car.speed / (2.0 * BRAKE) + 14.0 { break }
+                if edge == edge_of(car.goal.way, is_back(edge)) && me.passes(net, car) { break }
+                let next = me.next_of(net, car, edge)
+                if next == NONE || !net.green(edge, me.time) { break }
+                let (from_, to) = net.lanes_to(edge, next, lane)
+                let link = me.link(net, (edge, lane), (next, to))
+                let _ = from_
+                let at = nodes.len()
+                for n in 0..nodes.len() { if nodes[n] == node { at = n } }
+                if at == nodes.len() { nodes.push(node); asks.push([]) }
+                asks[at].push(Asks { car: i, link, rank: if car.waits > 18.0 { 1000.0 + car.waits } else { net.kinds.all[net.law(way_of(edge))].speed }, time: left / std.f32.max(car.speed, 1.5) - car.waits })
+                break
+            }
+        }
+    }
+    for n in 0..nodes.len() {
+        asks[n].sort_by({ (a: Asks, b: Asks) -> std.Ordering => if a.rank != b.rank { std.Ord.cmp((b.rank * 100.0).to_i64(), (a.rank * 100.0).to_i64()) } else if a.time != b.time { std.Ord.cmp((a.time * 100.0).to_i64(), (b.time * 100.0).to_i64()) } else { std.Ord.cmp(a.car, b.car) } })
+        let list = asks[n].clone()
+        for k in 0..list.len() {
+            let ask = list[k]
+            if !me.is_clear(net, nodes[n], ask.link) || !me.has_room(net, ask) { continue }
+            let gives_way = false
+            for before in list[0..k] { if before.rank > ask.rank && before.time < 4.0 && !me.cars[before.car.to_u64()].may && me.meet(before.link, ask.link) && me.has_room(net, before) { gives_way = true } }
+            if gives_way { continue }
+            let link = me.links[ask.link.to_u64()].to
+            me.cars[ask.car.to_u64()].may = true
+            me.cars[ask.car.to_u64()].into_lane = link.1
+            me.inside[nodes[n].to_u64()].push(ask.car)
+        }
+    }
+}
+
+/// When full lanes wait for each other in a ring, the first cars of all of them go at the same time. So no jam lasts for ever.
+fn Traffic.free_rings(mut me: Traffic, net: Net) {
+    let next_row: std.Map<u64, (u64, u32)> = std.Map.new()
+    let starts: Vec<u64> = []
+    for i in 0..me.cars.len() {
+        let car = me.cars[i]
+        if car.waits < 4.0 || car.into != NONE || car.may { continue }
+        let row = me.row(car.edge, car.lane)
+        if me.rows[row][0].to_u64() != i || net.ends(car.edge) - car.along > 7.0 { continue }
+        let next = me.next_of(net, car, car.edge)
+        if next == NONE || !net.green(car.edge, me.time) && car.waits < 60.0 { continue }
+        let link = me.link(net, (car.edge, car.lane), (next, net.lanes_to(car.edge, next, car.lane).1))
+        let node = net.end_of(car.edge)
+        if !net.is_free(node) && !me.is_clear(net, node, link) { continue }
+        let to = me.links[link.to_u64()].to
+        let _ = next_row.insert(row, (me.row(to.0, to.1), i.to_u32()))
+        starts.push(row)
+    }
+    let seen: std.Map<u64, u64> = std.Map.new()
+    for start in starts {
+        let at = start
+        while next_row.lookup(at) is .Some(step) {
+            if seen.lookup(at) is .Some(from_) { if from_ == start { me.go_round(net, next_row, at) }; break }
+            let _ = seen.insert(at, start)
+            at = step.0
+        }
+    }
+}
+
+fn Traffic.go_round(mut me: Traffic, net: Net, next_row: std.Map<u64, (u64, u32)>, start: u64) {
+    let at = start
+    while next_row.lookup(at) is .Some(step) {
+        let i = step.1.to_u64()
+        let car = me.cars[i]
+        let node = net.end_of(car.edge)
+        let next = me.next_of(net, car, car.edge)
+        let link = me.link(net, (car.edge, car.lane), (next, net.lanes_to(car.edge, next, car.lane).1))
+        if !net.is_free(node) && !me.is_clear(net, node, link) { return }
+        me.cars[i].may = true
+        me.cars[i].into_lane = me.links[link.to_u64()].to.1
+        me.inside[node.to_u64()].push(step.1)
+        at = step.0
+        if at == start { return }
+    }
+}
+
+/// The line that a car uses on the junction, or will use.
+fn Traffic.link_for(mut me: Traffic, net: Net, car: Car) -> u32 {
+    let into = if car.into != NONE { car.into } else { me.next_of(net, car, car.edge) }
+    if into == NONE { return NONE }
+    me.link(net, (car.edge, car.lane), (into, if car.into != NONE || car.may { std.num.min(car.into_lane, net.lanes(into) - 1) } else { net.lanes_to(car.edge, into, car.lane).1 }))
+}
+
+fn Traffic.is_clear(mut me: Traffic, net: Net, node: u32, link: u32) -> bool {
+    for i in me.inside[node.to_u64()].clone() {
+        let other = me.link_for(net, me.cars[i.to_u64()])
+        if other != NONE && me.meet(link, other) { return false }
+    }
+    true
+}
+
+/// Room for the whole car on the other side, with those that go there already.
+fn Traffic.has_room(mut me: Traffic, net: Net, ask: Asks) -> bool {
+    let to = me.links[ask.link.to_u64()].to
+    let car = me.cars[ask.car.to_u64()]
+    let row = me.rows[me.row(to.0, to.1)]
+    let room = std.f32.max(net.ends(to.0) - net.begins(to.0), car.long + GAP * 2.0)
+    if row.len() > 0 { let last = me.cars[row[row.len() - 1].to_u64()]; room = last.along - last.long - net.begins(to.0) + last.speed * 1.5 }
+    for i in me.inside[me.links[ask.link.to_u64()].node.to_u64()].clone() {
+        if i == ask.car { continue }
+        let other = me.link_for(net, me.cars[i.to_u64()])
+        if other != NONE { if me.links[other.to_u64()].to == to { room -= me.cars[i.to_u64()].long + GAP } }
+    }
+    room > car.long + (if car.waits > 90.0 { 0.3 } else { GAP })
+}
+
+/// Whether the goal is still before the car on its way.
+fn Traffic.passes(me: Traffic, net: Net, car: Car) -> bool { me.goal_along(net, car) >= car.along - 0.5 }
+fn Traffic.goal_along(me: Traffic, net: Net, car: Car) -> f32 {
+    let along = if is_back(car.edge) { net.long(car.edge) - car.goal.along } else { car.goal.along }
+    geo.clamp(along, net.begins(car.edge) + 0.5, std.f32.max(net.ends(car.edge) - 0.5, net.begins(car.edge) + 0.5))
+}
+
+/// How a car wants to change its speed when something is `room` metres before it and goes `other` fast.
+fn push_of(speed: f32, wish: f32, room: f32, other: f32) -> f32 {
+    let part = speed / std.f32.max(wish, 0.5)
+    let free = PUSH * (1.0 - part * part * part * part)
+    let want = GAP + std.f32.max(speed * BEHIND + speed * (speed - other) / (2.0 * std.f32.sqrt(PUSH * BRAKE)), 0.0)
+    let near = want / std.f32.max(room, 0.1)
+    geo.clamp(free - PUSH * near * near, -9.0, PUSH)
+}
+
+/// One even step of all cars.
+pub fn Traffic.step(mut me: Traffic, net: Net, seconds: f32) {
+    me.fit(net)
+    me.time += seconds.to_f64()
+    let wanted: Vec<bool> = Vec.filled(net.ways.len(), false)
+    for car in me.cars { wanted[car.goal.way.to_u64()] = true }
+    for way in 0..wanted.len() { if wanted[way] { me.plan_to(net, way.to_u32()) } }
+    me.ask_all(net)
+    me.free_rings(net)
+    let pushes: Vec<f32> = [me.push(net, i, seconds) for i in 0..me.cars.len()]
+    let done: Vec<u64> = []
+    for i in 0..me.cars.len() { if me.go(net, i, pushes[i], seconds) { done.push(i) } }
+    for k in 0..done.len() { let i = done[done.len() - 1 - k]; me.arrived.push(me.cars[i]); let _ = me.cars.remove(i) ?? { continue } }
+    if (me.time / 1.0).to_u64() != ((me.time - seconds.to_f64()) / 1.0).to_u64() { me.sort_rows(net); me.change_lanes(net); me.measure(net); me.costs = net.costs(me.extra) }
+    me.sort_rows(net)
+}
+
+/// Looks along the lane and over the next junctions for what is before the car.
+fn Traffic.push(mut me: Traffic, net: Net, i: u64, seconds: f32) -> f32 {
+    let car = me.cars[i]
+    let wish = net.pace(car.edge)
+    let least = PUSH
+    let far = car.speed * car.speed / (2.0 * BRAKE) + 12.0 + car.speed
+    let (edge, lane, room) = (car.edge, car.lane, 0.0f32)
+    if car.into == NONE {
+        let row = me.rows[me.row(edge, lane)]
+        let at = 0u64
+        while at < row.len() && row[at].to_u64() != i { at += 1 }
+        if at > 0 { let other = me.cars[row[at - 1].to_u64()]; return push_of(car.speed, wish, other.along - other.long - car.along, other.speed) }
+        if way_of(edge) == car.goal.way && me.passes(net, car) { return wish_push(car, wish) }
+        room = net.ends(edge) - car.along
+    }
+    for turn in 0..3u32 {
+        let first = turn == 0
+        let next = if first && car.into != NONE { car.into } else { me.next_of(net, car, edge) }
+        if next == NONE { return std.f32.min(least, push_of(car.speed, wish, room, 0.0)) }
+        let node = net.end_of(edge)
+        let on = first && car.into != NONE
+        if !on && !net.is_free(node) && !(first && car.may) { return std.f32.min(least, push_of(car.speed, wish, room + GAP * 0.6, 0.0)) }
+        let to = if first && (on || car.may) { std.num.min(car.into_lane, net.lanes(next) - 1) } else { net.lanes_to(edge, next, lane).1 }
+        let link = me.link(net, (edge, lane), (next, to))
+        let (length, pace) = (me.links[link.to_u64()].length, me.links[link.to_u64()].pace)
+        if on { room = -car.gone; wish = std.f32.min(wish, pace) } else {
+            let allowed = std.f32.sqrt(pace * pace + 2.0 * BRAKE * 0.7 * std.f32.max(room, 0.0))
+            wish = std.f32.min(wish, allowed)
+        }
+        for other in me.inside[node.to_u64()].clone() {
+            let that = me.cars[other.to_u64()]
+            if other.to_u64() == i || that.into == NONE { continue }
+            let line = me.link_for(net, that)
+            if line == NONE || line != link && me.links[line.to_u64()].to != (next, to) && me.links[line.to_u64()].from_ != (edge, lane) { continue }
+            let there = if line == link || me.links[line.to_u64()].from_ == (edge, lane) { that.gone } else { length - (me.links[line.to_u64()].length - that.gone) }
+            if on && there <= car.gone { continue }
+            least = std.f32.min(least, push_of(car.speed, wish, room + there - that.long, that.speed))
+        }
+        room += length
+        let row = me.rows[me.row(next, to)]
+        if row.len() > 0 { let that = me.cars[row[row.len() - 1].to_u64()]; return std.f32.min(least, push_of(car.speed, wish, room + that.along - that.long - net.begins(next), that.speed)) }
+        wish = std.f32.min(wish, std.f32.sqrt(net.pace(next) * net.pace(next) + 2.0 * BRAKE * 0.7 * std.f32.max(room, 0.0)))
+        if way_of(next) == car.goal.way { break }
+        room += net.ends(next) - net.begins(next)
+        if room > far { break }
+        edge = next
+        lane = to
+    }
+    std.f32.min(least, wish_push(car, wish))
+}
+
+fn wish_push(car: Car, wish: f32) -> f32 { if car.speed > wish { std.f32.max((wish - car.speed) * 1.5, -BRAKE * 1.5) } else { let part = car.speed / std.f32.max(wish, 0.5); PUSH * (1.0 - part * part * part * part) } }
+
+/// Moves a car. True when it is at its goal.
+fn Traffic.go(mut me: Traffic, net: Net, i: u64, push: f32, seconds: f32) -> bool {
+    let car = me.cars[i]
+    car.speed = std.f32.max(car.speed + push * seconds, 0.0)
+    let far = car.speed * seconds
+    car.waits = if car.speed < 0.4 { car.waits + seconds } else if car.speed > 2.0 { 0.0 } else { car.waits }
+    if car.speed > 3.0 && car.into == NONE { car.avoids = NONE }
+    car.side = car.side * (1.0 - geo.clamp(seconds * 1.6, 0.0, 1.0))
+    if car.waits > 45.0 && !car.may && car.into == NONE && car.avoids == NONE { let next = me.next_of(net, car, car.edge); if net.after(car.edge).len() > 1 { car.avoids = next }; car.waits = if car.avoids == NONE { car.waits } else { 20.0 } }
+    if car.into == NONE {
+        let goal = if way_of(car.edge) == car.goal.way { me.goal_along(net, car) } else { -1.0 }
+        if goal >= car.along - 0.5 && car.along + far >= goal { car.along = goal; me.cars[i] = car; return true }
+        car.along += far
+        let end = net.ends(car.edge)
+        if car.along >= end {
+            let next = me.next_of(net, car, car.edge)
+            if next == NONE || !net.is_free(net.end_of(car.edge)) && !car.may { car.along = end; car.speed = 0.0; me.cars[i] = car; return false }
+            if !car.may { car.into_lane = net.lanes_to(car.edge, next, car.lane).1 }
+            car.into_lane = std.num.min(car.into_lane, net.lanes(next) - 1)
+            car.gone = car.along - end
+            car.along = end
+            car.into = next
+            car.side = 0.0
+        }
+    } else { car.gone += far }
+    if car.into != NONE {
+        let link = me.link(net, (car.edge, car.lane), (car.into, car.into_lane))
+        let length = me.links[link.to_u64()].length
+        if car.gone >= length { car = Car { edge: car.into, lane: car.into_lane, along: net.begins(car.into) + car.gone - length, into: NONE, gone: 0.0, may: false, avoids: NONE, ..car } }
+    }
+    me.cars[i] = car
+    false
+}
+
+/// To the lane from which the next turn is possible, or past somebody who is slow.
+fn Traffic.change_lanes(mut me: Traffic, net: Net) {
+    for i in 0..me.cars.len() {
+        let car = me.cars[i]
+        let lanes = net.lanes(car.edge)
+        if lanes < 2 || car.into != NONE || car.may || std.f32.abs(car.side) > 0.3 { continue }
+        let left = net.ends(car.edge) - car.along
+        if left < 8.0 { continue }
+        let next = me.next_of(net, car, car.edge)
+        let wants = car.lane
+        if next != NONE { wants = net.lanes_to(car.edge, next, car.lane).0 }
+        if wants == car.lane && left > 60.0 {
+            let row = me.rows[me.row(car.edge, car.lane)]
+            for k in 1..row.len() {
+                if row[k].to_u64() != i { continue }
+                let before = me.cars[row[k - 1].to_u64()]
+                if before.along - before.long - car.along < 25.0 && before.speed < net.pace(car.edge) * 0.7 { wants = if car.lane == 0 { 1 } else { car.lane - 1 } }
+            }
+        }
+        if wants == car.lane { continue }
+        let to = if wants > car.lane { car.lane + 1 } else { car.lane - 1 }
+        let free = true
+        for other in me.rows[me.row(car.edge, to)] {
+            let that = me.cars[other.to_u64()]
+            if that.along - that.long < car.along + 2.0 + std.f32.max(car.speed - that.speed, 0.0) * 1.5 && that.along + std.f32.max(that.speed - car.speed, 0.0) * 2.0 + 2.0 > car.along - car.long { free = false }
+        }
+        if !free { continue }
+        me.cars[i].side = net.beside(car.edge, car.lane) - net.beside(car.edge, to)
+        me.cars[i].lane = to
+        me.sort_rows(net)
+    }
+}
+
+/// Once in a second: how much slower than possible each edge is now.
+fn Traffic.measure(mut me: Traffic, net: Net) {
+    for edge in 0..(net.ways.len() * 2).to_u32() {
+        if !net.has(way_of(edge)) { continue }
+        let (count, sum) = (0.0f32, 0.0f32)
+        for lane in 0..net.lanes(edge) { for i in me.rows[me.row(edge, lane)] { count += 1.0; sum += me.cars[i.to_u64()].speed } }
+        let pace = net.pace(edge)
+        let now = if count == 0.0 { 0.0 } else { let speed = std.f32.max(sum / count, pace * 0.08); net.long(edge) / speed - net.long(edge) / pace + count * 0.8 }
+        let i = edge.to_u64()
+        me.extra[i] = me.extra[i] + (now - me.extra[i]) * 0.04
+    }
+}
+
+impl papers.Kept for Traffic {
+    fn write(me: Traffic, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "cars", me.cars)
+        papers.put(mut on, table, "last", me.last)
+        papers.put(mut on, table, "time", me.time)
+        papers.put(mut on, table, "arrived", me.arrived)
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Traffic {
+        let me = Traffic { cars: papers.wanted<Vec<Car>>(mut on, at, "cars") }
+        papers.other(mut on, at, "last", mut me.last)
+        papers.other(mut on, at, "time", mut me.time)
+        papers.other(mut on, at, "arrived", mut me.arrived)
+        me
+    }
+}

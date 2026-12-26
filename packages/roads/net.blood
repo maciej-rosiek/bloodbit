@@ -1,0 +1,324 @@
+/// A net of ways as plain data: nodes, and curves between them. It knows nothing of the picture.
+namespace roads
+
+/// The number of nothing.
+pub const NONE: u32 = 4294967295
+/// The side of a square of the index, in metres.
+const CELL: f32 = 32.0
+/// The distance of the places along a way, in metres.
+const STEP: f32 = 2.0
+
+/// `[kind.street]` in the file of a net: what one kind of way is like.
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Kind {
+    /// Only ways of the same net join: `road`, `rail`, `water`.
+    pub net: str = "road"
+    /// The lanes of both directions together.
+    pub lanes: u32 = 2
+    pub one_way: bool = false
+    /// Metres of a lane, and of the edge on each side.
+    pub lane: f32 = 3.2
+    pub edge: f32 = 0.7
+    /// Metres in a second.
+    pub speed: f32 = 14.0
+    /// The radius of the smallest bend, and the steepest climb: 0.08 is 8 metres on 100.
+    pub bend: f32 = 14.0
+    pub climb: f32 = 0.1
+    /// For each metre, on the ground, on a bridge and in a tunnel.
+    pub price: f32 = 10.0
+    pub bridge: f32 = 40.0
+    pub tunnel: f32 = 90.0
+    /// What flows through a pipe or a cable at most.
+    pub holds: f32 = 0.0
+    /// Lies in the ground: nothing above it is in its way.
+    pub under: bool = false
+    pub colour: u32 = 0x4a4d52
+}
+
+/// A file with all kinds of ways.
+@derive(bloodbit.Content) pub struct Kinds { pub kind: bloodbit.Book<Kind> = .{} }
+
+pub fn Kind.half(me: Kind) -> f32 { me.lanes.to_f32() * me.lane * 0.5 + me.edge }
+
+/// How many lanes go along the way, or back.
+pub fn Kind.lanes_of(me: Kind, back: bool) -> u32 { if me.one_way { if back { 0 } else { me.lanes } } else { std.num.max(me.lanes / 2, 1) } }
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Node { pub at: geo.Vec3 = geo.Vec3.ZERO, pub lights: bool = false, pub gone: bool = true }
+
+/// A way from one node to another. `b` and `c` bend it.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Span { pub kind: u32 = 0, pub from_: u32 = NONE, pub to: u32 = NONE, pub b: geo.Vec3 = geo.Vec3.ZERO, pub c: geo.Vec3 = geo.Vec3.ZERO, pub shut: bool = false, pub gone: bool = true }
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Step { Node(u32, Node), Way(u32, Span) }
+
+/// What an order did to the net. `net.put(change)` takes it back, and gives the change that does it again.
+@derive(papers.Kept, Eq, std.Show) pub struct Change { pub steps: Vec<Step> = [] }
+
+/// `line` has a place each two metres or so.
+pub struct Way { pub span: Span = Span {}, pub line: Vec<geo.Vec3> = [], pub length: f32 = 0.0, pub bend: f32 = 1.0e9, pub climb: f32 = 0.0 }
+
+/// `net: roads.Net` in the world of the game; `roads.Net.of(app.content("ways"))` reads the kinds.
+pub struct Net {
+    pub kinds: bloodbit.Book<Kind> = .{}
+    pub nodes: Vec<Node> = []
+    pub ways: Vec<Way> = []
+    /// The ways at each node.
+    pub joins: Vec<Vec<u32>> = []
+    /// Grows with each change.
+    pub version: u64 = 0
+    /// The version in which each node and each way changed last, for who draws them.
+    pub node_new: Vec<u64> = []
+    pub way_new: Vec<u64> = []
+    /// How far the lanes end before the middle of each node.
+    cuts: Vec<f32> = []
+    cells: std.Map<(i32, i32), Vec<u32>> = std.Map.new()
+    log: Vec<Step> = []
+}
+
+pub fn Net.of(move kinds: Kinds) -> Net { Net { kinds: move kinds.kind } }
+
+pub fn Net.kind(me: Net, way: u32) -> Kind { me.kinds.all[me.ways[way.to_u64()].span.kind.to_u64()].clone() }
+/// The number of a kind: `net.kind_named("street")`.
+pub fn Net.kind_named(me: Net, name: str) -> Option<u32> { for i in 0..me.kinds.names.len() { if me.kinds.names[i] == name { return .Some(i.to_u32()) } }; .None }
+fn Net.law(me: Net, way: u32) -> u64 { me.ways[way.to_u64()].span.kind.to_u64() }
+fn Net.half(me: Net, way: u32) -> f32 { me.kinds.all[me.law(way)].half() }
+/// The numbers of all ways that are there.
+pub fn Net.all(me: Net) -> Vec<u32> { [i.to_u32() for i in 0..me.ways.len() if !me.ways[i].span.gone] }
+pub fn Net.has(me: Net, way: u32) -> bool { way.to_u64() < me.ways.len() && !me.ways[way.to_u64()].span.gone }
+
+fn curve_at(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3, t: f32) -> geo.Vec3 {
+    let u = 1.0 - t
+    a.scale(u * u * u).add(b.scale(3.0 * u * u * t)).add(c.scale(3.0 * u * t * t)).add(d.scale(t * t * t))
+}
+
+fn flat(a: geo.Vec3) -> geo.Vec3 { geo.vec3(a.x, 0.0, a.z) }
+fn flat_far(a: geo.Vec3, b: geo.Vec3) -> f32 { let (x, z) = (a.x - b.x, a.z - b.z); std.f32.sqrt(x * x + z * z) }
+
+const FINE: u64 = 48
+
+/// The lengths from the start at even values of `t`.
+fn lengths(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> Vec<f32> {
+    let all: Vec<f32> = [0.0]
+    let last = a
+    for i in 1..=FINE { let at = curve_at(a, b, c, d, i.to_f32() / FINE.to_f32()); all.push(all[i - 1] + at.distance_to(last)); last = at }
+    all
+}
+
+/// Where on the curve a length is.
+fn part_at(all: [f32], along: f32) -> f32 {
+    for i in 1..all.len() { if all[i] >= along { return ((i - 1).to_f32() + geo.clamp((along - all[i - 1]) / std.f32.max(all[i] - all[i - 1], 0.00001), 0.0, 1.0)) / FINE.to_f32() } }
+    1.0
+}
+
+fn measured(span: Span, a: geo.Vec3, d: geo.Vec3) -> Way {
+    let all = lengths(a, span.b, span.c, d)
+    let length = all[FINE]
+    let count = std.num.max(std.f32.round(length / STEP).to_u64(), 2)
+    let line: Vec<geo.Vec3> = [a]
+    for i in 1..count { line.push(curve_at(a, span.b, span.c, d, part_at(all, length * i.to_f32() / count.to_f32()))) }
+    line.push(d)
+    let me = Way { span, length, line }
+    for i in 1..count {
+        let (before, here, after) = (me.line[i - 1], me.line[i], me.line[i + 1])
+        let (one, two) = (flat(here.sub(before)), flat(after.sub(here)))
+        let turn = one.cross(two).length() / std.f32.max(one.length() * two.length(), 0.0001)
+        if turn > 0.0005 { me.bend = std.f32.min(me.bend, flat_far(before, after) * 0.5 / turn) }
+    }
+    for i in 0..count { me.climb = std.f32.max(me.climb, std.f32.abs(me.line[i + 1].y - me.line[i].y) / std.f32.max(flat_far(me.line[i], me.line[i + 1]), 0.001)) }
+    me
+}
+
+/// A place on a way, and the direction there.
+pub fn Way.at(me: Way, along: f32) -> (geo.Vec3, geo.Vec3) {
+    let count = me.line.len() - 1
+    let place = geo.clamp(along / me.length, 0.0, 1.0) * count.to_f32()
+    let i = std.num.min(place.to_u64(), count - 1)
+    let (a, b) = (me.line[i], me.line[i + 1])
+    (a.lerp(b, place - i.to_f32()), b.sub(a).normalized())
+}
+
+/// The nearest place seen from above: how far along, and how far away.
+pub fn Way.near(me: Way, at: geo.Vec3) -> (f32, f32) {
+    let best = (0.0f32, 1.0e9f32)
+    let count = me.line.len() - 1
+    for i in 0..count {
+        let (a, b) = (me.line[i], me.line[i + 1])
+        let (x, z) = (b.x - a.x, b.z - a.z)
+        let part = geo.clamp(((at.x - a.x) * x + (at.z - a.z) * z) / std.f32.max(x * x + z * z, 0.000001), 0.0, 1.0)
+        let (dx, dz) = (a.x + x * part - at.x, a.z + z * part - at.z)
+        let far = dx * dx + dz * dz
+        if far < best.1 { best = ((i.to_f32() + part) * me.length / count.to_f32(), far) }
+    }
+    (best.0, std.f32.sqrt(best.1))
+}
+
+fn cells_of(line: [geo.Vec3]) -> Vec<(i32, i32)> {
+    let all: Vec<(i32, i32)> = []
+    for at in line {
+        for (x, z) in [(-8.0f32, -8.0f32), (8.0, -8.0), (-8.0, 8.0), (8.0, 8.0)] {
+            let cell = (std.f32.floor((at.x + x) / CELL).to_i32(), std.f32.floor((at.z + z) / CELL).to_i32())
+            if !all.contains(cell) { all.push(cell) }
+        }
+    }
+    all
+}
+
+/// Ways that may be less than 8 metres from a place, in the order of their numbers.
+fn Net.about(me: Net, at: geo.Vec3) -> Vec<u32> { me.cells.get((std.f32.floor(at.x / CELL).to_i32(), std.f32.floor(at.z / CELL).to_i32())) ?? [] }
+
+fn Net.about_line(me: Net, line: [geo.Vec3]) -> Vec<u32> {
+    let all: Vec<u32> = []
+    for cell in cells_of(line) { for way in me.cells.get(cell) ?? [] { if !all.contains(way) { all.push(way) } } }
+    all.sort()
+    all
+}
+
+/// The way nearest to a place that is at most `reach` metres (up to 8) away, and how far along that is. The height counts too, so a bridge is not the road below it.
+pub fn Net.near(me: Net, at: geo.Vec3, reach: f32 = 8.0, net: str = "") -> Option<(u32, f32)> {
+    let best = (NONE, 0.0f32, 1.0e9f32)
+    for way in me.about(at) {
+        if net != "" && me.kinds.all[me.law(way)].net != net { continue }
+        let (along, far) = me.ways[way.to_u64()].near(at)
+        if far > reach { continue }
+        let high = me.ways[way.to_u64()].at(along).0.y - at.y
+        let sum = far + std.f32.abs(high)
+        if sum < best.2 { best = (way, along, sum) }
+    }
+    if best.0 == NONE { .None } else { .Some((best.0, best.1)) }
+}
+
+fn Net.unlist(mut me: Net, way: u32) {
+    let span = me.ways[way.to_u64()].span
+    for node in [span.from_, span.to] { me.joins[node.to_u64()].retain({ (one: u32) -> bool => one != way }) }
+    for cell in cells_of(me.ways[way.to_u64()].line) {
+        let list = me.cells.remove(cell) ?? { continue }
+        list.retain({ (one: u32) -> bool => one != way })
+        if list.len() > 0 { let _ = me.cells.insert(cell, list) }
+    }
+}
+
+fn Net.set_node(mut me: Net, number: u32, node: Node) {
+    while me.nodes.len() <= number.to_u64() { me.nodes.push(Node {}); me.joins.push([]); me.node_new.push(0); me.cuts.push(0.0) }
+    let i = number.to_u64()
+    me.log.push(.Node(number, me.nodes[i]))
+    me.nodes[i] = node
+    me.node_new[i] = me.version + 1
+}
+
+fn Net.set_way(mut me: Net, number: u32, span: Span) {
+    while me.ways.len() <= number.to_u64() { me.ways.push(Way {}); me.way_new.push(0) }
+    let i = number.to_u64()
+    let old = me.ways[i].span
+    me.log.push(.Way(number, old))
+    if !old.gone { me.unlist(number) }
+    me.show_way(number, span)
+    me.way_new[i] = me.version + 1
+    for node in [old.from_, old.to, span.from_, span.to] { if node != NONE { me.node_new[node.to_u64()] = me.version + 1 } }
+}
+
+fn Net.show_way(mut me: Net, number: u32, span: Span) {
+    let i = number.to_u64()
+    if span.gone { me.ways[i] = Way { span }; return }
+    me.ways[i] = measured(span, me.nodes[span.from_.to_u64()].at, me.nodes[span.to.to_u64()].at)
+    me.joins[span.from_.to_u64()].push(number)
+    if span.to != span.from_ { me.joins[span.to.to_u64()].push(number) }
+    me.joins[span.from_.to_u64()].sort()
+    me.joins[span.to.to_u64()].sort()
+    for cell in cells_of(me.ways[i].line) { let list = me.cells.get(cell) ?? []; list.push(number); list.sort(); let _ = me.cells.insert(cell, list) }
+}
+
+/// Ends an order: gives what takes it back.
+fn Net.done(mut me: Net) -> Change {
+    let change = Change { steps: std.mem.take(mut me.log) }
+    if change.steps.len() == 0 { return change }
+    me.version += 1
+    me.cut_all()
+    change
+}
+
+/// Does a change that `lay`, `remove`, `shut`, `set_lights` or `put` gave, and gives the one that takes it back.
+pub fn Net.put(mut me: Net, change: Change) -> Change {
+    for i in 0..change.steps.len() {
+        match change.steps[change.steps.len() - 1 - i] { .Node(number, node) => me.set_node(number, node), .Way(number, span) => me.set_way(number, span) }
+    }
+    me.done()
+}
+
+/// Takes ways away, and the nodes where nothing is left.
+pub fn Net.remove(mut me: Net, ways: [u32]) -> Change {
+    for way in ways {
+        if !me.has(way) { continue }
+        let span = me.ways[way.to_u64()].span
+        me.set_way(way, Span { gone: true, ..span })
+        me.drop_empty(span.from_)
+        me.drop_empty(span.to)
+    }
+    me.done()
+}
+
+fn Net.drop_empty(mut me: Net, node: u32) { if me.joins[node.to_u64()].len() == 0 && !me.nodes[node.to_u64()].gone { me.set_node(node, Node { gone: true, ..me.nodes[node.to_u64()] }) } }
+
+/// Closes ways or opens them again. Routes go round them; who is on them goes on to the end.
+pub fn Net.shut(mut me: Net, ways: [u32], shut: bool = true) -> Change {
+    for way in ways { if me.has(way) { me.set_way(way, Span { shut, ..me.ways[way.to_u64()].span }) } }
+    me.done()
+}
+
+/// Traffic lights at a junction.
+pub fn Net.set_lights(mut me: Net, node: u32, on: bool) -> Change {
+    if node.to_u64() < me.nodes.len() && !me.nodes[node.to_u64()].gone { me.set_node(node, Node { lights: on, ..me.nodes[node.to_u64()] }) }
+    me.done()
+}
+
+/// The direction in which a way leaves a node.
+pub fn Net.leaves(me: Net, way: u32, node: u32) -> geo.Vec3 {
+    let one = me.ways[way.to_u64()]
+    let last = one.line.len() - 1
+    flat(if one.span.from_ == node { one.line[1].sub(one.line[0]) } else { one.line[last - 1].sub(one.line[last]) }).normalized()
+}
+
+/// How far the lanes end before a node: so far that the mouths of all ways are beside each other.
+fn Net.cut_all(mut me: Net) {
+    for i in 0..me.nodes.len() {
+        let ways = me.joins[i]
+        if ways.len() == 0 || me.kinds.all[me.law(ways[0])].net != "road" { me.cuts[i] = 0.0; continue }
+        let node = i.to_u32()
+        if ways.len() == 1 { me.cuts[i] = me.half(ways[0]) + 1.5; continue }
+        let cut = 0.0f32
+        for k in 0..ways.len() {
+            for j in 0..k {
+                let angle = me.leaves(ways[k], node).angle_to(me.leaves(ways[j], node))
+                let wide = (me.half(ways[k]) + me.half(ways[j])) * 0.5
+                if angle > 2.95 { continue }
+                cut = std.f32.max(cut, wide / std.f32.tan(std.f32.max(angle, 0.5) * 0.5) + 1.5)
+            }
+        }
+        if ways.len() > 2 { cut = std.f32.max(cut, me.half(ways[0]) + 2.0) }
+        for way in ways { cut = std.f32.min(cut, me.ways[way.to_u64()].length * 0.42) }
+        me.cuts[i] = cut
+    }
+}
+
+pub fn Net.cut(me: Net, node: u32) -> f32 { me.cuts[node.to_u64()] }
+
+impl papers.Kept for Net {
+    fn write(me: Net, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "kinds", me.kinds.names)
+        papers.put(mut on, table, "laws", me.kinds.all)
+        papers.put(mut on, table, "nodes", me.nodes)
+        papers.put(mut on, table, "ways", [way.span for way in me.ways])
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Net {
+        let me = Net { kinds: bloodbit.Book<Kind> { names: papers.wanted<Vec<str>>(mut on, at, "kinds"), all: papers.wanted<Vec<Kind>>(mut on, at, "laws") } }
+        let nodes: Vec<Node> = papers.wanted<Vec<Node>>(mut on, at, "nodes")
+        let ways: Vec<Span> = papers.wanted<Vec<Span>>(mut on, at, "ways")
+        for i in 0..nodes.len() { me.set_node(i.to_u32(), nodes[i]) }
+        for i in 0..ways.len() {
+            let span = ways[i]
+            let fits = span.gone || span.from_.to_u64() < nodes.len() && span.to.to_u64() < nodes.len() && span.kind.to_u64() < me.kinds.all.len()
+            me.set_way(i.to_u32(), if fits { span } else { Span {} })
+        }
+        let _ = me.done()
+        me
+    }
+}

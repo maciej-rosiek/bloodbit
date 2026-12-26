@@ -1,0 +1,476 @@
+/// New ways: a smooth line through some places, which joins what it meets, keeps the climb that its kind can do, and says why it is not possible.
+namespace roads
+
+/// Who goes under a bridge needs so many metres.
+pub const CLEAR: f32 = 4.6
+/// Ways whose heights differ by less meet, and do not go over each other.
+const LEVEL: f32 = 1.6
+/// Pieces of a long way are at most so long, so that it can follow the ground.
+const PIECE: f32 = 44.0
+/// So high over the ground a way needs a bridge, and so deep below it a tunnel.
+pub const BRIDGE: f32 = 3.0
+/// So deep below the ground a way is in a tunnel.
+pub const TUNNEL: f32 = 5.5
+
+/// What came of a new way. When `why` says something, nothing changed.
+pub struct Laid {
+    pub why: str = ""
+    pub price: f64 = 0.0
+    pub length: f32 = 0.0
+    /// Metres on bridges and in tunnels.
+    pub bridges: f32 = 0.0
+    pub tunnels: f32 = 0.0
+    /// The new ways, without the parts of old ones that were split.
+    pub ways: Vec<u32> = []
+    /// `net.put(laid.back)` takes the way back.
+    pub back: Change = Change {}
+}
+
+@derive(Copy) struct Piece { a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3 }
+@derive(Copy) struct Hit { way: u32, there: f32, here: f32, at: geo.Vec3, over: f32 }
+
+fn split(one: Piece, t: f32) -> (Piece, Piece) {
+    let (ab, bc, cd) = (one.a.lerp(one.b, t), one.b.lerp(one.c, t), one.c.lerp(one.d, t))
+    let (abc, bcd) = (ab.lerp(bc, t), bc.lerp(cd, t))
+    let middle = abc.lerp(bcd, t)
+    (Piece { a: one.a, b: ab, c: abc, d: middle }, Piece { a: middle, b: bcd, c: cd, d: one.d })
+}
+
+/// The handles of an arc between two places with these directions.
+fn arc(a: geo.Vec3, out: geo.Vec3, d: geo.Vec3, into: geo.Vec3) -> Piece {
+    let way = flat(d.sub(a))
+    let long = way.length()
+    let bow = (out.angle_to(way) + into.angle_to(way)) * 0.5
+    let handle = long * 0.66667 / (1.0 + std.f32.cos(std.f32.min(bow, 1.9)))
+    Piece { a, b: a.add(out.scale(handle)), c: d.sub(into.scale(handle)), d }
+}
+
+/// The other direction of an arc that has `out` at one end.
+fn mirrored(way: geo.Vec3, out: geo.Vec3) -> geo.Vec3 { let along = way.normalized(); along.scale(2.0 * along.dot(out)).sub(out) }
+
+/// How near to a node a new one may be: near a mere joint that `tidy` takes away, very near.
+fn Net.room(me: Net, node: u32) -> f32 {
+    let ways = me.joins[node.to_u64()]
+    if ways.len() != 2 || me.nodes[node.to_u64()].lights { return 5.0 }
+    let (one, two) = (me.ways[ways[0].to_u64()].span, me.ways[ways[1].to_u64()].span)
+    if one.kind == two.kind && one.shut == two.shut { 0.8 } else { 5.0 }
+}
+
+/// Changes the way at `along` into two ways with a node between them. Near an end that node counts.
+fn Net.split_way(mut me: Net, way: u32, along: f32) -> u32 {
+    let one = me.ways[way.to_u64()].clone()
+    if along < me.room(one.span.from_) { return one.span.from_ }
+    if along > one.length - me.room(one.span.to) { return one.span.to }
+    let whole = Piece { a: one.line[0], b: one.span.b, c: one.span.c, d: one.line[one.line.len() - 1] }
+    let (first, second) = split(whole, part_at(lengths(whole.a, whole.b, whole.c, whole.d), along))
+    let node = me.new_node(first.d)
+    me.set_way(way, Span { gone: true, ..one.span })
+    let _ = me.new_way(Span { to: node, b: first.b, c: first.c, ..one.span })
+    let _ = me.new_way(Span { from_: node, b: second.b, c: second.c, ..one.span })
+    node
+}
+
+fn Net.new_node(mut me: Net, at: geo.Vec3) -> u32 { let number = me.nodes.len().to_u32(); me.set_node(number, Node { at, gone: false }); number }
+fn Net.new_way(mut me: Net, span: Span) -> u32 { let number = me.ways.len().to_u32(); me.set_way(number, Span { gone: false, ..span }); number }
+
+/// The node at a place: one that is there, a new one on a way, or a new one.
+fn Net.hook(mut me: Net, at: geo.Vec3, net: str, half: f32) -> u32 {
+    let best = (NONE, half + 3.0)
+    for way in me.about(at) {
+        if me.kinds.all[me.law(way)].net != net { continue }
+        let span = me.ways[way.to_u64()].span
+        for node in [span.from_, span.to] {
+            let there = me.nodes[node.to_u64()].at
+            let far = flat_far(there, at)
+            if far < best.1 && (far < 0.8 || me.room(node) > 1.0) && std.f32.abs(there.y - at.y) < CLEAR * 0.6 { best = (node, far) }
+        }
+    }
+    if best.0 != NONE { return best.0 }
+    if me.near(at, 8.0, net) is .Some(found) { if flat_far(me.ways[found.0.to_u64()].at(found.1).0, at) < std.f32.max(half, me.half(found.0)) + 1.0 && std.f32.abs(me.ways[found.0.to_u64()].at(found.1).0.y - at.y) < CLEAR * 0.6 { return me.split_way(found.0, found.1) } }
+    me.new_node(at)
+}
+
+/// The end of a single way goes on without a bend, when the new one leads away from it.
+fn Net.goes_on(me: Net, node: u32, way: geo.Vec3) -> Option<geo.Vec3> {
+    if me.joins[node.to_u64()].len() != 1 { return .None }
+    let out = me.leaves(me.joins[node.to_u64()][0], node).neg()
+    if out.angle_to(flat(way)) < 1.35 { .Some(out) } else { .None }
+}
+
+/// A new way through places, whose `y` is the height over the ground: `net.lay(kind, [a, b, c], ground)`. The ends join nodes and ways of the same net that are near.
+/// Where it meets a way of its net at the same height, a junction comes. Higher or deeper by `CLEAR` it goes over or under it.
+pub fn Net.lay(mut me: Net, kind: u32, points: [geo.Vec3], ground: |f32, f32| -> f32) -> Laid {
+    if kind.to_u64() >= me.kinds.all.len() { return Laid { why: "there is no such kind of way" } }
+    let laid = Laid {}
+    let before = me.ways.len().to_u32()
+    let law = me.kinds.all[kind.to_u64()].clone()
+    laid.why = me.draw(kind, law, points, ground)
+    laid.back = me.done()
+    if laid.why != "" { let _ = me.put(laid.back); laid.back = Change {}; return laid }
+    for way in before..me.ways.len().to_u32() {
+        if !me.has(way) || me.ways[way.to_u64()].span.kind != kind { continue }
+        laid.ways.push(way)
+        laid.length += me.ways[way.to_u64()].length
+        let (over, below) = me.parts(way, ground)
+        laid.bridges += over
+        laid.tunnels += below
+    }
+    for step in laid.back.steps {
+        if step is .Way(number, old) {
+            if number >= before || old.gone || old.kind != kind { continue }
+            let whole = measured(old, me.nodes[old.from_.to_u64()].at, me.nodes[old.to.to_u64()].at)
+            laid.length -= whole.length
+            let ways = me.ways
+            laid.ways.retain({ (way: u32) -> bool => whole.near(ways[way.to_u64()].at(ways[way.to_u64()].length * 0.5).0).1 > 0.5 })
+        }
+    }
+    laid.length = std.f32.max(laid.length, 0.0)
+    laid.price = std.f64.round((laid.length * law.price + laid.bridges * law.bridge + laid.tunnels * law.tunnel).to_f64())
+    laid
+}
+
+/// The same without a change: what it would cost, or why it is not possible.
+pub fn Net.try_lay(me: Net, kind: u32, points: [geo.Vec3], ground: |f32, f32| -> f32) -> Laid { let copy = me.clone(); copy.lay(kind, points, ground) }
+
+/// How many metres of a way are on a bridge and in a tunnel.
+fn Net.parts(me: Net, way: u32, ground: |f32, f32| -> f32) -> (f32, f32) {
+    let one = me.ways[way.to_u64()]
+    if me.kinds.all[one.span.kind.to_u64()].under { return (0.0, 0.0) }
+    let each = one.length / one.line.len().to_f32()
+    let (over, below) = (0.0f32, 0.0f32)
+    for at in one.line { let high = at.y - ground(at.x, at.z); if high > BRIDGE { over += each } else if high < -TUNNEL { below += each } }
+    (over, below)
+}
+
+fn Net.draw(mut me: Net, kind: u32, law: Kind, points: [geo.Vec3], ground: |f32, f32| -> f32) -> str {
+    if points.len() < 2 { return "a way needs two places" }
+    let half = law.half()
+    let low = if law.under { -1.6f32 } else { 0.0 }
+    let places: Vec<geo.Vec3> = []
+    for at in points { let on = geo.vec3(at.x, ground(at.x, at.z) + at.y + low, at.z); if places.len() == 0 || flat_far(places[places.len() - 1], on) > 3.0 { places.push(on) } }
+    let last = places.len() - 1
+    if last == 0 || last == 1 && flat_far(places[0], places[1]) < half * 2.0 + 4.0 { return "too short" }
+    let first_node = me.hook(places[0], law.net, half)
+    let last_node = if places[0].distance_to(places[last]) < half + 3.0 { first_node } else { me.hook(places[last], law.net, half) }
+    if first_node == last_node && last < 3 { return "it ends where it begins" }
+    places[0] = me.nodes[first_node.to_u64()].at
+    places[last] = me.nodes[last_node.to_u64()].at
+    for i in 1..last {
+        let (way, along) = me.near(places[i], half, law.net) ?? { continue }
+        let there = me.ways[way.to_u64()].at(along).0
+        if std.f32.abs(there.y - places[i].y) < LEVEL { places[i] = there }
+    }
+    let (pieces, wish) = me.meets(me.pieces(places, first_node, last_node, law), points, law, low, ground)
+    let heights = heights_of(pieces, wish, law)
+    let whole = 0.0f32
+    for one in pieces { whole += flat_far(one.a, one.d) }
+    let steep = std.f32.abs(places[last].y - places[0].y) / std.f32.max(whole, 1.0)
+    if steep > law.climb { return "too steep: ${percent(steep)} percent, at most ${percent(law.climb)}" }
+    let from_ = first_node
+    for i in 0..pieces.len() {
+        let one = pieces[i]
+        one.a = me.nodes[from_.to_u64()].at
+        one.d = if i + 1 == pieces.len() { places[last] } else { one.d.with_y(heights[i + 1].0) }
+        let to = if i + 1 == pieces.len() { last_node } else if wish[i + 1].sure { me.hook(one.d, law.net, half) } else { me.new_node(one.d) }
+        if wish[i + 1].sure && i + 1 < pieces.len() { let moved = me.nodes[to.to_u64()].at.sub(one.d); one.d = one.d.add(moved); one.c = one.c.add(moved) }
+        let (start, end) = (flat_far(one.a, one.b), flat_far(one.c, one.d))
+        one.b = one.b.with_y(one.a.y + heights[i].1 * start)
+        one.c = one.c.with_y(one.d.y - heights[i + 1].1 * end)
+        let (why, end) = me.thread(kind, law, from_, to, one, i + 1 < pieces.len())
+        if why != "" { return why }
+        from_ = end
+    }
+    me.tidy()
+    me.checked(kind, law)
+}
+
+/// Makes one way of two when a short piece is left beside a junction and nothing else meets between them.
+fn Net.tidy(mut me: Net) {
+    let nodes: Vec<u32> = []
+    for step in me.log { if step is .Way(_, _) { continue }; if step is .Node(number, _) { if !nodes.contains(number) { nodes.push(number) } } }
+    for step in me.log.clone() { if step is .Way(number, _) { let span = me.ways[number.to_u64()].span; for node in [span.from_, span.to] { if node != NONE && !nodes.contains(node) { nodes.push(node) } } } }
+    for node in nodes {
+        let all = me.joins[node.to_u64()].clone()
+        if all.len() != 2 || me.nodes[node.to_u64()].lights { continue }
+        let (one, two) = (me.ways[all[0].to_u64()].clone(), me.ways[all[1].to_u64()].clone())
+        if one.span.kind != two.span.kind || one.span.shut != two.span.shut || std.f32.min(one.length, two.length) > 26.0 || one.length + two.length > 78.0 { continue }
+        if one.span.to != node && two.span.to != node || one.span.from_ != node && two.span.from_ != node { continue }
+        let (first, second) = if one.span.to == node { (one, two) } else { (two, one) }
+        if first.span.from_ == second.span.to { continue }
+        let (a, d) = (first.line[0], second.line[second.line.len() - 1])
+        let whole = first.length + second.length
+        let (b, c) = (a.add(first.span.b.sub(a).scale(whole / first.length)), d.add(second.span.c.sub(d).scale(whole / second.length)))
+        let new = measured(Span { from_: first.span.from_, to: second.span.to, b, c, gone: false, ..first.span }, a, d)
+        let law = me.kinds.all[first.span.kind.to_u64()]
+        let off = 0.0f32
+        for old in [first, second] { for at in old.line { let (along, far) = new.near(at); off = std.f32.max(off, far + std.f32.abs(new.at(along).0.y - at.y)) } }
+        if off > 0.6 || new.bend < law.bend || new.climb > law.climb * 1.08 { continue }
+        for way in all { me.set_way(way, Span { gone: true, ..me.ways[way.to_u64()].span }) }
+        me.drop_empty(node)
+        let _ = me.new_way(new.span)
+    }
+}
+
+fn percent(part: f32) -> str { "${std.f32.round(part * 100.0).to_i64()}" }
+
+/// A smooth line through the places, in pieces.
+fn Net.pieces(me: Net, places: [geo.Vec3], first: u32, last: u32, law: Kind) -> Vec<Piece> {
+    let end = places.len() - 1
+    let ways: Vec<geo.Vec3> = [geo.Vec3.ZERO for _ in places]
+    for i in 1..end {
+        let (before, after) = (flat(places[i].sub(places[i - 1])), flat(places[i + 1].sub(places[i])))
+        ways[i] = before.over(before.length()).scale(after.length()).add(after.over(after.length()).scale(before.length())).normalized()
+        if ways[i].length() < 0.5 { ways[i] = after.normalized() }
+    }
+    let (start, finish) = (flat(places[1].sub(places[0])), flat(places[end].sub(places[end - 1])))
+    let (out, into) = (me.goes_on(first, start), if me.goes_on(last, finish.neg()) is .Some(way) { Option.Some(way.neg()) } else { Option<geo.Vec3>.None })
+    ways[0] = out ?? if end > 1 { mirrored(start, ways[1]) } else if into is .Some(way) { mirrored(start, way) } else { start.normalized() }
+    ways[end] = into ?? if end > 1 { mirrored(finish, ways[end - 1]) } else if out is .Some(way) { mirrored(finish, way) } else { finish.normalized() }
+    if first == last { ways[0] = finish.over(finish.length()).scale(start.length()).add(start.over(start.length()).scale(finish.length())).normalized(); ways[end] = ways[0] }
+    let all: Vec<Piece> = []
+    for i in 0..end {
+        let rest = arc(places[i], ways[i], places[i + 1], ways[i + 1])
+        let long = lengths(rest.a, rest.b, rest.c, rest.d)
+        let count = std.f32.ceil(long[FINE] / PIECE).to_u64()
+        for k in 0..count {
+            let left = lengths(rest.a, rest.b, rest.c, rest.d)
+            if k + 1 == count { all.push(rest); break }
+            let even = left[FINE] / (count - k).to_f32()
+            let parts = split(rest, part_at(left, even))
+            for more in [9.0f32, -9.0, 16.0, -16.0] {
+                if me.near(parts.0.d, 7.9, law.net) is .None { break }
+                parts = split(rest, part_at(left, even + more))
+            }
+            all.push(parts.0)
+            rest = parts.1
+        }
+    }
+    all
+}
+
+/// The height that the player wants at an end of a piece. `sure`: a way of the net is there.
+@derive(Copy) struct Wish { y: f32, sure: bool = false }
+
+/// Ends a piece where it meets a way of its net at about the same height, so that the way there can come to the height of the junction in time.
+fn Net.meets(me: Net, pieces: Vec<Piece>, points: [geo.Vec3], law: Kind, low: f32, ground: |f32, f32| -> f32) -> (Vec<Piece>, Vec<Wish>) {
+    let all: Vec<Piece> = []
+    let wish: Vec<Wish> = [Wish { y: pieces[0].a.y, sure: true }]
+    for i in 0..pieces.len() {
+        let rest = pieces[i]
+        let end = Wish { y: if i + 1 == pieces.len() { rest.d.y } else { ground(rest.d.x, rest.d.z) + low + raise_at(points, rest.d) }, sure: i + 1 == pieces.len() }
+        let seen: Vec<(u32, f32)> = []
+        for _ in 0..40 {
+            let line = measured(Span { b: rest.b, c: rest.c, ..Span {} }, rest.a, rest.d)
+            let hit = me.first_hit(line, NONE, NONE, seen) ?? { break }
+            seen.push((hit.way, hit.there))
+            let other = me.kinds.all[me.law(hit.way)]
+            if other.net != law.net || other.under != law.under || std.f32.abs(ground(hit.at.x, hit.at.z) + low + raise_at(points, hit.at) - hit.at.y) > LEVEL { continue }
+            if hit.here < 9.0 { if hit.here > 0.5 && !wish[wish.len() - 1].sure { wish[wish.len() - 1] = Wish { y: hit.at.y, sure: true } }; continue }
+            if hit.here > line.length - 9.0 { if !end.sure { end = Wish { y: hit.at.y, sure: true } }; continue }
+            let (first, second) = split(rest, part_at(lengths(rest.a, rest.b, rest.c, rest.d), hit.here))
+            all.push(first)
+            wish.push(Wish { y: hit.at.y, sure: true })
+            rest = second
+        }
+        all.push(rest)
+        wish.push(end)
+    }
+    (all, wish)
+}
+
+/// The height and the climb at each end of the pieces. Hills are cut and valleys filled by the same amount, so far as the climb asks for it.
+fn heights_of(pieces: [Piece], wish: [Wish], law: Kind) -> Vec<(f32, f32)> {
+    let far: Vec<f32> = [0.0]
+    for one in pieces { far.push(far[far.len() - 1] + std.f32.max(flat_far(one.a, one.d), 0.1)) }
+    let last = pieces.len()
+    let most = law.climb * 0.68
+    let high: Vec<f32> = []
+    let (before, after) = (0u64, 0u64)
+    for i in 0..=last {
+        if wish[i].sure { before = i; if i < last { after = i + 1; while !wish[after].sure { after += 1 } } }
+        let (top, bottom) = (-1.0e9f32, 1.0e9f32)
+        for k in 0..=last { let way = std.f32.abs(far[i] - far[k]) * most; top = std.f32.max(top, wish[k].y - way); bottom = std.f32.min(bottom, wish[k].y + way) }
+        let y = (top + bottom) * 0.5
+        let reach = if after > before { std.f32.max(most, std.f32.abs(wish[after].y - wish[before].y) / (far[after] - far[before])) } else { most }
+        for k in [before, after] { let way = std.f32.abs(far[i] - far[k]) * reach; y = geo.clamp(y, wish[k].y - way, wish[k].y + way) }
+        high.push(if wish[i].sure { wish[i].y } else { y })
+    }
+    let all: Vec<(f32, f32)> = []
+    for i in 0..=last {
+        let before = if i == 0 { (high[1] - high[0]) / far[1] } else { (high[i] - high[i - 1]) / (far[i] - far[i - 1]) }
+        let after = if i == last { before } else { (high[i + 1] - high[i]) / (far[i + 1] - far[i]) }
+        all.push((high[i], if before * after <= 0.0 { 0.0 } else if std.f32.abs(before) < std.f32.abs(after) { before } else { after }))
+    }
+    all
+}
+
+/// How high over the ground the player wants a place between two clicks.
+fn raise_at(points: [geo.Vec3], at: geo.Vec3) -> f32 {
+    let best = (0.0f32, 1.0e9f32)
+    for i in 1..points.len() {
+        let (a, b) = (flat(points[i - 1]), flat(points[i]))
+        let way = b.sub(a)
+        let part = geo.clamp(flat(at).sub(a).dot(way) / std.f32.max(way.dot(way), 0.001), 0.0, 1.0)
+        let far = flat_far(a.lerp(b, part), at)
+        if far < best.1 { best = (geo.mix(points[i - 1].y, points[i].y, part), far) }
+    }
+    best.0
+}
+
+/// Where two lines cross, seen from above.
+fn crossing(a: geo.Vec3, b: geo.Vec3, c: geo.Vec3, d: geo.Vec3) -> Option<(f32, f32)> {
+    let (x1, z1, x2, z2) = (b.x - a.x, b.z - a.z, d.x - c.x, d.z - c.z)
+    let under = x1 * z2 - z1 * x2
+    if std.f32.abs(under) < 0.00001 { return .None }
+    let one = ((c.x - a.x) * z2 - (c.z - a.z) * x2) / under
+    let two = ((c.x - a.x) * z1 - (c.z - a.z) * x1) / under
+    if one >= 0.0 && one <= 1.0 && two >= 0.0 && two <= 1.0 { .Some((one, two)) } else { .None }
+}
+
+/// The first place where a new piece meets a way that is there.
+fn Net.first_hit(me: Net, line: Way, from_: u32, to: u32, seen: [(u32, f32)]) -> Option<Hit> {
+    let best: Option<Hit> = .None
+    let each = line.length / (line.line.len() - 1).to_f32()
+    for way in me.about_line(line.line) {
+        let other = me.ways[way.to_u64()]
+        let long = other.length / (other.line.len() - 1).to_f32()
+        for i in 0..line.line.len() - 1 {
+            if best is .Some(hit) { if i.to_f32() * each > hit.here { break } }
+            for k in 0..other.line.len() - 1 {
+                if crossing(line.line[i], line.line[i + 1], other.line[k], other.line[k + 1]) is .Some(found) {
+                    let (here, there) = ((i.to_f32() + found.0) * each, (k.to_f32() + found.1) * long)
+                    let at = other.line[k].lerp(other.line[k + 1], found.1)
+                    let joined = false
+                    for node in [other.span.from_, other.span.to] { if (node == from_ || node == to) && flat_far(me.nodes[node.to_u64()].at, at) < 6.0 { joined = true } }
+                    for old in seen { if old.0 == way && std.f32.abs(old.1 - there) < 1.0 { joined = true } }
+                    if joined { continue }
+                    if best is .Some(hit) { if hit.here <= here { continue } }
+                    best = .Some(Hit { way, there, here, at, over: line.line[i].lerp(line.line[i + 1], found.0).y - at.y })
+                }
+            }
+        }
+    }
+    best
+}
+
+/// One piece between two nodes, in more parts where it meets others. When it ends where it meets a way, that junction takes the place of an `open` end. Gives the reason why not, and the end.
+fn Net.thread(mut me: Net, kind: u32, law: Kind, from_: u32, to: u32, piece: Piece, open: bool) -> (str, u32) {
+    let (start, rest) = (from_, piece)
+    let seen: Vec<(u32, f32)> = []
+    for _ in 0..40 {
+        let line = measured(Span { b: rest.b, c: rest.c, ..Span {} }, rest.a, rest.d)
+        let hit = me.first_hit(line, start, to, seen) ?? { return (me.finish(kind, law, start, to, rest), to) }
+        let other = me.kinds.all[me.law(hit.way)].clone()
+        let over = std.f32.abs(hit.over)
+        if other.under != law.under || over >= CLEAR { seen.push((hit.way, hit.there)); continue }
+        if other.net != law.net { return ("it crosses the ${other.net} ${hit.way}: go ${tenth(CLEAR)} m over or under it", to) }
+        if over > LEVEL { return ("it would pass ${tenth(over)} m ${if hit.over > 0.0 { "over" } else { "under" }} the way ${hit.way}: it needs ${tenth(CLEAR)} m, or the same height", to) }
+        let node = me.split_way(hit.way, hit.there)
+        let there = me.nodes[node.to_u64()].at
+        if node == to { return (me.finish(kind, law, start, to, rest), to) }
+        let joint = me.joins[start.to_u64()].len() == 1 && me.law(me.joins[start.to_u64()][0]) == kind.to_u64()
+        if node == start || flat_far(there, rest.a) < (if joint { 0.8 } else { 6.0 }) { return ("too near to the junction at ${placed(there)}", to) }
+        if hit.here > line.length - 6.0 {
+            if !open { return ("too near to the junction at ${placed(there)}", to) }
+            let why = me.finish(kind, law, start, node, Piece { d: there, c: rest.c.add(there.sub(rest.d)), ..rest })
+            me.drop_empty(to)
+            return (why, node)
+        }
+        let (first, second) = split(rest, part_at(lengths(rest.a, rest.b, rest.c, rest.d), hit.here))
+        let moved = there.sub(first.d)
+        let why = me.finish(kind, law, start, node, Piece { d: there, c: first.c.add(moved), ..first })
+        if why != "" { return (why, to) }
+        start = node
+        rest = Piece { a: there, b: second.b.add(moved), ..second }
+    }
+    ("it meets too many ways", to)
+}
+
+fn tenth(value: f32) -> str { let all = std.f32.round(value * 10.0).to_i64(); "${all / 10}.${all % 10}" }
+
+fn Net.finish(mut me: Net, kind: u32, law: Kind, from_: u32, to: u32, piece: Piece) -> str {
+    let way = me.new_way(Span { kind, from_, to, b: piece.b, c: piece.c })
+    let one = me.ways[way.to_u64()]
+    if one.bend < law.bend { return "the bend is too tight: ${std.f32.round(one.bend).to_i64()} m, at least ${std.f32.round(law.bend).to_i64()}" }
+    if one.climb > law.climb * 1.08 { return "too steep: ${percent(one.climb)} percent, at most ${percent(law.climb)}" }
+    ""
+}
+
+/// What only the whole shows: sharp corners, and ways that lie on others.
+fn Net.checked(me: Net, kind: u32, law: Kind) -> str {
+    let new: Vec<u32> = []
+    for step in me.log { if step is .Way(number, old) { if old.gone && me.has(number) && !new.contains(number) { new.push(number) } } }
+    let half = law.half()
+    for way in new {
+        let one = me.ways[way.to_u64()]
+        if one.span.kind != kind { continue }
+        if one.length < half + 2.0 { return "too short between two junctions" }
+        for node in [one.span.from_, one.span.to] {
+            for other in me.joins[node.to_u64()] { if other != way && me.leaves(way, node).angle_to(me.leaves(other, node)) < 0.5 && law.net == "road" { return "the corner with the way $other is too sharp" } }
+        }
+        if law.net == "rail" { let why = me.switches(way); if why != "" { return why } }
+        for other in me.about_line(one.line) {
+            if other == way || me.kinds.all[me.law(other)].under != law.under { continue }
+            let there = me.ways[other.to_u64()]
+            let room = half + me.half(other) - 0.4
+            for at in one.line {
+                let (along, far) = there.near(at)
+                if far >= room || std.f32.abs(there.at(along).0.y - at.y) >= CLEAR - 0.3 { continue }
+                let shares = false
+                for node in [one.span.from_, one.span.to] { if (node == there.span.from_ || node == there.span.to) && flat_far(me.nodes[node.to_u64()].at, at) < room * 4.2 { shares = true } }
+                if law.net == "rail" && !shares { for node in 0..me.nodes.len() { if me.joins[node].len() > 2 && flat_far(me.nodes[node].at, at) < room * 16.0 { shares = true } } }
+                if !shares && !me.follows(way, other, at, room) { return "it lies on the way $other" }
+            }
+        }
+    }
+    ""
+}
+
+/// Ways one after the other may be near each other at their common end, also over a short way between them.
+fn Net.follows(me: Net, way: u32, other: u32, at: geo.Vec3, room: f32) -> bool {
+    let (one, two) = (me.ways[way.to_u64()].span, me.ways[other.to_u64()].span)
+    for a in [one.from_, one.to] { for b in [two.from_, two.to] { for between in me.joins[a.to_u64()] {
+        let span = me.ways[between.to_u64()].span
+        if (span.from_ == b || span.to == b) && flat_far(me.nodes[a.to_u64()].at, at) < room * 4.0 { return true }
+    } } }
+    false
+}
+
+/// Rails join without a corner: at a node each one must go on into another one.
+fn Net.switches(me: Net, way: u32) -> str {
+    let span = me.ways[way.to_u64()].span
+    for node in [span.from_, span.to] {
+        let all = me.joins[node.to_u64()]
+        if all.len() < 2 { continue }
+        let goes = false
+        for other in all { if other != way && me.leaves(way, node).angle_to(me.leaves(other, node)) > geo.PI - RAIL { goes = true } }
+        if !goes { return "rails cannot turn so sharply at the node $node" }
+    }
+    ""
+}
+
+/// The largest corner from one rail to the next.
+const RAIL: f32 = 0.35
+
+/// The height of the ground after the ways cut into it and filled it: `net.ground(x, z, hills(x, z))`. Below bridges and over tunnels it stays.
+pub fn Net.ground(me: Net, x: f32, z: f32, high: f32) -> f32 {
+    let (low, top) = (-1.0e9f32, 1.0e9f32)
+    let nearest = (1.0e9f32, high)
+    let at = geo.vec3(x, high, z)
+    for way in me.about(at) {
+        let law = me.law(way)
+        if me.kinds.all[law].under { continue }
+        let (along, far) = me.ways[way.to_u64()].near(at)
+        let beside = far - me.kinds.all[law].half() - 1.6
+        if beside > 9.0 { continue }
+        let y = me.ways[way.to_u64()].at(along).0.y - 0.12
+        if y - high > BRIDGE || high - y > TUNNEL { continue }
+        let slope = std.f32.max(beside, 0.0) * 0.6
+        if beside < nearest.0 { nearest = (beside, y) }
+        low = std.f32.max(low, y - slope)
+        top = std.f32.min(top, y + slope)
+    }
+    let slope = std.f32.max(nearest.0, 0.0) * 0.6
+    if low > top || slope == 0.0 { return geo.clamp(high, nearest.1 - slope, nearest.1 + slope) }
+    geo.clamp(high, low, top)
+}

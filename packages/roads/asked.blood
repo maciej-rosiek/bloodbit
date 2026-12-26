@@ -1,0 +1,77 @@
+/// What waits, where and for what, in words.
+namespace roads
+
+fn whole(value: f32) -> str { "${std.f32.round(value).to_i64()}" }
+fn placed(at: geo.Vec3) -> str { "${whole(at.x)} ${whole(at.z)}" }
+
+/// Why a car stands: `car 17 on way 4 waits 35 s at node 3 (10 0): way 12 is full`.
+pub fn Traffic.why(mut me: Traffic, net: Net, number: u32) -> str {
+    let i = me.find(number) ?? { return "there is no car $number" }
+    me.fit(net)
+    me.sort_rows(net)
+    let car = me.cars[i]
+    let node = net.end_of(car.edge)
+    let at = "car $number on way ${way_of(car.edge)} at ${placed(me.place(net, car).0)}"
+    if car.into != NONE { return "$at is on the junction $node to way ${way_of(car.into)}, ${whole(car.speed * 3.6)} km/h${if car.speed < 0.4 { ", and waits ${whole(car.waits)} s behind another car" } else { "" }}" }
+    let going = "$at goes ${whole(car.speed * 3.6)} km/h to way ${car.goal.way}"
+    if car.waits < 1.0 { return going }
+    let where_ = "$at waits ${whole(car.waits)} s"
+    let row = me.rows[me.row(car.edge, car.lane)]
+    if row.len() > 0 { if row[0].to_u64() != i { return "$where_ in the row behind car ${me.cars[row[0].to_u64()].number}" } }
+    let next = me.next_of(net, car, car.edge)
+    if next == NONE { return "$where_: no way leads to way ${car.goal.way}" }
+    let there = "$where_ at node $node (${placed(net.nodes[node.to_u64()].at)}) for way ${way_of(next)}"
+    if !net.green(car.edge, me.time) { return "$there: the light is red" }
+    let (_, to) = net.lanes_to(car.edge, next, car.lane)
+    let link = me.link(net, (car.edge, car.lane), (next, to))
+    if !me.has_room(net, Asks { car: i.to_u32(), link, rank: 0.0, time: 0.0 }) { return "$there: it is full" }
+    for other in me.inside[node.to_u64()].clone() {
+        let line = me.link_for(net, me.cars[other.to_u64()])
+        if other.to_u64() != i && line != NONE && me.meet(link, line) { return "$there: car ${me.cars[other.to_u64()].number} is on the junction" }
+    }
+    "$there: it gives way"
+}
+
+/// The cars that stand longer than so many seconds, the longest first.
+pub fn Traffic.jams(me: Traffic, seconds: f32 = 60.0) -> Vec<u32> {
+    let all = [(car.waits, car.number) for car in me.cars if car.waits > seconds]
+    all.sort_by({ (a: (f32, u32), b: (f32, u32)) -> std.Ordering => std.Ord.cmp(((b.0 * 10.0).to_i64(), a.1), ((a.0 * 10.0).to_i64(), b.1)) })
+    [one.1 for one in all]
+}
+
+/// Answers for an agent, in the `tell` of a world: `roads.tell(me.net, me.traffic, me.trains, words)`. `jams`, `car 17`, `train 2`, `way 9`, `near 10 -40`, `route 10 -40 90 0`.
+pub fn tell(net: Net, traffic: Traffic, trains: Trains, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .Some("jams, car N, train N, way N, near X Z, route X Z X Z") }
+    let numbers = [(std.num.parse_f64(word) ?? 0.0).to_f32() for word in words[1..words.len()]]
+    let first = if numbers.len() > 0 { numbers[0].to_u32() } else { 0 }
+    let asked = traffic.clone()
+    match words[0] {
+        "jams" => {
+            let lines = [asked.why(net, number) for number in traffic.jams()]
+            for number in trains.jams(net) { lines.push(trains.why(net, number)) }
+            .Some(if lines.len() == 0 { "nobody waits longer than a minute" } else { std.text.join(lines, "\n") })
+        }
+        "car" => .Some(asked.why(net, first))
+        "train" => .Some(trains.why(net, first))
+        "way" => .Some(net.told(traffic, first))
+        "near" => if numbers.len() < 2 { .Some("near which place?") } else { .Some(if net.goal(geo.vec3(numbers[0], 0.0, numbers[1])) is .Some(goal) { net.told(traffic, goal.way) } else { "no road is there" }) }
+        "route" => {
+            if numbers.len() < 4 { return .Some("from where to where?") }
+            let from_ = net.goal(geo.vec3(numbers[0], 0.0, numbers[1])) ?? { return .Some("no road is at the start") }
+            let to = net.goal(geo.vec3(numbers[2], 0.0, numbers[3])) ?? { return .Some("no road is at the end") }
+            let ways = net.route(from_.way, false, to.way)
+            let other = net.route(from_.way, true, to.way)
+            if ways.len() == 0 || other.len() > 0 && other.len() < ways.len() { ways = move other }
+            .Some(if ways.len() == 0 { "no way leads there" } else { "ways ${std.text.join(["$way" for way in ways], " ")}" })
+        }
+        _ => .None
+    }
+}
+
+fn Net.told(me: Net, traffic: Traffic, way: u32) -> str {
+    if !me.has(way) { return "there is no way $way" }
+    let one = me.ways[way.to_u64()]
+    let cars = [car for car in traffic.cars if way_of(car.edge) == way]
+    let slow = [car for car in cars if car.waits > 1.0].len()
+    "way $way, ${me.kinds.names[one.span.kind.to_u64()]}, ${whole(one.length)} m from node ${one.span.from_} (${placed(me.nodes[one.span.from_.to_u64()].at)}) to node ${one.span.to} (${placed(me.nodes[one.span.to.to_u64()].at)}), ${cars.len()} cars, $slow of them wait${if one.span.shut { ", closed" } else { "" }}"
+}

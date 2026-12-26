@@ -1,0 +1,276 @@
+/// A valley with 200 cars and two trains. Click from place to place for a street, an avenue or rails; T and G lift and lower the next place, so a bridge or a tunnel comes. A second click on the last place builds.
+/// 1 to 6 or Tab choose the tool: also take away, close, and traffic lights. Z and Y undo and redo, P stops the time, F makes it fast. W, A, S, D move the camera, Q and E turn it, the wheel goes near.
+/// Shows: Roads and rails that the player draws. Curves join, cross, or go over each other, and tell the price or the reason; cars find their way, keep in lanes and obey lights, and trains wait for a free line.
+namespace flyover
+
+const WAYS: str = "examples/flyover/ways.toml"
+
+@derive(Copy, Eq) enum Tool { Street, Avenue, Rails, Remove, Shut, Lights }
+const TOOLS: [(Tool, str, bloodbit.Key); 6] = [(.Street, "Street", .One), (.Avenue, "Avenue", .Two), (.Rails, "Rails", .Three), (.Remove, "Take away", .Four), (.Shut, "Close or open", .Five), (.Lights, "Traffic lights", .Six)]
+
+struct Flyover {
+    valley: orders.Simulation<Valley, Order, View>
+    net: roads.Net = roads.Net {}
+    plan: plans.Plan = plans.Plan {}
+    marks: plans.Marks = plans.Marks {}
+    /// The height over the ground of each place of the plan.
+    lifts: Vec<f32> = []
+    lift: f32 = 0.0
+    tool: u64 = 0
+    hills: land.Land
+    space: bump.Space = bump.Space {}
+    /// The ways whose ground has its shape, with the middle and the reach of each.
+    shaped: Vec<Option<(geo.Vec3, f32)>> = []
+    sight: roads.Sight = roads.Sight {}
+    things: Vec<Thing> = []
+    shapes: Shapes
+    sheet: bloodbit.Sheet = .{}
+    ghost: Ghost
+    middle: geo.Vec3 = geo.Vec3 { x: -8.0, y: 0.0, z: 6.0 }
+    away: f32 = 120.0
+    turned: f32 = 0.55
+    fast: bool = false
+    stops: bool = false
+    buttons: Vec<bloodbit.Control>
+    money: bloodbit.Control
+    news: bloodbit.Control
+}
+
+/// A shape in one colour, seen also through the land and the houses.
+fn clear(mut scene: bloodbit.Scene, colour: u32) -> bloodbit.Material {
+    let tint = geo.hex(colour)
+    scene.shader("shader_type spatial;
+render_mode unshaded, shadows_disabled, depth_test_disabled, depth_draw_never;
+void fragment() {
+    ALBEDO = vec3(${tint.r}, ${tint.g}, ${tint.b}) * (0.7 + COLOR.g);
+    ALPHA = 0.55;
+}")
+}
+
+/// What the player would build, as a shape in one colour.
+struct Ghost { fits: bloodbit.Node, not: bloodbit.Node, shape: bloodbit.Geometry, asked: str = "", why: str = "", price: str = "" }
+
+fn new_hills(mut scene: bloodbit.Scene) -> land.Land {
+    land.Land.new(mut scene, land.Field.new(301, 301, HALF * 2.5 / 300.0, hills), [land.Paint { colour: 0x6e9150 }, land.Paint { colour: 0xb09a78 }, land.Paint { colour: 0x88a058 }])
+}
+
+impl bloodbit.Game for Flyover {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Flyover", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Flyover {
+        app.hints(true, way: "Move the camera")
+        app.action("tool", "Next tool", keys: [.Tab], pad: [.North])
+        app.action("up", "Higher", keys: [.T], pad: [.Up])
+        app.action("down", "Lower", keys: [.G], pad: [.Down])
+        app.action("undo", "Undo", keys: [.Z], pad: [.LeftShoulder])
+        app.action("redo", "Redo", keys: [.Y], pad: [.Right])
+        app.action("stop", "Pause", keys: [.P], pad: [.Start])
+        app.action("fast", "Fast", keys: [.F], pad: [.West])
+        app.scene.camera(angle: 42.0, near: 1.0, far: 1500.0)
+        app.scene.sun(at: .{ x: 60.0, y: 80.0, z: 30.0 }, colour: 0xfff0d8, energy: 1.7, reach: 420.0)
+        app.scene.fog = .Some(.{ colour: 0xc4d4e0, density: 0.0008 })
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        let panel = app.menu.panel(.TopLeft)
+        let (money, news) = (app.menu.label(panel, ""), app.menu.text(panel, " ", 330.0))
+        let tools = app.menu.panel(.Right)
+        let shape = app.scene.geometry(bloodbit.box(0.1, 0.1, 0.1))
+        let (fits, not) = (clear(mut app.scene, plans.FITS), clear(mut app.scene, plans.NOT))
+        let valley = Valley.new(app.content(WAYS))
+        let me = Flyover {
+            net: valley.net.clone(), hills: new_hills(mut app.scene), shapes: Shapes.new(mut app.scene)
+            ghost: Ghost {
+                fits: app.scene.mesh(shape, material: fits)
+                not: app.scene.mesh(shape, material: not)
+                shape
+            }
+            buttons: [app.menu.button(tools, words) for (_, words, _) in TOOLS]
+            money, news, valley: orders.Simulation.new<Valley, Order, View>(move valley, EACH)
+        }
+        me.plan.open(mut app)
+        me.choose(mut app, 0)
+        me.build(mut app)
+        me
+    }
+
+    fn job(box: u64) { let _ = orders.job<Valley, Order, View>(box) }
+    fn parts(mut me: Flyover, mut app: bloodbit.App, mut call: bloodbit.Call) {
+        call.part(mut me.valley, mut app)
+        call.part(mut me.hills, mut app)
+        call.part(mut me.marks, mut app)
+    }
+
+    fn turn(mut me: Flyover, mut app: bloodbit.App) {
+        me.look(mut app)
+        for i in 0..TOOLS.len() { if app.input.pressed(TOOLS[i].2) || app.menu.clicked(me.buttons[i]) { me.choose(mut app, i) } }
+        if app.input.did("tool") { me.choose(mut app, (me.tool + 1) % TOOLS.len()) }
+        if app.input.did("up") { me.lift = std.f32.min(me.lift + 1.0, 14.0) }
+        if app.input.did("down") { me.lift = std.f32.max(me.lift - 1.0, -14.0) }
+        if app.input.did("undo") { me.valley.undo() }
+        if app.input.did("redo") { me.valley.redo() }
+        if app.input.did("stop") { me.stops = !me.stops }
+        if app.input.did("fast") { me.fast = !me.fast }
+        me.valley.speed = if me.stops { 0.0 } else if me.fast { 8.0 } else { 1.0 }
+        for told in me.valley.news() { app.menu.say(me.news, told.offer.words(match told.kind { .Do => "Done", .Undo => "Undone", .Redo => "Done again" })) }
+        let version = me.net.version
+        let news = me.valley.look({ (valley: Valley) -> Option<roads.Net> => if valley.net.version != version { .Some(valley.net.clone()) } else { .None } }) ?? Option.None
+        if news is .Some(net) { me.net = move net; me.build(mut app) }
+        me.draws(mut app)
+        me.show(mut app)
+    }
+
+    fn promises(me: Flyover, app: bloodbit.App, mut told: bloodbit.Promises) { let _ = me.valley.look { valley => told.between("the money is never below nothing", valley.money.to_f32(), 0.0, 1.0e12) } }
+}
+
+fn Flyover.look(mut me: Flyover, mut app: bloodbit.App) {
+    let way = app.input.way()
+    me.turned += app.input.axis(.E, .Q) * app.seconds
+    me.away = geo.clamp(me.away * std.f32.pow(0.9, app.input.wheel), 25.0, 380.0)
+    let turn = geo.Quat.turned(geo.Vec3.UP, me.turned)
+    let to = me.middle.add(turn.apply(geo.vec3(way.x, 0.0, -way.y)).scale(me.away * 0.6 * app.seconds))
+    me.middle = land_at(geo.clamp(to.x, -HALF, HALF), geo.clamp(to.z, -HALF, HALF))
+    app.scene.move_to(app.scene.eye, me.middle.add(turn.apply(geo.vec3(0.0, 0.6, 0.8)).scale(me.away)))
+    app.scene.look_at(app.scene.eye, me.middle)
+}
+
+fn Flyover.choose(mut me: Flyover, mut app: bloodbit.App, tool: u64) {
+    me.tool = tool
+    me.plan.start(if tool < 3 { .Line } else { .One })
+    me.plan.wide = 8.0
+    me.lift = 0.0
+    me.lifts = []
+    for i in 0..me.buttons.len() { app.menu.letters(me.buttons[i], 16, if i == tool { 0xffc850 } else { 0xffffff }) }
+}
+
+/// The ways changed: their meshes, the land beside them, and the houses and trees.
+fn Flyover.build(mut me: Flyover, mut app: bloodbit.App) {
+    me.sight.show(mut app.scene, me.net, { x, z => hills(x, z) })
+    while me.shaped.len() < me.net.ways.len() { me.shaped.push(.None) }
+    let net = me.net
+    let places: Vec<(geo.Vec3, f32)> = []
+    for i in 0..me.shaped.len() {
+        if net.has(i.to_u32()) == me.shaped[i].is_some() { continue }
+        if me.shaped[i] is .Some(place) { places.push(place); me.shaped[i] = .None; continue }
+        let way = net.ways[i]
+        let place = (way.at(way.length * 0.5).0, way.length * 0.5 + 18.0)
+        me.shaped[i] = .Some(place)
+        places.push(place)
+    }
+    for (at, reach) in places {
+        me.hills.form(mut app.scene, mut me.space, at, reach, { spot => net.ground(spot.x, spot.z, hills(spot.x, spot.z)) })
+        me.hills.cover_near(mut app.scene, at, reach, { spot => paints(net, spot) })
+    }
+    me.things = things(net)
+}
+
+/// Bare earth where the ways cut into the land.
+fn paints(net: roads.Net, spot: land.Spot) -> [f32; 4] {
+    let bare = geo.smooth_step(0.15, 1.0, std.f32.abs(spot.height - hills(spot.x, spot.z)))
+    let dry = geo.Noise { seed: 2, wide: 40.0, layers: 3 }.flat(spot.x, spot.z) * (1.0 - bare)
+    [1.0 - bare - dry, bare, dry, 0.0]
+}
+
+/// The way that the eye sees at the pointer, also on a bridge.
+fn pointed(net: roads.Net, ray: geo.Ray) -> Option<u32> {
+    let best = (std.f32.INFINITY, roads.NONE)
+    for way in net.all() {
+        let half = net.kind(way).half()
+        for at in net.ways[way.to_u64()].line {
+            let along = at.sub(ray.from_).dot(ray.way)
+            if along < best.0 && ray.from_.add(ray.way.scale(along)).distance_to(at) < half + 0.5 { best = (along, way) }
+        }
+    }
+    if best.1 == roads.NONE { .None } else { .Some(best.1) }
+}
+
+fn Flyover.draws(mut me: Flyover, mut app: bloodbit.App) {
+    let net = me.net
+    let done = me.plan.turn(mut app, { x, z => net.ground(x, z, hills(x, z)) })
+    if me.tool >= 3 { me.points(mut app, done.is_some()); return }
+    let spots = done ?? me.plan.spots.clone()
+    while me.lifts.len() < spots.len() { me.lifts.push(me.lift) }
+    if done is .None && me.lifts.len() > 0 { me.lifts.truncate(std.num.max(spots.len(), 1)); let last = me.lifts.len() - 1; me.lifts[last] = me.lift }
+    let points = [geo.vec3(spots[i].at.x, me.lifts[i], spots[i].at.z) for i in 0..spots.len()]
+    if points.len() > 1 && points[points.len() - 1].with_y(0.0).distance_to(points[points.len() - 2].with_y(0.0)) < 1.0 { points.truncate(points.len() - 1) }
+    let kind = me.tool.to_u32()
+    if done.is_some() { if points.len() > 1 { me.valley.give(.Lay { kind, points: points.clone() }) }; me.lift = 0.0; me.lifts = []; me.preview(mut app, "", { _ => orders.Offer {} }); return }
+    let asked = if points.len() > 1 { "$kind $points ${net.version}" } else { "" }
+    me.preview(mut app, asked, { mesh =>
+        let copy = net.clone()
+        let laid = copy.lay(kind, points, { x, z => hills(x, z) })
+        for way in laid.ways { if copy.has(way) { mesh.join(copy.way_mesh(way, { x, z => hills(x, z) }), geo.Transform { origin: geo.vec3(0.0, 0.15, 0.0) }) } }
+        orders.Offer { why: laid.why, price: laid.price }
+    })
+    let height = if me.lift != 0.0 { "${me.lift.to_i32()} m " } else { "" }
+    if spots.len() > 0 { me.marks.ring(spots[spots.len() - 1].at, 2.0, .{ fill: 0.5 }) }
+    me.plan.say(mut app, if asked == "" { height } else if me.ghost.why != "" { "$height${me.ghost.why}" } else { "${height}price ${me.ghost.price}" })
+    if asked == "" || me.ghost.why != "" { me.plan.mark(mut me.marks, .{ colour: if me.ghost.why == "" { plans.FITS } else { plans.NOT }, dashed: true }) }
+}
+
+/// The tools that work on what is there.
+fn Flyover.points(mut me: Flyover, mut app: bloodbit.App, yes: bool) {
+    let net = me.net
+    let node: Option<u32> = if TOOLS[me.tool].0 == .Lights && me.plan.at is .Some(at) { crossing(net, at, 14.0) } else { .None }
+    let way: Option<u32> = if TOOLS[me.tool].0 == .Lights { .None } else { pointed(net, app.ray()) }
+    let order: Option<Order> = match TOOLS[me.tool].0 {
+        .Remove => if way is .Some(number) { .Some(.Remove { way: number }) } else { .None }
+        .Shut => if way is .Some(number) { .Some(.Shut { way: number }) } else { .None }
+        _ => if node is .Some(number) { .Some(.Lights { node: number }) } else { .None }
+    }
+    me.valley.ask(if order is .Some(one) { [one.clone()] } else { [] })
+    let offer = me.valley.offer() ?? orders.Offer {}
+    if yes && order is .Some(one) { me.valley.give(one) }
+    if node is .Some(number) { me.marks.ring(net.nodes[number.to_u64()].at, 9.0, .{ colour: plans.FITS, fill: 0.25 }) }
+    me.preview(mut app, if way is .Some(number) { "$number ${offer.why} ${net.version}" } else { "" }, { mesh =>
+        if way is .Some(number) { mesh.join(net.way_mesh(number, { x, z => hills(x, z) }), geo.Transform { origin: geo.vec3(0.0, 0.15, 0.0) }) }
+        orders.Offer { why: offer.why.clone() }
+    })
+    me.plan.say(mut app, if order is .None { "" } else if offer.why != "" { offer.why.clone() } else { offer.words("") })
+}
+
+/// Makes the shape again only when the question is another one.
+fn Flyover.preview(mut me: Flyover, mut app: bloodbit.App, asked: str, make: |mut stage.Mesh| -> orders.Offer) {
+    if asked == me.ghost.asked { return }
+    let mesh = stage.Mesh {}
+    let offer = if asked == "" { orders.Offer {} } else { make(mut mesh) }
+    let there = !mesh.empty()
+    if there { app.scene.reshape(me.ghost.shape, move mesh) }
+    app.scene.show(me.ghost.fits, there && offer.why == "")
+    app.scene.show(me.ghost.not, there && offer.why != "")
+    me.ghost.asked = asked.clone()
+    me.ghost.why = offer.why.clone()
+    me.ghost.price = "${offer.price.to_i64()}"
+}
+
+/// Where something is between two steps. Both lists are in the order of the numbers.
+fn between(old: [Seen], new: [Seen], part: f32, draw: |Seen| -> ()) {
+    let k = 0u64
+    for one in new {
+        while k < old.len() && old[k].number < one.number { k += 1 }
+        let before = if k < old.len() && old[k].number == one.number && old[k].at.distance_to(one.at) < 12.0 { old[k] } else { one }
+        draw(Seen { at: before.at.lerp(one.at, part), ahead: before.ahead.lerp(one.ahead, part), ..one })
+    }
+}
+
+fn Flyover.show(mut me: Flyover, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let marks = std.mem.replace(mut me.marks, plans.Marks {})
+    let shapes = me.shapes
+    for one in me.things { shapes.stand(mut sheet, one) }
+    let (money, trips, time, cars) = (0i64, 0u64, 0.0f64, 0u64)
+    me.valley.see { old, new, part =>
+        between(old.cars, new.cars, part, { car =>
+            let colour = PAINTS[(car.number * 7 % 8).to_u64()]
+            sheet.put(if car.tag == 0 { shapes.van } else { shapes.car }, at: car.at.add(.{ y: 0.02 }), turn: geo.Quat.looking(car.ahead, geo.Vec3.UP), colour: colour)
+        })
+        between(old.wagons, new.wagons, part, { wagon => sheet.put(if wagon.tag == 0 { shapes.engine } else { shapes.wagon }, at: wagon.at.add(.{ y: 0.2 }), turn: geo.Quat.looking(wagon.ahead, geo.Vec3.UP), colour: if wagon.tag == 0 { 0xb8402f } else { 0x2f6a68 }) })
+        for at in new.stuck { marks.ring(at, 4.0, .{ colour: plans.NOT }) }
+        money = new.money; trips = new.trips; time = new.time; cars = new.cars.len()
+    }
+    me.sight.lamps(mut app.scene, mut sheet, me.net, time)
+    me.marks = move marks
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    app.menu.say(me.money, "Money $money   $cars cars   $trips trips")
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Flyover>() } }

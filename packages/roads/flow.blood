@@ -1,0 +1,74 @@
+/// What flows through pipes and cables: as much as they hold, from those who give to those who take.
+namespace roads
+
+/// `through` is for each way what goes along it, less than zero when it goes back. `got` is in the order of those who take.
+pub struct Flow { pub through: Vec<f32> = [], pub got: Vec<f32> = [], pub given: Vec<f32> = [], pub full: Vec<u32> = [] }
+
+/// How much each one gets: `net.flow([(tower, 30.0)], [(house, 5.0), (mill, 12.0)])`. The numbers are nodes; `net.node_at(place, "water")` finds one. Closed ways hold nothing.
+/// It finds the most that can flow, so one full way does not stop what has another way round.
+pub fn Net.flow(me: Net, gives: [(u32, f32)], takes: [(u32, f32)]) -> Flow {
+    let (source, sink) = (me.nodes.len().to_u32(), me.nodes.len().to_u32() + 1)
+    let count = me.nodes.len() + 2
+    let out: Vec<Vec<u32>> = Vec.filled(count, [])
+    let ends: Vec<u32> = []
+    let left: Vec<i64> = []
+    let whole: Vec<i64> = []
+    let ways: Vec<u32> = []
+    let pairs: Vec<(u32, u32, i64, i64)> = []
+    for way in me.all() {
+        let law = me.kinds.all[me.law(way)]
+        let span = me.ways[way.to_u64()].span
+        if law.holds <= 0.0 || span.shut { continue }
+        ways.push(way)
+        let holds = (law.holds * 1000.0).to_i64()
+        pairs.push((span.from_, span.to, holds, if law.one_way { 0 } else { holds }))
+    }
+    for (node, much) in gives { pairs.push((source, node, (much * 1000.0).to_i64(), 0)) }
+    for (node, much) in takes { pairs.push((node, sink, (much * 1000.0).to_i64(), 0)) }
+    for (a, b, there, back) in pairs {
+        out[a.to_u64()].push(ends.len().to_u32())
+        ends.push(b)
+        left.push(there)
+        out[b.to_u64()].push(ends.len().to_u32())
+        ends.push(a)
+        left.push(back)
+    }
+    for much in left { whole.push(much) }
+    while true {
+        let came: Vec<u32> = Vec.filled(count, NONE)
+        let row: Vec<u32> = [source]
+        let at = 0u64
+        while at < row.len() && came[sink.to_u64()] == NONE {
+            for pipe in out[row[at].to_u64()] {
+                let to = ends[pipe.to_u64()]
+                if left[pipe.to_u64()] > 0 && to != source && came[to.to_u64()] == NONE { came[to.to_u64()] = pipe; row.push(to) }
+            }
+            at += 1
+        }
+        if came[sink.to_u64()] == NONE { break }
+        let (much, node) = (std.i64.MAX, sink)
+        while node != source { let pipe = came[node.to_u64()]; much = std.num.min(much, left[pipe.to_u64()]); node = ends[(pipe ^ 1).to_u64()] }
+        node = sink
+        while node != source { let pipe = came[node.to_u64()]; left[pipe.to_u64()] -= much; left[(pipe ^ 1).to_u64()] += much; node = ends[(pipe ^ 1).to_u64()] }
+    }
+    let flow = Flow { through: Vec.filled(me.ways.len(), 0.0) }
+    for i in 0..ways.len() {
+        let much = whole[i * 2] - left[i * 2]
+        flow.through[ways[i].to_u64()] = much.to_f32() / 1000.0
+        if left[i * 2] <= 0 || left[i * 2 + 1] <= 0 && whole[i * 2 + 1] > 0 { flow.full.push(ways[i]) }
+    }
+    for i in 0..gives.len() { let at = (ways.len() + i) * 2; flow.given.push((whole[at] - left[at]).to_f32() / 1000.0) }
+    for i in 0..takes.len() { let at = (ways.len() + gives.len() + i) * 2; flow.got.push((whole[at] - left[at]).to_f32() / 1000.0) }
+    flow
+}
+
+/// The node nearest to a place, at most `reach` metres away.
+pub fn Net.node_at(me: Net, at: geo.Vec3, net: str = "road", reach: f32 = 8.0) -> Option<u32> {
+    let best = (NONE, reach)
+    for i in 0..me.nodes.len() {
+        if me.nodes[i].gone || me.joins[i].len() == 0 || me.kinds.all[me.law(me.joins[i][0])].net != net { continue }
+        let far = me.nodes[i].at.distance_to(at)
+        if far < best.1 { best = (i.to_u32(), far) }
+    }
+    if best.0 == NONE { .None } else { .Some(best.0) }
+}
