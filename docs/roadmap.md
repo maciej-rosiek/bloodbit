@@ -267,6 +267,24 @@ What stops a game such as Grand Theft Auto VI when all other lists here are done
 - **Content for a large world** ([#86](https://github.com/maciej-rosiek/bloodbit/issues/86)): made from rules, built in parts, tested by itself.
 - **Downtown** ([#87](https://github.com/maciej-rosiek/bloodbit/issues/87)): one district as an example that uses all of these together, with the limits that nobody measured yet.
 
+## A world the size of a planet
+
+What a game such as Microsoft Flight Simulator needs when all other lists here are done. Aircraft systems, navigation, air traffic, live weather and the map data itself stay in such a game.
+
+In the engine, because many games use them:
+
+- **Exact places on a whole planet** ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41)): the form of a place is decided before the rest of 12 below, because everything that counts in metres builds on it.
+- **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/maciej-rosiek/bloodbit/issues/104)): several devices for one player, and force in the wheel. Only gamepads work today.
+- **A sky with true air** ([#105](https://github.com/maciej-rosiek/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
+- **Packed files from a server** ([#106](https://github.com/maciej-rosiek/bloodbit/issues/106)): a store on the disk with a limit, and a journey without a network.
+- **Wind and gravity that depend on the place** ([#107](https://github.com/maciej-rosiek/bloodbit/issues/107)): one wind for plants, cloth, particles and bodies, and a walker that knows its own "up".
+
+Optional packages and a tool. They wait until a game needs them:
+
+- **A round world** ([#108](https://github.com/maciej-rosiek/bloodbit/issues/108)): the package `globe`, tiles from the whole planet to a runway.
+- **Flight** ([#109](https://github.com/maciej-rosiek/bloodbit/issues/109)): forces on each part of a wing, stall, propellers and jets.
+- **True land from map data** ([#110](https://github.com/maciej-rosiek/bloodbit/issues/110)): `tools/bit` reads heights, pictures from above, roads and houses.
+
 ## Useful for fewer games
 
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
@@ -352,7 +370,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
    - It reads the pictures of the standard material, colours of corners, holes and a picture of the sky.
    - Models play their clips in it. Still open are fog, shaders of a game, area lights, and the way of what a mirror shows, for less noise in it.
    - Compare the light of a moving room with the same room seen from a fixed camera after many frames.
-9. **Air, water and skin** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)): beams of light in fog, clouds, waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
+9. **Air, water and skin** ([#83](https://github.com/maciej-rosiek/bloodbit/issues/83)): beams of light in fog, clouds (those to fly through are [#105](https://github.com/maciej-rosiek/bloodbit/issues/105)), waves that bend and focus light, glass that bends it, skin, leaves and wax that let it through, hair.
    - First: single steps are possible at once, beams from the sun before all. The exact picture of 8 says how near they are.
 
 ### Sharp and smooth
@@ -364,7 +382,7 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 11. **More for entities** ([ecs.md](ecs.md)): entities as parents of nodes, and drawing between two fixed steps.
 12. **Large worlds that load in parts.** ([#41](https://github.com/maciej-rosiek/bloodbit/issues/41))
     - Gives: a land of many kilometres with plants, wind and weather, without a stop while the player moves.
-    - First: a land that comes in parts from the disk, and places that stay exact far from the middle of the world.
+    - First: a land that comes in parts from the disk, and places that stay exact on a whole planet. The form of these places comes before all else.
     - Platforms: all; the web has one thread and less memory, so it sees less far.
     - Small step: a walk of 4 km in a straight line, with a limit for memory and for the slowest frame.
 13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
