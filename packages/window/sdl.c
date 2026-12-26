@@ -197,6 +197,22 @@ uint32_t window_glass(uint32_t stick, const uint8_t* buttons, uint64_t length) {
     return 0;
 }
 
+void window_tell(const uint8_t* text, uint64_t length) { (void)text, (void)length; }
+
+uint64_t window_languages(uint8_t* text, uint64_t room) {
+    int count = 0;
+    SDL_Locale** all = SDL_GetPreferredLocales(&count);
+    uint64_t length = 0;
+    for (int i = 0; all && i < count; i++) {
+        const char* parts[] = {length ? " " : "", all[i]->language, all[i]->country ? "-" : "", all[i]->country ? all[i]->country : ""};
+        const uint64_t whole = strlen(parts[0]) + strlen(parts[1]) + strlen(parts[2]) + strlen(parts[3]);
+        if (length + whole > room) break;
+        for (int k = 0; k < 4; k++) memcpy(text + length, parts[k], strlen(parts[k])), length += strlen(parts[k]);
+    }
+    SDL_free(all);
+    return length;
+}
+
 void window_rumble(uint32_t seat, float low, float high, float seconds) {
     if (seat < SEATS && seats[seat]) SDL_RumbleGamepad(seats[seat], (Uint16)(low * 65535), (Uint16)(high * 65535), (Uint32)(seconds * 1000));
 }

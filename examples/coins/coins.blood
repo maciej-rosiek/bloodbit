@@ -1,4 +1,5 @@
 /// Find all coins. The arrow keys or a gamepad roll the ball. The button "Again" puts the coins back. The best time stays for the next start.
+/// Escape opens a menu with the language, the size of the words and the subtitles. The words are in words.toml.
 namespace coins
 
 const FIELD: f32 = 8.0
@@ -6,7 +7,12 @@ const COINS: u64 = 12
 const PUSH: f32 = 22.0
 const DRAG: f32 = 1.6
 
-struct Coins { ball: bloodbit.Node, coins: Vec<bloodbit.Node>, x: f32 = 0.0, z: f32 = 0.0, found: u64 = 0, began: f32 = 0.0, words: bloodbit.Control, again: bloodbit.Control }
+struct Coins { ball: bloodbit.Node, coins: Vec<bloodbit.Node>, x: f32 = 0.0, z: f32 = 0.0, found: u64 = 0, began: f32 = 0.0, words: bloodbit.Control, again: bloodbit.Control, ding: bloodbit.Sound }
+
+/// A small bell.
+fn ding() -> Vec<f32> { [bloodbit.sin(i.to_f32() * 0.188) * std.f32.exp(i.to_f32() / -3500.0) * 0.4 for i in 0..15000] }
+
+fn Coins.count(me: Coins, mut app: bloodbit.App) { app.tell(me.words, "count", [("found", "${me.found}"), ("all", "$COINS")]) }
 
 fn Coins.begin(mut me: Coins, mut app: bloodbit.App) {
     me.found = 0
@@ -21,7 +27,7 @@ fn Coins.begin(mut me: Coins, mut app: bloodbit.App) {
         app.scene.size_to(me.coins[i], 1.0)
         app.scene.move_to(me.coins[i], bloodbit.around(way, far, 0.6))
     }
-    app.say(me.words, "0 of $COINS coins")
+    me.count(mut app)
 }
 
 fn Coins.roll(mut me: Coins, mut app: bloodbit.App) {
@@ -44,7 +50,7 @@ fn Coins.win(mut me: Coins, mut app: bloodbit.App) {
     let took = app.time - me.began
     let best = app.saved<f32>("best") ?? took
     app.save("best", std.f32.min(best, took))
-    app.say(me.words, "All $COINS coins in ${took.round()} s!${if took < best { " Never so fast!" } else { " The best: ${best.round()} s" }}")
+    app.tell(me.words, if took < best { "record" } else { "won" }, [("all", "$COINS"), ("seconds", "${took.round()}"), ("best", "${best.round()}")])
 }
 
 impl bloodbit.Game for Coins {
@@ -58,8 +64,11 @@ impl bloodbit.Game for Coins {
         let ball = app.scene.sphere(0.5, colour: 0xe03131, roughness: 0.3)
         app.scene.torus(0.47, 0.06, parent: ball, roughness: 0.3)
         let coins = [app.scene.cylinder(0.35, 0.08, colour: 0xffc94d, roughness: 0.3, metalness: 0.4) for _ in 0..COINS]
-        app.touch([])
-        let game = Coins { ball, coins, words: app.label(), again: app.button("Again", 16.0, 44.0) }
+        app.languages("examples/coins/words.toml")
+        app.pause_menu()
+        let game = Coins { ball, coins, words: app.label(), again: app.button("", 16.0, 44.0), ding: app.sounds.make(ding()) }
+        app.tell(game.again, "again")
+        app.subtitle(game.ding, "ding")
         game.begin(mut app)
         game
     }
@@ -76,7 +85,8 @@ impl bloodbit.Game for Coins {
             app.scene.tween(coin, .Size(bloodbit.ZERO), seconds: 0.3)
             app.rumble(0.0, 0.6, 0.1)
             me.found += 1
-            app.say(me.words, "${me.found} of $COINS coins")
+            app.play(me.ding, bloodbit.Playback { from: coin, near: 20.0 })
+            me.count(mut app)
             if me.found == COINS { me.win(mut app) }
         }
     }

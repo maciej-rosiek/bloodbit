@@ -1,0 +1,72 @@
+/// Sounds as words on the window, for players who do not hear them.
+namespace bloodbit
+
+/// What is on the window, and until when.
+struct Caption { words: str, left: f32, side: i32 }
+
+struct Captions { lines: Vec<Caption> = [], panel: Control = Control {}, shown: Vec<str> = [] }
+
+const MOST_CAPTIONS: u64 = 3
+/// A person needs at least so long to read, in seconds.
+const TO_READ: f32 = 2.0
+const LONGEST: f32 = 6.0
+
+/// Gives a sound its words: `app.subtitle(bark, "[A dog barks]")`. With `app.languages` it is the name of the words. They stand on the window while the sound plays, with an arrow to the side
+/// from which it comes, when the player hears it and did not turn them off in the settings.
+pub fn App.subtitle(mut app: App, sound: Sound, words: str) { app.sounds.clips[sound.index.to_u64()].said = words.clone() }
+
+fn App.has_subtitles(app: App) -> bool { for one in app.sounds.clips { if one.said != "" { return true } }; false }
+
+/// The names or words that `app.subtitle` got.
+pub fn App.subtitles(app: App) -> Vec<str> {
+    let all: Vec<str> = []
+    for one in app.sounds.clips { if one.said != "" && !all.contains(one.said) { all.push(one.said.clone()) } }
+    all
+}
+
+/// -1 for a sound from the left, 1 from the right; nothing when it is too far to be heard.
+fn Sounds.side(me: Sounds, scene: Scene, how: Playback) -> Option<i32> {
+    if how.volume <= 0.0 || me.level(scene, how).bus < 0 { return .None }
+    if how.from == Node.NONE { return .Some(0) }
+    let ears = if scene.alive(me.ears) { me.ears } else { scene.eye }
+    if !scene.alive(ears) || !scene.alive(how.from) { return .Some(0) }
+    let place = scene.world(ears)
+    let away = scene.world_position(how.from).sub(place.origin)
+    let across = away.dot(place.basis.x.normalized())
+    .Some(if std.f32.abs(across) < away.length() * 0.4 { 0 } else if across < 0.0 { -1 } else { 1 })
+}
+
+fn App.lay_captions(mut app: App, seconds: f32) {
+    if app.pause.open { return }
+    for i in 0..app.sounds.voices.len() {
+        let voice = app.sounds.voices[i]
+        let clip = app.sounds.clips[voice.sound.index.to_u64()]
+        if voice.captioned || voice.over || voice.paused || clip.said == "" { continue }
+        let side = app.sounds.side(app.scene, voice.how) ?? continue
+        let words = app.word_or(clip.said, []) ?? clip.said.clone()
+        let one = Caption { words, left: geo.clamp(clip.seconds.to_f32(), TO_READ, LONGEST), side }
+        app.sounds.voices[i].captioned = true
+        if app.settings.likes.quiet { continue }
+        app.captions.lines.retain({ (old: Caption) -> bool => old.words != one.words })
+        app.captions.lines.push(move one)
+        if app.captions.lines.len() > MOST_CAPTIONS { let _ = app.captions.lines.remove(0) ?? Caption { words: "", left: 0.0, side: 0 } }
+    }
+    for i in 0..app.captions.lines.len() { app.captions.lines[i].left -= seconds }
+    app.captions.lines.retain({ (one: Caption) -> bool => one.left > 0.0 })
+    let lines: Vec<str> = [if one.side < 0 { "<  ${one.words}" } else if one.side > 0 { "${one.words}  >" } else { one.words.clone() } for one in app.captions.lines]
+    if lines == app.captions.shown && (lines.len() == 0 || app.menu.lives(app.captions.panel)) { return }
+    app.menu.remove(app.captions.panel)
+    app.captions.panel = Control {}
+    if lines.len() > 0 {
+        let panel = app.menu.panel(.Bottom, 76.0, 8.0)
+        let dark = app.menu.flat(geo.rgba(0.0, 0.0, 0.0, 0.8), 6, [14.0, 8.0, 14.0, 8.0])
+        app.menu.ui.control_add_theme_stylebox_override(app.menu.whole(panel), "panel", dark)
+        for line in lines {
+            let label = app.menu.label(panel, line)
+            app.menu.ui.label_set_middle(label.number)
+            app.menu.ui.control_add_theme_color_override(label.number, "font_color", geo.Colour.WHITE)
+        }
+        app.captions.panel = panel
+    }
+    app.captions.shown = lines
+}

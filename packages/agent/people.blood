@@ -1,0 +1,160 @@
+/// Faults for a part of the players: words of another language that are missing or do not fit, words that are hard to read, and things that some eyes cannot see.
+namespace agent
+
+/// Words with less contrast than this are hard to read, as the WCAG says for large letters. The thin edges of small letters make them paler than their colour.
+const READABLE: f32 = 3.0
+/// Two colours are different for most people from here on, and the same for the others up to `ALIKE_TO_THEM`.
+const CLEAR_TO_MOST: f32 = 0.13
+const ALIKE_TO_THEM: f32 = 0.045
+/// A node with fewer cells of the small picture than this is not looked at.
+const CELLS: u64 = 24
+/// A node on more of the picture than this is the ground, which nobody has to find.
+const GROUND: f32 = 0.25
+
+fn Run.find_wrong_words<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    let when = "at ${me.when()} look"
+    let languages = me.play.app.all_languages()
+    for (language, text) in me.play.app.missing_words() { note(mut found, Fault { part: "words", text: "$language: $text", names: [language.clone()], places: [when.clone()] }) }
+    if languages.len() > 0 { for name in me.play.app.subtitles() { if !me.play.app.has_word(name) { note(mut found, Fault { part: "words", text: "the subtitle `$name` is in no language", names: [name.clone()], places: [when.clone()] }) } } }
+    let own = me.play.app.menu.ui.screen.size
+    let first = me.play.app.language()
+    let before: Vec<Fault> = []
+    let after: Vec<Fault> = []
+    if languages.len() > 1 { me.find_clashes(mut before, "words", "", lines, watch)?; me.resize(own) } else { for clash in clashes(me.play.app.menu.ui) { before.push(Fault { part: "words", text: clash.text.clone(), names: [] }) } }
+    for language in languages {
+        if language == first { continue }
+        me.play.app.speak(language)
+        me.still_turn(lines, watch)?
+        me.find_clashes(mut after, "words", " language $language", lines, watch)?
+        me.resize(own)
+    }
+    if first != "" { me.play.app.speak(first) }
+    if me.play.app.can_size_words() {
+        me.play.app.size_words(2)
+        for _ in 0..3u32 { me.still_turn(lines, watch)? }
+        for clash in clashes(me.play.app.menu.ui) { if !told_of(before, clash.text) { note(mut found, Fault { part: "words", text: "${clash.text} with very large words", names: clash.names.clone(), places: ["at ${me.when()} letters huge look"] }) } }
+        me.play.app.size_words(0)
+    }
+    for one in move after { if !told_of(before, one.text) { note(mut found, move one) } }
+}
+
+/// A fault that is there in the first language too belongs to the part `menus`.
+fn told_of(all: [Fault], text: str) -> bool { for one in all { if one.text == text { return true } }; false }
+
+/// The two colours of the words and their ground: the darkest and the brightest hundredth of the pixels.
+fn ends_of(sheet: Sheet, area: Area) -> (geo.Colour, geo.Colour) {
+    let counts = Vec.filled(256, 0u64)
+    let of: Vec<geo.Colour> = Vec.filled(256, geo.Colour.BLACK)
+    for y in area.y..area.y + area.height { for x in area.x..area.x + area.width {
+        let c = sheet.colour(x, y)
+        let light = (c.brightness() * 255.0).to_u64()
+        counts[light] += 1
+        of[light] = c
+    } }
+    let least = std.num.max(area.width * area.height / 100, 1)
+    let (low, high) = (0u64, 255u64)
+    let sum = counts[0]
+    while sum < least && low < 255 { low += 1; sum += counts[low] }
+    sum = counts[255]
+    while sum < least && high > 0 { high -= 1; sum += counts[high] }
+    (of[low], of[high])
+}
+
+fn Sheet.colour(me: Sheet, x: u64, y: u64) -> geo.Colour { let at = (y * me.width + x) * 4; geo.bytes(me.bytes[at], me.bytes[at + 1], me.bytes[at + 2]) }
+
+fn Run.find_alike<G: bloodbit.Game>(mut me: Run<G>, mut found: Vec<Fault>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    let sheet = me.see(watch)?
+    let when = "at ${me.when()}"
+    let ui = me.play.app.menu.ui
+    let scale = ui.screen.scale
+    let window = geo.Rect { size: ui.points() }
+    for one in in_front(ui) {
+        if !ui.is_part(one.node) || ui.said(one.node) == "" || one.strength < 0.9 || ui.is_off(one.node) { continue }
+        let ink = scaled(one.left.shared(window), scale)
+        let area = sheet.inside(Area { x: ink.at.x.to_u64(), y: ink.at.y.to_u64(), width: ink.size.x.to_u64(), height: ink.size.y.to_u64() })
+        if area.width * area.height < 40 { continue }
+        let (dark, bright) = ends_of(sheet, area)
+        let much = bloodbit.contrast(dark, bright)
+        if much < READABLE { note(mut found, Fault { part: "colours", text: "${called(ui, one.node)} is hard to read: its contrast is ${rounded(much.to_f64(), 1)}, and it needs at least $READABLE", names: names_on(ui, [one.node]), places: ["$when look"], sheet: .Some(sheet.part(area).fit(SMALL)) }) }
+    }
+    let known = me.known(lines, watch)?
+    for one in alike_to_some(sheet, known) {
+        let ink = one.area
+        note(mut found, Fault { part: "colours", text: "${one.name} looks like what is round it to people who mix up ${one.mixed}; give it another brightness, a rim or a sign", names: [one.name.clone()], places: ["$when eyes ${one.eyes} look"], sheet: .Some(sheet.part(ink).fit(SMALL)) })
+    }
+}
+
+fn Sight.owner(me: Sight, x: u64, y: u64) -> u32 { let at = y * me.width + x; if me.depth[at] >= 0.0 { me.nearest[at] } else { std.u32.MAX } }
+
+struct Hidden { name: str, mixed: str, eyes: str, area: Area }
+
+@derive(Copy) struct Sum { r: f32 = 0.0, g: f32 = 0.0, b: f32 = 0.0, count: f32 = 0.0 }
+
+fn Sum.add(mut me: Sum, c: geo.Colour) { let c = c.nearly_linear(); me.r += c.r; me.g += c.g; me.b += c.b; me.count += 1.0 }
+fn Sum.mean(me: Sum) -> geo.Colour { let part = 1.0 / std.f32.max(me.count, 1.0); geo.rgb(me.r * part, me.g * part, me.b * part).to_shown() }
+
+/// Nodes whose colour most people see at once against what is round them, and some do not.
+fn alike_to_some(sheet: Sheet, known: Known) -> Vec<Hidden> {
+    let sight = known.sight
+    let (wide, high) = (sight.width, sight.height)
+    let own: std.Map<u32, Sum> = std.Map.new()
+    let round: std.Map<u32, Sum> = std.Map.new()
+    let boxes: std.Map<u32, (u64, u64, u64, u64)> = std.Map.new()
+    let order: Vec<u32> = []
+    for y in 2..std.num.max(high, 4) - 2 { for x in 2..std.num.max(wide, 4) - 2 {
+        let node = sight.owner(x, y)
+        let colour = sheet.colour(x * sheet.width / wide, y * sheet.height / high)
+        if node != std.u32.MAX {
+            let inside = sight.owner(x - 1, y) == node && sight.owner(x + 1, y) == node && sight.owner(x, y - 1) == node && sight.owner(x, y + 1) == node
+            if inside {
+                let sum = own.lookup(node) ?? { order.push(node); Sum {} }
+                sum.add(colour)
+                let _ = own.insert(node, sum)
+                let all = boxes.lookup(node) ?? (x, y, x, y)
+                let _ = boxes.insert(node, (std.num.min(all.0, x), std.num.min(all.1, y), std.num.max(all.2, x), std.num.max(all.3, y)))
+            }
+        }
+        let near: Vec<u32> = []
+        for other in [sight.owner(x - 2, y), sight.owner(x + 2, y), sight.owner(x, y - 2), sight.owner(x, y + 2)] { if other != node && other != std.u32.MAX && !near.contains(other) { near.push(other) } }
+        for other in near { let sum = round.lookup(other) ?? Sum {}; sum.add(colour); let _ = round.insert(other, sum) }
+    } }
+    let found: Vec<Hidden> = []
+    for node in order {
+        let (mine, theirs) = (own.lookup(node) ?? Sum {}, round.lookup(node) ?? Sum {})
+        if mine.count < CELLS.to_f32() || theirs.count < CELLS.to_f32() || mine.count > (wide * high).to_f32() * GROUND { continue }
+        let (a, b) = (mine.mean(), theirs.mean())
+        if bloodbit.difference(a, b) < CLEAR_TO_MOST { continue }
+        for eyes in bloodbit.ALL_EYES {
+            if bloodbit.difference(eyes.see(a), eyes.see(b)) > ALIKE_TO_THEM { continue }
+            let all = boxes.lookup(node) ?? continue
+            let (x, y) = (all.0 * sheet.width / wide, all.1 * sheet.height / high)
+            let name = without_numbers(known.names.name(node))
+            let again = false
+            for one in found { if one.name == name { again = true } }
+            if again { break }
+            let room = 24u64
+            let from_ = (x - std.num.min(x, room), y - std.num.min(y, room))
+            found.push(Hidden { name, mixed: mixed_by(eyes), eyes: named_eyes(eyes), area: sheet.inside(Area { x: from_.0, y: from_.1, width: (all.2 - all.0) * sheet.width / wide + 2 * room, height: (all.3 - all.1) * sheet.height / high + 2 * room }) })
+            break
+        }
+    }
+    found
+}
+
+fn named_eyes(eyes: bloodbit.Eyes) -> str { match eyes { .Red => "red", .Green => "green", .Blue => "blue" } }
+
+fn mixed_by(eyes: bloodbit.Eyes) -> str { if eyes == .Blue { "blue and yellow" } else { "red and green" } }
+
+/// The picture as these eyes see it.
+fn Sheet.seen_by(me: Sheet, eyes: bloodbit.Eyes) -> Sheet {
+    let made = me.clone()
+    let known: std.Map<u32, geo.Colour> = std.Map.new()
+    for i in 0..me.bytes.len() / 4 {
+        let key = me.bytes[i * 4].to_u32() | me.bytes[i * 4 + 1].to_u32() << 8 | me.bytes[i * 4 + 2].to_u32() << 16
+        let colour = known.lookup(key) ?? { let new = eyes.see(geo.bytes(me.bytes[i * 4], me.bytes[i * 4 + 1], me.bytes[i * 4 + 2])); let _ = known.insert(key, new); new }
+        made.bytes[i * 4] = geo.channel(colour.r).to_u8()
+        made.bytes[i * 4 + 1] = geo.channel(colour.g).to_u8()
+        made.bytes[i * 4 + 2] = geo.channel(colour.b).to_u8()
+    }
+    made
+}

@@ -1,0 +1,274 @@
+/// The words of a game in several languages, from one file that a translator can change while the game runs.
+namespace bloodbit
+
+/// One language: its short name such as `de`, and its words, each under its name.
+pub struct Tongue { pub name: str = "", pub words: std.Map<str, str> = std.Map.new() }
+
+/// The file with the words: a table for each language, `[en]`, and tables in it, `[en.pause]`.
+pub struct Tongues { pub all: Vec<Tongue> = [] }
+
+/// Words on the window that change with the language.
+struct Told { control: Control, name: str, first: str, values: Vec<(str, str)>, shown: str }
+
+struct Languages {
+    file: str = ""
+    tongues: Tongues = Tongues {}
+    now: u64 = 0
+    wanted: str = ""
+    changed: bool = false
+    told: Vec<Told> = []
+}
+
+/// The names of the words that the engine itself shows.
+const OF_PAUSE: [str; 6] = ["pause.title", "pause.go_on", "pause.settings", "pause.again", "pause.quit", "pause.back"]
+const OF_SETTINGS: [str; 15] = ["settings.sound", "settings.full", "settings.picture", "settings.fine", "settings.middle", "settings.fast", "settings.press", "settings.on", "settings.off", "settings.language", "settings.letters", "settings.normal", "settings.large", "settings.huge", "settings.subtitles"]
+
+impl Content for Tongues {
+    fn read(mut paper: papers.Paper, at: u32) -> Tongues {
+        let made = Tongues {}
+        if at == papers.NOWHERE { return made }
+        let all = if paper.value(at) is .Table(all) { all.clone() } else { paper.wrong(at, "a table for each language, such as [en]"); return made }
+        for entry in all {
+            let tongue = Tongue { name: entry.0.clone() }
+            if !(paper.value(entry.1) is .Table(_)) { paper.names.push(entry.0.clone()); paper.wrong(entry.1, "a table with the words of a language"); let _ = paper.names.pop() ?? ""; continue }
+            gather_words(mut paper, entry.1, "", mut tongue)
+            made.all.push(move tongue)
+        }
+        made
+    }
+}
+
+fn gather_words(mut paper: papers.Paper, at: u32, above: str, mut to: Tongue) {
+    let entries = if paper.value(at) is .Table(entries) { entries.clone() } else { return }
+    for entry in entries {
+        let name = "$above${entry.0}"
+        if paper.value(entry.1) is .Word(word) { let _ = to.words.insert(name, word.clone()); continue }
+        if paper.value(entry.1) is .Table(_) { gather_words(mut paper, entry.1, "$name.", mut to); continue }
+        paper.names.push("${to.name}.$name")
+        paper.wrong(entry.1, "a text")
+        let _ = paper.names.pop() ?? ""
+    }
+}
+
+/// Which of the forms of a word a language uses with a number: `coin` or `coins`. The rules are those of the Unicode CLDR for whole numbers.
+pub fn form_for(language: str, number: i64) -> u64 {
+    let n = if number < 0 { -number } else { number }
+    let (ones, tens) = (n % 10, n % 100)
+    match main_part(language) {
+        "ja" | "zh" | "ko" | "vi" | "th" | "id" | "ms" => 0,
+        "fr" => if n < 2 { 0 } else { 1 },
+        "pl" => if n == 1 { 0 } else if ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) { 1 } else { 2 },
+        "ru" | "uk" | "be" | "sr" | "hr" | "bs" => if ones == 1 && tens != 11 { 0 } else if ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) { 1 } else { 2 },
+        "cs" | "sk" => if n == 1 { 0 } else if n >= 2 && n <= 4 { 1 } else { 2 },
+        "lt" => if ones == 1 && tens != 11 { 0 } else if ones >= 2 && (tens < 11 || tens > 19) { 1 } else { 2 },
+        "ro" => if n == 1 { 0 } else if n == 0 || tens >= 1 && tens <= 19 { 1 } else { 2 },
+        "sl" => if tens == 1 { 0 } else if tens == 2 { 1 } else if tens == 3 || tens == 4 { 2 } else { 3 },
+        "ar" => if n == 0 { 0 } else if n == 1 { 1 } else if n == 2 { 2 } else if tens >= 3 && tens <= 10 { 3 } else if tens >= 11 { 4 } else { 5 },
+        _ => if n == 1 { 0 } else { 1 },
+    }
+}
+
+/// So many forms has a word with a number in this language.
+pub fn forms_of(language: str) -> u64 {
+    match main_part(language) { "ja" | "zh" | "ko" | "vi" | "th" | "id" | "ms" => 1, "pl" | "ru" | "uk" | "be" | "sr" | "hr" | "bs" | "cs" | "sk" | "lt" | "ro" => 3, "sl" => 4, "ar" => 6, _ => 2 }
+}
+
+fn small_letters(text: str) -> str {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() { if bytes[i] >= 65 && bytes[i] <= 90 { bytes[i] += 32 } }
+    bytes.into_str() ?? ""
+}
+
+/// `pt` of `pt-BR`, `pt_BR.UTF-8` and `pt`.
+fn main_part(language: str) -> str {
+    let word: Vec<u8> = []
+    for one in std.bytes.of_str(small_letters(language)) { if one < 97 || one > 122 { break }; word.push(one) }
+    word.into_str() ?? ""
+}
+
+/// The places in a text: `{found}` gives `("found", [])`, and `{found:coin|coins}` gives `("found", ["coin", "coins"])`.
+pub fn places_in(text: str) -> Vec<(str, Vec<str>)> {
+    let found: Vec<(str, Vec<str>)> = []
+    for part in cut_words(text) { if part is .Place(name, forms) { found.push((name.clone(), forms.clone())) } }
+    found
+}
+
+enum Piece { Text(str), Place(str, Vec<str>) }
+
+fn cut_words(text: str) -> Vec<Piece> {
+    let parts: Vec<Piece> = []
+    let rest = text.clone()
+    while rest != "" {
+        let from_ = rest.find("{") ?? { parts.push(.Text(rest.clone())); break }
+        let long = rest[from_..rest.len()].find("}") ?? { parts.push(.Text(rest.clone())); break }
+        if from_ > 0 { parts.push(.Text(rest[0..from_].clone())) }
+        let inside = rest[from_ + 1..from_ + long].clone()
+        let at = inside.find(":") ?? inside.len()
+        let name = inside[0..at].clone()
+        let after = if at < inside.len() { inside[at + 1..inside.len()].clone() } else { "" }
+        let forms: Vec<str> = []
+        if after != "" { for form in after.split("|") { forms.push(form.clone()) } }
+        parts.push(.Place(move name, move forms))
+        rest = rest[from_ + long + 1..rest.len()].clone()
+    }
+    parts
+}
+
+fn filled(language: str, text: str, values: Vec<(str, str)>) -> str {
+    let whole = ""
+    for part in cut_words(text) {
+        match part {
+            .Text(words) => whole.push(words),
+            .Place(name, forms) => {
+                let value = "{$name}"
+                for one in values { if one.0 == name { value = one.1.clone() } }
+                if forms.len() == 0 { whole.push(value); continue }
+                let form = try { form_for(language, std.num.parse_i64(value)?) } catch { _ => forms.len() - 1 }
+                whole.push(forms[std.num.min(form, forms.len() - 1)])
+            }
+        }
+    }
+    whole
+}
+
+/// Reads the words of all languages from `assets/NAME.toml`, for `start`. The first table is the first language of the game.
+/// The player gets the language of the system, or the one of the settings. A file that somebody saves while the game runs changes the words at once.
+pub fn App.languages(mut app: App, name: str) {
+    app.read_settings()
+    app.languages.file = name.clone()
+    app.languages.tongues = app.content<Tongues>(name)
+    app.languages.now = app.first_language()
+    app.hints.stale = true
+    app.lay_touch()
+}
+
+fn App.language_like(app: App, name: str) -> Option<u64> {
+    let all = app.languages.tongues.all
+    for i in 0..all.len() { if small_letters(all[i].name) == small_letters(name).replace("_", "-") { return .Some(i) } }
+    for i in 0..all.len() { if main_part(all[i].name) == main_part(name) { return .Some(i) } }
+    .None
+}
+
+/// The short name of the language on the window, such as `de`; "" in a game without `app.languages`.
+pub fn App.language(app: App) -> str { if app.languages.tongues.all.len() == 0 { "" } else { app.languages.tongues.all[app.languages.now].name.clone() } }
+
+/// The short names of all languages of the game.
+pub fn App.all_languages(app: App) -> Vec<str> { [one.name.clone() for one in app.languages.tongues.all] }
+
+/// Changes the language from the next turn on, and keeps it for the next start. The settings have a button for it.
+pub fn App.speak(mut app: App, language: str) { app.languages.wanted = language.clone() }
+
+/// True in the turn after the words changed: for words that the game made with `app.word`. Those of `app.tell` change by themselves.
+pub fn App.language_changed(app: App) -> bool { app.languages.changed }
+
+/// The words with this name in the language of the player: `app.word("welcome")`. With values, `{found} {found:coin|coins}` in the file becomes `3 coins`:
+/// `app.word("coins", [("found", "3")])`.
+pub fn App.word(mut app: App, name: str, values: Vec<(str, str)> = []) -> str {
+    app.word_or(name, values) ?? {
+        if app.languages.file != "" { app.fault("${asset(app.languages.file, "toml")}: no language has the words `$name`") } else { app.fault("`$name`: `app.languages` in `start` gives the game its words") }
+        name.clone()
+    }
+}
+
+/// The words in the language of the player, else in the first language.
+fn App.word_or(app: App, name: str, values: Vec<(str, str)>) -> Option<str> {
+    let all = app.languages.tongues.all
+    if all.len() == 0 { return .None }
+    for i in [app.languages.now, 0] { if all[i].words.lookup(name) is .Some(text) { return .Some(filled(all[i].name, text, values)) } }
+    .None
+}
+
+/// Words of the engine, which a file of words can change.
+fn App.own_word(app: App, name: str, first: str) -> str { if first == "" { "" } else { app.word_or(name, []) ?? first.clone() } }
+
+/// Puts the words with this name on a label or a button, and changes them when the player changes the language: `app.tell(me.words, "coins", [("found", "3")])`.
+pub fn App.tell(mut app: App, control: Control, name: str, values: Vec<(str, str)> = []) {
+    let words = app.word(name, values)
+    app.put_told(control, name, "", values, words)
+}
+
+fn App.tell_own(mut app: App, control: Control, name: str, first: str) { if first != "" { let words = app.own_word(name, first); app.put_told(control, name, first, [], words) } }
+
+fn App.put_told(mut app: App, control: Control, name: str, first: str, values: Vec<(str, str)>, words: str) {
+    if !app.menu.lives(control) { return }
+    app.menu.say(control, words)
+    let one = Told { control, name: name.clone(), first: first.clone(), values: values.clone(), shown: app.menu.ui.said(control.number) }
+    for i in 0..app.languages.told.len() { if app.languages.told[i].control == control { app.languages.told[i] = move one; return } }
+    app.languages.told.push(move one)
+}
+
+/// The language that the player chose, else the first one of the system that the game has.
+fn App.first_language(app: App) -> u64 {
+    if app.settings.likes.language != "" && app.language_like(app.settings.likes.language) is .Some(at) { return at }
+    for one in app.place.languages.split(" ") { if one != "" && app.language_like(one) is .Some(at) { return at } }
+    0
+}
+
+/// Changes the language or the words when somebody asked for it.
+fn App.work_languages(mut app: App) {
+    app.languages.changed = false
+    if app.languages.file == "" { return }
+    let file = app.languages.file.clone()
+    let old = app.language()
+    let tongues = std.mem.replace(mut app.languages.tongues, Tongues {})
+    let fresh = app.renew(file, mut tongues)
+    app.languages.tongues = move tongues
+    if fresh { app.languages.now = app.language_like(old) ?? 0; app.retell() }
+    let wanted = std.mem.take(mut app.languages.wanted)
+    if wanted == "" { return }
+    let at = app.language_like(wanted) ?? { app.fault("the game has no language `$wanted`; there are: ${std.text.join(app.all_languages(), ", ")}"); return }
+    app.settings.likes.language = app.languages.tongues.all[at].name.clone()
+    app.keep_likes()
+    if at != app.languages.now { app.languages.now = at; app.retell() }
+}
+
+fn App.retell(mut app: App) {
+    app.languages.changed = true
+    app.hints.stale = true
+    app.lay_touch()
+    app.say_settings()
+    for one in move std.mem.take(mut app.languages.told) {
+        if !app.menu.lives(one.control) || app.menu.ui.said(one.control.number) != one.shown { continue }
+        let words = app.word_or(one.name, one.values) ?? (if one.first == "" { one.name.clone() } else { one.first.clone() })
+        app.put_told(one.control, one.name, one.first, one.values, words)
+    }
+}
+
+/// What a translator still has to do: words that a language does not have, places for values that differ, and words with too few forms for numbers.
+pub fn App.missing_words(app: App) -> Vec<(str, str)> {
+    let faults: Vec<(str, str)> = []
+    let all = app.languages.tongues.all
+    if all.len() == 0 { return faults }
+    let names: Vec<str> = []
+    for tongue in all { for name in tongue.words.keys() { if !names.contains(name) { names.push(name.clone()) } } }
+    if all.len() > 1 { for name in app.words_of_engine() { if !names.contains(name) { names.push(name.clone()) } } }
+    names.sort()
+    for tongue in all {
+        for name in names {
+            let text = tongue.words.lookup(name) ?? {
+                let own = OF_PAUSE.to_vec().contains(name) || OF_SETTINGS.to_vec().contains(name)
+                if !own || main_part(tongue.name) != "en" { faults.push((tongue.name.clone(), "`$name` has no words")) }
+                continue
+            }
+            let first = if all[0].words.lookup(name) is .Some(first) { first.clone() } else { text.clone() }
+            let theirs: Vec<str> = [one.0.clone() for one in places_in(first)]
+            let ours: Vec<str> = [one.0.clone() for one in places_in(text)]
+            for one in theirs { if !ours.contains(one) { faults.push((tongue.name.clone(), "`$name` has no place for {$one}")) } }
+            for one in ours { if !theirs.contains(one) { faults.push((tongue.name.clone(), "`$name` has a place for {$one}, which `${all[0].name}` does not have")) } }
+            for one in places_in(text) { if one.1.len() > 0 && one.1.len() != forms_of(tongue.name) { faults.push((tongue.name.clone(), "`$name` has ${one.1.len()} words for {${one.0}}, but this language needs ${forms_of(tongue.name)}")) } }
+        }
+    }
+    faults
+}
+
+fn App.words_of_engine(app: App) -> Vec<str> {
+    let names: Vec<str> = []
+    if app.pause.words is .Some(_) { for name in OF_PAUSE { names.push(name.clone()) } }
+    if app.pause.words is .Some(_) || app.menu.lives(app.settings.column) { for name in OF_SETTINGS { if name != "settings.subtitles" || app.has_subtitles() { names.push(name.clone()) } } }
+    for (name, _) in app.hints.all { names.push("actions.$name") }
+    if app.hints.look.way != "" { names.push("actions.way") }
+    names
+}
+
+/// Whether a language has words with this name.
+pub fn App.has_word(app: App, name: str) -> bool { app.word_or(name, []) is .Some(_) }

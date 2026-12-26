@@ -1,0 +1,177 @@
+namespace bloodbit
+
+fn tongues_of(text: str) -> (Tongues, Vec<str>) {
+    let paper = papers.read_paper("words.toml", std.bytes.of_str(text))
+    let made = Content.read<Tongues>(mut paper, 0)
+    (made, paper.faults.clone())
+}
+
+test "a number takes the word that belongs to it in each language" {
+    assert [form_for("en", 1), form_for("en", 0), form_for("en-GB", 21)] == [0, 1, 1]
+    assert [form_for("pl", n) for n in [1i64, 2, 5, 12, 22, 25, 112]] == [0, 1, 2, 2, 1, 2, 2]
+    assert [form_for("ru", n) for n in [1i64, 21, 11, 3, 13, 0]] == [0, 0, 2, 1, 2, 2]
+    assert [form_for("ar", n) for n in [0i64, 1, 2, 7, 25, 100]] == [0, 1, 2, 3, 4, 5]
+    assert form_for("ja", 7) == 0 && form_for("fr_FR.UTF-8", 0) == 0
+    for language in ["en", "pl", "ru", "ar", "ja", "sl", "lt", "ro", "cs"] { for n in 0i64..200 { assert form_for(language, n) < forms_of(language) } }
+}
+
+test "values go to their places" {
+    let text = "{found} of {all} {all:coin|coins}, {gone}, {open"
+    assert filled("en", text, [("found", "1"), ("all", "1")]) == "1 of 1 coin, {gone}, {open"
+    assert filled("en", text, [("found", "1"), ("all", "2.5")]) == "1 of 2.5 coins, {gone}, {open"
+}
+
+const PAGE: str = "[en]\nlanguage = \"English\"\nhits = \"{n} {n:hit|hits}\"\nbark = \"[A dog barks]\"\n[de]\nlanguage = \"Deutsch\"\nhits = \"{n} Treffer\"\nbark = \"[Ein Hund bellt]\"\n[de.actions]\njump = \"Springen\"\n[de.pause]\ntitle = \"Pause\"\n"
+
+test "a table in a language gives its words a name with a dot, and a wrong value is told with its line" {
+    let (all, faults) = tongues_of(PAGE)
+    assert faults == [] && all.all.len() == 2
+    assert all.all[1].words.lookup("actions.jump") == .Some("Springen")
+    let (_, wrong) = tongues_of("[en]\nyes = 3\n")
+    assert wrong.len() == 1 && wrong[0].contains("words.toml:2") && wrong[0].contains("en.yes")
+}
+
+struct Hall { hits: Control, dog: Node, bark: Sound }
+
+impl Game for Hall {
+    fn start(mut app: App) -> Hall {
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.action("duck", "Duck", keys: [.C], pad: [.East])
+        app.pause_menu()
+        app.scene.camera(at: .{ z: 10.0 }, to: .{})
+        let bark = app.sounds.make(Vec.filled(4410, 0.0f32))
+        app.subtitle(bark, "bark")
+        Hall { hits: app.label(), dog: app.scene.box(1.0, 1.0, 1.0, at: .{ x: -8.0 }), bark }
+    }
+    fn turn(mut me: Hall, mut app: App) {}
+}
+
+fn hall() -> Trial<Hall> needs { engine.Os, std.sys.Env } {
+    let trial = trial<Hall>()
+    trial.app.languages.tongues = tongues_of(PAGE).0
+    trial.app.languages.file = "words"
+    trial.app.tell(trial.game.hits, "hits", [("n", "3")])
+    trial
+}
+
+fn on_window(app: App) -> Vec<str> {
+    let all: Vec<str> = []
+    for one in app.menu.ui.drawn() { let words = app.menu.ui.said(one.node); if words != "" { all.push(words) } }
+    all
+}
+
+test "the words on the window change with the language, and those that the game wrote over stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.wait(0.05)
+        assert on_window(trial.app).contains("3 hits") && on_window(trial.app).contains("Jump")
+        trial.app.speak("de-AT")
+        trial.wait(0.05)
+        assert trial.app.language() == "de"
+        assert on_window(trial.app).contains("3 Treffer") && on_window(trial.app).contains("Springen")
+        trial.press(.Escape)
+        assert on_window(trial.app).contains("Pause") && on_window(trial.app).contains("Go on")
+        trial.app.speak("en")
+        trial.wait(0.05)
+        assert on_window(trial.app).contains("Paused")
+        trial.app.say(trial.game.hits, "Over")
+        trial.app.speak("de")
+        trial.wait(0.05)
+        assert on_window(trial.app).contains("Over")
+        let next = new_app(Window {}, Place {})
+        next.saves = trial.app.saves.clone()
+        next.read_settings()
+        assert next.settings.likes.language == "de"
+    }
+}
+
+test "the first language is the one that the player chose, then the best of the system" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.place.languages = "fr-FR de-AT en"
+        assert trial.app.first_language() == 1
+        trial.app.settings.likes.language = "en"
+        assert trial.app.first_language() == 0
+    }
+}
+
+test "words that a translator forgot are told" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        let faults = trial.app.missing_words()
+        assert !faults.contains(("en", "`pause.title` has no words"))
+        for name in ["pause.go_on", "settings.letters", "actions.duck"] { assert faults.contains(("de", "`$name` has no words")) }
+        assert !faults.contains(("de", "`actions.jump` has no words"))
+        trial.app.languages.tongues = tongues_of("[en]\nhits = \"{n} {n:hit|hits}\"\n[pl]\nhits = \"{m} {m:a|b}\"\n").0
+        let more = trial.app.missing_words()
+        for text in ["`hits` has no place for {n}", "`hits` has a place for {m}, which `en` does not have", "`hits` has 2 words for {m}, but this language needs 3"] { assert more.contains(("pl", text.clone())) }
+    }
+}
+
+test "a sound has words with an arrow to its side, until the player turns them off" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.play(trial.game.bark, Playback { from: trial.game.dog })
+        trial.wait(0.1)
+        assert on_window(trial.app).contains("<  [A dog barks]")
+        trial.wait(2.2)
+        assert !on_window(trial.app).contains("<  [A dog barks]")
+        trial.app.play(trial.game.bark, Playback { from: trial.game.dog, reach: 3.0 })
+        trial.wait(0.1)
+        assert trial.app.captions.lines.len() == 0
+        trial.app.settings.likes.quiet = true
+        trial.app.play(trial.game.bark)
+        trial.wait(0.1)
+        assert trial.app.captions.lines.len() == 0
+    }
+}
+
+test "larger words make all menus larger" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.menu.scale(2.0)
+        trial.app.size_words(2)
+        assert trial.app.menu.ui.screen.scale == 3.0
+        trial.app.menu.scale(1.0)
+        assert trial.app.menu.ui.screen.scale == 1.5
+    }
+}
+
+test "the player gives an action another button of the gamepad, and the other action gets the old one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.app.hints.pad = true
+        trial.app.pause(true)
+        trial.app.show_settings(true)
+        assert trial.app.settings.of_pad
+        trial.app.settings.waits = "jump"
+        trial.turn([window.Event.Pad { seat: 0, button: PadButton.East.number(), pressed: true }])
+        assert trial.app.settings.waits == ""
+        assert trial.app.input.means.lookup_str("jump") is .Some(means) && means.pad[0] == .East
+        assert trial.app.input.means.lookup_str("duck") is .Some(means) && means.pad[0] == .South
+    }
+}
+
+test "colours for all eyes are apart, and red on green is not" {
+    assert least_difference(FOR_ALL_EYES) > 0.07
+    let (moss, rose) = (geo.hex(0x2e6b3a), geo.hex(0xa80042))
+    assert difference(moss, rose) > 0.2 && difference(Eyes.Green.see(moss), Eyes.Green.see(rose)) < 0.02
+    for eyes in ALL_EYES { assert difference(eyes.see(geo.hex(0x808080)), geo.hex(0x808080)) < 0.01 }
+    assert contrast(geo.Colour.BLACK, geo.Colour.WHITE) > 20.9 && contrast(geo.hex(0x777777), geo.Colour.WHITE) < 4.6
+}
+
+test "a screen reader hears the part of the menu that has the keys, with its label and its state" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = hall()
+        trial.press(.Escape)
+        assert trial.app.speech.waiting == ["Paused", "Go on"]
+        trial.app.show_settings(true)
+        trial.wait(0.05)
+        assert trial.app.speech.waiting[2] == "Sound, 100 %"
+        for control in [trial.app.settings.size, trial.app.settings.subtitles] { trial.app.menu.focus(control); trial.wait(0.05) }
+        assert trial.app.speech.waiting[3] == "Size of words: Normal"
+        assert trial.app.speech.waiting[4] == "Subtitles, on"
+        trial.press(.Enter)
+        assert trial.app.speech.waiting[5] == "Subtitles, off"
+    }
+}

@@ -9,19 +9,33 @@ pub struct SettingsWords {
     pub picture: str = "Picture"
     pub levels: [str; 3] = ["Fine", "Middle", "Fast"]
     pub press: str = "Press a key"
+    pub language: str = "Language"
+    /// How large the menus are.
+    pub letters: str = "Size of words"
+    pub sizes: [str; 3] = ["Normal", "Large", "Very large"]
+    pub subtitles: str = "Subtitles"
 }
 
 /// What the player chose.
 @derive(bind.Pack) struct Chosen { sound: f32 = 1.0, full: bool = false, level: u32 = 0, keys: Vec<(str, i64)> = [] }
 
+/// What the player needs to read, to hear and to press.
+@derive(bind.Pack) struct Likes { language: str = "", size: u32 = 0, quiet: bool = false, pad: Vec<(str, u32)> = [] }
+
 struct Settings {
     chosen: Chosen = Chosen {}
+    likes: Likes = Likes {}
     read: bool = false
     words: SettingsWords = SettingsWords {}
     column: Control = Control {}
     sound: Control = Control {}
     full: Control = Control {}
     level: Control = Control {}
+    language: Control = Control {}
+    size: Control = Control {}
+    subtitles: Control = Control {}
+    /// The buttons show and change those of the gamepad.
+    of_pad: bool = false
     keys: Vec<(str, Control)> = []
     /// The action that waits for its new key.
     waits: str = ""
@@ -30,6 +44,10 @@ struct Settings {
 }
 
 const SETTINGS: str = "bloodbit settings"
+const LIKES: str = "bloodbit likes"
+/// So much larger are the menus for each size of words.
+const SIZES: [f32; 3] = [1.0, 1.25, 1.5]
+const OF_PAD: [PadButton; 15] = [.South, .East, .West, .North, .Back, .Guide, .Start, .LeftStick, .RightStick, .LeftShoulder, .RightShoulder, .Up, .Down, .Left, .Right]
 const KEYS: [Key; 63] = [.A, .B, .C, .D, .E, .F, .G, .H, .I, .J, .K, .L, .M, .N, .O, .P, .Q, .R, .S, .T, .U, .V, .W, .X, .Y, .Z, .Zero, .One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine, .Space, .Escape, .Tab, .Backspace, .Enter, .Delete, .Left, .Up, .Right, .Down, .PageUp, .PageDown, .Shift, .Control, .Alt, .F1, .F2, .F3, .F4, .F5, .F6, .F7, .F8, .F9, .F10, .F11, .F12]
 
 fn key_of(number: i64) -> Option<Key> {
@@ -44,19 +62,26 @@ pub fn App.settings(mut app: App, parent: Control, move words: SettingsWords = S
     let chosen = app.settings.chosen.clone()
     let column = app.menu.column(parent)
     let table = app.menu.grid(column, 2)
-    let _ = app.menu.label(table, words.sound)
+    app.say_row(table, "settings.sound", words.sound)
     app.settings.sound = app.menu.slider(table, 0.0, 1.0, chosen.sound)
-    let _ = app.menu.label(table, words.picture)
+    app.say_row(table, "settings.picture", words.picture)
     app.settings.level = app.menu.button(table, words.levels[chosen.level.to_u64()])
+    app.say_row(table, "settings.letters", words.letters)
+    app.settings.size = app.menu.button(table, words.sizes[app.settings.likes.size.to_u64()])
+    app.settings.language = if app.languages.tongues.all.len() > 1 { app.say_row(table, "settings.language", words.language); app.menu.button(table, app.language()) } else { Control {} }
     app.settings.full = app.menu.check(column, words.full, chosen.full)
+    app.tell_own(app.settings.full, "settings.full", words.full)
+    app.settings.subtitles = if app.has_subtitles() { app.menu.check(column, words.subtitles, !app.settings.likes.quiet) } else { Control {} }
+    app.tell_own(app.settings.subtitles, "settings.subtitles", words.subtitles)
+    app.settings.of_pad = app.hints.pad
     app.settings.keys.clear()
     let named: Vec<(str, str)> = []
-    for (name, shown) in app.hints.all { if app.input.means.lookup_str(name) is .Some(means) && means.keys.len() > 0 { named.push((name.clone(), shown.clone())) } }
+    for (name, shown) in app.hints.all { if app.input.means.lookup_str(name) is .Some(means) && (if app.settings.of_pad { means.pad.len() > 0 } else { means.keys.len() > 0 }) { named.push((name.clone(), shown.clone())) } }
     if named.len() > 0 {
         let list = if named.len() > 5 { app.menu.list(column, 320.0, 200.0) } else { column }
         let keys = app.menu.grid(list, 2)
         for (name, shown) in named {
-            let _ = app.menu.label(keys, shown)
+            app.say_row(keys, "actions.$name", shown)
             let button = app.menu.button(keys, "")
             app.menu.size(button, 120.0, 0.0)
             app.settings.keys.push((name.clone(), button))
@@ -64,14 +89,27 @@ pub fn App.settings(mut app: App, parent: Control, move words: SettingsWords = S
     }
     app.settings.words = move words
     app.settings.column = column
-    app.say_keys()
+    app.say_settings()
     column
+}
+
+fn App.say_row(mut app: App, parent: Control, name: str, words: str) { let made = app.menu.label(parent, words); app.tell_own(made, name, words) }
+
+/// The words that depend on what the player chose.
+fn App.say_settings(mut app: App) {
+    if !app.menu.lives(app.settings.column) { return }
+    let words = app.settings.words.clone()
+    let (level, size) = (app.settings.chosen.level.to_u64(), app.settings.likes.size.to_u64())
+    app.menu.say(app.settings.level, app.own_word(["settings.fine", "settings.middle", "settings.fast"][level], words.levels[level]))
+    app.menu.say(app.settings.size, app.own_word(["settings.normal", "settings.large", "settings.huge"][size], words.sizes[size]))
+    if app.settings.language.number != 0 { app.menu.say(app.settings.language, app.word_or("language", []) ?? app.language()) }
+    app.say_keys()
 }
 
 fn App.say_keys(mut app: App) {
     let buttons = app.settings.keys.clone()
     for (name, button) in buttons {
-        let words = if app.settings.waits == name { app.settings.words.press.clone() } else if app.input.means.lookup_str(name) is .Some(means) { if means.keys.len() > 0 { means.keys[0].shown() } else { "" } } else { "" }
+        let words = if app.settings.waits == name { app.own_word("settings.press", app.settings.words.press) } else if app.input.means.lookup_str(name) is .Some(means) { if app.settings.of_pad { means.shown(true) } else if means.keys.len() > 0 { means.keys[0].shown() } else { "" } } else { "" }
         app.menu.say(button, words)
     }
 }
@@ -81,11 +119,18 @@ fn App.read_settings(mut app: App) {
     if std.mem.replace(mut app.settings.read, true) { return }
     app.settings.chosen = app.saved<Chosen>(SETTINGS) ?? Chosen {}
     if app.settings.chosen.level > 2 { app.settings.chosen.level = 0 }
+    app.settings.likes = app.saved<Likes>(LIKES) ?? Likes {}
+    if app.settings.likes.size > 2 { app.settings.likes.size = 0 }
+    app.settle_size()
     if app.settings.chosen.full { app.full_screen(true) }
     let names = app.hints.all.clone()
     for (name, _) in names { app.own_key(name) }
     app.settle_sound()
 }
+
+fn App.keep_likes(mut app: App) { app.save(LIKES, app.settings.likes) }
+
+fn App.settle_size(mut app: App) { app.menu.larger = SIZES[app.settings.likes.size.to_u64()]; let much = app.menu.much; app.menu.scale(much) }
 
 /// The key that the player gave to an action takes the place of the first key that the game gave to it.
 fn App.own_key(mut app: App, name: str) {
@@ -94,6 +139,12 @@ fn App.own_key(mut app: App, name: str) {
         let key = key_of(number) ?? continue
         let means = (app.input.means.lookup_str(name) ?? continue).clone()
         if means.keys.len() > 0 { means.keys[0] = key } else { means.keys.push(key) }
+        app.input.bind(name, means)
+    }
+    for (one, number) in app.settings.likes.pad.clone() {
+        if one != name { continue }
+        let means = (app.input.means.lookup_str(name) ?? continue).clone()
+        for button in OF_PAD { if button.number() == number { if means.pad.len() > 0 { means.pad[0] = button } else { means.pad.push(button) } } }
         app.input.bind(name, means)
     }
 }
@@ -122,6 +173,21 @@ fn App.change_key(mut app: App, name: str, key: Key) {
     }
 }
 
+/// The same for a button of the gamepad.
+fn App.change_button(mut app: App, name: str, button: PadButton) {
+    let means = (app.input.means.lookup_str(name) ?? return).clone()
+    let old = if means.pad.len() > 0 { means.pad[0] } else { button }
+    let given: Vec<(str, PadButton)> = [(name.clone(), button)]
+    for (other, _) in app.settings.keys { if other != name && app.input.means.lookup_str(other) is .Some(theirs) && theirs.pad.len() > 0 && theirs.pad[0] == button { given.push((other.clone(), old)) } }
+    for (one, new) in given {
+        app.settings.likes.pad.retain({ (kept: (str, u32)) -> bool => kept.0 != one })
+        app.settings.likes.pad.push((one.clone(), new.number()))
+        app.own_key(one)
+    }
+    app.keep_likes()
+    app.lay_touch()
+}
+
 /// Does what the player chose in the settings since the last turn.
 fn App.work_settings(mut app: App) {
     if !app.settings.read { return }
@@ -132,8 +198,19 @@ fn App.work_settings(mut app: App) {
         for key in KEYS {
             if !app.input.pressed(key) { continue }
             let name = std.mem.take(mut app.settings.waits)
-            if key != .Escape { app.change_key(name, key); changed = true }
+            if key != .Escape && !app.settings.of_pad { app.change_key(name, key); changed = true }
             for (one, button) in app.settings.keys.clone() { if one == name { app.menu.focus(button) } }
+            app.input.next_frame()
+            app.say_keys()
+            break
+        }
+    }
+    if app.settings.waits != "" && app.settings.of_pad {
+        for one in OF_PAD {
+            if !app.input.pad_pressed(one, 0) { continue }
+            let name = std.mem.take(mut app.settings.waits)
+            if one != .Start { app.change_button(name, one) }
+            for (other, button) in app.settings.keys.clone() { if other == name { app.menu.focus(button) } }
             app.input.next_frame()
             app.say_keys()
             break
@@ -149,9 +226,29 @@ fn App.work_settings(mut app: App) {
     if app.menu.changed(app.settings.full) { app.settings.chosen.full = app.menu.on(app.settings.full); app.full_screen(app.settings.chosen.full); changed = true }
     if app.menu.clicked(app.settings.level) {
         app.settings.chosen.level = (app.settings.chosen.level + 1) % 3
-        app.menu.say(app.settings.level, app.settings.words.levels[app.settings.chosen.level.to_u64()])
+        app.say_settings()
         app.settle_picture()
         changed = true
     }
+    if app.menu.clicked(app.settings.size) {
+        app.settings.likes.size = (app.settings.likes.size + 1) % 3
+        app.say_settings()
+        app.settle_size()
+        app.keep_likes()
+    }
+    if app.settings.subtitles.number != 0 && app.menu.changed(app.settings.subtitles) { app.settings.likes.quiet = !app.menu.on(app.settings.subtitles); app.keep_likes() }
+    if app.settings.language.number != 0 && app.menu.clicked(app.settings.language) { let all = app.all_languages(); app.speak(all[(app.languages.now + 1) % all.len()]) }
     if changed { app.save(SETTINGS, app.settings.chosen) }
 }
+
+/// The size of the words for this player: 0 is normal, 1 large, 2 very large. The settings have a button for it, and the engine keeps it for the next start.
+pub fn App.size_words(mut app: App, size: u32) {
+    app.read_settings()
+    app.settings.likes.size = std.num.min(size, 2)
+    app.settle_size()
+    app.say_settings()
+    app.keep_likes()
+}
+
+/// Whether the player can make the words larger: the game showed the settings, or has a pause menu with them.
+pub fn App.can_size_words(app: App) -> bool { app.pause.words is .Some(_) || app.menu.lives(app.settings.column) }

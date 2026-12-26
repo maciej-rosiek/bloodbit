@@ -46,8 +46,8 @@ A field in which the player writes shows Arabic letters unjoined and from left t
 
 - **Pause**: `app.pause_menu()` in `start` is all. Escape, the button Start or a small button on a phone opens it: go on, settings, start again, quit. While it is open `turn` is not called,
   tweens, particles, clips and the sounds of things stand still. Water and grass, which move by a shader, go on. `app.pause(true)` opens it from the game, `app.paused()` asks,
-  `app.start_again()` begins the game again. `bloodbit.PauseWords` has the words for another language; a line with no words is not there.
-- **Settings**: sound, the fineness of the picture, the whole screen, and the first key of each `app.action` that has keys. The player presses a key, and an action that had it gets the old one.
+  `app.start_again()` begins the game again. `bloodbit.PauseWords` has other words; a line with no words is not there. For more than one language see [people.md](people.md).
+- **Settings**: sound, the fineness of the picture, the size of the words, the language, subtitles, the whole screen, and the first key (or button of the gamepad) of each `app.action`. The player presses a key, and an action that had it gets the old one.
   All of it stays with `app.save`. They are in the pause menu; `app.settings(panel)` puts them into a menu of your own.
 - **Bags**: `let bag = menu.bag(panel, 6, 24)` is a grid of cells. `menu.give(bag, bloodbit.Goods { icon: "apple", count: 3, words: "Apple" })`, `menu.take(bag, "apple", 2)`, `menu.lay(bag, cell, goods)`
   and `menu.goods(bag, cell)`. The player drags a thing to another cell, also of another bag, or presses one cell and then the other. `menu.changed(bag)` tells it to the game.

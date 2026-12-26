@@ -12,6 +12,7 @@ const STICK = 9;
 const SEAT = 10;
 const WEB = 4;
 const SEATS = 4;
+const MOST_SPOKEN = 5;
 const PAD_BUTTONS = [0, 1, 2, 3, 9, 10, null, null, 4, 6, 7, 8, 11, 12, 13, 14, 5];
 const TRIGGERS = [[6, 4], [7, 5]];
 
@@ -167,6 +168,7 @@ export function windowCalls({ memory, canvas }) {
     let touched = false;
     let clock = { at: -1, since: 0, moved: false };
 
+    const spoken = document.querySelector("#spoken") ?? document.createElement("div");
     const maxSide = Number(canvas.dataset.maxSide) || Infinity;
     const density = () => Math.min(devicePixelRatio, MOST_DENSITY, maxSide / Math.max(canvas.clientWidth, canvas.clientHeight, 1));
     const fingers = new Map();
@@ -330,6 +332,12 @@ export function windowCalls({ memory, canvas }) {
         window_paste: (to, room) => BigInt(memory.putText(to, room, pasted)),
         window_pointer(shape) { canvas.style.cursor = POINTERS[shape] ?? POINTERS[0]; },
         window_glass(stick, buttons, length) { return layGlass(waiting, stick === 1, memory.text(buttons, length)); },
+        window_tell(text, length) {
+            const words = memory.text(text, length);
+            spoken.append(Object.assign(document.createElement("p"), { textContent: words }));
+            while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
+        },
+        window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
         window_rumble(seat, low, high, seconds) {
             navigator.getGamepads?.()[seat]?.vibrationActuator?.playEffect?.("dual-rumble", { duration: seconds * 1000, strongMagnitude: low, weakMagnitude: high }).catch(() => {});
         },

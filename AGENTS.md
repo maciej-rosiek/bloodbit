@@ -23,7 +23,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `tools/bit GAME bots 1000` plays a thousand sessions by chance on all threads, and tells crashes, turns that never end, broken promises and, when `promises` names a goal, whether and how
   fast the game was won. Each finding is a tape for `load`. Run it after a change of the rules.
 - **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
-  jump or vanish when the camera moves, actions that nothing on the window explains, menus that are cut or covered in the windows of a computer, a wide screen and a phone, late frames, and a game that
+  jump or vanish when the camera moves, actions that nothing on the window explains, words that a language does not have, words and things that some people cannot see, menus that are cut or covered in the windows of a computer, a wide screen and a phone, late frames, and a game that
   does not close or start again. It looks at the present moment and 1.5 s later, so bring the game first to the place in question:
   `tools/bit coins hold Right 1 check menus`. Each fault has the steps that show it. `resize 390 844` gives the window another size.
   A fault that is wanted gets a line in `check.txt` beside the game: the part and a name, such as `flicker water`. The test of the check is a game full of

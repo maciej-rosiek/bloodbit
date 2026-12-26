@@ -1,0 +1,53 @@
+/// Colours as people see them who do not see all of them: one man of twelve and one woman of two hundred.
+namespace bloodbit
+
+/// What an eye cannot tell: `Red` and `Green` mix up red with green, `Blue` blue with yellow.
+@derive(Copy, Eq, std.Show) pub enum Eyes { Red, Green, Blue }
+
+/// All of them, to try one after the other.
+pub const ALL_EYES: [Eyes; 3] = [.Red, .Green, .Blue]
+
+/// Eight colours that everybody can tell apart, by M. Okabe and K. Ito: orange, light blue, green, yellow, blue, red, pink and black.
+pub const FOR_ALL_EYES: [u32; 8] = [0xe69f00, 0x56b4e9, 0x009e73, 0xf0e442, 0x0072b2, 0xd55e00, 0xcc79a7, 0x000000]
+
+/// The colour as these eyes see it, by the numbers of Machado, Oliveira and Fernandes (2009) for people without one kind of cones.
+pub fn Eyes.see(eyes: Eyes, colour: geo.Colour) -> geo.Colour {
+    let c = colour.to_linear()
+    let m: [f32; 9] = match eyes {
+        .Red => [0.152286, 1.052583, -0.204868, 0.114503, 0.786281, 0.099216, -0.003882, -0.048116, 1.051998],
+        .Green => [0.367322, 0.860646, -0.227968, 0.280085, 0.672501, 0.047413, -0.011820, 0.042940, 0.968881],
+        .Blue => [1.255528, -0.076749, -0.178779, -0.078411, 0.930809, 0.147602, 0.004733, 0.691367, 0.303900],
+    }
+    geo.rgba(row_of(m, 0, c), row_of(m, 3, c), row_of(m, 6, c), c.a).to_shown()
+}
+
+fn row_of(m: [f32; 9], at: u64, c: geo.Colour) -> f32 { geo.clamp(m[at] * c.r + m[at + 1] * c.g + m[at + 2] * c.b, 0.0, 1.0) }
+
+/// How different two colours look, in the numbers of Oklab: 0 for the same, 1 for black and white. Under 0.05 a player has to look for it.
+pub fn difference(a: geo.Colour, b: geo.Colour) -> f32 { even(a).sub(even(b)).length() }
+
+/// Oklab by B. Ottosson: a space of colours in which equal steps look equal.
+fn even(colour: geo.Colour) -> geo.Vec3 {
+    let c = colour.to_linear()
+    let l = std.f32.cbrt(0.41222146 * c.r + 0.53633255 * c.g + 0.0514459929 * c.b)
+    let m = std.f32.cbrt(0.2119034982 * c.r + 0.6806995451 * c.g + 0.1073969566 * c.b)
+    let s = std.f32.cbrt(0.0883024619 * c.r + 0.2817188376 * c.g + 0.6299787005 * c.b)
+    geo.vec3(0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s)
+}
+
+/// The least difference between two of these colours for any eyes, for a test: `assert bloodbit.least_difference([red_team, blue_team]) > 0.07`.
+pub fn least_difference(colours: [u32]) -> f32 {
+    let least: f32 = 1.0
+    for i in 0..colours.len() { for k in i + 1..colours.len() {
+        let (a, b) = (geo.hex(colours[i]), geo.hex(colours[k]))
+        least = std.f32.min(least, difference(a, b))
+        for eyes in ALL_EYES { least = std.f32.min(least, difference(eyes.see(a), eyes.see(b))) }
+    } }
+    least
+}
+
+/// How well words can be read on a ground, from 1 to 21, as the WCAG of the W3C counts it. They ask for 4.5, and for 3 with large letters.
+pub fn contrast(a: geo.Colour, b: geo.Colour) -> f32 {
+    let (one, other) = (a.to_linear().brightness(), b.to_linear().brightness())
+    (std.f32.max(one, other) + 0.05) / (std.f32.min(one, other) + 0.05)
+}

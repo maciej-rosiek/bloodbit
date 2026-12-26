@@ -106,6 +106,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
 | Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
 | Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
+| Words in many languages from a file, with the forms of words for numbers; a change while the game runs; larger words, subtitles with an arrow to the side of the sound, buttons of the gamepad in the settings; a check for missing words, words that do not fit, pale words and colours that some eyes cannot tell apart; a screen reader in the browser | (own code) | `app.languages`, `app.tell`, `app.subtitle`, `tools/bit GAME check words colours`, `examples/coins`, [people.md](people.md) |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -203,8 +204,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - a step on many threads.
 - **Behaviour of characters**: states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does.
 - **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
-- **Games for all people** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): menus that a screen reader speaks, larger words, colours that everybody can tell apart, subtitles, other keys.
-- **More languages** ([#37](https://github.com/maciej-rosiek/bloodbit/issues/37)): a table of words for each language, and a check that finds missing words and words that do not fit. The letters are part of #25.
+- **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
 - **More than one view** ([#45](https://github.com/maciej-rosiek/bloodbit/issues/45)): split screen, a small map, mirrors, a view as a picture, and cameras that follow, shake, avoid walls and blend.
 - **Levels from parts** ([#46](https://github.com/maciej-rosiek/bloodbit/issues/46)): curves for roads and fences, cut and extruded shapes, kits that snap, reusable things with variants, levels from Blender, Tiled and LDtk.
