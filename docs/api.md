@@ -164,7 +164,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 
 The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to 4.
 
-- `input.way()` is where the player wants to go: W, A, S, D, the arrows, the left stick and the cross in one. x is right, y is forward (-z of the scene).
+- `input.way()` is where the player wants to go: W, A, S, D, the arrows, the left stick and the cross in one. x is right, y is forward (-z of the scene). It is for walking, while the key is down. For one step with each press ask `input.pressed(.Right)` or an action.
 - What the player can do: `app.action("jump", "Jump", keys: [.Space], pad: [.South])` in `start`, then `input.did("jump")` (began now) and `input.does("jump")` (goes on). The window shows
   "Space Jump", or "A Jump" when the player has a gamepad, a click there does the same, and a phone gets a button for it. Without `pad` it takes the first button that is free. `mouse: [.Left]` is possible too.
   `app.hints(true, way: "Walk", at: .Bottom)` says where the hints stand and what `input.way()` does, `app.hints(false)` hides them and the buttons of a phone while a menu is open.

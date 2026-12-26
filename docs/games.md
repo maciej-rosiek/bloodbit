@@ -79,6 +79,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/macie
   sun has its own. A light that comes too late has no shadow.
 - `start` and `turn` cannot read files, because traits in Blood are pure. `app.texture(path)` tells the engine to read a
   picture before the next frame, and `app.sound(path)` a sound (Ogg Vorbis or WAV). Paths count from the folder where the game starts.
+- Files of your own go into the folder `assets` beside `game`: `pack` and `web` take all of it into the finished game, and `app.content("levels")` finds `assets/levels.toml`.
 - `app.bytes(path)` gives the bytes of a file of your own, `.None` until the engine has read it. In `start` they are there at once: the engine runs `start` a second time.
 - Weapons, levels, prices: a text file and `app.content("weapons")`, no reader of your own. [`docs/content.md`](content.md) has it on one page, `examples/golf` uses it.
 - Many large meshes of your own in one frame: `shapes` says how many, `shape(number)` makes one on any thread, and `shaped` gets them all, still before the picture.
