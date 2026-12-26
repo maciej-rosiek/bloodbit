@@ -1,0 +1,93 @@
+namespace bloodbit
+
+/// A game that sells a hat and gems, with its saves and a stand-in for the shop.
+fn a_seller(place: str, saves: str) -> App needs { engine.Os } {
+    let app = some_app()
+    app.files.bytes.insert("assets/offers.toml", std.bytes.of_str("[golden_hat]\ntitle = \"Golden hat\"\n\n[gems]\ntitle = \"100 gems\"\nagain = true\n"))
+    app.saves = Saves.read("$place/$saves.save")
+    app.deeds.shop = "a folder"
+    app.offers("offers")
+    app
+}
+
+fn a_shop(place: str) -> window.Shop needs { std.sys.Fs, window.Sdl } {
+    no_folder(place)
+    std.sys.Fs.make_dir_all("$place/shop") ?? {}
+    std.sys.Fs.write("$place/shop/offers.txt", std.bytes.of_str("golden_hat 2,99 €\ngems 0,99 €\n")) ?? {}
+    window.open_shop("$place/shop", "").0
+}
+
+test "a player buys a hat once and gems many times, and all of it stays" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, window.Sdl } {
+        let shop = a_shop(".cache/test/offers_bought")
+        let app = a_seller(".cache/test/offers_bought", "one")
+        assert !app.buy("golden_hat")
+        app.trade_and_save(shop)
+        assert app.price("golden_hat") == "2,99 €" && app.wares()[1].price == "0,99 €"
+        assert app.buy("golden_hat") && app.wares()[0].waits && !app.owns("golden_hat")
+        app.trade_and_save(shop)
+        assert app.owns("golden_hat") && !app.wares()[0].waits && !app.buy("golden_hat")
+        for _ in 0..2 { assert app.buy("gems"); app.trade_and_save(shop); app.trade_and_save(shop) }
+        assert app.collect("gems") == 2 && app.collect("gems") == 0
+        app.trade_and_save(shop)
+        let later = a_seller(".cache/test/offers_bought", "one")
+        assert later.owns("golden_hat") && later.collect("gems") == 0
+    }
+}
+
+test "a crash before or after the saves loses no sale and counts none twice" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, window.Sdl } {
+        let shop = a_shop(".cache/test/offers_crashed")
+        // The game ends after the player paid, and before it heard of it.
+        assert shop.buy("gems")
+        let app = a_seller(".cache/test/offers_crashed", "two")
+        app.trade_and_save(shop)
+        assert app.collect("gems") == 1
+        app.trade_and_save(shop)
+        // The game ends between the saves and the answer: the shop tells the sale again.
+        assert shop.buy("gems")
+        for sale in shop.sales() { app.count_sale(sale) }
+        app.saves.write()
+        let later = a_seller(".cache/test/offers_crashed", "two")
+        assert shop.sales().len() == 1
+        later.trade_and_save(shop)
+        assert later.collect("gems") == 1 && shop.sales().len() == 0
+    }
+}
+
+test "saves that cannot be written leave the sale with the shop" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, window.Sdl } {
+        let shop = a_shop(".cache/test/offers_blocked")
+        std.sys.Fs.write(".cache/test/offers_blocked/file", [])?
+        let app = a_seller(".cache/test/offers_blocked", "one")
+        app.saves.path = ".cache/test/offers_blocked/file/one.save"
+        assert shop.buy("golden_hat")
+        app.trade_and_save(shop)
+        assert shop.sales().len() == 1
+    }
+}
+
+test "a new phone gets back what stays, and no gems" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, window.Sdl } {
+        let shop = a_shop(".cache/test/offers_restored")
+        let old = a_seller(".cache/test/offers_restored", "old")
+        old.trade_and_save(shop)
+        assert old.buy("golden_hat") && old.buy("gems")
+        old.trade_and_save(shop)
+        let fresh = a_seller(".cache/test/offers_restored", "fresh")
+        fresh.trade_and_save(shop)
+        assert !fresh.owns("golden_hat") && fresh.restores()
+        fresh.restore_bought()
+        fresh.trade_and_save(shop)
+        assert fresh.owns("golden_hat") && fresh.collect("gems") == 0
+    }
+}
+
+test "without a shop nothing is for sale, and a wrong name is a fault" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = a_seller(".cache/test/offers_shopless", "none")
+        app.deeds.shop = ""
+        assert !app.buy("golden_hat") && !app.restores() && app.price("gems") == ""
+        assert !app.buy("golden_hut") && app.faults[0].contains("did you mean \"golden_hat\"?")
+    }
+}

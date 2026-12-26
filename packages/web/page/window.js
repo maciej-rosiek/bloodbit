@@ -381,6 +381,12 @@ export function windowCalls({ memory, canvas }) {
         window_shop_score: () => 0,
         window_shop_keep: () => 0,
         window_shop_kept: () => 0n,
+        window_shop_sell() {},
+        window_shop_price: () => 0n,
+        window_shop_buy: () => 0,
+        window_shop_restore() {},
+        window_shop_sale: () => 0n,
+        window_shop_settle() {},
         window_change(how) {
             if (how === 1) canvas.requestFullscreen?.().catch(() => {});
             if (how === 2 && document.fullscreenElement) document.exitFullscreen();

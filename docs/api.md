@@ -31,6 +31,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - The whole game as a text file, with scene, camera and bodies: `app.save_game("quick", me)` and `app.load_game("quick", mut me)`, with `@derive(papers.Kept)` on the struct of the game: [saving](saving.md).
 - Achievements from `assets/awards.toml` with `app.awards("awards")`: `app.award("first")`, `app.awarded("first")`, `app.standings()` for a menu. Statistics `app.count("coins")` and `app.counted("coins")`, best results `app.score("round", 43232, true)` and `app.best("round")`.
   The shop gets them, and `app.shop()` is its name. `Window.reports` is the address for reports after a crash, and `app.reports.words` its words: [release to players](shipping.md).
+- Things for money from `assets/offers.toml` with `app.offers("offers")`: `app.wares()` for a menu, `app.price("gems")`, `app.buy("golden_hat")`, `app.owns("golden_hat")`, `app.collect("gems")`, `app.restore_bought()`: [things for money](shipping.md#things-for-money).
 
 ## Levels, timers and signals
 

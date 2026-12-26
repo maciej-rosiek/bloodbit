@@ -2,7 +2,7 @@
 namespace bloodbit
 
 /// All that the game saved lies in one file: these bytes, a sum of the rest, and the rest.
-struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [] }
+struct Saves { kept: std.Map<str, Vec<u8>> = std.Map.new(), path: str = "", changed: bool = false, games: std.Map<str, str> = std.Map.new(), fresh: Vec<str> = [], cloud: Vec<str> = [], safe: bool = true }
 
 const SAVE_MARK: str = "bloodbit save 1\n"
 
@@ -128,13 +128,17 @@ fn Saves.read_games(mut saves: Saves) needs { std.sys.Fs } {
     for name in names { let bytes = std.sys.Fs.read(saves.game_file(name)) ?? continue; let _ = saves.games.insert(name.clone(), std.text.from_utf8(bytes) ?? continue) }
 }
 
-fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } {
+fn put_file(path: str, bytes: [u8]) needs { std.sys.Fs, std.sys.Stdio } { let _ = wrote(path, bytes) }
+
+/// False when the file could not be written.
+fn wrote(path: str, bytes: [u8]) -> bool needs { std.sys.Fs, std.sys.Stdio } {
     try {
         if std.os.target() is .Wasm { std.sys.Fs.write(path, bytes.to_vec())? } else {
             if !there(folder_of(path)) { std.sys.Fs.make_dir_all(folder_of(path))? }
             std.sys.Fs.write_atomic(path, bytes)?
         }
-    } catch { std.sys.IoError { path, kind } => std.sys.Stdio.eprintln("The game cannot save into `$path`: $kind") }
+        true
+    } catch { std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("The game cannot save into `$path`: $kind"); false } }
 }
 
 fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
@@ -147,7 +151,7 @@ fn Saves.write(mut saves: Saves) needs { std.sys.Fs, std.sys.Stdio } {
     if !saves.cloud.contains("") { saves.cloud.push("") }
     let number = number_of(number_in_saves(saves.kept) + 1)
     let _ = saves.kept.put(NUMBER.clone(), move number)
-    put_file(saves.path, saves.whole())
+    saves.safe = wrote(saves.path, saves.whole())
 }
 
 /// How often the saves were written. The saves of the cloud take the place of those of the computer when they have a higher number.

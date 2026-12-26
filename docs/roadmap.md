@@ -131,6 +131,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | More than one view in a frame: split screen, a small map, what a camera sees as a texture for materials and menus, mirrors and portals; cameras that follow, look ahead, stay before walls, hold more players, shake and change softly | `setViewport`, `Reflector`, `WebGLRenderTarget` | `Scene.split`, `inset`, `film`, `mirror`, `portal`, `bloodbit.Follow`, `examples/tag`, [cameras.md](cameras.md) |
 | Levels from parts: curves for roads, fences and things that move along them; extruded and turned outlines; shapes cut out of shapes; kits on a grid from a plan in letters; copies of things, kinds that are like others; lamps, cameras and facts from Blender; levels from Tiled and LDtk | `CatmullRomCurve3`, `ExtrudeGeometry`, `LatheGeometry`, `TubeGeometry` | [building.md](building.md), [lane](../examples/lane/lane.blood) |
 | Achievements, statistics, best scores and saves in the cloud of Steam, with a folder as a stand-in for tests; after a crash the player can send the tape, which plays the fault again; signed programs; upload to itch.io and Steam of only what changed | (none) | [docs/shipping.md](shipping.md), `App.award`, `Window.reports`, `tools/bit ship`, `examples/coins` |
+| Things for money through the App Store: prices, buy, restore, a sale that a crash cannot lose or count twice, with a folder as a stand-in for tests | (none) | `app.offers`, [things for money](shipping.md#things-for-money), `examples/bazaar` |
 | A world as data: lasting names, saves of only the differences, places that sleep, values that change with the hours, events that wait for all who listen, layers of packs, and `tools/bit` says who changed what and when | none | the package `records`, [records](records.md), [homes](../examples/homes/homes.blood) |
 | Orders as plain data: ask for the price and the reason first, do one or a whole row, undo and redo; a world in even steps on another thread, from a pause to 64 times as fast, with the same end at each speed; `tools/bit` asks, does and runs years as a table | none | the package `orders`, [orders](orders.md), [hamlet](../examples/hamlet/hamlet.blood), `app.beside` |
 | Build tools: a plan half clear at the pointer that says what fits and why not, rows along a road, areas, free outlines, curves, copies, snap and turn, with a mouse, a gamepad or fingers; marks on the ground that keep their width; maps of values that add up or flow, in colours on the ground with a legend | none | the packages `plans` and `spread`, [build tools](plans.md), [knoll](../examples/knoll/knoll.blood) |
@@ -322,7 +323,7 @@ Optional packages:
 
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
 - **Online services** ([#57](https://github.com/maciej-rosiek/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.
-- **Live games** ([#58](https://github.com/maciej-rosiek/bloodbit/issues/58)): statistics, remote settings, experiments, purchases.
+- **Live games** ([#58](https://github.com/maciej-rosiek/bloodbit/issues/58)): statistics, remote settings, experiments. Purchases go through the App Store; those of Steam, subscriptions and a check by a server are open.
 
 ## Next for tarn
 

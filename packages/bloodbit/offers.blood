@@ -1,0 +1,131 @@
+/// What a player buys for money in the shop that sold the game: `assets/offers.toml` names it, the shop has its price. The game keeps what was bought.
+namespace bloodbit
+
+/// Something for sale in `assets/offers.toml`, under the name that it has in the shop too: `[golden_hat]`. One with `again` can be bought many times, such as 100 gems; all others belong to the player for ever.
+@derive(Content) pub struct Offer { pub title: str, pub about: str = "", pub again: bool = false }
+
+/// How an offer stands, for a list in a menu. Without a `price` the shop does not sell it now. `waits`: the player bought it, and the shop has not said yes yet.
+@derive(std.Show) pub struct Ware { pub name: str, pub title: str, pub about: str, pub price: str, pub owned: bool, pub waits: bool }
+
+/// What stays when the game ends. `seen` are the sales that count already: a shop tells a sale again when the game ended before it could answer.
+@derive(bind.Pack) struct Bought { owned: Vec<str> = [], left: std.Map<str, u64> = std.Map.new(), seen: Vec<str> = [] }
+
+enum Errand { Open, Buy(str), Restore }
+
+struct Offers {
+    list: Book<Offer> = Book<Offer> {}
+    file: str = ""
+    bought: Bought = Bought {}
+    read: bool = false
+    prices: std.Map<str, str> = std.Map.new()
+    waits: Vec<str> = []
+    errands: Vec<Errand> = []
+    /// Sales for which the shop gets its answer, as soon as the saves have them.
+    counted: Vec<str> = []
+}
+
+const BOUGHT: str = "bloodbit.bought"
+const MOST_SEEN: u64 = 200
+
+/// Reads what the game sells, in `start`: `app.offers("offers")` takes `assets/offers.toml`.
+pub fn App.offers(mut app: App, name: str) {
+    app.offers.file = asset(name, "toml")
+    app.offers.list = app.content(name)
+    app.offers.errands.push(.Open)
+}
+
+fn App.read_bought(mut app: App) {
+    if app.offers.read { return }
+    app.offers.read = true
+    app.offers.bought = app.saved<Bought>(BOUGHT) ?? Bought {}
+}
+
+/// All offers with their prices, for a menu.
+pub fn App.wares(mut app: App) -> Vec<Ware> {
+    app.read_bought()
+    let made: Vec<Ware> = []
+    for i in 0..app.offers.list.names.len() {
+        let (name, one) = (app.offers.list.names[i].clone(), app.offers.list.all[i].clone())
+        made.push(Ware { title: app.own_word("offer.$name", one.title), about: app.own_word("offer.${name}_about", one.about), price: app.price(name), owned: app.offers.bought.owned.contains(name), waits: app.offers.waits.contains(name), name })
+    }
+    made
+}
+
+/// The price in the money of the player, such as "1,99 €". Empty as long as the shop does not sell it.
+pub fn App.price(app: App, name: str) -> str { app.offers.prices.get(name) ?? "" }
+
+/// Whether the player bought it.
+pub fn App.owns(mut app: App, name: str) -> bool { app.read_bought(); app.offers.bought.owned.contains(name) }
+
+/// Opens the question of the shop: `app.buy("golden_hat")`. The answer comes later, in `app.owns` or `app.collect`. False when the shop does not sell it, or the player has it.
+pub fn App.buy(mut app: App, name: str) -> bool {
+    if !app.offers.list.names.contains(name) {
+        let best = papers.near_name(name, app.offers.list.names)
+        app.fault("there is no offer \"$name\" in ${app.offers.file}${if best == "" { "" } else { ": did you mean \"$best\"?" }}")
+        return false
+    }
+    if app.price(name) == "" || app.owns(name) || app.offers.waits.contains(name) { return false }
+    app.offers.waits.push(name.clone())
+    app.offers.errands.push(.Buy(name.clone()))
+    true
+}
+
+/// How many of an offer with `again` were bought since the last call. Keep what they give with `app.save` in the same turn, then nothing is lost and nothing counts twice.
+pub fn App.collect(mut app: App, name: str) -> u64 {
+    app.read_bought()
+    let left = app.offers.bought.left.get(name) ?? 0
+    if left == 0 { return 0 }
+    let _ = app.offers.bought.left.insert(name.clone(), 0)
+    app.save(BOUGHT, app.offers.bought)
+    left
+}
+
+/// Asks the shop what this player bought before, for a new phone. The pause menu has a button for it when the game sells something that stays.
+pub fn App.restore_bought(mut app: App) { app.offers.errands.push(.Restore) }
+
+/// Whether the pause menu needs "Restore purchases". Apple wants it.
+fn App.restores(app: App) -> bool {
+    if app.deeds.shop == "" { return false }
+    for one in app.offers.list.all { if !one.again { return true } }
+    false
+}
+
+fn App.count_sale(mut app: App, sale: window.Sale) {
+    app.read_bought()
+    let done = match sale { .Bought { name, .. } => name.clone(), .Restored(name) => name.clone(), .Failed { name, .. } => name.clone(), .Waits(_) => "" }
+    app.offers.waits.retain({ (one: str) -> bool => one != done })
+    match sale {
+        .Bought { name, id } => {
+            app.offers.counted.push(id.clone())
+            if app.offers.bought.seen.contains(id) { return }
+            app.offers.bought.seen.push(id.clone())
+            if app.offers.bought.seen.len() > MOST_SEEN { let _ = app.offers.bought.seen.remove(0) ?? "" }
+            if (app.offers.list.get(name) ?? Offer { title: "" }).again { let _ = app.offers.bought.left.insert(name.clone(), (app.offers.bought.left.get(name) ?? 0) + 1) } else if !app.offers.bought.owned.contains(name) { app.offers.bought.owned.push(name.clone()) }
+            app.save(BOUGHT, app.offers.bought)
+        }
+        .Restored(name) => {
+            if app.offers.bought.owned.contains(name) || (app.offers.list.get(name) ?? Offer { title: "", again: true }).again { return }
+            app.offers.bought.owned.push(name.clone())
+            app.save(BOUGHT, app.offers.bought)
+        }
+        .Failed { name, why } => { if why != "" { app.tell_player(app.own_word("offer.$name", (app.offers.list.get(name) ?? Offer { title: "" }).title), why) } }
+        .Waits(name) => { if !app.offers.waits.contains(name) { app.offers.waits.push(name.clone()) } }
+    }
+}
+
+/// Talks with the shop once in a turn, and writes the saves. The shop hears that a sale has arrived only when the saves have it.
+fn App.trade_and_save(mut app: App, shop: window.Shop) needs { std.sys.Fs, std.sys.Stdio, window.Sdl } {
+    if app.offers.file != "" && shop.there() {
+        for errand in std.mem.take(mut app.offers.errands) {
+            match errand {
+                .Open => shop.sell(app.offers.list.names),
+                .Buy(name) => { if !shop.buy(name) { app.count_sale(.Failed { name: name.clone(), why: "" }) } }
+                .Restore => { for sale in shop.restore() { app.count_sale(sale) } }
+            }
+        }
+        for name in app.offers.list.names { if app.price(name) == "" { let price = shop.price(name); if price != "" { let _ = app.offers.prices.insert(name.clone(), price) } } }
+        for sale in shop.sales() { app.count_sale(sale) }
+    }
+    app.saves.write()
+    for id in std.mem.take(mut app.offers.counted) { if app.saves.safe && app.saves.path != "" { shop.settle(id) } }
+}

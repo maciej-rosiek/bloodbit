@@ -172,3 +172,11 @@ void window_shop_close(void) {
     SDL_UnloadObject(steam.library);
     memset(&steam, 0, sizeof steam);
 }
+
+/* Purchases of Steam are not here yet. */
+void window_shop_sell(const uint8_t* names, uint64_t length) { (void)names, (void)length; }
+uint64_t window_shop_price(const uint8_t* name, uint64_t length, uint8_t* to, uint64_t room) { (void)name, (void)length, (void)to, (void)room; return 0; }
+int32_t window_shop_buy(const uint8_t* name, uint64_t length) { (void)name, (void)length; return 0; }
+void window_shop_restore(void) {}
+uint64_t window_shop_sale(uint8_t* to, uint64_t room) { (void)to, (void)room; return 0; }
+void window_shop_settle(const uint8_t* id, uint64_t length) { (void)id, (void)length; }

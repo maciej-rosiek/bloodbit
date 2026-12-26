@@ -49,6 +49,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Chance** (random, dice, shuffle, seed, procedural, noise, roguelike): `app.chance`, `geo.Noise`, `geo.chance_at`, [land.blood of tarn](../examples/tarn/land.blood)
 - **Numbers and levels in text files** (data, config, balance, toml, tuning, hot reload): `app.content`, see [content.md](content.md), [golf](../examples/golf/golf.blood)
 - **High score and achievements** (score, best, leaderboard, trophy, statistics): `app.save("best", ..)`, `app.score`, `app.award`, see [shipping.md](shipping.md), [coins](../examples/coins/coins.blood)
+- **Things for money** (purchase, in-app purchase, buy, price, restore, store, unlock, premium): `app.offers`, `app.buy`, `app.owns`, see [shipping.md](shipping.md#things-for-money), [bazaar](../examples/bazaar/bazaar.blood)
 - **Save and checkpoint** (load, continue, persist, savegame, respawn, slot): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
 - **A world that remembers** (persistent, open world, chest stays open, differences, mods): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
 

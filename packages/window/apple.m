@@ -1,6 +1,8 @@
-/* Game Center and iCloud, in place of the library of Steam in shop.c. Only Objective-C reaches these parts of iOS, so this is not Blood.
-   `BloodbitShop` in Info.plist says what the profile of the app allows: `tools/bit pack NAME ios` writes it. Without it nothing here asks the player for anything. */
+/* Game Center, iCloud and purchases, in place of the library of Steam in shop.c. Only Objective-C reaches these parts of iOS, so this is not Blood.
+   `BloodbitShop` in Info.plist says what the profile of the app allows: `tools/bit pack NAME ios` writes it. Without it there is no Game Center and no iCloud. Purchases need no such right.
+   StoreKit 1, because StoreKit 2 has no Objective-C. */
 #import <GameKit/GameKit.h>
+#import <StoreKit/StoreKit.h>
 #import <UIKit/UIKit.h>
 #include <stdint.h>
 #include <string.h>
@@ -63,14 +65,13 @@ static void meet_cloud(void) {
     [NSNotificationCenter.defaultCenter removeObserver:ear];
 }
 
-/* 2: the shop of Apple is there. 0: the app may use none of it. */
+/* 2: the shop of Apple is there. */
 int32_t window_shop_open(const uint8_t* path, uint64_t length) {
     (void)path, (void)length;
     @autoreleasepool {
         NSArray* wished = [NSBundle.mainBundle objectForInfoDictionaryKey:@"BloodbitShop"];
-        if (![wished isKindOfClass:NSArray.class]) return 0;
+        if (![wished isKindOfClass:NSArray.class]) return 2;
         games = [wished containsObject:@"games"], cloud = [wished containsObject:@"cloud"];
-        if (!games && !cloud) return 0;
         awards = [NSMutableSet new], scores = [NSMutableDictionary new];
         if (cloud) meet_cloud();
         if (games) GKLocalPlayer.localPlayer.authenticateHandler = ^(UIViewController* ask, NSError* error) {
@@ -94,16 +95,16 @@ void window_shop_turn(void) {
 
 int32_t window_shop_award(const uint8_t* name, uint64_t length) {
     @autoreleasepool { if (games) [awards addObject:word_of(name, length)]; }
-    return games;
+    return 1;
 }
 
 /* Game Center has no statistics. The game keeps them, and their achievements come by `window_shop_award`. */
-int32_t window_shop_count(const uint8_t* name, uint64_t length, double value) { (void)name, (void)length, (void)value; return games; }
+int32_t window_shop_count(const uint8_t* name, uint64_t length, double value) { (void)name, (void)length, (void)value; return 1; }
 
 /* App Store Connect says for each leaderboard whether less is better. */
 int32_t window_shop_score(const uint8_t* name, uint64_t length, int32_t points, uint32_t low) {
     @autoreleasepool {
-        if (!games) return 0;
+        if (!games) return 1;
         NSString* board = word_of(name, length);
         NSNumber* old = scores[board];
         if (!old || (low ? points < old.intValue : points > old.intValue)) scores[board] = @(points);
@@ -113,7 +114,7 @@ int32_t window_shop_score(const uint8_t* name, uint64_t length, int32_t points, 
 
 /* iCloud keeps up to one megabyte for a game. */
 int32_t window_shop_keep(const uint8_t* name, uint64_t length, const uint8_t* bytes, uint64_t count) {
-    if (!cloud) return 0;
+    if (!cloud) return 1;
     if (count > 1000000) { NSLog(@"a save of %llu bytes is too large for iCloud, which takes one megabyte", count); return 1; }
     @autoreleasepool {
         [NSUbiquitousKeyValueStore.defaultStore setData:[NSData dataWithBytes:bytes length:count] forKey:word_of(name, length)];
@@ -131,4 +132,146 @@ uint64_t window_shop_kept(const uint8_t* name, uint64_t length, uint8_t* to, uin
     }
 }
 
-void window_shop_close(void) { @autoreleasepool { send_waiting(); } }
+/* Purchases. The game reads what happened as lines: "bought NAME ID", "restored NAME", "failed NAME WHY", "waits NAME".
+   All of it is on the main thread, as the game is. */
+static NSMutableArray<NSString*>* news;
+static NSMutableDictionary<NSString*, SKProduct*>* goods;
+static NSMutableDictionary<NSString*, SKPaymentTransaction*>* open_sales;
+static NSSet<NSString*>* names_wished;
+
+@interface Seller : NSObject <SKProductsRequestDelegate, SKPaymentTransactionObserver>
+@property SKProductsRequest* question;
+@end
+
+@implementation Seller
+- (void)ask {
+    if (self.question || names_wished.count == 0) return;
+    self.question = [[SKProductsRequest alloc] initWithProductIdentifiers:names_wished];
+    self.question.delegate = self;
+    [self.question start];
+}
+
+- (void)productsRequest:(SKProductsRequest*)request didReceiveResponse:(SKProductsResponse*)response {
+    (void)request;
+    NSArray<SKProduct*>* found = response.products;
+    NSArray<NSString*>* unknown = response.invalidProductIdentifiers;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (SKProduct* one in found) goods[one.productIdentifier] = one;
+        if (unknown.count > 0) NSLog(@"the App Store does not sell: %@", [unknown componentsJoinedByString:@", "]);
+        self.question = nil;
+    });
+}
+
+/* Without a network: again in half a minute. */
+- (void)request:(SKRequest*)request didFailWithError:(NSError*)error {
+    (void)request;
+    NSString* why = error.localizedDescription;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"no prices from the App Store: %@", why);
+        self.question = nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 30 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (goods.count == 0) [self ask]; });
+    });
+}
+
+- (void)paymentQueue:(SKPaymentQueue*)queue updatedTransactions:(NSArray<SKPaymentTransaction*>*)all {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        for (SKPaymentTransaction* one in all) {
+            NSString* name = one.payment.productIdentifier;
+            switch (one.transactionState) {
+                case SKPaymentTransactionStatePurchased:
+                    if (!one.transactionIdentifier) break;
+                    open_sales[one.transactionIdentifier] = one;
+                    [news addObject:[NSString stringWithFormat:@"bought %@ %@", name, one.transactionIdentifier]];
+                    break;
+                case SKPaymentTransactionStateRestored:
+                    [news addObject:[@"restored " stringByAppendingString:name]];
+                    [queue finishTransaction:one];
+                    break;
+                case SKPaymentTransactionStateFailed: {
+                    bool changed_mind = [one.error.domain isEqualToString:SKErrorDomain] && one.error.code == SKErrorPaymentCancelled;
+                    [news addObject:[NSString stringWithFormat:@"failed %@ %@", name, changed_mind ? @"" : one.error.localizedDescription ?: @""]];
+                    [queue finishTransaction:one];
+                    break;
+                }
+                case SKPaymentTransactionStateDeferred: [news addObject:[@"waits " stringByAppendingString:name]]; break;
+                case SKPaymentTransactionStatePurchasing: break;
+            }
+        }
+    });
+}
+
+- (void)paymentQueue:(SKPaymentQueue*)queue restoreCompletedTransactionsFailedWithError:(NSError*)error {
+    (void)queue;
+    NSLog(@"the App Store did not restore purchases: %@", error.localizedDescription);
+}
+@end
+
+static Seller* seller;
+
+/* The names of all offers, one in a line. A game that starts again asks once more, and that changes nothing. */
+void window_shop_sell(const uint8_t* names, uint64_t length) {
+    @autoreleasepool {
+        names_wished = [NSSet setWithArray:[word_of(names, length) componentsSeparatedByString:@"\n"]];
+        if (!seller) {
+            news = [NSMutableArray new], goods = [NSMutableDictionary new], open_sales = [NSMutableDictionary new];
+            seller = [Seller new];
+            [SKPaymentQueue.defaultQueue addTransactionObserver:seller];
+        }
+        if (goods.count == 0) [seller ask];
+    }
+}
+
+static uint64_t text_to(NSString* text, uint8_t* to, uint64_t room) {
+    NSData* data = [text dataUsingEncoding:NSUTF8StringEncoding];
+    uint64_t length = data.length < room ? data.length : room;
+    memcpy(to, data.bytes, length);
+    return length;
+}
+
+uint64_t window_shop_price(const uint8_t* name, uint64_t length, uint8_t* to, uint64_t room) {
+    @autoreleasepool {
+        SKProduct* one = goods[word_of(name, length)];
+        if (!one || !SKPaymentQueue.canMakePayments) return 0;
+        NSNumberFormatter* money = [NSNumberFormatter new];
+        money.numberStyle = NSNumberFormatterCurrencyStyle;
+        money.locale = one.priceLocale;
+        return text_to([money stringFromNumber:one.price] ?: @"", to, room);
+    }
+}
+
+int32_t window_shop_buy(const uint8_t* name, uint64_t length) {
+    @autoreleasepool {
+        SKProduct* one = goods[word_of(name, length)];
+        if (!one || !SKPaymentQueue.canMakePayments) return 0;
+        [SKPaymentQueue.defaultQueue addPayment:[SKPayment paymentWithProduct:one]];
+        return 1;
+    }
+}
+
+void window_shop_restore(void) { @autoreleasepool { if (seller) [SKPaymentQueue.defaultQueue restoreCompletedTransactions]; } }
+
+uint64_t window_shop_sale(uint8_t* to, uint64_t room) {
+    if (news.count == 0) return 0;
+    @autoreleasepool {
+        NSString* line = news[0];
+        [news removeObjectAtIndex:0];
+        return text_to(line, to, room);
+    }
+}
+
+/* Until this call the App Store tells the sale again at each start. */
+void window_shop_settle(const uint8_t* id, uint64_t length) {
+    @autoreleasepool {
+        NSString* key = word_of(id, length);
+        if (!open_sales[key]) return;
+        [SKPaymentQueue.defaultQueue finishTransaction:open_sales[key]];
+        [open_sales removeObjectForKey:key];
+    }
+}
+
+void window_shop_close(void) {
+    @autoreleasepool {
+        if (seller) [SKPaymentQueue.defaultQueue removeTransactionObserver:seller];
+        send_waiting();
+    }
+}

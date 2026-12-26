@@ -6,6 +6,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 | --- | --- |
 | A finished game | `tools/bit pack coins`, on Windows `tools\bloodbit.ps1 bit pack coins`, for browsers `tools/bit web coins` |
 | Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
+| Things for money, on the iPhone | `app.offers("offers")`, `app.buy("golden_hat")`, `app.owns("golden_hat")` |
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
 | Signed programs | `SIGN=...` for `pack` |
@@ -63,6 +64,34 @@ On an iPhone the same calls reach the shop of Apple, and the game stays as it is
 
 **Tried:** the simulator with these rights and without an account. **Not tried:** a player who is signed in, and two devices.
 
+## Things for money
+
+Only the App Store sells for a game now. `examples/bazaar` sells a golden hat. `assets/offers.toml` names what there is, with the product IDs of App Store Connect in `[ ]`:
+
+```toml
+[golden_hat]
+title = "Golden hat"
+about = "The hero wears it for ever"
+
+[gems]
+title = "100 gems"
+again = true
+```
+
+- `app.offers("offers")` in `start` reads the file. `app.wares()` is the list for a menu: title, words, price, owned, and whether the shop still thinks. `app.price("gems")` is in the money of the player, and empty as long as the shop does not sell it, so show the button only with a price.
+- `app.buy("golden_hat")` opens the question of the shop. The game goes on, and the answer comes in a later turn: `app.owns("golden_hat")` is true from then on, also after a new start.
+- With `again` it can be bought many times. `app.collect("gems")` says how many came since the last call: `gems += 100 * app.collect("gems")`, and keep `gems` with `app.save` in the same turn.
+- **A crash loses no sale.** The shop hears that a sale has arrived only when it is in the saves on the disk; until then it tells it again, and the game counts it once.
+- Who changes their mind sees nothing. When the shop refuses, its reason shows at the top of the picture. A child may have to wait for the yes of a parent: `waits` in `app.wares()`.
+- The pause menu has "Restore purchases" when something stays with the player, because Apple asks for it. A game with a menu of its own calls `app.restore_bought()`. Things with `again` do not come back.
+- Other languages: `[de.offer]` with `golden_hat = "..."` and `golden_hat_about = "..."`, and `[de.pause]` with `restore`.
+
+**On the iPhone:** make each thing in App Store Connect under In-App Purchases, "Consumable" for `again` and "Non-Consumable" for all others. The ID of the game needs no further right. Apple wants a signed contract for paid apps before it tells any price.
+
+**For tests** `BLOODBIT_SHOP=folder` sells what stands in `folder/offers.txt`, one in a line: `golden_hat 2,99 €`. `bought.txt` and `settled.txt` have the sales, and those that the game took.
+
+**Not here:** subscriptions, money back (the game keeps the thing), and a server that checks the sale. **Tried:** the whole way with the folder, and in the simulator the App Store answers that it does not sell the hat. **Not tried:** the sandbox of Apple and a true purchase; there was no account.
+
 ## Reports after a crash
 
 With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
@@ -109,4 +138,4 @@ The app says that it collects nothing (`tools/mobile/PrivacyInfo.xcprivacy`). A 
 
 ## Not tried
 
-This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, with TestFlight, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.
+This was built from the documents of the shops, with a stand-in for the library of Steam and for `butler`. Nobody has yet tried it with a real game on Steam, with a real upload, with TestFlight, with a purchase, or with a real certificate of Apple or Microsoft. Epic, GOG and consoles are not in it.
