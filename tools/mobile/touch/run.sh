@@ -14,7 +14,8 @@ cp "$here/project.yml" "$here/Touch.swift" .
 xcodegen/bin/xcodegen generate --quiet
 status=0
 began=$(date "+%Y-%m-%d %H:%M:%S")
-TEST_RUNNER_PICTURES="$pictures" xcodebuild test -quiet -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build || status=1
+TEST_RUNNER_PICTURES="$pictures" xcodebuild test -project Touch.xcodeproj -scheme Touch -destination "id=$device" -derivedDataPath build >"$pictures/touch.txt" 2>&1 || status=1
+[ "$status" = 0 ] || grep -E 'error:|t = .*(Failure|Assertion)|Unable to|TEST FAILED' "$pictures/touch.txt" | sort -u | head -20
 expect() {
     found=$(swift "$here/words.swift" "$pictures/$1.png") || found=
     echo "$1: $found"
