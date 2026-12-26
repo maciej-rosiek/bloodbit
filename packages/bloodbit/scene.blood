@@ -71,6 +71,8 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     /// Its colour, and what `Scene.tint` lays over it, as numbers of light.
     colour: geo.Colour = geo.Colour.WHITE
     tint: geo.Colour = geo.Colour.WHITE
+    /// What `Scene.give_node` gave it.
+    given: geo.Vec4 = geo.Vec4.ZERO
     what: What = What.Group
     /// The geometry and the material that this node gives back when it is removed.
     own: Option<(Geometry, Material)> = Option.None
@@ -174,6 +176,8 @@ pub struct Scene {
     spares: std.Map<u32, Vec<stage.Mesh>> = std.Map.new()
     skins: Vec<Skin> = []
     skin_places: Places = Places {}
+    /// Shaders that no material has yet.
+    later_shaders: Vec<str> = []
     textures: Vec<Pixels> = []
     /// The textures that got other pixels since the last frame.
     repainted: Vec<u32> = []
@@ -362,6 +366,9 @@ fn Scene.bone_material(mut me: Scene, standard: Standard) -> Material { me.skin(
 /// A material with a look of your own, written in the shading language of Godot.
 pub fn Scene.shader(mut me: Scene, text: str) -> Material { me.skin(Skin { text: text.clone() }) }
 
+/// Names a shader in `start` that the game gives to `Scene.shader` only later. A page and a finished game have only the shaders that are known after `start`.
+pub fn Scene.shader_later(mut me: Scene, text: str) { if !me.later_shaders.contains(text) { me.later_shaders.push(text.clone()) } }
+
 /// The material gets the numbers and pictures of `standard`. All things with this material change.
 pub fn Scene.change(mut me: Scene, material: Material, standard: Standard) {
     if !me.has(.Material, me.skin_places.has(material.index, material.age), "change") { return }
@@ -503,6 +510,14 @@ pub fn Scene.tint(mut me: Scene, node: Node, colour: u32, energy: f32 = 1.0) {
     for child in me.entries[i].children.clone() { me.tint(child, colour, energy) }
 }
 
+/// Four numbers of this node only. A shader of the game reads them in `vertex()` as `INSTANCE_CUSTOM`, so a thousand things with one material can differ. A model or a group gives them to all shapes in it.
+pub fn Scene.give_node(mut me: Scene, node: Node, numbers: geo.Vec4) {
+    let at = me.mine(node, "give_node")
+    me.entries[at].given = numbers
+    me.touch(at)
+    for child in me.entries[at].children.clone() { me.give_node(child, numbers) }
+}
+
 pub fn Scene.set_material(mut me: Scene, node: Node, material: Material) {
     if me.entries[me.mine(node, "set_material")].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.touch(node.index.to_u64()) }
 }
@@ -523,6 +538,41 @@ pub fn Scene.numbers_of(me: Scene, material: Material, name: str) -> Vec<f32> {
     for (known, numbers) in me.skins[material.index.to_u64()].numbers { if known == name { return numbers.clone() } }
     []
 }
+
+/// The same numbers and pictures with another look: `scene.shader_of(old, text)`. Names that the new text does not have are left out.
+pub fn Scene.shader_of(mut me: Scene, material: Material, text: str) -> Material {
+    if !me.skin_places.has(material.index, material.age) { return me.shader(text) }
+    let old = me.skins[material.index.to_u64()].clone()
+    me.skin(Skin { text: text.clone(), numbers: move old.numbers, pictures: move old.pictures, order: old.order })
+}
+
+/// The texts that the look of a material can have: that of now, and for a material from a file or with `Standard` also the one that it gets when its pictures come.
+pub fn Scene.texts_of(me: Scene, material: Material) -> Vec<str> {
+    let texts: Vec<str> = [me.text_of(material)]
+    if !me.skin_places.has(material.index, material.age) { return texts }
+    let one = me.skins[material.index.to_u64()]
+    if one.standard is .Some(standard) { texts.push(Standard { picture: Texture { index: 0, age: 0 }, ..standard }.text(one.bones)) }
+    texts
+}
+
+/// Gives a material another look and lets it keep its numbers and pictures.
+pub fn Scene.set_shader(mut me: Scene, material: Material, text: str) {
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "set_shader") { return }
+    let at = material.index.to_u64()
+    me.skins[at].text = text.clone()
+    me.skins[at].standard = .None
+    me.skins[at].version += 1
+}
+
+/// The material gets all numbers and pictures that another one has now. Names that its shader does not have do nothing.
+pub fn Scene.give_like(mut me: Scene, material: Material, like: Material) {
+    if !me.has(.Material, me.skin_places.has(material.index, material.age), "give_like") || !me.has(.Material, me.skin_places.has(like.index, like.age), "give_like") { return }
+    for (name, numbers) in me.skins[like.index.to_u64()].numbers.clone() { if me.numbers_of(material, name) != numbers { me.give(material, name, numbers) } }
+    for (name, texture) in me.skins[like.index.to_u64()].pictures.clone() { if me.picture_of(material, name) != texture { me.give_texture(material, name, texture) } }
+}
+
+/// The text of the look of a material, also of one that `App.material` or a model made.
+pub fn Scene.text_of(me: Scene, material: Material) -> str { if me.skin_places.has(material.index, material.age) { me.skins[material.index.to_u64()].text.clone() } else { "" } }
 
 /// A picture of a material that `App.material` or `Scene.material` made: "picture", "bumps", "orm" or "glow". `Texture.NONE` when it has none, or when its file is not read yet.
 pub fn Scene.picture_of(me: Scene, material: Material, name: str) -> Texture {

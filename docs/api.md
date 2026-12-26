@@ -74,9 +74,12 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Look: `scene.show(node, false)`, `scene.shown`, `scene.paint(node, 0xff0000)` (its colour), `scene.tint(node, 0xffffff, 2.0)` (times the colour, also of all below it), `scene.cast_shadow(node, false)`, `scene.set_material`, `scene.set_geometry`, `scene.reshape` (new triangles for a
   geometry), `scene.change` (new values for a material).
   `scene.material_of(node)` is the material that a shape has now, `scene.picture_of(material, "picture")` its picture and `scene.numbers_of(material, "colour")` its colour: give them to a shader of your own to dress models from anywhere (`examples/mayor/walls.blood`).
+  `scene.text_of(material)` is the text of its shader and `scene.texts_of(material)` also the one that it gets when its pictures come. `scene.shader_of(material, text)` makes another look with the same numbers and pictures, `scene.set_shader(material, text)` changes the look itself, and `scene.give_like(new, old)` brings the numbers and pictures over again.
 - Filters of the whole picture with a shader of your own: `scene.filters.push(.{ shader: "vec3 paint(vec2 at) { return picture(at).bgr; }", values: [1.0] })`, see [packages](packages.md#filters).
 - Shaders: `scene.shader(text)` is a material from a shader in the language of Godot. `scene.give(material, "speed", [2.0])` and
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers, and `scene.repaint(texture, bytes)` gives it others, also in every frame.
+  `uniform vec4 places[8];` is an array: `scene.give(material, "places", numbers)` with four numbers for each. `ivec4` and `mat4` have arrays too. `scene.give_node(node, geo.vec4(..))` gives four numbers to one node; the shader reads them in `vertex()` as `INSTANCE_CUSTOM`.
+  A page and a finished game have only the shaders that are known after `start`. Name a later one there: `scene.shader_later(text)`; `tools/bit GAME` says which ones are missing.
   `render_mode stands_still` says that a corner stays in its place in the world, however `vertex()` comes to it: then motion blur does not smear it when the node is used for another place.
 - For moving lights on Vulkan and WebGPU, put up to 256 extra point lights in `app.scene.sampled_lights`. For example,
   `app.scene.sampled_lights.push(bloodbit.Light { at: .{ y: 3.0 }, energy: 5.0 })`. Each uses world-space `at`, `colour`, `energy`, `reach` and `shadow`.
@@ -150,7 +153,8 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   has the names. A mouth that speaks sets it in every turn with 0 seconds.
 - A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`. `blast: place, hard: 6.0` throws the limbs away from an explosion, each with a push of its own.
   `space.push(doll.part(app.scene, "head"), hard, at)` hits a limb. `me.walker.at = scene.rise(doll, mut me.space)` ends it, and the next clip takes over softly.
-- Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
+- Things that fall down and burn: the package `wreck`, see [wreck.md](wreck.md).
+- Particles: `scene.particles(at: ..)` with the labels of `Particles` (`upright: true` keeps the top of a picture up, for flames), `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
   `meets: .Ends`, `.Rests` or `.Bounces` lets them stop, lie or bounce where they come to the shapes of the scene, `then: node, then_count: 8` starts particles of another node where one ends, `shape: geometry` makes them
   leaves or shells with light and shadow, and `force: Force { at, reach, pull, turn }` (and `force_too`) pulls, pushes or whirls them. All of this works in every browser too. The way is known at the birth: shapes that move
   later do not count, shapes on bones and entities never do. `examples/forge` has all of it.

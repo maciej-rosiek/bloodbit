@@ -1,0 +1,265 @@
+/// The steps of `tools/bit browser FOLDER STEP...`: a hand that plays the page through the events of the browser, as a person does.
+namespace bit
+
+/// What the hand does. Times are turns of the game, so that a slow computer changes nothing.
+enum Deed {
+    Wait(u64)
+    Again
+    Keys { names: Vec<str>, down: bool, up: bool, turns: u64 }
+    Mouse(f64, f64)
+    Click { x: f64, y: f64, right: bool }
+    Drag { x: f64, y: f64, to_x: f64, to_y: f64, right: bool }
+    Wheel(f64)
+    Type(Vec<str>)
+    Message(str)
+    Pad { buttons: Vec<u64>, turns: u64 }
+    /// The numbers of the axes or the button of a trigger, with their values.
+    Lean { code: str, back: str, turns: u64 }
+    Resize { width: u64, height: u64, phone: bool }
+    Look(str)
+}
+
+const HANDS_STEPS: str = "wait 2 | turns 5 | again | hold Up+Right 1.5 | press Space | down W | up W | mouse X Y | click X Y [right] | drag X Y X2 Y2 [right] | wheel 3 | type words | message words | pad South [for 1] | stick left X Y [for 1] | trigger right 1 [for 1] | resize WIDTH HEIGHT [phone] | look [as NAME]"
+const DEEDS: [str; 18] = ["wait", "turns", "again", "hold", "press", "down", "up", "mouse", "click", "drag", "wheel", "type", "message", "pad", "stick", "trigger", "resize", "look"]
+
+/// The code and the key of the events of a browser.
+const PAGE_KEYS: [(str, str, str); 32] = [
+    ("space", "Space", " "), ("escape", "Escape", "Escape"), ("tab", "Tab", "Tab"), ("backspace", "Backspace", "Backspace"), ("enter", "Enter", "Enter"), ("delete", "Delete", "Delete"),
+    ("left", "ArrowLeft", "ArrowLeft"), ("up", "ArrowUp", "ArrowUp"), ("right", "ArrowRight", "ArrowRight"), ("down", "ArrowDown", "ArrowDown"), ("pageup", "PageUp", "PageUp"), ("pagedown", "PageDown", "PageDown"),
+    ("shift", "ShiftLeft", "Shift"), ("control", "ControlLeft", "Control"), ("alt", "AltLeft", "Alt"), ("home", "Home", "Home"), ("end", "End", "End"), ("insert", "Insert", "Insert"),
+    ("f1", "F1", "F1"), ("f2", "F2", "F2"), ("f3", "F3", "F3"), ("f4", "F4", "F4"), ("f5", "F5", "F5"), ("f6", "F6", "F6"), ("f7", "F7", "F7"), ("f8", "F8", "F8"), ("f9", "F9", "F9"), ("f10", "F10", "F10"), ("f11", "F11", "F11"), ("f12", "F12", "F12"),
+    ("plus", "Equal", "+"), ("minus", "Minus", "-")
+]
+
+/// The numbers of the buttons of a standard gamepad in a browser.
+const PAGE_PAD: [(str, u64); 15] = [
+    ("south", 0), ("east", 1), ("west", 2), ("north", 3), ("leftshoulder", 4), ("rightshoulder", 5), ("back", 8), ("start", 9), ("leftstick", 10), ("rightstick", 11), ("up", 12), ("down", 13), ("left", 14), ("right", 15), ("guide", 16)
+]
+
+fn page_key(name: str) -> (str, str) fails { Trouble } {
+    let small = lower(name)
+    if small.len() == 1 {
+        let one = small.byte(0)
+        if one >= 97 && one <= 122 { return ("Key${upper(small)}", small) }
+        if one >= 48 && one <= 57 { return ("Digit$small", small) }
+    }
+    for (known, code, key) in PAGE_KEYS { if known == small { return (code.clone(), key.clone()) } }
+    fail Trouble { message: "no key `$name`: a letter, a digit, Space, Enter, Escape, Tab, Shift, Control, Alt, Left, Right, Up, Down, PageUp, PageDown, Delete, Backspace, F1 to F12" }
+}
+
+/// The words of the steps, one after another.
+struct Script { words: Vec<str>, at: u64 = 0, step: str = "" }
+
+fn Script.more(me: Script) -> bool { me.at < me.words.len() }
+fn Script.takes(mut me: Script, word: str) -> bool { let yes = me.more() && me.words[me.at] == word; if yes { me.at += 1 }; yes }
+fn Script.word(mut me: Script, what: str) -> str fails { Trouble } {
+    if !me.more() { fail Trouble { message: "`${me.step}` needs $what" } }
+    me.at += 1
+    me.words[me.at - 1].clone()
+}
+fn Script.number(mut me: Script, what: str) -> f64 fails { Trouble } { let word = me.word(what)?; std.num.parse_f64(word) ?? fail Trouble { message: "`${me.step}` needs $what, not `$word`" } }
+fn Script.counts(me: Script) -> bool { me.more() && (try { let _ = std.num.parse_f64(me.words[me.at])?; true } catch { _ => false }) }
+fn Script.place(mut me: Script) -> (f64, f64) fails { Trouble } { (me.number("x and y in points of the window, as `tools/bit GAME see` tells them; a page does not know the words of its buttons")?, me.number("x and y in points of the window")?) }
+fn Script.long(mut me: Script, usual: f64) -> u64 fails { Trouble } { turns_in(if me.takes("for") || me.counts() { me.number("seconds")? } else { usual }) }
+fn Script.rest(mut me: Script) -> Vec<str> { let found: Vec<str> = []; while me.more() && !DEEDS.to_vec().contains(me.words[me.at]) { found.push(me.words[me.at].clone()); me.at += 1 }; found }
+
+fn turns_in(seconds: f64) -> u64 { std.num.max(std.f64.round(std.f64.max(seconds, 0.0) * 60.0).to_u64(), 1) }
+
+/// Reads all steps before the browser opens, so that a wrong word costs no time.
+fn deeds_in(words: [str]) -> Vec<Deed> fails { Trouble } {
+    let me = Script { words: [] }
+    for line in words {
+        if line.trim().starts_with("#") { continue }
+        for word in line.split(" ") { let end = if word.ends_with(",") { word.len() - 1 } else { word.len() }; if end > 0 { me.words.push(word[0..end].clone()) } }
+    }
+    let deeds: Vec<Deed> = []
+    while me.more() {
+        me.step = me.word("")?
+        deeds.push(match me.step {
+            "wait" => .Wait(if me.counts() { turns_in(me.number("seconds")?) } else { 60 }),
+            "turns" => .Wait(me.number("a count of turns of 1/60 s")?.to_u64()),
+            "again" => .Again,
+            "hold" | "press" | "down" | "up" => {
+                let names = [name.clone() for name in me.word("keys, such as Up+Right")?.split("+")]
+                for name in names { let _ = page_key(name)? }
+                let turns = if me.step == "hold" { me.long(1.0)? } else { 1 }
+                .Keys { names: move names, down: me.step != "up", up: me.step != "down", turns }
+            }
+            "mouse" => { let (x, y) = me.place()?; .Mouse(x, y) }
+            "click" => { let (x, y) = me.place()?; .Click { x, y, right: me.takes("right") } }
+            "drag" => { let (x, y) = me.place()?; let (to_x, to_y) = me.place()?; .Drag { x, y, to_x, to_y, right: me.takes("right") } }
+            "wheel" => .Wheel(me.number("steps, more than 0 goes nearer")?),
+            "type" => .Type(me.rest()),
+            "message" => .Message(std.text.join(me.rest(), " ")),
+            "pad" => {
+                let buttons: Vec<u64> = []
+                for name in me.word("a button of the gamepad, such as South")?.split("+") {
+                    let found: Option<u64> = .None
+                    for (known, number) in PAGE_PAD { if known == lower(name) { found = .Some(number) } }
+                    buttons.push(found ?? fail Trouble { message: "no button `$name` of a gamepad: ${std.text.join([one.0.clone() for one in PAGE_PAD], ", ")}" })
+                }
+                .Pad { buttons: move buttons, turns: me.long(0.0)? }
+            }
+            "stick" => {
+                let first = if me.right()? { 2u64 } else { 0 }
+                let (x, y) = (me.number("x to the right, from -1 to 1")?, me.number("y away from the player, from -1 to 1")?)
+                .Lean { code: "pad.axes[$first] = $x; pad.axes[${first + 1}] = ${0.0 - y};", back: "pad.axes[$first] = pad.axes[${first + 1}] = 0;", turns: me.long(1.0)? }
+            }
+            "trigger" => {
+                let button = if me.right()? { 7u64 } else { 6 }
+                let much = me.number("how far, from 0 to 1")?
+                .Lean { code: "pad.buttons[$button] = { pressed: true, value: $much };", back: "pad.buttons[$button] = { pressed: false, value: 0 };", turns: me.long(1.0)? }
+            }
+            "resize" => {
+                let (width, height) = (me.number("a width and a height from 16 to 8192")?, me.number("a width and a height from 16 to 8192")?)
+                if width < 16.0 || height < 16.0 || width > 8192.0 || height > 8192.0 { fail Trouble { message: "`resize` needs a width and a height from 16 to 8192" } }
+                .Resize { width: width.to_u64(), height: height.to_u64(), phone: me.takes("phone") }
+            }
+            "look" => .Look(if me.takes("as") { me.word("a name")? } else { "" }),
+            _ => fail Trouble { message: "a page has no step `${me.step}`; it has: $HANDS_STEPS" }
+        })
+    }
+    deeds
+}
+
+fn Script.right(mut me: Script) -> bool fails { Trouble } { match lower(me.word("left or right")?) { "left" => false, "right" => true, _ => fail Trouble { message: "`${me.step}` needs `left` or `right`" } } }
+
+/// A gamepad that only the page sees.
+const FALSE_PAD: str = "globalThis.falsePad ??= (() => { const pad = { mapping: 'standard', axes: [0, 0, 0, 0], buttons: Array.from({ length: 17 }, () => ({ pressed: false, value: 0 })) }; navigator.getGamepads = () => [pad]; return pad; })();"
+
+/// The hand on the page: where the mouse is, and which keys that change others are held.
+struct Hand { x: f64 = 0.0, y: f64 = 0.0, held: u32 = 0, pictures: u64 = 0 }
+
+fn Talk.turns(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher) -> u64 needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } { std.num.parse_u64(me.value(socket, "globalThis.turns ?? 0")?) ?? 0 }
+
+fn Talk.wait_turns(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, count: u64) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let last = me.turns(socket, stop)?
+    let goal = last + count
+    let moved = std.sys.Clock.now()
+    while last < goal {
+        let now = me.turns(socket, stop)?
+        if now != last { last = now; moved = std.sys.Clock.now() }
+        let state = me.state(socket)?
+        if state != "running" { fail Trouble { message: "the game is $state in turn $now${if me.errors.len() > 0 { ": ${me.errors[0]}" } else { "" }}" } }
+        if std.sys.Clock.now() - moved > LONGEST_GAME / 4 { fail Trouble { message: "the game hangs in turn $now" } }
+        if std.sys.Signals.try_recv(stop)? is .Some(_) { fail Trouble { message: "stopped" } }
+        if now < goal { std.sys.Clock.sleep(std.time.millis(4)) }
+    }
+}
+
+fn Talk.key(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut hand: Hand, name: str, down: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let (code, key) = page_key(name)?
+    let bit = match key { "Alt" => 1u32, "Control" => 2, "Shift" => 8, _ => 0 }
+    hand.held = if down { hand.held | bit } else { hand.held & ~bit }
+    let _ = me.ask(socket, "Input.dispatchKeyEvent", "{\"type\":\"${if down { "rawKeyDown" } else { "keyUp" }}\",\"code\":\"$code\",\"key\":${in_json(key)},\"modifiers\":${hand.held}}")?
+}
+
+/// `held` are the buttons that are down after it.
+fn Talk.mouse(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut hand: Hand, kind: str, x: f64, y: f64, button: str, held: u32) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    hand.x = x
+    hand.y = y
+    let (left, top) = pair_of(me.value(socket, "(({ left, top }) => `$${left},$${top}`)(document.querySelector('canvas').getBoundingClientRect())")?)?
+    let wheel = if kind == "mouseWheel" { ",\"deltaX\":0,\"deltaY\":$button" } else { ",\"button\":\"$button\",\"clickCount\":${if kind == "mouseMoved" { 0u32 } else { 1 }}" }
+    let _ = me.ask(socket, "Input.dispatchMouseEvent", "{\"type\":\"$kind\",\"x\":${left + x},\"y\":${top + y},\"buttons\":$held,\"modifiers\":${hand.held}$wheel}")?
+}
+
+/// The page gets the size of its game, so that all of it can be seen and touched.
+fn Talk.fit(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let (width, height) = pair_of(me.value(socket, "(({ clientWidth, clientHeight }) => `$${clientWidth},$${clientHeight}`)(document.querySelector('canvas'))")?)?
+    me.shape(socket, stop, width.to_u64(), height.to_u64(), false)?
+    let _ = me.ask(socket, "Emulation.setFocusEmulationEnabled", "{\"enabled\":true}")?
+}
+
+fn Talk.shape(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, width: u64, height: u64, phone: bool) needs { std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let _ = me.ask(socket, "Emulation.setDeviceMetricsOverride", "{\"width\":$width,\"height\":$height,\"deviceScaleFactor\":1,\"mobile\":$phone}")?
+    if phone { let _ = me.ask(socket, "Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")? }
+}
+
+fn Talk.do_all(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, deeds: [Deed]) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    let hand = Hand {}
+    me.until(socket, "running", std.sys.Clock.now(), stop)?
+    me.fit(socket, stop)?
+    for deed in deeds { me.do_one(socket, stop, mut hand, deed)? }
+    me.wait_turns(socket, stop, 1)?
+}
+
+fn Talk.do_one(mut me: Talk, socket: std.os.Fd, stop: std.sys.SignalWatcher, mut hand: Hand, deed: Deed) needs { std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Stdio, std.sys.Signals } fails { Trouble, std.sys.IoError } {
+    match deed {
+        .Wait(count) => me.wait_turns(socket, stop, count)?,
+        .Again => {
+            let _ = me.value(socket, "document.documentElement.dataset.state = 'loading'")?
+            let _ = me.ask(socket, "Page.reload")?
+            std.sys.Clock.sleep(std.time.millis(200))
+            me.until(socket, "running", std.sys.Clock.now(), stop)?
+            me.fit(socket, stop)?
+        }
+        .Keys { names, down, up, turns } => {
+            if down { for name in names { me.key(socket, stop, mut hand, name, true)? } }
+            if down && up { me.wait_turns(socket, stop, turns)? }
+            if up { for name in names { me.key(socket, stop, mut hand, name, false)? } }
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Mouse(x, y) => { me.mouse(socket, stop, mut hand, "mouseMoved", x, y, "none", 0)?; me.wait_turns(socket, stop, 1)? }
+        .Click { x, y, right } => {
+            let (button, held) = if right { ("right", 2u32) } else { ("left", 1u32) }
+            me.mouse(socket, stop, mut hand, "mouseMoved", x, y, "none", 0)?
+            me.wait_turns(socket, stop, 1)?
+            me.mouse(socket, stop, mut hand, "mousePressed", x, y, button, held)?
+            me.wait_turns(socket, stop, 1)?
+            me.mouse(socket, stop, mut hand, "mouseReleased", x, y, button, 0)?
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Drag { x, y, to_x, to_y, right } => {
+            let (button, held) = if right { ("right", 2u32) } else { ("left", 1u32) }
+            me.mouse(socket, stop, mut hand, "mouseMoved", x, y, "none", 0)?
+            me.wait_turns(socket, stop, 1)?
+            me.mouse(socket, stop, mut hand, "mousePressed", x, y, button, held)?
+            for i in 1u64..9 { let part = i.to_f64() / 8.0; me.wait_turns(socket, stop, 1)?; me.mouse(socket, stop, mut hand, "mouseMoved", x + (to_x - x) * part, y + (to_y - y) * part, button, held)? }
+            me.wait_turns(socket, stop, 1)?
+            me.mouse(socket, stop, mut hand, "mouseReleased", to_x, to_y, button, 0)?
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Wheel(steps) => {
+            let (x, y) = (hand.x, hand.y)
+            for _ in 0..std.f64.round(std.f64.abs(steps)).to_u64() { me.mouse(socket, stop, mut hand, "mouseWheel", x, y, if steps > 0.0 { "-100" } else { "100" }, 0)? }
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Type(words) => {
+            let all = std.text.join(words.clone(), " ")
+            let at: u64 = 0
+            while at < all.len() {
+                let end = at + 1
+                while all.floor_char_boundary(end) != end { end += 1 }
+                for kind in ["rawKeyDown", "keyUp"] { let _ = me.ask(socket, "Input.dispatchKeyEvent", "{\"type\":\"$kind\",\"key\":${in_json(all[at..end])}}")? }
+                at = end
+            }
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Message(words) => { let _ = me.value(socket, "bloodbit.send(${in_json(words)})")?; me.wait_turns(socket, stop, 1)? }
+        .Pad { buttons, turns } => {
+            for pressed in [true, false] {
+                let code = FALSE_PAD.clone()
+                for one in buttons { code.push("falsePad.buttons[$one] = { pressed: $pressed, value: ${if pressed { 1u32 } else { 0 }} };") }
+                let _ = me.value(socket, code)?
+                me.wait_turns(socket, stop, if pressed { turns } else { 1 })?
+            }
+        }
+        .Lean { code, back, turns } => {
+            let _ = me.value(socket, "$FALSE_PAD { const pad = falsePad; $code }")?
+            me.wait_turns(socket, stop, turns)?
+            let _ = me.value(socket, "{ const pad = falsePad; $back }")?
+            me.wait_turns(socket, stop, 1)?
+        }
+        .Resize { width, height, phone } => {
+            let _ = me.value(socket, "Object.assign(document.querySelector('canvas').style, { flex: '', width: '', height: '' }).cssText")?
+            me.shape(socket, stop, width, height, phone)?
+            me.wait_turns(socket, stop, 3)?
+        }
+        .Look(name) => {
+            hand.pictures += 1
+            let path = if name.contains("/") { name.clone() } else { std.sys.Fs.make_dir_all("dist/browser")?; "dist/browser/${if name == "" { "${hand.pictures}" } else { name.clone() }}.png" }
+            keep_picture(path, text_in(me.ask(socket, "Page.captureScreenshot", "{\"format\":\"png\"}")?, ["data"]))?
+            say("picture $path in turn ${me.turns(socket, stop)?}")
+        }
+    }
+}

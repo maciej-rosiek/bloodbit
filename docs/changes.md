@@ -10,6 +10,14 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- The package `wreck` lets any model fall down and burn: walls end at a plane that sinks, towers fall over, fire goes to the neighbours, and rubble stays. See [wreck.md](wreck.md) and [ember](../examples/ember/ember.blood).
+- A shader that a game makes after its start works on the desktop, and a page does not have it. `tools/bit GAME` tells it at once and with `check shaders`, `app.scene.shader_later(text)` names it in `start`, and a page without it leaves the thing out and goes on. It stopped before.
+- `tools/bit browser mayor click 98 435 wait 3 look as hit` plays a page with the steps of `tools/bit GAME`, also with a gamepad and at the size of a phone.
+- Shaders take arrays of numbers: `uniform vec4 places[8];`, given flat with `scene.give(material, "places", numbers)`. `ivec4` and `mat4` work too, and other types say what to do.
+- `scene.give_node(node, numbers)` gives four numbers to one node, and its shader reads them in `vertex()` as `INSTANCE_CUSTOM`.
+- `Scene.text_of`, `Scene.shader_of`, `Scene.set_shader`, `Scene.texts_of` and `Scene.give_like` read the look of a material and make another one from it.
+- `Particles.upright` shows pictures with their top up, for flames. The others begin with a turn by chance, as before.
+- `Scene.stretch_to` on a node with particles does not bend their ways any more.
 - [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models: a rich city by a river, seen without perspective, with a radio for the day and one for the night. A meteor, an earthquake, a tornado and a fire break it: walls fall floor by floor, towers fall over, and the land gets pits and cracks.
 - `Scene.shake` moves a flat camera by a part of what it sees. It turned it before, and far above a city the picture jumped by a hundred metres.
 - `Survey { flat: true, step: 1.26, sides: 4 }` looks down as the city games of old: no depth, a step of the wheel at once, and Q and E to the next side.

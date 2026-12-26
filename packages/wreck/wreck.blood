@@ -1,0 +1,359 @@
+/// Houses, towers and other things that fall down and burn. In a game: a field `wreck: wreck.Wreck`, and in `fn parts` the line `call.part(mut me.wreck, mut app)`.
+namespace wreck
+
+/// The clouds of the part: `app.scene.burst(me.wreck.cloud(.Dust), 20)` after a move of that node makes some of one anywhere.
+@derive(Copy, Eq, std.Show) pub enum Cloud { Flame, Smoke, Dust, Bits }
+
+const LAMPS: u64 = 6
+const FAR: f32 = 1000000.0
+
+/// How a thing falls. It sinks into its own dust; a blow throws the upper part of a tower over, in a way over the ground; fire leaves a black ruin; the earth takes it with all that is left.
+@derive(Copy, std.Show, papers.Kept) pub enum Fall { Sinks, Thrown(geo.Vec2), Burns, Swallowed }
+
+/// `rim` goes from the top down to `end`. `upper` is the part of a tower that falls over.
+@derive(Copy, papers.Kept) struct Falling { node: bloodbit.Node, how: Fall, room: geo.Aabb, end: f32, lasts: f32, seconds: f32 = 0.0, burnt: f32 = 0.0, at: geo.Vec3 = geo.Vec3.ZERO, down: geo.Vec3 = geo.Vec3.ZERO, upper: bloodbit.Node = bloodbit.Node.NONE, stood: geo.Vec3 = geo.Vec3.ZERO, turn: geo.Quat = geo.Quat.IDENTITY }
+
+/// The broken look of a material, made from the text that it had.
+@derive(papers.Kept) struct Twin { old: bloodbit.Material, new: bloodbit.Material, text: str }
+
+@derive(Copy, papers.Kept) struct Fire { node: bloodbit.Node, room: geo.Aabb, seconds: f32 = 0.0 }
+
+/// What lies where a thing stood.
+@derive(papers.Kept) struct Ruin { node: bloodbit.Node, heaps: Vec<bloodbit.Node> = [] }
+
+/// Smoke that goes on at a place for some seconds.
+@derive(Copy, papers.Kept) struct Smoulder { at: geo.Vec3, wide: f32, left: f32 }
+
+/// `Wreck.of(size)` makes one whose clouds and pieces fit a size.
+@derive(papers.Kept) pub struct Wreck {
+    /// The size of a large piece in metres: 1 for a house as large as in life, 0.1 for a toy, 10 for a town that is seen from the sky.
+    pub size: f32 = 1.0
+    /// Fire goes from what burns to what `Wreck.fuel` named when the gap is smaller than so many metres. With 0 it stays where it is.
+    pub reach: f32 = 0.0
+    /// How probable it is that it goes to one such neighbour in a second.
+    pub chance: f32 = 0.08
+    /// So many seconds after it began to burn a thing falls. With 0 it burns until `Wreck.quench`.
+    pub lasts: f32 = 14.0
+    /// How much a tower shakes the camera when it hits the ground.
+    pub shakes: f32 = 0.35
+    /// How bright the first six fires light what stands round them. A game with days gives less at noon.
+    pub light: f32 = 1.0
+    /// Models of rubble that lie on a ruin, one of them by chance on each part of it. They stay hidden themselves. Without any the part makes heaps of its own.
+    pub rubble: Vec<bloodbit.Node> = []
+    /// The looks of the clouds. A game that has pictures of flames and smoke puts them here in its `start`.
+    pub flame: bloodbit.Particles
+    pub smoke: bloodbit.Particles
+    pub dust: bloodbit.Particles
+    pub bits: bloodbit.Particles
+    /// What caught fire, and what came to the ground, in this turn. For sounds and points.
+    pub lit: Vec<bloodbit.Node> = []
+    pub fell: Vec<bloodbit.Node> = []
+    twins: Vec<Twin> = []
+    fuels: Vec<Fire> = []
+    fires: Vec<Fire> = []
+    falling: Vec<Falling> = []
+    ruins: Vec<Ruin> = []
+    smoulders: Vec<Smoulder> = []
+    clouds: Vec<bloodbit.Node> = []
+    lamps: Vec<bloodbit.Node> = []
+    luck: geo.Chance
+}
+
+/// The part for pieces of this size, with round soft clouds. Change its fields as you like.
+pub fn Wreck.of(size: f32 = 1.0, seed: i32 = 5) -> Wreck {
+    let fast = std.f32.sqrt(size)
+    Wreck {
+        size, luck: geo.Chance.new(seed)
+        flame: bloodbit.Particles { life: 0.9, speed: 1.9 * fast, angle: 0.25, pull: .{ y: 0.8 * fast }, size: 1.5 * size, size_end: 0.5 * size, colour: 0xffc060, colour_end: 0xff3808, energy: 2.2, alpha: 0.55, add: true }
+        smoke: bloodbit.Particles { life: 5.0, speed: 2.2 * fast, angle: 0.35, drag: 0.3, pull: .{ x: 0.5 * fast, y: 0.5 * fast }, size: 0.9 * size, size_end: 3.4 * size, colour: 0x3a3430, colour_end: 0x6a6460, alpha: 0.5, spin: 0.3 }
+        dust: bloodbit.Particles { life: 3.2, speed: 4.7 * fast, angle: 1.45, drag: 1.7, pull: .{ y: 0.25 * fast }, size: 0.9 * size, size_end: 3.0 * size, colour: 0xd8c4a4, colour_end: 0xc8bba8, alpha: 0.5, spin: 0.3 }
+        bits: bloodbit.Particles { life: 1.2 + 0.4 * fast, speed: 5.5 * fast, differ: 0.6, angle: 1.1, pull: .{ y: -9.0 }, size: 0.13 * size, size_end: 0.11 * size, colour: 0x9a8c7e, colour_end: 0x6e645a, alpha_end: 1.0, spin: 9.0 }
+    }
+}
+
+/// Call it in `start` for each kind of thing that can fall or burn. It makes the broken look of all its materials, and a page has only the shaders of `start`.
+pub fn Wreck.prepare(mut me: Wreck, mut scene: bloodbit.Scene, node: bloodbit.Node) {
+    let old = scene.material_of(node)
+    if old != bloodbit.Material.NONE { let _ = me.twin(mut scene, old) }
+    for child in scene.children(node) { me.prepare(mut scene, child) }
+}
+
+fn Wreck.twin(mut me: Wreck, mut scene: bloodbit.Scene, old: bloodbit.Material) -> Option<bloodbit.Material> {
+    for one in me.twins { if one.old == old || one.new == old { return .Some(one.new) } }
+    let text = scene.text_of(old)
+    let broken = breakable(text)
+    if broken == text || text.contains("sampler2D bones") { return .None }
+    let new = scene.shader_of(old, broken)
+    for one in scene.texts_of(old) { scene.shader_later(breakable(one)) }
+    scene.give(new, "wreck_size", [me.size])
+    me.twins.push(Twin { old, new, text })
+    .Some(new)
+}
+
+fn Wreck.dress(mut me: Wreck, mut scene: bloodbit.Scene, node: bloodbit.Node) {
+    let old = scene.material_of(node)
+    if old != bloodbit.Material.NONE { if me.twin(mut scene, old) is .Some(new) { if new != old { scene.set_material(node, new) } } }
+    for child in scene.children(node) { me.dress(mut scene, child) }
+}
+
+/// Fire can go to this thing, when `reach` is not 0. It stands still from now on.
+pub fn Wreck.fuel(mut me: Wreck, scene: bloodbit.Scene, node: bloodbit.Node) { if !me.fuels.any({ (one: Fire) -> bool => one.node == node }) { me.fuels.push(Fire { node, room: scene.room(node) }) } }
+
+pub fn Wreck.burns(me: Wreck, node: bloodbit.Node) -> bool { me.fires.any({ (one: Fire) -> bool => one.node == node }) }
+/// It falls just now.
+pub fn Wreck.falls(me: Wreck, node: bloodbit.Node) -> bool { me.falling.any({ (one: Falling) -> bool => one.node == node }) }
+/// It fell, and what is left still lies there.
+pub fn Wreck.ruined(me: Wreck, node: bloodbit.Node) -> bool { me.ruins.any({ (one: Ruin) -> bool => one.node == node }) }
+pub fn Wreck.fires(me: Wreck) -> u64 { me.fires.len() }
+
+/// Flames, smoke, soot and light, from now until it falls or `Wreck.quench` comes.
+pub fn Wreck.burn(mut me: Wreck, mut scene: bloodbit.Scene, node: bloodbit.Node) {
+    if !scene.alive(node) || me.burns(node) || me.falls(node) || me.ruined(node) { return }
+    me.dress(mut scene, node)
+    me.fires.push(Fire { node, room: scene.room(node) })
+    me.lit.push(node)
+}
+
+/// The fire goes out. The soot stays.
+pub fn Wreck.quench(mut me: Wreck, node: bloodbit.Node) { me.fires.retain({ (one: Fire) -> bool => one.node != node }) }
+
+/// What the fire did to a thing that still stands is gone.
+pub fn Wreck.mend(mut me: Wreck, mut scene: bloodbit.Scene, node: bloodbit.Node) { me.quench(node); if scene.alive(node) && !me.falls(node) && !me.ruined(node) { scene.give_node(node, geo.Vec4.ZERO) } }
+
+/// Smoke over a place for so many seconds, less and less at the end.
+pub fn Wreck.smoulder(mut me: Wreck, at: geo.Vec3, wide: f32, seconds: f32 = 10.0) { me.smoulders.push(Smoulder { at, wide, left: seconds }) }
+
+/// `Node.NONE` before the first turn.
+pub fn Wreck.cloud(me: Wreck, cloud: Cloud) -> bloodbit.Node { let i: u64 = match cloud { .Flame => 0, .Smoke => 1, .Dust => 2, .Bits => 3 }; if i < me.clouds.len() { me.clouds[i] } else { bloodbit.Node.NONE } }
+
+/// The thing breaks down now. What is left of it stays, with rubble round it, until the game removes the node.
+pub fn Wreck.fall(mut me: Wreck, mut scene: bloodbit.Scene, node: bloodbit.Node, how: Fall = Fall.Sinks) {
+    if !scene.alive(node) { return }
+    me.quench(node)
+    me.fuels.retain({ (one: Fire) -> bool => one.node != node })
+    for i in 0..me.falling.len() { if me.falling[i].node == node { if how is .Swallowed { me.falling[i].how = how; me.falling[i].seconds = 0.0; scene.remove(me.falling[i].upper) }; return } }
+    if me.ruined(node) && !(how is .Swallowed) { return }
+    me.dress(mut scene, node)
+    scene.stop(node)
+    let room = scene.room(node)
+    let (high, wide) = (room.size.y / me.size, std.f32.max(room.size.x, room.size.z))
+    let falls = Falling { node, how, room, end: room.at.y + me.size * std.f32.min(high * (0.14 + me.luck.single() * 0.26), 1.6), lasts: (0.5 + 0.55 * std.f32.sqrt(high)) * std.f32.sqrt(me.size / 9.8) * 1.8, burnt: if how is .Burns { 1.0 } else { 0.12 }, at: scene.position(node), down: geo.vec3(0.0, -1.0, 0.0) }
+    let over = scene.parent(node)
+    if over != bloodbit.Node.NONE { let place = scene.world(over).inverse(); falls.down = place.apply(falls.down).sub(place.apply(geo.Vec3.ZERO)) }
+    if how is .Thrown(_) && room.size.y > 3.0 * me.size && room.size.y > wide { me.topple(mut scene, mut falls) }
+    me.puff(mut scene, 2, room.at.add(geo.vec3(room.size.x * 0.5, 0.0, room.size.z * 0.5)), room.size.with_y(0.6 * me.size), 10)
+    me.falling.push(falls)
+}
+
+/// The upper part of a tower becomes a thing of its own that falls away from the blow.
+fn Wreck.topple(mut me: Wreck, mut scene: bloodbit.Scene, mut falls: Falling) {
+    let place = scene.world(falls.node)
+    let size = geo.vec3(place.apply(geo.vec3(1.0, 0.0, 0.0)).sub(place.origin).length(), place.apply(geo.vec3(0.0, 1.0, 0.0)).sub(place.origin).length(), place.apply(geo.vec3(0.0, 0.0, 1.0)).sub(place.origin).length())
+    falls.stood = place.origin
+    falls.turn = scene.world_turn(falls.node)
+    falls.upper = scene.another(falls.node)
+    scene.move_to(falls.upper, falls.stood)
+    scene.set_turn(falls.upper, falls.turn)
+    scene.stretch_to(falls.upper, size)
+    scene.show(falls.upper, true)
+    falls.lasts = 0.8 * std.f32.sqrt(std.f32.min(me.size, 1.0)) + 0.45 * std.f32.sqrt(falls.room.size.y)
+}
+
+/// Some of a cloud from places in a box round the foot `at`.
+fn Wreck.puff(mut me: Wreck, mut scene: bloodbit.Scene, cloud: u64, at: geo.Vec3, room: geo.Vec3, count: u32) {
+    if cloud >= me.clouds.len() || !scene.alive(me.clouds[cloud]) { return }
+    for _ in 0..count {
+        scene.move_to(me.clouds[cloud], at.add(geo.vec3((me.luck.single() - 0.5) * room.x, me.luck.single() * room.y, (me.luck.single() - 0.5) * room.z)))
+        scene.burst(me.clouds[cloud], 1)
+    }
+}
+
+/// So many on average, also when it is less than one in a frame.
+fn Wreck.some(mut me: Wreck, count: f32) -> u32 { let whole = std.f32.floor(count); whole.to_u32() + if me.luck.single() < count - whole { 1 } else { 0 } }
+
+fn foot(room: geo.Aabb) -> geo.Vec3 { room.at.add(geo.vec3(room.size.x * 0.5, 0.0, room.size.z * 0.5)) }
+
+/// A plane over which nothing is left. Its length says how much is burnt.
+fn cut(way: geo.Vec3, far: f32, burnt: f32) -> geo.Vec4 { let long = 1.0 + burnt; geo.vec4(way.x * long, way.y * long, way.z * long, far * long) }
+
+/// The rim of the walls goes down with dust and bits, and rubble comes where it ends.
+fn Wreck.break_down(mut me: Wreck, mut app: bloodbit.App, seconds: f32) {
+    let left: Vec<Falling> = []
+    for old in std.mem.take(mut me.falling) {
+        let one = old
+        if !app.scene.alive(one.node) { app.scene.remove(one.upper); continue }
+        one.seconds += seconds
+        let part = std.f32.min(one.seconds / one.lasts, 1.0)
+        let (at, high) = (foot(one.room), one.room.size.y)
+        let room = one.room.size.with_y(0.6 * me.size)
+        let wide = (one.room.size.x + one.room.size.z) * 0.5 / me.size
+        let topples = one.upper != bloodbit.Node.NONE
+        let rim = if topples { one.end } else { geo.mix(one.room.at.y + high * 1.05, one.end, part * part) }
+        if one.how is .Swallowed { app.scene.move_to(one.node, one.at.add(one.down.scale((high + me.size) * part * part))) } else { app.scene.give_node(one.node, cut(geo.Vec3.UP, rim, one.burnt)) }
+        if topples && one.how is .Thrown(way) { me.lean(mut app, one, way.normalized(), part) }
+        let over = std.f32.max(rim - one.room.at.y - 0.4 * me.size, 0.0)
+        let (dust, bits) = (me.some(seconds * wide * 11.0), me.some(seconds * wide * 16.0))
+        me.puff(mut app.scene, 2, at.add(geo.vec3(0.0, over, 0.0)), room, dust)
+        me.puff(mut app.scene, 3, at.add(geo.vec3(0.0, over, 0.0)), room, bits)
+        if part < 1.0 { left.push(one); continue }
+        me.puff(mut app.scene, 2, at, room.scale(1.5), (wide * 7.0).to_u32())
+        me.fell.push(one.node)
+        app.scene.remove(one.upper)
+        if one.how is .Swallowed { app.scene.remove(one.node); continue }
+        me.lay(mut app.scene, one)
+    }
+    me.falling.append_move(move left)
+}
+
+/// Where the upper part of a tower is: it turns over the rim of the lower one, faster and faster, and breaks on the ground.
+fn Wreck.lean(mut me: Wreck, mut app: bloodbit.App, one: Falling, way: geo.Vec2, part: f32) {
+    let (room, at) = (one.room, foot(one.room))
+    let half = (std.f32.abs(way.x) * room.size.x + std.f32.abs(way.y) * room.size.z) * 0.45
+    let edge = geo.vec3(at.x + way.x * half, one.end, at.z + way.y * half)
+    let turn = bloodbit.turned(geo.vec3(way.y, 0.0, -way.x), part * part * part * 1.62)
+    let sinks = geo.vec3(0.0, (room.at.y - one.end) * geo.smooth_step(0.5, 1.0, part), 0.0)
+    app.scene.set_turn(one.upper, turn.mul(one.turn))
+    app.scene.move_to(one.upper, edge.add(sinks).add(turn.apply(one.stood.sub(edge))))
+    let down = turn.apply(geo.vec3(0.0, -1.0, 0.0))
+    app.scene.give_node(one.upper, cut(down, down.dot(edge.add(sinks)), one.burnt))
+    if part < 1.0 { return }
+    if me.shakes > 0.0 { app.scene.shake(app.scene.eye, me.shakes) }
+    for i in 0..9 {
+        let on = edge.add(geo.vec3(way.x, 0.0, way.y).scale(room.size.y * i.to_f32() * 0.09)).with_y(room.at.y)
+        me.puff(mut app.scene, 2, on, geo.vec3(half * 2.4, 0.5 * me.size, half * 2.4), 5)
+        me.puff(mut app.scene, 3, on, geo.vec3(half * 2.2, 0.5 * me.size, half * 2.2), 9)
+    }
+}
+
+/// A heap of stones and boards, one metre wide.
+fn heap(mut luck: geo.Chance) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    for i in 0..34 {
+        let out = std.f32.sqrt(luck.single()) * 0.46
+        let (round, large) = (luck.single() * geo.TAU, 0.08 + luck.single() * 0.17)
+        let turn = bloodbit.turned(geo.vec3(luck.single() - 0.5, luck.single() - 0.5, luck.single() - 0.5).add(geo.vec3(0.0, 0.01, 0.0)).normalized(), luck.single() * 3.0)
+        let place = geo.vec3(bloodbit.cos(round) * out, (0.5 - out) * 0.95 * luck.single(), bloodbit.sin(round) * out)
+        mesh.join(bloodbit.box(large * if i % 4 == 0 { 2.6f32 } else { 1.0 }, large * 0.5, large * 0.8), geo.Transform { basis: turn.basis(), origin: place })
+    }
+    mesh
+}
+
+/// Rubble on each part of the ground where the thing stood.
+fn Wreck.lay(mut me: Wreck, mut scene: bloodbit.Scene, one: Falling) {
+    let (room, tile) = (one.room, 1.6 * me.size)
+    let (across, deep) = (std.f32.max(std.f32.ceil(room.size.x / tile - 0.1), 1.0), std.f32.max(std.f32.ceil(room.size.z / tile - 0.1), 1.0))
+    let heaps: Vec<bloodbit.Node> = []
+    for k in 0..deep.to_u32() { for i in 0..across.to_u32() {
+        if me.rubble.len() == 0 { break }
+        let node = scene.another(me.rubble[me.luck.below(me.rubble.len().to_i32()).to_u64()])
+        let own = scene.room(node)
+        let size = (0.9 + me.luck.single() * 0.4) * std.f32.max(room.size.x / across, room.size.z / deep) / std.f32.max(std.f32.max(own.size.x, own.size.z), 0.001)
+        let at = room.at.add(geo.vec3((i.to_f32() + 0.5) / across * room.size.x, 0.0, (k.to_f32() + 0.5) / deep * room.size.z))
+        let stands = scene.size(node)
+        scene.stretch_to(node, stands.mul(geo.vec3(size, size * (0.8 + me.luck.single() * 0.7), size)))
+        scene.set_turn(node, bloodbit.turned(geo.Vec3.UP, me.luck.single() * geo.TAU))
+        scene.move_to(node, at.sub(geo.vec3(0.0, 0.5 * me.size, 0.0)))
+        scene.tween(node, .Move(at.sub(geo.vec3(0.0, 0.07 * me.size, 0.0))), seconds: 0.5, ease: .Out)
+        scene.tint(node, if one.how is .Burns { 0x4a4440 } else { 0xb8aca0 })
+        scene.show(node, true)
+        heaps.push(node)
+    } }
+    me.ruins.push(Ruin { node: one.node, heaps: move heaps })
+    me.smoulders.push(Smoulder { at: foot(room), wide: (room.size.x + room.size.z) * 0.35, left: if one.how is .Burns { 26.0 } else { 9.0 } })
+}
+
+/// Flames on the roof and the walls of what burns, soot, smoke over it and over fresh ruins, and light from the first fires.
+fn Wreck.blaze(mut me: Wreck, mut app: bloodbit.App, seconds: f32) {
+    let used: u64 = 0
+    let (over, left): (Vec<bloodbit.Node>, Vec<Fire>) = ([], [])
+    for old in std.mem.take(mut me.fires) {
+        let one = old
+        if !app.scene.alive(one.node) { continue }
+        one.seconds += seconds
+        let strong = geo.smooth_step(0.0, 5.0, one.seconds) * 0.8 + 0.2
+        let (room, at) = (one.room, foot(one.room))
+        let (wide, high) = ((room.size.x + room.size.z) * 0.5 / me.size, room.size.y / me.size)
+        app.scene.give_node(one.node, cut(geo.Vec3.UP, FAR, std.f32.min(one.seconds / if me.lasts > 0.0 { me.lasts } else { 14.0 }, 1.0) * 0.8))
+        let (flat, tall) = (wide * me.size / me.flame.size, high * me.size / me.flame.size)
+        for _ in 0..me.some(seconds * strong * (4.0 + 8.0 * flat * (flat + 2.0 * tall))) {
+            let (a, b) = (me.luck.single() - 0.5, if me.luck.single() < 0.5 { -0.5f32 } else { 0.5 })
+            let roof = me.luck.single() < 0.45
+            let (i, k) = if roof { (a, me.luck.single() - 0.5) } else if me.luck.single() < 0.5 { (a, b) } else { (b, a) }
+            me.puff(mut app.scene, 0, at.add(geo.vec3(i * room.size.x, room.size.y * if roof { 0.95 } else { me.luck.single() * 0.9 } + 0.2 * me.size, k * room.size.z)), geo.Vec3.ZERO, 1)
+        }
+        let puffs = me.some(seconds * 5.0 * strong * std.f32.max(wide * 0.5, 1.0))
+        me.puff(mut app.scene, 1, at.add(geo.vec3(0.0, room.size.y + 0.4 * me.size, 0.0)), geo.vec3(room.size.x * 0.7, 0.3 * me.size, room.size.z * 0.7), puffs)
+        if used < me.lamps.len() {
+            let flicker = 0.75 + 0.25 * bloodbit.sin(app.time * 11.0 + at.x) * bloodbit.sin(app.time * 7.3 + at.z)
+            app.scene.set_light(me.lamps[used], bloodbit.Light { energy: 26.0 * me.light * me.size * me.size * strong * flicker, reach: 9.0 * me.size, colour: 0xff8a3c, shadow: false })
+            app.scene.move_to(me.lamps[used], at.add(geo.vec3(room.size.x * 0.65, room.size.y * 0.6 + 1.2 * me.size, room.size.z * 0.65)))
+            used += 1
+        }
+        if me.lasts > 0.0 && one.seconds > me.lasts { over.push(one.node) } else { left.push(one) }
+    }
+    me.fires.append_move(move left)
+    for i in used..me.lamps.len() { app.scene.set_light(me.lamps[i], bloodbit.Light { energy: 0.0, reach: 1.0, shadow: false }) }
+    for node in over { me.fall(mut app.scene, node, .Burns) }
+    for i in 0..me.smoulders.len() {
+        me.smoulders[i].left -= seconds
+        let one = me.smoulders[i]
+        let count = me.some(seconds * 2.6 * geo.smooth_step(0.0, 9.0, one.left))
+        me.puff(mut app.scene, 1, one.at, geo.vec3(one.wide, 0.3 * me.size, one.wide), count)
+    }
+    me.smoulders.retain({ (one: Smoulder) -> bool => one.left > 0.0 })
+}
+
+/// The metres of ground between two rooms.
+fn gap(a: geo.Aabb, b: geo.Aabb) -> f32 {
+    let (x, z) = (std.f32.max(std.f32.max(a.at.x - b.end().x, b.at.x - a.end().x), 0.0), std.f32.max(std.f32.max(a.at.z - b.end().z, b.at.z - a.end().z), 0.0))
+    std.f32.sqrt(x * x + z * z)
+}
+
+/// Fire goes on to what stands near, first after two seconds.
+fn Wreck.spread(mut me: Wreck, mut scene: bloodbit.Scene, seconds: f32) {
+    if me.reach <= 0.0 { return }
+    me.fuels.retain({ (one: Fire) -> bool => scene.alive(one.node) })
+    let caught: Vec<bloodbit.Node> = []
+    for fire in me.fires { if fire.seconds > 2.0 { for one in me.fuels {
+        if one.node != fire.node && gap(fire.room, one.room) <= me.reach && me.luck.single() < me.chance * seconds { caught.push(one.node) }
+    } } }
+    for node in caught { me.burn(mut scene, node) }
+}
+
+impl bloodbit.Part for Wreck {
+    fn about() -> bloodbit.About { bloodbit.About { name: "wreck", fits: "0.1", asks: "fires, ruins" } }
+
+    fn start(mut me: Wreck, mut app: bloodbit.App) {
+        if me.rubble.len() == 0 {
+            let stone = app.scene.material(roughness: 0.95)
+            for _ in 0..3 { me.rubble.push(app.scene.add(heap(mut me.luck), material: stone)) }
+        }
+        for node in me.rubble { app.scene.show(node, false) }
+        let how = [me.flame, me.smoke, me.dust, me.bits]
+        for i in 0..4u64 { how[i].rate = 0.0; me.clouds.push(app.scene.particles(how[i])) }
+        for _ in 0..LAMPS { me.lamps.push(app.scene.lamp(energy: 0.0, reach: 1.0, shadow: false)) }
+    }
+
+    fn before(mut me: Wreck, mut app: bloodbit.App) {
+        me.lit = []
+        me.fell = []
+        let seconds = std.f32.min(app.seconds, 0.05)
+        for i in 0..me.twins.len() {
+            let text = app.scene.text_of(me.twins[i].old)
+            if text != me.twins[i].text { app.scene.set_shader(me.twins[i].new, breakable(text)); me.twins[i].text = text }
+            app.scene.give_like(me.twins[i].new, me.twins[i].old)
+        }
+        me.spread(mut app.scene, seconds)
+        me.blaze(mut app, seconds)
+        me.break_down(mut app, seconds)
+        for ruin in me.ruins { if !app.scene.alive(ruin.node) { for heap in ruin.heaps { app.scene.remove(heap) } } }
+        me.ruins.retain({ (one: Ruin) -> bool => app.scene.alive(one.node) })
+    }
+
+    fn answer(mut me: Wreck, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 { return .None }
+        if words[0] == "fires" { return .Some("${me.fires.len()} burn, ${me.falling.len()} fall, fire can go to ${me.fuels.len()}") }
+        if words[0] == "ruins" { return .Some("${me.ruins.len()} ruins") }
+        .None
+    }
+}

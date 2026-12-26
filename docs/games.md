@@ -35,6 +35,7 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
    - `tools/bit game check` has no fault, in the menu and in the middle of the game.
    - Somebody who never saw it knows from the window alone what to do, and how to start again.
    - You looked at a picture of the start, the middle, the end, and `resize 780 1688 phone`.
+   - A game for the web is played on its page too, with the same steps: [the page](#play-the-page-too).
 
 ## When the engine lacks something
 
@@ -84,6 +85,25 @@ When the user wants no pull request, suggest an [issue](https://github.com/anyth
 - The same input gives the same state, because `tools/bit` plays with even turns of 1/60 s and a fixed seed. So the whole state is a tape of the input:
   `save NAME` and `load NAME`. `same` checks the rule for your game. After a crash, `load crash` plays into it again. A run with
   `BLOODBIT_TAPE=my.tape dist/coins` writes down what a player does, and `tools/bit coins load ./my.tape` plays it.
+
+### Play the page too
+
+A page can break where the desktop does not: it has only the shaders that are known after `start`. Loading it proves little, so play it with the same steps:
+
+    tools/bit web game && tools/bit browser game click 640 400 wait 3 look as hit
+
+The picture is `dist/browser/hit.png`, and an error of the page makes the command fail. Its steps are those of `tools/bit GAME` for time, keys, mouse, gamepad and size; `tools/bit browser --help` lists them. When `tools/bit GAME` says that a shader is late, name it in `start` with `app.scene.shader_later(text)`.
+
+## What large games taught
+
+From `mayor`, a city with 60 free models that took many rounds:
+
+- **Agree on the look first.** Ask for two or three pictures that the game shall look like, and put your own picture beside them after each step. Words such as "realistic" cost a round each.
+- **Look at each free model at the distance of the game** before you build on it. Many look good in a preview and lack a back wall, hold a whole street or have dark pictures. One light and one tone for all of them matter more than the detail of each.
+- **Test the largest case early**: the whole city, the farthest view, all disasters at once. Shadows, shapes for far things and shaders that come late fail only there.
+- **Play what the player does last.** The first click on a new weapon, a disaster or the end is where shaders and files are missing.
+- **Show the frames a second from the first day** (`app.show_frames()`, F3). A person who plays sees at once what a change costs.
+- **Take a fault to the engine**, with the smallest case ([above](#when-the-engine-lacks-something)). A trick in the game hides it from the next game.
 
 ## By kind of game
 

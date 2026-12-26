@@ -1,0 +1,71 @@
+/// The look of what breaks: any shader of a game, with a plane over which nothing is left, soot and embers.
+namespace wreck
+
+const TOP: str = "uniform float wreck_size;
+varying vec3 wreck_place;
+varying vec3 wreck_own;
+varying vec4 wreck_plane;
+float wreck_grit(vec3 p) { p = fract(p * vec3(0.1031, 0.1130, 0.1337)); p += dot(p, p.yzx + 33.33); return fract((p.x + p.y) * p.z); }
+float wreck_grain(vec3 p) {
+    vec3 cell = floor(p), part = fract(p);
+    part = part * part * (3.0 - 2.0 * part);
+    vec4 low = vec4(wreck_grit(cell), wreck_grit(cell + vec3(1.0, 0.0, 0.0)), wreck_grit(cell + vec3(0.0, 1.0, 0.0)), wreck_grit(cell + vec3(1.0, 1.0, 0.0)));
+    cell.z += 1.0;
+    vec4 high = vec4(wreck_grit(cell), wreck_grit(cell + vec3(1.0, 0.0, 0.0)), wreck_grit(cell + vec3(0.0, 1.0, 0.0)), wreck_grit(cell + vec3(1.0, 1.0, 0.0)));
+    vec4 near = mix(low, high, part.z);
+    vec2 row = mix(near.xz, near.yw, part.x);
+    return mix(row.x, row.y, part.y);
+}
+"
+const CORNER: str = "    wreck_own = VERTEX * vec3(length(MODEL_MATRIX[0].xyz), length(MODEL_MATRIX[1].xyz), length(MODEL_MATRIX[2].xyz));
+    wreck_plane = INSTANCE_CUSTOM;
+"
+const FIRST: str = "    float wreck_long = length(wreck_plane.xyz);
+    float wreck_burnt = clamp(wreck_long - 1.0, 0.0, 1.0);
+    float wreck_over = -1000.0;
+    if (wreck_long > 0.5) {
+        vec3 wreck_at = wreck_own / wreck_size;
+        wreck_over = (dot(wreck_place, wreck_plane.xyz) - wreck_plane.w) / wreck_long / wreck_size;
+        if (wreck_over > -1.0) wreck_over += (wreck_grit(floor(wreck_at * 3.8 + 0.01)) - 0.5) * 0.36 + (wreck_grain(wreck_at * 2.1) - 0.5);
+        if (wreck_over > 0.0) discard;
+    }
+"
+const LAST: str = "    if (wreck_long > 0.5) {
+        vec3 wreck_at = wreck_own / wreck_size;
+        ALBEDO = mix(ALBEDO, vec3(0.045, 0.040, 0.037), clamp(wreck_burnt * (0.45 + 0.6 * wreck_grain(wreck_at * 3.5)) + smoothstep(-0.5, 0.0, wreck_over) * 0.6, 0.0, 0.94));
+        if (!FRONT_FACING) ALBEDO *= 0.4;
+        EMISSION = EMISSION * (1.0 - wreck_burnt) + vec3(1.0, 0.24, 0.04) * wreck_burnt * smoothstep(0.52, 0.8, wreck_grain(wreck_at * 8.0 + TIME * 0.12)) * smoothstep(-0.7, -0.05, wreck_over) * 3.0;
+    }
+"
+
+/// Where the bracket that opens at or behind `from_` closes.
+fn closes(text: str, from_: u64) -> Option<u64> {
+    let (at, deep) = (text.find_from("{", from_) ?? return .None, 0i32)
+    while at < text.len() {
+        if text.byte(at) == '{' { deep += 1 }
+        if text.byte(at) == '}' { deep -= 1; if deep == 0 { return .Some(at) } }
+        at += 1
+    }
+    .None
+}
+
+/// Puts words at the start and at the end of a function of a shader.
+fn wrapped(text: str, head: str, first: str, last: str) -> str {
+    let at = text.find(head) ?? return text.clone()
+    let (open, end) = (text.find_from("{", at) ?? return text.clone(), closes(text, at) ?? return text.clone())
+    "${text[0..open + 1]}\n$first${text[open + 1..end]}$last${text[end..text.len()]}"
+}
+
+/// The same shader for a thing that can break: `scene.shader(wreck.breakable(LOOK))`. `Wreck.prepare` calls it for every material of a thing.
+/// It cuts at a plane that `Scene.give_node` gives, and it needs the function `fragment`. Without a plane it looks as before.
+pub fn breakable(text: str) -> str {
+    if text.contains("wreck_plane") || !text.contains("void fragment()") { return text.clone() }
+    let place = if text.contains("skip_vertex_transform") { "INV_VIEW_MATRIX * vec4(VERTEX, 1.0)" } else if text.contains("world_vertex_coords") { "vec4(VERTEX, 1.0)" } else { "MODEL_MATRIX * vec4(VERTEX, 1.0)" }
+    let whole = if text.contains("void vertex()") { text.clone() } else { text.replace("void fragment()", "void vertex() {\n}\nvoid fragment()") }
+    let made = wrapped(wrapped(whole, "void vertex()", "", "    wreck_place = ($place).xyz;\n$CORNER"), "void fragment()", FIRST, LAST)
+    let begin = made.find("void vertex()") ?? 0
+    let behind = "${made[0..begin]}$TOP${made[begin..made.len()]}"
+    if behind.contains("cull_disabled") { return behind }
+    for side in ["cull_back", "cull_front"] { if behind.contains(side) { return behind.replace(side, "cull_disabled") } }
+    if behind.contains("render_mode") { behind.replace("render_mode ", "render_mode cull_disabled, ") } else { behind.replace("shader_type spatial;", "shader_type spatial;\nrender_mode cull_disabled;") }
+}

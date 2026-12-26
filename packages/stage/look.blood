@@ -108,7 +108,17 @@ fn given_numbers(parts: [str], from_: u64, kind: Kind) -> Vec<f32> {
     numbers
 }
 
-fn Look.uniform(mut look: Look, parts: [str], global: bool) {
+/// The length of `vec4 name[8]`, and 0 without brackets.
+fn Look.count_of(mut look: Look, parts: [str], line: u64) -> u64 {
+    if !parts.to_vec().contains("[") { return 0 }
+    let count = if parts.len() > 5 && parts[3] == "[" && parts[5] == "]" { std.num.parse_u64(parts[4]) ?? 0 } else { 0 }
+    if count == 0 { look.fault(line, "an array of a uniform has a number as its length: `uniform vec4 places[8];`") } else if !QUADS.to_vec().contains(parts[1]) { look.fault(line, "an array of a uniform holds `vec4`, `ivec4` or `mat4`, not `${parts[1]}`: put up to four numbers into each `vec4`") }
+    count
+}
+
+const QUADS: [str; 3] = ["vec4", "ivec4", "mat4"]
+
+fn Look.uniform(mut look: Look, parts: [str], global: bool, line: u64) {
     let kind = parts[1]
     let name = parts[2]
     if global {
@@ -116,6 +126,7 @@ fn Look.uniform(mut look: Look, parts: [str], global: bool) {
         if kind == "vec3" { look.triples.push(name.clone()) }
         return
     }
+    let count = look.count_of(parts, line)
     let equals = parts.len()
     for i in 3..parts.len() { if parts[i] == "=" { equals = i; break } }
     let hinted = false
@@ -139,7 +150,7 @@ fn Look.uniform(mut look: Look, parts: [str], global: bool) {
     }
     for i in 3..equals { if parts[i] == "source_color" { hinted = true } }
     if Kind.named(kind) is .Some(kind) {
-        let field = look.numbers.add(name, kind, hinted && !look.canvas)
+        let field = look.numbers.add(name, kind, hinted && !look.canvas, count)
         if equals < parts.len() { let _ = look.numbers.set(field, given_numbers(parts, equals + 1, kind)) }
     }
 }
@@ -222,8 +233,8 @@ pub fn Look.read(text: str) -> Look {
         match first_word {
             "shader_type" => { look.canvas = statement.contains("canvas_item") }
             "render_mode" => { for part in parts { if part != "render_mode" && part != "," && part != ";" { look.modes.push(part.clone()) } } }
-            "uniform" => look.uniform(parts, false),
-            "global" => look.uniform(parts[1..parts.len()], true),
+            "uniform" => look.uniform(parts, false, first_line),
+            "global" => look.uniform(parts[1..parts.len()], true, first_line),
             "varying" => {
                 let flat = parts[1] == "flat"
                 let kind = if flat { 2u64 } else { 1 }

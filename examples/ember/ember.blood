@@ -1,0 +1,108 @@
+/// An old quarter in the evening. A click sets a house on fire and the fire goes on to its neighbours, the right mouse button pours water on it. T throws the chimney over, Q lets the earth take a house, R builds all of it again.
+/// Shows: Fire and houses that fall down. The package `wreck` breaks models that know nothing of it: their walls end at a plane that sinks, in the shader, and rubble, dust and smoke hide the rest.
+namespace ember
+
+const FOLDER: str = "examples/ember"
+const HOUSES: [str; 5] = ["troyes", "dijon", "guingamp", "nivelles", "angers"]
+const ACROSS: u64 = 6
+const DEEP: u64 = 4
+const WIDE: f32 = 9.0
+const CHIMNEY: geo.Vec3 = geo.Vec3 { x: 5.4, y: 0.0, z: 12.5 }
+
+struct Ember { wreck: wreck.Wreck, first: Vec<bloodbit.Node>, tower: bloodbit.Node, houses: Vec<bloodbit.Node> = [], chimney: bloodbit.Node = bloodbit.Node.NONE, way: geo.Vec2 = geo.Vec2.ZERO, words: bloodbit.Control }
+
+/// The quarter as it was. Each house is another one of a model, so all of them share their shapes and materials.
+fn Ember.build(mut me: Ember, mut app: bloodbit.App) {
+    for node in me.houses { app.scene.remove(node) }
+    app.scene.remove(me.chimney)
+    me.houses = []
+    for row in 0..DEEP { for i in 0..ACROSS {
+        let side = if row % 2 == 0 { 0.0f32 } else { geo.PI }
+        let (x, z) = ((i.to_f32() - ACROSS.to_f32() * 0.5 + 0.5) * WIDE * 1.12, (row.to_f32() - 1.5) * WIDE * 1.5 + if row % 2 == 0 { 2.0f32 } else { -2.0 })
+        let node = app.scene.another(me.first[((i * 7 + row * 3) % HOUSES.len())], at: .{ x, z }, turn: .{ y: side })
+        app.scene.show(node, true)
+        app.scene.move_by(node, y: -app.scene.room(node).at.y)
+        me.wreck.fuel(app.scene, node)
+        me.houses.push(node)
+    } }
+    me.chimney = app.scene.another(me.tower, at: CHIMNEY)
+    app.scene.show(me.chimney, true)
+}
+
+/// The chimney breaks the houses on which it falls.
+fn Ember.crush(mut me: Ember, mut app: bloodbit.App) {
+    let foot = geo.vec2(CHIMNEY.x, CHIMNEY.z)
+    for node in me.houses {
+        if !app.scene.alive(node) { continue }
+        let middle = app.scene.room(node).middle()
+        let at = geo.vec2(middle.x, middle.z)
+        if at.distance_to(geo.closest_on_segment(at, foot, foot.add(me.way.scale(26.0)))) < 4.5 { me.wreck.fall(mut app.scene, node) }
+    }
+}
+
+/// The house below the pointer.
+fn Ember.pointed(me: Ember, mut app: bloodbit.App) -> Option<bloodbit.Node> {
+    let at = (app.pick() ?? return .None).node
+    while at != bloodbit.Node.NONE { if me.houses.contains(at) { return .Some(at) }; at = app.scene.parent(at) }
+    .None
+}
+
+impl bloodbit.Game for Ember {
+    fn start(mut app: bloodbit.App) -> Ember {
+        app.action("throw", "Throw the chimney over", keys: [.T])
+        app.action("sink", "Take the house away", keys: [.Q])
+        app.action("again", "Build again", keys: [.R])
+        app.orbit(fit: 1.5, distance: 66.0, target: .{ y: 2.0 }, turn: 0.55, lift: 0.58)
+        app.scene.sun(at: .{ x: -7.0, y: 5.5, z: 6.0 }, colour: 0xffd0a0, energy: 3.6, reach: 140.0)
+        app.scene.sky = .Some(.{ top: 0x42598c, horizon: 0xa8b0c4, ground: 0x565058, energy: 1.0 })
+        app.scene.fog = .Some(.{ colour: 0x8f9bb4, density: 0.0025 })
+        app.scene.bloom = .Some(.{ threshold: 1.1, strength: 0.35 })
+        app.scene.plane(400.0, 400.0, material: app.scene.material(picture: app.texture("$FOLDER/pavement.picture"), repeat: .{ x: 60.0, y: 60.0 }, colour: 0xb4a898, roughness: 0.95))
+        let first = [{
+            let node = app.scene.group()
+            app.scene.attach(app.model("$FOLDER/$name.model"), node)
+            let room = app.scene.room(node)
+            app.scene.size_to(node, WIDE / std.f32.max(room.size.x, 0.001))
+            app.scene.show(node, false)
+            node
+        } for name in HOUSES]
+        let tower = app.scene.group()
+        let bricks = app.material("$FOLDER/bricks.material", 6.0)
+        app.scene.cylinder(1.5, 26.0, parent: tower, at: .{ y: 13.0 }, material: bricks)
+        app.scene.cylinder(1.8, 0.8, parent: tower, at: .{ y: 25.8 }, material: bricks)
+        app.scene.box(5.0, 3.0, 5.0, parent: tower, at: .{ y: 1.5 }, material: bricks)
+        app.scene.show(tower, false)
+        let ruin = wreck.Wreck.of(1.0)
+        ruin.reach = 4.0
+        ruin.chance = 0.05
+        ruin.flame = bloodbit.Particles { picture: app.texture("$FOLDER/flame.picture"), across: 8, down: 4, upright: true, size: 4.6, size_end: 6.0, colour: 0xffd8b0, colour_end: 0xffb080, energy: 1.35, alpha: 0.9, alpha_end: 0.7, add: false, ..ruin.flame }
+        ruin.smoke = bloodbit.Particles { picture: app.texture("$FOLDER/smoke.picture"), across: 8, down: 8, size: 2.4, size_end: 9.0, alpha: 0.6, ..ruin.smoke }
+        ruin.dust = bloodbit.Particles { picture: ruin.smoke.picture, across: 8, down: 8, alpha: 0.9, energy: 1.6, ..ruin.dust }
+        for node in first { ruin.prepare(mut app.scene, node) }
+        ruin.prepare(mut app.scene, tower)
+        let me = Ember { wreck: move ruin, first: move first, tower, words: app.label() }
+        me.build(mut app)
+        me
+    }
+
+    fn turn(mut me: Ember, mut app: bloodbit.App) {
+        if me.pointed(mut app) is .Some(node) {
+            if app.input.clicked(.Left) { me.wreck.burn(mut app.scene, node) }
+            if app.input.held(.Right) { me.wreck.quench(node) }
+            if app.input.did("sink") { me.wreck.fall(mut app.scene, node, .Swallowed) }
+        }
+        if app.input.did("throw") && !me.wreck.falls(me.chimney) && !me.wreck.ruined(me.chimney) {
+            me.way = geo.vec2(-1.0, -0.15 - 0.4 * app.chance.single()).normalized()
+            me.wreck.fall(mut app.scene, me.chimney, .Thrown(me.way))
+        }
+        if me.wreck.fell.contains(me.chimney) { me.crush(mut app) }
+        if app.input.did("again") { me.build(mut app) }
+        let stand = 0u64
+        for node in me.houses { if app.scene.alive(node) && !me.wreck.ruined(node) && !me.wreck.falls(node) { stand += 1 } }
+        app.say(me.words, "$stand of ${me.houses.len()} houses stand, ${me.wreck.fires()} burn\nClick a house: fire\nRight button: water")
+    }
+
+    fn parts(mut me: Ember, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.wreck, mut app) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Ember>() } }

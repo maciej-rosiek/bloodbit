@@ -71,7 +71,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 ## Build and manage
 
-- **The player builds** (city builder, disaster, destroy a building, collapse, placement, blueprint, snap, undo, heat map): the packages `plans` and `spread`, see [plans.md](plans.md), [knoll](../examples/knoll/knoll.blood), a whole city with zones, money, growth and disasters in [mayor](../examples/mayor/mayor.blood); its `walls.blood` breaks any model in a shader
+- **The player builds** (city builder, disaster, placement, blueprint, snap, undo, heat map): the packages `plans` and `spread`, see [plans.md](plans.md), [knoll](../examples/knoll/knoll.blood), a whole city with zones, money, growth and disasters in [mayor](../examples/mayor/mayor.blood)
+- **Houses fall down and burn** (destroy a building, collapse, demolish, destruction, rubble, ruin, fire that spreads, burn, flames, soot, firefighter, dust): the package `wreck`, see [wreck.md](wreck.md), [ember](../examples/ember/ember.blood)
 - **Roads and rails** (traffic, cars, trains, junction, bridge, pipe): the package `roads`, see [roads.md](roads.md), [flyover](../examples/flyover/flyover.blood)
 - **Goods and factories** (economy, production, storage, delivery, resource, factory, money): the package `goods`, see [goods.md](goods.md), [loaf](../examples/loaf/loaf.blood)
 - **Orders with a price and undo** (command, strategy, simulation, fast forward, replay): the package `orders`, see [orders.md](orders.md), [hamlet](../examples/hamlet/hamlet.blood)
@@ -127,6 +128,8 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Hold two keys in a test, or play a whole game** (pilot, script, winning run, press, walkthrough): `trial.hold_all`, `trial.down` and `trial.up` for a pilot that decides in each turn, `trial.act`, `trial.turn` for other events, a file of steps for `tools/bit`, see [api.md](api.md#tests-of-the-rules), [win.txt of defence](../recipes/defence/win.txt)
 - **Do the controls feel good** (jump height, input lag, responsive, coyote time, buffer, camera loses the player, hit feedback, juice): `tools/bit GAME feel`, `feel hit health`, limits with `expect feel.jump.time < 0.8`, see [judge.md](judge.md), [test of court](../examples/court/test.txt)
 - **Is the sound right** (loudness, clipping, too quiet, missing sound, mix, mastering, late sound): `tools/bit GAME hear all`, see [judge.md](judge.md#ears-what-a-player-heard), [sound.md](sound.md), [test of coins](../examples/coins/test.txt)
+- **Play the web page by a script** (browser test, click, keys, screenshot of the page, late shader): `tools/bit browser NAME click 640 400 wait 3 look as hit`, see [games.md](games.md#play-the-page-too)
+- **What large games taught** (lessons, advice, mistakes, before I begin, plan, assets, art style): [games.md](games.md#what-large-games-taught)
 - **See it as on a phone** (portrait, touch buttons, thumb, small window): `tools/bit GAME resize 780 1688 phone look` with the notch, the buttons and the size of the words; the page with `tools/bit browser FOLDER --portrait`, see [platforms.md](platforms.md)
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
 - **Show the frames a second and a debug screen** (fps counter, debug bar, F3, overlay, statistics): `app.show_frames()`, with lines of the game by `app.debug("Enemies", "12")`, see [api.md](api.md#menus), [mayor](../examples/mayor/mayor.blood)

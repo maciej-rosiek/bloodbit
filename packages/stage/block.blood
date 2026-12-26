@@ -46,7 +46,10 @@ pub fn Kind.size(kind: Kind) -> u64 {
 fn Kind.whole(kind: Kind) -> bool { kind == .Bool || kind == .Whole || kind == .WholePair || kind == .WholeQuad }
 
 /// `colour`: given as a colour of the screen, read by the shader as light.
-pub struct Uniform { pub name: str, pub kind: Kind, pub at: u64, pub colour: bool = false }
+/// `count` is the length of an array, and 0 for a single value.
+pub struct Uniform { pub name: str, pub kind: Kind, pub at: u64, pub colour: bool = false, pub count: u64 = 0 }
+
+fn Uniform.size(me: Uniform) -> u64 { me.kind.size() * std.num.max(me.count, 1) }
 
 /// Named numbers, laid out as `std140` wants them. Whole numbers are kept as the bits of an f32.
 pub struct Block { pub fields: Vec<Uniform> = [], pub numbers: Vec<f32> = [] }
@@ -57,15 +60,15 @@ pub fn Block.find(block: Block, name: str) -> Option<u64> {
 }
 
 /// Adds a field, or finds the one that has the name already.
-pub fn Block.add(mut block: Block, name: str, kind: Kind, colour: bool) -> u64 {
+pub fn Block.add(mut block: Block, name: str, kind: Kind, colour: bool, count: u64 = 0) -> u64 {
     if block.find(name) is .Some(old) { return old }
     let step: u64 = match kind.size() { 1 => 1, 2 => 2, _ => 4 }
-    let count = block.fields.len()
-    let end = if count == 0 { 0 } else { block.fields[count - 1].at + block.fields[count - 1].kind.size() }
+    let last = block.fields.len()
+    let end = if last == 0 { 0 } else { block.fields[last - 1].at + block.fields[last - 1].size() }
     let at = (end + step - 1) / step * step
-    let room = (at + kind.size() + 3) / 4 * 4
+    let room = (at + kind.size() * std.num.max(count, 1) + 3) / 4 * 4
     while block.numbers.len() < room { block.numbers.push(0.0) }
-    block.fields.push(Uniform { name: name.clone(), kind, at, colour })
+    block.fields.push(Uniform { name: name.clone(), kind, at, colour, count })
     block.fields.len() - 1
 }
 
@@ -74,8 +77,8 @@ pub fn Block.set(mut block: Block, field: u64, values: [f32]) -> bool {
     let at = block.fields[field].at
     let kind = block.fields[field].kind
     let changed = false
-    for i in 0..std.num.min(values.len(), kind.size()) {
-        let value = if kind.whole() { std.f32.from_bits(values[i].to_i32().to_u32()) } else if block.fields[field].colour && i < 3 { geo.linear(values[i]) } else { values[i] }
+    for i in 0..std.num.min(values.len(), block.fields[field].size()) {
+        let value = if kind.whole() { std.f32.from_bits(values[i].to_i32().to_u32()) } else if block.fields[field].colour && i % 4 < 3 { geo.linear(values[i]) } else { values[i] }
         if value.to_bits() != block.numbers[at + i].to_bits() {
             block.numbers[at + i] = value
             changed = true
@@ -87,6 +90,6 @@ pub fn Block.set(mut block: Block, field: u64, values: [f32]) -> bool {
 /// The fields as lines of a GLSL block.
 pub fn Block.text(block: Block) -> str {
     let text = ""
-    for field in block.fields { text = "$text    ${field.kind.word()} ${field.name};\n" }
+    for field in block.fields { text = "$text    ${field.kind.word()} ${field.name}${if field.count > 0 { "[${field.count}]" } else { "" }};\n" }
     text
 }

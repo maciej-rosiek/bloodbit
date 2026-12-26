@@ -1,0 +1,37 @@
+/// Shaders that a game makes after its start. A page and a finished game do not have them.
+namespace bloodbit
+
+/// The shaders that a finished game brings.
+pub struct Brought { texts: std.Set<str>, files: Option<std.Set<str>> = Option.None }
+
+/// What is known without a second start of the game.
+pub fn Play.brought<G>(play: Play<G>) -> Brought {
+    let texts: std.Set<str> = std.Set.new()
+    for text in ready_texts() { texts.insert(text.clone()) }
+    for skin in play.app.scene.skins { texts.insert(skin.text.clone()) }
+    for text in play.app.scene.later_shaders { texts.insert(text.clone()) }
+    for filter in play.app.scene.filters { texts.insert(filter.shader.clone()) }
+    Brought { texts: move texts }
+}
+
+/// The shaders of this moment that `start` neither made nor named, each once, with a material that has it. A filter has none.
+pub fn Play.late_shaders<G: Game>(play: Play<G>, mut brought: Brought) -> Vec<(str, Material)> needs { engine.Os, std.sys.Env } fails { gpu.Error } {
+    let new: Vec<(str, Material, bool)> = []
+    for i in 0..play.app.scene.skins.len() {
+        let text = play.app.scene.skins[i].text
+        if text != "" && !brought.texts.contains(text) { brought.texts.insert(text.clone()); new.push((text.clone(), Material { index: i.to_u32(), age: play.app.scene.skin_places.ages[i] }, false)) }
+    }
+    for filter in play.app.scene.filters { if !brought.texts.contains(filter.shader) { brought.texts.insert(filter.shader.clone()); new.push((filter.shader.clone(), Material.NONE, true)) } }
+    if new.is_empty() { return [] }
+    let files = std.mem.take(mut brought.files) ?? { let all: std.Set<str> = std.Set.new(); for one in shaders<G>(play.app.place)? { all.insert(one.file()) }; all }
+    let texts = render.Texts.read("${play.app.place.parts}/render/shaders")?
+    let late: Vec<(str, Material)> = []
+    for (text, material, filters) in new {
+        let (looks, own): (Vec<stage.Look>, Vec<str>) = if filters { ([], [text.clone()]) } else { ([stage.Look.read(text)], []) }
+        let lacks = false
+        for one in texts.sources(looks, play.app.menu.ui.stage.globals, false, own) { if !files.contains(one.file()) { lacks = true } }
+        if lacks { late.push((text.clone(), material)) }
+    }
+    brought.files = .Some(move files)
+    late
+}

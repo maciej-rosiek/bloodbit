@@ -6,6 +6,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 
 - **[temple](https://anything-that-has-blood.github.io/bloodbit/temple/)**: Forgotten Temple, a mech in scanned ruins fights more and more aliens, takes their gems and chooses a new weapon at each level ([code](../examples/temple/temple.blood))
 - **[mayor](https://anything-that-has-blood.github.io/bloodbit/mayor/)**: a city to build with streets, zones, power and schools; towers grow, cars drive, at night there is light in the windows, and meteors, earthquakes, tornados and fires break it ([code](../examples/mayor/mayor.blood))
+- **[ember](https://anything-that-has-blood.github.io/bloodbit/ember/)**: an old quarter where fire goes from house to house, walls fall in and a chimney falls on roofs ([code](../examples/ember/ember.blood))
 - **[coins](https://anything-that-has-blood.github.io/bloodbit/coins/)**: a small game with keys, labels and an own shader ([code](../examples/coins/coins.blood))
 - **[cave](https://anything-that-has-blood.github.io/bloodbit/cave/)**: a platform game of pixels, with light ([code](../examples/cave/cave.blood))
 - **[pinball](https://anything-that-has-blood.github.io/bloodbit/pinball/)**: a fast ball, bumpers and flippers ([code](../examples/pinball/pinball.blood))

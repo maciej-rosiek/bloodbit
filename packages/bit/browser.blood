@@ -1,7 +1,9 @@
 /// `tools/bit browser FOLDER`: opens a game for browsers in a hidden Chrome, plays it and keeps its picture. Chrome is told what to do over its DevTools, which are a WebSocket on this computer.
 namespace bit
 
-const BROWSER: str = r#"tools/bit browser dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0]
+const BROWSER: str = "tools/bit browser mayor-web click 640 400 wait 3 look as hit   plays the page with the steps of `tools/bit GAME`, through the events of the browser. A file of steps works too.
+    $HANDS_STEPS
+tools/bit browser dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0]
 tools/bit browser dist/lane-web --portrait --picture dist/lane-phone.png   a phone held upright; `--screen` shows its buttons
 tools/bit browser dist/coins-web --stick 1,-1 --frames 60 --screen dist/phone.png   a phone, with a finger on the stick of `app.touch`
 tools/bit browser dist/coins-web --twice                  loads the page a second time, with what the first one saved
@@ -11,14 +13,14 @@ tools/bit browser dist/cube-web --serve [--port 8080]     only hands out the fil
 
 --state 1000 writes the number of the state each so many turns, to compare it with other systems (use it with --frames).
 --software draws without a card, and only the last frames. --sound fails when the sound does not start after a click (use it with --drag).
-BLOODBIT_BROWSER names the program. The command fails when the page writes an error."#
+BLOODBIT_BROWSER names the program. The command fails when the page writes an error."
 
 const LONGEST_GAME: u64 = 120000000000
 const A_SECOND: u64 = 1000000000
 /// How many files go out at the same time.
 const HANDS: u64 = 6
 
-struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", state: str = "", port: str = "0", portrait: bool = false, twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false }
+struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", state: str = "", port: str = "0", portrait: bool = false, twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false, steps: Vec<str> = [] }
 
 fn Wish.read(words: [str]) -> Wish fails { Trouble } {
     let wish = Wish {}
@@ -27,8 +29,7 @@ fn Wish.read(words: [str]) -> Wish fails { Trouble } {
         let word = words[at].clone()
         at += 1
         if !word.starts_with("--") {
-            if wish.place != "" { fail Trouble { message: "one folder or address, not also `$word`\n\n$BROWSER" } }
-            wish.place = word
+            if wish.place == "" { wish.place = word } else { wish.steps.push(word) }
             continue
         }
         match word {
@@ -69,10 +70,11 @@ fn pair_of(text: str) -> (f64, f64) fails { Trouble } {
 fn Wish.variables(wish: Wish) -> str {
     let all: Vec<(str, str)> = [("BLOODBIT_WINDOW", "1")]
     if wish.portrait { all.push(("BLOODBIT_PORTRAIT", "1")) }
-    if wish.portrait && wish.frames == "" && wish.picture == "" { all.push(("BLOODBIT_FRAMES", "60")) }
-    if wish.picture != "" || wish.stick == "" && !wish.portrait { all.push(("BLOODBIT_PICTURE", "page")) }
+    if wish.portrait && wish.frames == "" && wish.picture == "" && wish.steps.is_empty() { all.push(("BLOODBIT_FRAMES", "60")) }
+    if wish.picture != "" || !wish.steps.is_empty() || wish.stick == "" && !wish.portrait { all.push(("BLOODBIT_PICTURE", "page")) }
     if wish.hands != "" { all.push(("BLOODBIT_HANDS", wish.hands.clone())) }
-    if wish.software { all.push(("BLOODBIT_SPARING", "1")) }
+    if wish.software && wish.steps.is_empty() { all.push(("BLOODBIT_SPARING", "1")) }
+    if !wish.steps.is_empty() && wish.frames == "" { all.push(("BLOODBIT_FRAMES", "1000000000")) }
     if wish.frames != "" { all.push(("BLOODBIT_FRAMES", wish.frames.clone())) }
     if wish.state != "" { all.push(("BLOODBIT_STATE", wish.state.clone())) }
     let text = ""
@@ -373,7 +375,7 @@ fn talk_to(mut child: std.sys.IoChild, wish: Wish, address: str, home: str, stop
         let _ = talk.ask(socket, "Input.dispatchTouchEvent", "{\"type\":\"touchStart\",\"touchPoints\":[{\"x\":$x,\"y\":$y}]}")?
         let _ = talk.ask(socket, "Input.dispatchTouchEvent", "{\"type\":\"touchMove\",\"touchPoints\":[{\"x\":${x + across * half},\"y\":${y + down * half}}]}")?
     }
-    talk.until(socket, "ended", from_, stop)?
+    if wish.steps.is_empty() { talk.until(socket, "ended", from_, stop)? } else { talk.do_all(socket, stop, deeds_in(wish.steps)?)? }
     if wish.twice {
         let _ = talk.ask(socket, "Page.reload")?
         while talk.state(socket)? == "ended" { std.sys.Clock.sleep(std.time.millis(20)) }
@@ -404,6 +406,9 @@ fn keep_picture(path: str, text: str) needs { std.sys.Fs } fails { Trouble, std.
 
 fn browser(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.Signals, std.tasks.Tasks } fails { Trouble, std.sys.IoError } {
     let wish = Wish.read(words)?
+    wish.steps = with_files(wish.steps)?
+    let _ = deeds_in(wish.steps)?
+    if !is_folder(wish.place) { for near in ["dist/${wish.place}", "dist/${wish.place}-web"] { if is_folder(near) { wish.place = near.clone() } } }
     let far = wish.place.starts_with("http://") || wish.place.starts_with("https://")
     if !far && !is_folder(wish.place) { fail Trouble { message: "there is no folder ${wish.place}; `tools/bit web NAME` makes dist/NAME-web" } }
     let port = std.num.parse_u16(wish.port) ?? fail Trouble { message: "`${wish.port}` is no port" }

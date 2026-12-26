@@ -1,0 +1,81 @@
+namespace wreck
+
+struct Yard { wreck: Wreck, houses: Vec<bloodbit.Node>, tower: bloodbit.Node }
+
+impl bloodbit.Game for Yard {
+    fn start(mut app: bloodbit.App) -> Yard {
+        let made = Wreck.of(1.0)
+        made.reach = 2.0
+        made.chance = 5.0
+        made.lasts = 4.0
+        let houses = [app.scene.box(4.0, 5.0, 4.0, at: .{ x: i.to_f32() * 5.0, y: 2.5 }, colour: 0xc08060) for i in 0..3]
+        houses.push(app.scene.box(4.0, 5.0, 4.0, at: .{ x: 40.0, y: 2.5 }))
+        let tower = app.scene.group(at: .{ z: 20.0 })
+        app.scene.box(3.0, 20.0, 3.0, parent: tower, at: .{ y: 10.0 })
+        for node in houses { made.prepare(mut app.scene, node); made.fuel(app.scene, node) }
+        made.prepare(mut app.scene, tower)
+        Yard { wreck: move made, houses: move houses, tower }
+    }
+    fn turn(mut me: Yard, mut app: bloodbit.App) {}
+    fn parts(mut me: Yard, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.wreck, mut app) }
+}
+
+test "any spatial shader becomes one that can break, and its lines stay whole" {
+    for text in [
+        "shader_type spatial;\nvoid fragment() {\n    if (true) { ALBEDO = vec3(1.0); }\n}\n"
+        "shader_type spatial;\nrender_mode unshaded, cull_back;\nuniform float wide;\nvarying vec3 way;\nvoid vertex() { way = VERTEX; }\nfloat half_of(float a) { return a * 0.5; }\nvoid fragment() { ALBEDO = way; }\n"
+        "shader_type spatial;\nrender_mode world_vertex_coords;\nvoid vertex() { VERTEX.y += 1.0; }\nvoid fragment() { ALPHA = 0.5; }\nvoid light() { DIFFUSE_LIGHT += vec3(1.0); }\n"
+    ] {
+        let made = breakable(text)
+        assert stage.Look.read(made).faults.len() == 0
+        assert made.contains("cull_disabled") && !made.contains("cull_back") && made.contains("discard") && breakable(made) == made
+    }
+    assert breakable("shader_type canvas_item;\n") == "shader_type canvas_item;\n"
+}
+
+test "fire goes on to near things, they fall, and a far one stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        trial.wait(0.1)
+        trial.game.wreck.burn(mut trial.app.scene, trial.game.houses[0])
+        assert trial.game.wreck.fires() == 1 && trial.game.wreck.burns(trial.game.houses[0])
+        trial.wait(20.0)
+        for i in 0..3u64 { assert trial.game.wreck.ruined(trial.game.houses[i]) }
+        assert !trial.game.wreck.burns(trial.game.houses[3]) && !trial.game.wreck.ruined(trial.game.houses[3])
+        let before = trial.game.wreck.ruins[0].heaps[0]
+        assert trial.app.scene.alive(before)
+        trial.app.scene.remove(trial.game.wreck.ruins[0].node)
+        trial.wait(0.1)
+        assert !trial.app.scene.alive(before) && trial.game.wreck.ruins.len() == 2
+    }
+}
+
+test "water stops a fire, and a mended house is whole" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        let far = trial.game.houses[3]
+        trial.game.wreck.burn(mut trial.app.scene, far)
+        trial.wait(2.0)
+        trial.game.wreck.mend(mut trial.app.scene, far)
+        trial.wait(8.0)
+        assert trial.game.wreck.fires() == 0 && !trial.game.wreck.ruined(far)
+    }
+}
+
+test "a blow throws a tower over, away from it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Yard>()
+        trial.wait(0.1)
+        trial.game.wreck.fall(mut trial.app.scene, trial.game.tower, .Thrown(geo.vec2(1.0, 0.0)))
+        let one = trial.game.wreck.falling[0]
+        assert trial.app.scene.alive(one.upper)
+        trial.wait(one.lasts.to_f64() - 0.05)
+        let room = trial.app.scene.room(one.upper)
+        assert room.end().x > 12.0 && room.at.y > -4.0
+        trial.wait(0.2)
+        assert !trial.app.scene.alive(one.upper) && trial.game.wreck.ruined(trial.game.tower)
+        trial.game.wreck.fall(mut trial.app.scene, trial.game.tower, .Swallowed)
+        trial.wait(5.0)
+        assert !trial.app.scene.alive(trial.game.tower) && trial.game.wreck.ruins.len() == 0
+    }
+}

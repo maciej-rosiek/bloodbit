@@ -42,6 +42,9 @@ struct Run<G> {
     follows: bool = false
     /// The last report, for `expect report.frame < 8`.
     measurement: Option<Measured> = Option.None
+    /// The shaders that the finished game will have, and what the game made beside them.
+    brought: bloodbit.Brought
+    late: Vec<Fault> = []
     /// What the last `check` found, for `expect check.flicker = 0`.
     faults: Option<Vec<Fault>> = Option.None
     promises: bloodbit.Promises = bloodbit.Promises {}
@@ -106,7 +109,8 @@ fn serve<G: bloodbit.Game>(mut state: u64, folder: str, lines: host.Lines, watch
     let tape = Tape.read(std.sys.Fs.read_text("$folder/tape") ?? "")
     let goal = tape.here ?? tape.length
     tape.here = .None
-    let run = Run { play: ground.play<G>(tape.seed, tape.saved())?, tape: move tape, folder: folder.clone(), tell }
+    let play = ground.play<G>(tape.seed, tape.saved())?
+    let run = Run { brought: play.brought(), play: move play, tape: move tape, folder: folder.clone(), tell }
     run.take_notes()
     run.turns(goal, lines, watch)?
     let asked = std.sys.Clock.now()
@@ -176,6 +180,34 @@ fn Run.turns<G: bloodbit.Game>(mut me: Run<G>, count: u64, lines: host.Lines, wa
     }
     std.sys.Fs.close(move beat) ?? {}
     if trouble is .Some(gpu.Error { message }) { fail gpu.Error { message: message.clone() } }
+    me.note_late()?
+}
+
+/// A shader that appears after the start works here and stops a page, so the agent hears it at once.
+fn Run.note_late<G: bloodbit.Game>(mut me: Run<G>) needs { Machine } fails { gpu.Error } {
+    for (text, material) in me.play.late_shaders(mut me.brought)? {
+        let owners = if material == bloodbit.Material.NONE { ["a filter"].to_vec() } else { me.owners(material) }
+        let fault = Fault { part: "shaders", text: "the game made a shader after its start, so a page and a finished game do not have it; name it in `start` with `app.scene.shader_later(text)`: ${shown_start(text)}", names: owners, places: ["at ${me.when()}"] }
+        me.say("careful: ${fault.words()}")
+        me.late.push(move fault)
+    }
+}
+
+/// The names of a few nodes with this material.
+fn Run.owners<G>(me: Run<G>, material: bloodbit.Material) -> Vec<str> {
+    let names = me.names()
+    let found: Vec<str> = []
+    for i in 0..me.play.app.scene.entries.len() {
+        let one = me.play.app.scene.entries[i]
+        if one.alive && found.len() < 3 && one.what is .Mesh { material: own, .. } && own == material { let name = names.name(i.to_u32()); if !found.contains(name) { found.push(name) } }
+    }
+    found
+}
+
+/// The start of a text on one line.
+fn shown_start(text: str) -> str {
+    let line = std.text.join(words_of(text.replace("\n", " ")), " ")
+    if line.len() > 90 { "${line[0..line.floor_char_boundary(90)]}..." } else { line }
 }
 
 fn Run.one_turn<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {

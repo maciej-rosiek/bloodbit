@@ -66,7 +66,10 @@ function pageCalls(memory, files, given) {
     return {
         page_now: () => performance.now(),
         page_wall: () => Date.now(),
-        page_say(text, length) { console.log(memory.text(text, length).trimEnd()); },
+        page_say(text, length) {
+            const words = memory.text(text, length).trimEnd();
+            (FAULT.test(words) ? console.error : console.log)(words);
+        },
         page_length: (path, length) => file(path, length)?.length ?? -1,
         page_read(path, length, to) { memory.bytes(to, file(path, length).length).set(file(path, length)); },
         page_write(path, length, from, size) {
@@ -81,6 +84,8 @@ function pageCalls(memory, files, given) {
     };
 }
 
+/// What the engine writes about a mistake of the game.
+const FAULT = /^(error: |A shader of the game is )/;
 const nextFrame = () => new Promise((then) => requestAnimationFrame(() => setTimeout(then)));
 
 async function waitForStart(warning) {
@@ -126,13 +131,14 @@ async function play() {
     exports.step(game);
     await card.device.queue.onSubmittedWorkDone();
     say("running");
+    globalThis.turns = 0;
     // A run that only compares states need not wait for the clock.
     const turns = new URLSearchParams(location.search).has("BLOODBIT_STATE") ? 100 : 1;
     await new Promise((end, stop) => {
         const turn = () => {
             try {
                 let more = 1;
-                for (let i = 0; i < turns && more; i++) more = exports.step(game);
+                for (let i = 0; i < turns && more; i++, globalThis.turns++) more = exports.step(game);
                 if (more) return requestAnimationFrame(turn);
                 globalThis.lastPicture = canvas.toDataURL();
                 end();
