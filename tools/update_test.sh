@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tries `tools/bit update`: an engine with two versions in a folder of its own, a game with the older one, and a changed name that this game has.
-# Needs tools/setup.sh first. The CI does it with each release.
+# The CI does it with each release.
 set -e
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
@@ -18,7 +18,7 @@ printf '# Changes\n\n## 9.0.0\n\n- A new thing.\n\n### Changed names\n\n- `Scene
 git commit -qam "the next version"
 git tag v9.0.0
 cd "$work/game"
-for one in gpu window; do cp -r "$root/packages/$one/vendor" "bloodbit/packages/$one/"; done
+for one in gpu window; do [ ! -d "$root/packages/$one/vendor" ] || cp -r "$root/packages/$one/vendor" "bloodbit/packages/$one/"; done
 echo "// mine" >> bloodbit/packages/bloodbit/parts.blood
 ! sh bloodbit/tools/update.sh > "$work/said" 2>&1 || fail "an engine with changes of its own was changed"
 [ "$(git -C bloodbit describe --tags)" = v0.1.0 ] || fail "the engine moved although it had changes"
