@@ -23,6 +23,9 @@ expect() {
 }
 expect touch-1-start '[0oO] ?of 12'
 expect touch-2-moved '[1-9] ?of 12'
+found=$(swift "$here/words.swift" "$pictures/touch-2-home.png") || found='of 12'
+echo "touch-2-home: $found"
+! echo "$found" | grep -qE 'of 12' || { echo "touch-2-home still shows the game, so it does not sleep"; status=1; }
 expect touch-3-woken '[1-9] ?of 12'
 expect touch-4-turned '[1-9] ?of 12'
 expect touch-5-paused 'Settings'

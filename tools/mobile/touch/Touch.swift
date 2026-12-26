@@ -17,16 +17,11 @@ final class Touch: XCTestCase {
         sleep(1)
     }
 
-    func keep(_ name: String) throws {
+    /// `away`: the game sleeps. Xcode says on a slow computer half a minute late that a game sleeps or wakes, so only the picture and the sound tell it.
+    func keep(_ name: String, away: Bool = false) throws {
         let folder = try XCTUnwrap(ProcessInfo.processInfo.environment["PICTURES"])
         try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(folder)/\(name).png"))
-        XCTAssertEqual(game.state, .runningForeground, name)
-    }
-
-    /// A slow computer says late that the game sleeps or wakes.
-    func waitUntil(open: Bool) {
-        for _ in 0..<60 where (game.state == .runningForeground) != open { usleep(500_000) }
-        XCTAssertEqual(game.state == .runningForeground, open, open ? "the game does not wake" : "the game does not sleep")
+        if !away { XCTAssertNotEqual(game.state, .notRunning, name) }
     }
 
     func testFingersSleepAndSaves() throws {
@@ -39,10 +34,9 @@ final class Touch: XCTestCase {
         sleep(1)
         try keep("touch-2-moved")
         XCUIDevice.shared.press(.home)
-        waitUntil(open: false)
-        sleep(4)
+        sleep(5)
+        try keep("touch-2-home", away: true)
         game.activate()
-        waitUntil(open: true)
         sleep(3)
         try keep("touch-3-woken")
         XCUIDevice.shared.orientation = .landscapeLeft
