@@ -1,6 +1,6 @@
 - **What the player does, how one wins and loses**: "Lamps", a light-switch puzzle. A pressed lamp switches itself and its neighbours; the level is won when all lamps are lit. Nobody loses: `Undo` and `Start over` are always there.
 - **2D or 3D, and for which systems**: 3D, for all. Keys, gamepad, mouse and fingers.
-- **Where things are**: the rules without a picture in `game/board.blood`, scene, input and menus in `game/game.blood`, the levels in `game/levels.toml`.
+- **Where things are**: the rules without a picture in `game/board.blood`, scene, input and menus in `game/game.blood`, the levels in `assets/levels.toml`.
 - **Decisions and their reasons**: `taps` of a level are switched on a full board, so each level can be solved. A move that is undone does not count. The best result is `app.score(level, moves, true)`, the name of the level in the file is its key: do not rename it. All levels are open from the start.
 - **Tests**: `blood test game`, and `bloodbit/tools/bit game game/test.txt` (menu, middle, win, pause). `bots` count any solved level as won; by chance that is rare (0 to 2 in 500 sessions).
 - **Next**: more levels; for a new one count `least` anew (fewest moves).

@@ -1,6 +1,6 @@
 - **What the player does, how one wins and loses**: a ranger in third person finds three embers in a valley (on stairs, on a hill, on blocks that need jumps) and brings them to the shrine in the middle, alone or together. All three there: won. 75 seconds are over: lost. The clock begins with the first step. "Play again" or the pause menu starts again.
 - **2D or 3D, and for which systems**: 3D, for all. Tried only on Linux.
-- **Files**: `game/game.blood` has the rules, the camera and the menus, `game/valley.blood` the ground and all that stands on it, `game/sounds.blood` the sounds, made from numbers. `game/ranger.model` is the hooded rogue of KayKit (CC0), added with `--loose Cape`.
+- **Files**: `game/game.blood` has the rules, the camera and the menus, `game/valley.blood` the ground and all that stands on it, `game/sounds.blood` the sounds, made from numbers. `assets/ranger.model` is the hooded rogue of KayKit (CC0), added with `--loose Cape`.
 - **Tests**: `blood test game` has a pilot that wins with the keys alone. `bloodbit/tools/bit game again game/test.txt` wins the same with drags and keys. It depends on each number of the ground, so write its steps again after a change there.
 - **Decisions and their reasons**: the camera goes behind the ranger by itself, but not for 1.5 s after a drag and not while it walks towards the camera, because then the view would spin. Beams and the small map show the way, so nobody has to search in 75 seconds.
 - **Known**: bots do not win by chance (0 of 256), because the way needs a camera that is turned on purpose.

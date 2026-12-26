@@ -29,7 +29,7 @@ reach = 2
 hit = "arrow"
 ```
 
-- `app.content("weapons")` in `start` reads `assets/weapons.toml`. A name with a point is a path: `app.content("examples/golf/holes.toml")`. `pack` and `web` take the folder `assets` and the files beside the code into the finished game.
+- `app.content("weapons")` in `start` reads `assets/weapons.toml`. A name with a point is a path: `app.content("examples/golf/holes.toml")`. `pack` and `web` take the folder `assets` into the finished game, and not the files beside the code.
 - `let level: Level = app.content("first")` reads the whole file into one struct. A `bloodbit.Book<Weapon>` takes a file with many entries:
   `weapons.names`, `weapons.all` in the order of the file, and `weapons.get("sword")`, which is `.None` for a name that is not there.
 - A field without a first value must be in the file. A field with one can be left out. An `Option` is `.None` when it is left out, if its first value says so.
