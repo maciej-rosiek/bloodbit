@@ -1,0 +1,120 @@
+namespace goods
+
+const VILLAGE: str = r#"
+[item.grain]
+[item.flour]
+[item.bread]
+load = 4
+[recipe.harvest]
+item = "grain"
+count = 4
+seconds = 6
+[recipe.flour]
+from = [{ item = "grain", count = 2 }]
+item = "flour"
+seconds = 3
+[recipe.bread]
+from = [{ item = "flour" }]
+item = "bread"
+count = 2
+seconds = 4
+[recipe.meal]
+from = [{ item = "bread" }]
+seconds = 3
+[place.field]
+makes = ["harvest"]
+holds = { grain = 20 }
+[place.mill]
+makes = ["flour"]
+holds = { grain = 20, flour = 10 }
+[place.bakery]
+makes = ["bread"]
+holds = { flour = 10, bread = 12 }
+[place.market]
+makes = ["meal"]
+holds = { bread = 20 }
+first = 2
+[place.barn]
+holds = { grain = 100, flour = 100, bread = 100 }
+"#
+
+fn laws_of(text: str) -> Laws {
+    let paper = papers.read_paper("goods.toml", std.bytes.of_str(text))
+    let laws = bloodbit.Content.read<Laws>(mut paper, 0)
+    assert std.text.join(paper.faults, ";") == ""
+    laws
+}
+
+@derive(Copy) struct Porter { at: geo.Vec3 = geo.Vec3.ZERO, load: u32 = NONE }
+
+/// Porters who walk straight.
+fn carry(mut goods: Goods, mut porters: [Porter], seconds: f32) {
+    for i in 0..porters.len() {
+        if porters[i].load == NONE { porters[i].load = if goods.take(i.to_u32(), porters[i].at) is .Some(load) { load.number } else { continue } }
+        let load = goods.load(porters[i].load) ?? { porters[i].load = NONE; continue }
+        let goal = if load.stage == .Taken { load.from_ } else { load.to }
+        if goal == NONE { continue }
+        let there = goods.sites[goal.to_u64()].at
+        porters[i].at = { let way = there.sub(porters[i].at); let long = way.length(); if long < 3.0 * seconds { there } else { porters[i].at.add(way.scale(3.0 * seconds / long)) } }
+        if porters[i].at.distance_to(there) > 0.1 { continue }
+        if load.stage == .Taken { assert goods.pick(load.number) } else { assert goods.bring(load.number); porters[i].load = NONE }
+    }
+}
+
+fn village() -> Goods {
+    let goods = Goods.of(laws_of(VILLAGE))
+    for (kind, x, z) in [("field", 0.0f32, 0.0f32), ("mill", 30.0, 0.0), ("bakery", 60.0, 0.0), ("market", 60.0, 30.0)] { assert goods.put(kind, geo.vec3(x, 0.0, z)) != NONE }
+    goods
+}
+
+test "bread comes to the market, and no grain is made or lost on the way" {
+    let goods = village()
+    let porters: Vec<Porter> = Vec.filled(5, Porter {})
+    for _ in 0..12000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1); assert goods.fault() == "" }
+    let bread = goods.item("bread")
+    assert goods.sums[bread.to_u64()].used > 200 && goods.sums[goods.item("grain").to_u64()].lost == 0
+    assert goods.why(3).starts_with("it makes meal") || goods.why(3) == ""
+}
+
+test "without the mill the market says the whole chain, and what was on the way to it finds a barn" {
+    let goods = village()
+    let porters: Vec<Porter> = Vec.filled(5, Porter {})
+    for _ in 0..3000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1) }
+    goods.remove(1)
+    assert goods.fault() == ""
+    for _ in 0..3000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1); assert goods.fault() == "" }
+    assert goods.why(3) == "no bread: bakery 2 has none: no flour: nothing here makes it"
+    assert goods.why(0).starts_with("no room for more grain: nobody wants the ")
+    let barn = goods.put("barn", geo.vec3(20.0, 0.0, 20.0))
+    for _ in 0..3000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1); assert goods.fault() == "" }
+    assert goods.sites[barn.to_u64()].has[goods.item("grain").to_u64()] > 60
+    let mill = goods.put("mill", geo.vec3(30.0, 0.0, 0.0))
+    for _ in 0..3000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1); assert goods.fault() == "" }
+    assert goods.sites[mill.to_u64()].done > 30 && goods.why(3).starts_with("it makes meal")
+}
+
+test "a saved village goes on in the same way" {
+    let goods = village()
+    let porters: Vec<Porter> = Vec.filled(5, Porter {})
+    for _ in 0..2000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1) }
+    let paper = papers.read_paper("saved", std.bytes.of_str(papers.text_of(goods)))
+    let other: Goods = papers.Kept.read<Goods>(mut paper, 0)
+    let twin = porters.clone()
+    for _ in 0..2000u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1); other.step(0.1); carry(mut other, mut twin, 0.1) }
+    assert other.fault() == "" && papers.text_of(other) == papers.text_of(goods)
+}
+
+test "a file with wrong names says so" {
+    let faults = laws_of("[item.a]\n[recipe.b]\nfrom = [{ item = \"c\" }]\nitem = \"a\"\n[place.d]\nmakes = [\"b\", \"e\"]\nholds = { a = 1 }").faults()
+    assert std.text.join(faults, "; ") == "recipe.b: there is no item `c`; place.d: `b` needs 1 c, and `holds` has room for 0; place.d: there is no recipe `e`"
+}
+
+test "a town of three hundred places loses nothing" {
+    let goods = Goods.of(laws_of(VILLAGE))
+    let kinds = ["field", "field", "mill", "bakery", "market", "barn"]
+    for i in 0..300u32 { let _ = goods.put(kinds[(i % 6).to_u64()], geo.vec3((i % 20).to_f32() * 30.0, 0.0, (i / 20).to_f32() * 30.0)) }
+    let porters: Vec<Porter> = [Porter { at: geo.vec3((i % 20).to_f32() * 30.0, 0.0, (i / 20).to_f32() * 30.0) } for i in 0..200u32]
+    for _ in 0..1500u32 { goods.step(0.1); carry(mut goods, mut porters, 0.1) }
+    assert goods.fault() == ""
+    assert goods.sums[goods.item("bread").to_u64()].made > 50
+}

@@ -1,0 +1,104 @@
+/// Sums, and the reason why a place stands still.
+namespace goods
+
+/// How many of an item are there: in all places and on the way.
+pub fn Goods.count(me: Goods, item: u32) -> u64 {
+    let sum = 0u64
+    for one in me.sites { sum += one.has[item.to_u64()].to_u64() }
+    for load in me.loads { if load.item == item && load.stage == .Carried { sum += load.count.to_u64() } }
+    sum
+}
+
+/// Empty when nothing came from nowhere and nothing is lost. For `promises` of the game, and for tests.
+pub fn Goods.fault(me: Goods) -> str {
+    for i in 0..me.sums.len() {
+        let (sum, there) = (me.sums[i], me.count(i.to_u32()))
+        if sum.made != there + sum.used + sum.lost { return "${me.laws.item.names[i]}: ${sum.made} were made, but $there are there, ${sum.used} were used and ${sum.lost} lost" }
+    }
+    for s in 0..me.sites.len() {
+        for i in 0..me.sums.len() {
+            let one = me.sites[s]
+            if one.promised[i] > one.has[i] { return "${me.name(s.to_u32())} promised ${one.promised[i]} ${me.laws.item.names[i]} and has ${one.has[i]}" }
+            let (promised, coming) = (0u32, 0u32)
+            for load in me.loads { if load.item.to_u64() != i { continue }; if load.from_.to_u64() == s && load.stage != .Carried { promised += load.count }; if load.to.to_u64() == s { coming += load.count } }
+            if promised != one.promised[i] || coming != one.coming[i] { return "${me.name(s.to_u32())}: the promises of ${me.laws.item.names[i]} are wrong" }
+        }
+    }
+    ""
+}
+
+pub fn Goods.name(me: Goods, site: u32) -> str { "${me.laws.place.names[me.sites[site.to_u64()].kind.to_u64()]} $site" }
+
+/// Why a place stands still, back to the first reason: `no flour: mill 1 has none: no grain: 5 wait 20 s for a carrier`. When it works, what it does.
+pub fn Goods.why(me: Goods, site: u32) -> str { if site.to_u64() >= me.sites.len() || me.sites[site.to_u64()].gone { "it is gone" } else { me.reason(site, 5) } }
+
+fn Goods.reason(me: Goods, site: u32, deep: u32) -> str {
+    let one = me.sites[site.to_u64()]
+    let recipes = me.recipes[one.kind.to_u64()]
+    if one.makes != NONE { return "it makes ${me.laws.recipe.names[one.makes.to_u64()]}, ${std.f32.ceil(one.left).to_i64()} s more" }
+    if one.closed { return "it is closed" }
+    if recipes.len() == 0 { return "it only keeps things" }
+    for recipe in recipes {
+        let lacks = me.lacks(site, recipe)
+        if lacks != NONE { return "no ${me.laws.item.names[lacks.to_u64()]}: ${me.missing(site, lacks, deep)}" }
+        if !me.has_room(site, recipe) {
+            let item = index(me.laws.item.names, me.laws.recipe.all[recipe.to_u64()].item)
+            let words = me.laws.item.names[item.to_u64()]
+            let waits = one.promised[item.to_u64()]
+            return "no room for more $words: ${if waits == 0 { "nobody wants the ${one.has[item.to_u64()]} that lie here" } else { "$waits ${me.waiting(site, item)}" }}"
+        }
+    }
+    "it begins"
+}
+
+/// `wait 20 s for a carrier`, for goods that lie in a place.
+fn Goods.waiting(me: Goods, from_: u32, item: u32) -> str {
+    for load in me.loads { if load.from_ == from_ && load.item == item { if load.stage == .Waits { return "wait ${(me.time - load.since).to_i64()} s for a carrier" }; if load.stage == .Taken { return "are fetched soon" } } }
+    "are on the way"
+}
+
+fn Goods.missing(me: Goods, site: u32, item: u32, deep: u32) -> str {
+    let one = me.sites[site.to_u64()]
+    for load in me.loads {
+        if load.to != site || load.item != item { continue }
+        return match load.stage { .Waits => "${load.count} in ${me.name(load.from_)} ${me.waiting(load.from_, item)}", .Taken => "a carrier fetches ${load.count} from ${me.name(load.from_)}", .Carried => "${load.count} are on the way from ${me.name(load.from_)}" }
+    }
+    let best = (NONE, std.f32.INFINITY)
+    let other_area = false
+    for i in 0..me.sites.len().to_u32() {
+        let other = me.sites[i.to_u64()]
+        if other.gone || me.role(i, item) != .Gives { continue }
+        if other.area != one.area { other_area = true; continue }
+        let away = far(other.at, one.at)
+        if away < best.1 { best = (i, away) }
+    }
+    if best.0 == NONE { return if other_area { "it is made only where nobody can come from" } else { "nothing here makes it" } }
+    if me.left(best.0, item) > 0 { return "${me.name(best.0)} has only ${me.left(best.0, item)}" }
+    if me.sites[best.0.to_u64()].makes != NONE || deep == 0 { "all that ${me.name(best.0)} makes goes to others, or is not done" } else { "${me.name(best.0)} has none: ${me.reason(best.0, deep - 1)}" }
+}
+
+/// Answers for an agent, in the `tell` of a world: `stands`, `place 3`, `item bread`, `loads`.
+pub fn Goods.tell(me: Goods, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .Some("stands, place N, item NAME, loads") }
+    match words[0] {
+        "stands" => {
+            let lines = ["${me.name(i)} stands ${std.f32.round(me.sites[i.to_u64()].stands).to_i64()} s, ${me.why(i)}" for i in 0..me.sites.len().to_u32() if !me.sites[i.to_u64()].gone && me.sites[i.to_u64()].stands > 1.0 && me.recipes[me.sites[i.to_u64()].kind.to_u64()].len() > 0]
+            .Some(if lines.len() == 0 { "all places work" } else { std.text.join(lines, "\n") })
+        }
+        "place" => {
+            let site = if words.len() > 1 { std.num.parse_u32(words[1]) ?? NONE } else { NONE }
+            if site.to_u64() >= me.sites.len() { return .Some("there is no such place") }
+            let one = me.sites[site.to_u64()]
+            let there = ["${me.laws.item.names[i]} ${one.has[i]} of ${one.most[i]}, ${one.coming[i]} come, ${one.promised[i]} go" for i in 0..one.has.len() if one.most[i] > 0]
+            .Some("${me.name(site)}: ${me.why(site)}\n${std.text.join(there, "\n")}")
+        }
+        "item" => {
+            let item = if words.len() > 1 { me.item(words[1]) } else { NONE }
+            if item == NONE { return .Some("the items are ${std.text.join(me.laws.item.names, ", ")}") }
+            let sum = me.sums[item.to_u64()]
+            .Some("${words[1]}: ${me.count(item)} there, ${sum.made} made, ${sum.used} used, ${sum.lost} lost, ${me.short[item.to_u64()].len()} places want some, ${me.spare[item.to_u64()].all.len() + me.stored[item.to_u64()].all.len()} have some to give")
+        }
+        "loads" => .Some("${me.loads.len()} loads, ${me.waits.all.len()} of them wait for a carrier")
+        _ => .None
+    }
+}

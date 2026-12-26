@@ -1,0 +1,156 @@
+/// Grain becomes flour, flour becomes bread, and five porters carry it all. The chart shows thirty days of bread. Take the mill away, and each place says what it lacks.
+/// M takes the mill away or builds it again, F makes the time fast, P stops it. A press on a place in the table shows it. The mouse over the chart, or the slider below it, tells the numbers of a day.
+/// Shows: Goods that are made, stored, carried and used. Nothing is promised twice and nothing is lost; each workplace knows why it stands still, and a chart and a table show it.
+namespace loaf
+
+const COLOURS: [u32; 3] = [0xe0b13c, 0xf2ead8, 0xb06a32]
+
+struct Loaf {
+    chain: Chain
+    late: f32 = 0.0
+    fast: bool = false
+    stops: bool = false
+    mill: bloodbit.Node
+    sails: bloodbit.Node
+    signs: Vec<(u32, bloodbit.Control, bloodbit.Control)> = []
+    body: bloodbit.Stamp
+    head: bloodbit.Stamp
+    crate_: bloodbit.Stamp
+    ear: bloodbit.Stamp
+    sheet: bloodbit.Sheet = .{}
+    chart: bloodbit.Control
+    table: bloodbit.Control
+    clock: bloodbit.Control
+    list: bloodbit.Control
+    narrow: bool = false
+    middle: geo.Vec3 = geo.Vec3.ZERO
+    goal: geo.Vec3 = geo.Vec3.ZERO
+}
+
+fn house(mut scene: bloodbit.Scene, at: geo.Vec3, size: geo.Vec3, walls: u32, roof: u32) -> bloodbit.Node {
+    let all = scene.group(at: at)
+    scene.box(size.x, size.y, size.z, parent: all, at: .{ y: size.y * 0.5 }, colour: walls, roughness: 0.95)
+    scene.mesh(scene.geometry(build.extrude([geo.vec2(-size.z * 0.5 - 0.5, 0.0), geo.vec2(size.z * 0.5 + 0.5, 0.0), geo.vec2(0.0, size.z * 0.42)], size.x + 0.8)), parent: all, at: .{ y: size.y }, turn: .{ y: geo.PI * 0.5 }, colour: roof, roughness: 0.9)
+    all
+}
+
+fn windmill(mut scene: bloodbit.Scene, at: geo.Vec3) -> (bloodbit.Node, bloodbit.Node) {
+    let all = scene.group(at: at)
+    scene.cylinder(2.1, 6.0, parent: all, at: .{ y: 3.0 }, colour: 0xe9e0cc, roughness: 0.95)
+    scene.cone(2.5, 2.2, parent: all, at: .{ y: 7.1 }, colour: 0x7a4632, roughness: 0.9)
+    scene.box(1.1, 1.9, 0.3, parent: all, at: .{ y: 0.95, z: 2.05 }, colour: 0x5b3f2a, roughness: 0.9)
+    let sails = scene.group(parent: all, at: .{ y: 5.6, z: 2.5 })
+    for i in 0..4u32 {
+        let arm = scene.group(parent: sails, turn: .{ z: geo.PI * 0.5 * i.to_f32() })
+        scene.box(0.16, 4.2, 0.12, parent: arm, at: .{ y: 2.1 }, colour: 0x5b3f2a)
+        scene.box(0.9, 3.0, 0.05, parent: arm, at: .{ x: 0.5, y: 2.6 }, colour: 0xf4efe2)
+    }
+    (all, sails)
+}
+
+impl bloodbit.Game for Loaf {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Loaf", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Loaf {
+        app.hints(true)
+        app.action("mill", "Take the mill away or build it", keys: [.M], pad: [.West])
+        app.action("fast", "Fast", keys: [.F], pad: [.North])
+        app.action("stop", "Pause", keys: [.P], pad: [.Start])
+        app.scene.camera(angle: 40.0)
+        app.scene.sun(at: .{ x: 20.0, y: 34.0, z: 26.0 }, colour: 0xfff0d8, energy: 1.6, reach: 90.0)
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        app.scene.fog = .Some(.{ colour: 0xc9d8e2, density: 0.002 })
+        app.scene.plane(500.0, 500.0, colour: 0x5f8043, roughness: 1.0)
+        for (x, z, wide, deep) in [(-1.0f32, 0.0f32, 34.0f32, 2.6f32), (15.0, 2.0, 2.4, 6.6), (-6.0, -2.7, 2.2, 5.6), (8.0, -2.7, 2.2, 5.6), (0.0, 2.7, 2.2, 5.6)] { scene_path(mut app.scene, x, z, wide, deep) }
+        for z in [-8.0f32, 8.0] { app.scene.box(10.0, 0.06, 8.0, at: .{ x: -21.0, y: 0.03, z }, colour: 0x8a6a42, roughness: 1.0) }
+        house(mut app.scene, geo.vec3(8.0, 0.0, -9.0), geo.vec3(5.6, 3.0, 4.4), 0xf0dcc0, 0xa8543c)
+        app.scene.box(0.9, 2.6, 0.9, at: .{ x: 9.8, y: 4.4, z: -9.8 }, colour: 0x8c5a48, roughness: 0.95)
+        house(mut app.scene, geo.vec3(0.0, 0.0, 9.0), geo.vec3(7.0, 3.4, 5.0), 0x9a5a3c, 0x5a4a44)
+        for z in [-1.6f32, 1.6] { app.scene.box(2.6, 0.9, 2.0, at: .{ x: 19.0, y: 0.45, z: 5.0 + z }, colour: 0x7a5636, roughness: 0.9); app.scene.box(3.2, 0.12, 2.6, at: .{ x: 19.0, y: 2.7, z: 5.0 + z }, colour: if z < 0.0 { 0xf3e3c4 } else { 0x3f6ea8 }, roughness: 0.9); for x in [-1.3f32, 1.3] { app.scene.box(0.12, 2.7, 0.12, at: .{ x: 19.0 + x, y: 1.35, z: 5.0 + z * 1.55 }, colour: 0x5b3f2a) } }
+        let (mill, sails) = windmill(mut app.scene, geo.vec3(STANDS[MILL].1, 0.0, STANDS[MILL].2))
+        let panel = app.menu.panel(.TopLeft)
+        let clock = app.menu.label(panel, "")
+        let chart = app.menu.chart(panel, 340.0, 110.0)
+        let list = app.menu.panel(.TopRight)
+        let table = app.menu.table(list, ["Place", "Done", "Idle s", "Grain", "Flour", "Bread"], 6)
+        let chain = Chain.new(goods.read(mut app, "examples/loaf/goods.toml"))
+        if chain.goods.laws.item.names.len() > 0 { while chain.day < 31 { chain.step() } }
+        let me = Loaf {
+            chain: move chain, mill, sails, clock, chart, table, list
+            body: app.scene.stamp(bloodbit.cylinder(0.34, 1.1), roughness: 0.9), head: app.scene.stamp(stage.ball(0.24, 0.48, 14, 8), roughness: 0.8)
+            crate_: app.scene.stamp(bloodbit.box(0.6, 0.45, 0.45), roughness: 0.9), ear: app.scene.stamp(bloodbit.box(0.14, 1.0, 0.14), roughness: 1.0)
+        }
+        for i in 0..STANDS.len() {
+            let (_, x, z) = STANDS[i]
+            let sign = app.sign(app.scene.group(at: .{ x, y: if i == MILL { 8.4 } else if x < -15.0 { 1.6 } else { 5.0 }, z }), 0.0, 90.0)
+            me.signs.push((i.to_u32(), app.menu.text(sign, "", 210.0), sign))
+        }
+        me
+    }
+
+    fn turn(mut me: Loaf, mut app: bloodbit.App) {
+        if app.input.did("mill") { me.chain.change_mill(); app.scene.show(me.mill, me.chain.mill != goods.NONE); me.signs[MILL].0 = me.chain.mill }
+        if app.input.did("fast") { me.fast = !me.fast }
+        if app.input.did("stop") { me.stops = !me.stops }
+        me.late += std.f32.min(app.seconds, 0.05) * (if me.stops { 0.0 } else if me.fast { 12.0 } else { 1.0 })
+        while me.late >= EACH { me.late -= EACH; me.chain.step() }
+        if app.menu.chosen(me.table) is .Some(site) { me.goal = me.chain.goods.sites[site.to_u64()].at }
+        me.middle = me.middle.lerp(me.goal, std.f32.min(app.seconds * 4.0, 1.0))
+        let far = std.f32.max(1.5 / app.aspect(), 1.0)
+        if me.narrow != (far > 1.4) { me.narrow = !me.narrow; app.menu.anchor(me.list, if me.narrow { .Bottom } else { .TopRight }, if me.narrow { 90.0 } else { 16.0 }) }
+        app.scene.move_to(app.scene.eye, me.middle.add(.{ x: 2.0, y: 34.0 * far, z: -4.5 + 42.5 * far }))
+        app.scene.look_at(app.scene.eye, me.middle.add(.{ x: 2.0, z: -4.5 }))
+        me.show(mut app)
+        me.tell(mut app)
+    }
+
+    fn promises(me: Loaf, app: bloodbit.App, mut told: bloodbit.Promises) { told.holds("no good is made or lost on the way", me.chain.goods.fault() == "", [me.chain.goods.loads.len().to_f32()]) }
+}
+
+fn scene_path(mut scene: bloodbit.Scene, x: f32, z: f32, wide: f32, deep: f32) { let _ = scene.box(wide, 0.04, deep, at: .{ x, y: 0.02, z }, colour: 0x9c855c, roughness: 1.0); }
+
+fn Loaf.show(mut me: Loaf, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let part = me.late / EACH
+    for i in 0..me.chain.porters.len() {
+        let one = me.chain.porters[i]
+        let at = one.before.lerp(one.at, part)
+        let way = one.at.sub(one.before)
+        let turn = if way.length() > 0.01 { geo.Quat.looking(way, geo.Vec3.UP) } else { geo.Quat.IDENTITY }
+        let hop = if way.length() > 0.01 { std.f32.abs(bloodbit.sin(app.time * 9.0 + i.to_f32())) * 0.08 } else { 0.0 }
+        sheet.put(me.body, at: at.add(.{ y: 0.6 + hop }), colour: [0x4a6fa5u32, 0x8a4f7d, 0x4e7d58, 0xb0623a, 0x6a6a78][i % 5])
+        sheet.put(me.head, at: at.add(.{ y: 1.36 + hop }), colour: 0xe8b890)
+        if me.chain.goods.load(one.load) is .Some(load) { if load.stage == .Carried { sheet.put(me.crate_, at: at.add(turn.apply(geo.vec3(0.0, 0.85 + hop, -0.5))), turn: turn, colour: COLOURS[load.item.to_u64()]) } }
+    }
+    for i in 0..me.chain.goods.sites.len() {
+        let one = me.chain.goods.sites[i]
+        if one.gone { continue }
+        if STANDS[std.num.min(i, 5)].0 == "field" && i < 2 {
+            let ripe = 1.0 - one.left / 11.0
+            for k in 0..120u32 { sheet.put(me.ear, at: one.at.add(geo.vec3((k % 12).to_f32() * 0.78 - 4.3, 0.06 + ripe * 0.45, (k / 12).to_f32() * 0.76 - 3.4)), size: geo.vec3(1.0, 0.2 + ripe * 0.8, 1.0), colour: bloodbit.blend(0x6f9a45, 0xe0b13c, ripe)) }
+        }
+        let base = door(one.at).add(if one.at.x > 15.0 { geo.vec3(1.0, 0.0, -4.4) } else if one.at.x < -15.0 { geo.vec3(0.4, 0.0, 2.0) } else { geo.vec3(2.0, 0.0, 0.0) })
+        for item in 0..3u64 { for k in 0..std.num.min((one.has[item] + 3) / 4, 12) { sheet.put(me.crate_, at: base.add(geo.vec3(item.to_f32() * 0.75, 0.25 + (k % 4).to_f32() * 0.46, (k / 4).to_f32() * 0.5)), colour: COLOURS[item]) } }
+    }
+    if me.chain.mill != goods.NONE && !me.stops && me.chain.goods.sites[me.chain.mill.to_u64()].makes != goods.NONE { app.scene.set_turn(me.sails, app.scene.turn(me.sails).mul(geo.Quat.turned(geo.vec3(0.0, 0.0, 1.0), app.seconds * (if me.fast { 4.0 } else { 1.2 })))) }
+    app.lay(mut sheet)
+    me.sheet = move sheet
+}
+
+fn Loaf.tell(mut me: Loaf, mut app: bloodbit.App) {
+    let all = me.chain.goods
+    for (site, words, sign) in me.signs {
+        app.menu.show(sign, site != goods.NONE)
+        if site == goods.NONE { continue }
+        let one = all.sites[site.to_u64()]
+        app.menu.say(words, if one.makes == goods.NONE && all.laws.place.all[one.kind.to_u64()].makes.len() > 0 { "[b]${all.laws.place.names[one.kind.to_u64()]}[/] ${all.why(site)}" } else { "[b]${all.laws.place.names[one.kind.to_u64()]}[/]" })
+        app.menu.letters(words, 13, if one.makes != goods.NONE || one.stands < 3.0 || all.laws.place.all[one.kind.to_u64()].makes.len() == 0 { 0xffffff } else { 0xffc070 })
+    }
+    app.menu.say(me.clock, "Day ${me.chain.day}, bread of the last 30 days")
+    let (baked, eaten) = (me.chain.baked.last(30), me.chain.eaten.last(30))
+    let first = me.chain.day - std.num.min(baked.len(), me.chain.day)
+    app.menu.plot(me.chart, [bloodbit.Series { name: "baked", values: baked.clone() }, bloodbit.Series { name: "eaten", values: eaten }], ["day ${first + i}" for i in 0..baked.len()])
+    app.menu.fill(me.table, [bloodbit.TableRow { number: i.to_u32(), cells: [.Words(all.name(i.to_u32())), .Number(all.sites[i].done.to_f64()), .Number(std.f32.round(all.sites[i].stands).to_f64()), .Number(all.sites[i].has[0].to_f64()), .Number(all.sites[i].has[1].to_f64()), .Number(all.sites[i].has[2].to_f64())] } for i in 0..all.sites.len() if !all.sites[i].gone])
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Loaf>() } }

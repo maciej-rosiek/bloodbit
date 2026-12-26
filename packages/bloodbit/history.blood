@@ -1,0 +1,45 @@
+/// Values over time that stay small: the last ones exactly, older ones in stretches.
+namespace bloodbit
+
+const EXACT: u64 = 64
+const JOINED: u64 = 8
+
+/// Some values after each other: how many, their mean, the lowest and the highest.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Stretch { pub count: u32 = 0, pub mean: f32 = 0.0, pub low: f32 = 0.0, pub high: f32 = 0.0 }
+
+/// `bread: bloodbit.History` in the world, and `bread.add(count)` once a day. The last 64 days or more stay exact, then come stretches of 8, of 64 and of 512 days.
+@derive(papers.Kept, Eq, std.Show) pub struct History { levels: Vec<Vec<Stretch>> = [] }
+
+fn join(all: [Stretch]) -> Stretch {
+    let made = Stretch { low: std.f32.INFINITY, high: std.f32.NEG_INFINITY }
+    let sum = 0.0f64
+    for one in all { made.count += one.count; sum += one.mean.to_f64() * one.count.to_f64(); made.low = std.f32.min(made.low, one.low); made.high = std.f32.max(made.high, one.high) }
+    made.mean = (sum / std.num.max(made.count, 1).to_f64()).to_f32()
+    made
+}
+
+pub fn History.add(mut me: History, value: f32) {
+    if me.levels.len() == 0 { me.levels.push([]) }
+    me.levels[0].push(Stretch { count: 1, mean: value, low: value, high: value })
+    for level in 0..3u64 {
+        if level >= me.levels.len() || me.levels[level].len() < EXACT + JOINED { return }
+        let old = join(me.levels[level][0..JOINED])
+        me.levels[level] = me.levels[level][JOINED..me.levels[level].len()].to_vec()
+        if me.levels.len() == level + 1 { me.levels.push([]) }
+        me.levels[level + 1].push(old)
+    }
+}
+
+/// All stretches, the oldest first.
+pub fn History.all(me: History) -> Vec<Stretch> {
+    let made: Vec<Stretch> = []
+    for i in 0..me.levels.len() { for one in me.levels[me.levels.len() - 1 - i] { made.push(one) } }
+    made
+}
+
+/// The last exact values, the newest last: at most 64 are sure to be there.
+pub fn History.last(me: History, count: u64) -> Vec<f32> {
+    if me.levels.len() == 0 { return [] }
+    let all = me.levels[0]
+    [one.mean for one in all[(if all.len() > count { all.len() - count } else { 0 })..all.len()]]
+}

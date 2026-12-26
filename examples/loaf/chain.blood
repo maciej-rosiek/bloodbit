@@ -1,0 +1,68 @@
+/// The goods, five porters and the days. It knows nothing of the picture.
+namespace loaf
+
+const EACH: f32 = 0.1
+const DAY: f64 = 60.0
+const PORTERS: u64 = 5
+const PACE: f32 = 3.4
+const HANDS: u32 = 6
+const STANDS: [(str, f32, f32); 6] = [("field", -21.0, -8.0), ("field", -21.0, 8.0), ("mill", -6.0, -9.0), ("bakery", 8.0, -9.0), ("market", 19.0, 5.0), ("barn", 0.0, 9.0)]
+const MILL: u64 = 2
+
+@derive(papers.Kept, Copy, std.Show) struct Porter { at: geo.Vec3 = geo.Vec3.ZERO, before: geo.Vec3 = geo.Vec3.ZERO, load: u32 = goods.NONE }
+
+@derive(papers.Kept) struct Chain {
+    goods: goods.Goods
+    porters: Vec<Porter> = []
+    /// What was baked and eaten on each day.
+    baked: bloodbit.History = bloodbit.History {}
+    eaten: bloodbit.History = bloodbit.History {}
+    seen: goods.Sum = goods.Sum {}
+    day: u64 = 1
+    /// The number of the mill now, or `goods.NONE`.
+    mill: u32 = 0
+}
+
+fn Chain.new(move laws: goods.Laws) -> Chain {
+    let me = Chain { goods: goods.Goods.of(move laws) }
+    for (kind, x, z) in STANDS { let number = me.goods.put(kind, geo.vec3(x, 0.0, z)); if kind == "mill" { me.mill = number } }
+    for i in 0..PORTERS { let at = geo.vec3(i.to_f32() * 2.0 - 4.0, 0.0, 2.0); me.porters.push(Porter { at, before: at }) }
+    me
+}
+
+fn Chain.step(mut me: Chain) {
+    me.goods.step(EACH)
+    for i in 0..me.porters.len() { me.walk(i) }
+    let day = (me.goods.time / DAY).to_u64() + 1
+    if day == me.day || me.goods.sums.len() == 0 { return }
+    me.day = day
+    let sum = me.goods.sums[me.goods.item("bread").to_u64()]
+    me.baked.add((sum.made - me.seen.made).to_f32())
+    me.eaten.add((sum.used - me.seen.used).to_f32())
+    me.seen = sum
+}
+
+/// A porter asks for a load, fetches it, and brings it to where it is wanted now.
+fn Chain.walk(mut me: Chain, i: u64) {
+    let porter = me.porters[i]
+    porter.before = porter.at
+    if porter.load == goods.NONE { if me.goods.take(i.to_u32(), porter.at, HANDS) is .Some(load) { porter.load = load.number } }
+    if me.goods.load(porter.load) is .Some(load) {
+        let goal = if load.stage == .Carried { load.to } else { load.from_ }
+        if goal != goods.NONE {
+            let way = door(me.goods.sites[goal.to_u64()].at).sub(porter.at)
+            if way.length() > PACE * EACH { porter.at = porter.at.add(way.scale(PACE * EACH / way.length())) } else if load.stage == .Taken { let _ = me.goods.pick(load.number) } else if me.goods.bring(load.number) { porter.load = goods.NONE }
+        }
+    } else { porter.load = goods.NONE }
+    me.porters[i] = porter
+}
+
+/// Porters stop before a house and not in it.
+fn door(at: geo.Vec3) -> geo.Vec3 { at.add(geo.vec3(if at.x > 15.0 { -3.4 } else if at.x < -15.0 { 5.4 } else { 0.0 }, 0.0, if at.z < -8.5 { 3.6 } else if at.z > 8.5 { -3.8 } else { 0.0 })) }
+
+/// Takes the mill away, or builds it again.
+fn Chain.change_mill(mut me: Chain) {
+    if me.mill != goods.NONE { me.goods.remove(me.mill); me.mill = goods.NONE; return }
+    let (kind, x, z) = STANDS[MILL]
+    me.mill = me.goods.put(kind, geo.vec3(x, 0.0, z))
+}

@@ -1,0 +1,156 @@
+/// Charts in menus: lines, bars and shares over time, with the values of one time in words.
+namespace bloodbit
+
+/// `Shares` shows how much of the whole each series has at each time.
+@derive(Copy, Eq, std.Show) pub enum ChartKind { Lines, Bars, Shares }
+
+/// One line of a chart. Without a colour it gets one that all eyes can tell from the others.
+@derive(Eq, std.Show) pub struct Series { pub name: str = "", pub values: Vec<f32> = [], pub colour: u32 = 0 }
+
+struct Chart { on: Control, place: Control, words: Control, picker: Control, kind: ChartKind, size: geo.Vec2, series: Vec<Series> = [], times: Vec<str> = [], picked: u64 = 0, mouse: geo.Vec2 = geo.Vec2 {} }
+
+const TELLS_APART: [u32; 6] = [0x56b4e9, 0xe69f00, 0x2fbf8f, 0xf0e442, 0xd98cb8, 0xe8743b]
+const FAINT: u32 = 0x8a8f98
+
+/// A place for a chart. Below it stand the values of one time in words. The mouse over the chart chooses the time, and so does the slider below, with keys and a gamepad too. A screen reader reads the words.
+pub fn Menu.chart(mut me: Menu, parent: Control, width: f32 = 320.0, height: f32 = 110.0, kind: ChartKind = .Lines) -> Control {
+    let on = me.grid(parent, 1)
+    let place = me.drawing(on, width, height)
+    let words = me.text(on, " ", width)
+    let picker = me.slider(on, 0.0, 1.0, 0.0)
+    me.size(picker, width, 18.0)
+    me.ui.range_set_step(picker.number, 1.0)
+    me.charts.push(Chart { on, place, words, picker, kind, size: geo.vec2(width, height) })
+    on
+}
+
+/// What the chart shows from now on. `times` are the names of the points, such as `day 12`. All series have the same length. The chosen time stays at the end when it was there.
+pub fn Menu.plot(mut me: Menu, chart: Control, move series: Vec<Series>, move times: Vec<str>) {
+    if !me.mine(chart, "plot") { return }
+    for i in 0..me.charts.len() {
+        if me.charts[i].on != chart { continue }
+        for k in 0..series.len() { if series[k].colour == 0 { series[k].colour = TELLS_APART[k % 6] } }
+        if me.charts[i].series == series && me.charts[i].times == times { return }
+        let (before, now) = (me.charts[i].times.len(), times.len())
+        if me.charts[i].picked + 1 >= before { me.charts[i].picked = std.u64.saturating_sub(now, 1) }
+        me.charts[i].picked = std.num.min(me.charts[i].picked, std.u64.saturating_sub(now, 1))
+        me.charts[i].series = move series
+        me.charts[i].times = move times
+        me.ui.range_set_max_value(me.charts[i].picker.number, std.num.max(now, 2).to_f64() - 1.0)
+        me.set(me.charts[i].picker, me.charts[i].picked.to_f32())
+        me.redraw_chart(i)
+        return
+    }
+}
+
+/// The time that the player chose, counted from the oldest.
+pub fn Menu.chosen_time(me: Menu, chart: Control) -> u64 { for one in me.charts { if one.on == chart { return one.picked } }; 0 }
+
+/// A number for people: 1240 is 1240, 0.5 is 0.5 and 25300 is 25.3k.
+fn short_number(value: f32) -> str {
+    let much = std.f32.abs(value)
+    if much >= 1.0e6 { return "${short_number(value / 1.0e6)}M" }
+    if much >= 1.0e4 { return "${short_number(value / 1.0e3)}k" }
+    let tenths = std.f32.round(value * 10.0).to_i64()
+    if much >= 100.0 || tenths % 10 == 0 { "${std.f32.round(value).to_i64()}" } else { "${if value < 0.0 { "-" } else { "" }}${std.i64.abs(tenths) / 10}.${std.i64.abs(tenths) % 10}" }
+}
+
+/// A round number that is at least `value`.
+fn round_top(value: f32) -> f32 {
+    if value <= 0.0 { return 1.0 }
+    let ten = 1.0f32
+    while ten * 10.0 < value { ten *= 10.0 }
+    while ten > value { ten /= 10.0 }
+    for part in [1.0f32, 2.0, 5.0, 10.0] { if part * ten >= value * 0.999 { return part * ten } }
+    ten * 10.0
+}
+
+fn Chart.at(me: Chart, k: u64, time: u64) -> f32 { me.series[k].values.get(time) ?? 0.0 }
+fn Chart.whole(me: Chart, time: u64) -> f32 { let sum = 0.0f32; for k in 0..me.series.len() { sum += std.f32.max(me.at(k, time), 0.0) }; sum }
+
+/// How far down in the chart a value lies.
+fn height_of(value: f32, top: f32, bottom: f32, height: f32) -> f32 { 4.0 + (height - 8.0) * (1.0 - (value - bottom) / std.f32.max(top - bottom, 0.000001)) }
+
+fn Menu.redraw_chart(mut me: Menu, i: u64) {
+    let chart = me.charts[i]
+    let count = chart.times.len()
+    let (width, height) = (chart.size.x, chart.size.y)
+    let strokes: Vec<Stroke> = []
+    let (low, high) = (0.0f32, 0.0f32)
+    if chart.kind == .Shares { high = 1.0 } else { for one in chart.series { for value in one.values { low = std.f32.min(low, value); high = std.f32.max(high, value) } } }
+    let (top, bottom) = (if chart.kind == .Shares { 1.0 } else { round_top(high) }, if low < 0.0 { -round_top(-low) } else { 0.0 })
+    let (first, wide) = (4.0f32, width - 8.0)
+    for part in 0..5u32 { let line = 4.0 + (height - 8.0) * part.to_f32() / 4.0; strokes.push(Stroke.line(first, line, first + wide, line, 1.0, FAINT, 0.7)) }
+    let each = wide / std.num.max(if chart.kind == .Lines { std.u64.saturating_sub(count, 1) } else { count }, 1).to_f32()
+    if chart.kind != .Lines && count > 0 { strokes.push(Stroke.box(first + chart.picked.to_f32() * each, 4.0, each, height - 8.0, 0xffffff, 0.86)) }
+    let zero = height_of(0.0, top, bottom, height)
+    match chart.kind {
+        .Lines => {
+            if count > 0 { let x = first + chart.picked.to_f32() * each; strokes.push(Stroke.line(x, 4.0, x, height - 4.0, 1.0, 0xffffff, 0.4)) }
+            for one in chart.series {
+                for t in 1..one.values.len() { strokes.push(Stroke.line(first + (t - 1).to_f32() * each, height_of(one.values[t - 1], top, bottom, height), first + t.to_f32() * each, height_of(one.values[t], top, bottom, height), 2.0, one.colour)) }
+                if chart.picked < one.values.len() { let value = one.values[chart.picked]; strokes.push(Stroke.disc(first + chart.picked.to_f32() * each, height_of(value, top, bottom, height), 3.5, one.colour)) }
+            }
+        }
+        .Bars => {
+            let room = each * 0.84 / std.num.max(chart.series.len(), 1).to_f32()
+            for t in 0..count { for k in 0..chart.series.len() {
+                let end = height_of(chart.at(k, t), top, bottom, height)
+                strokes.push(Stroke.box(first + t.to_f32() * each + each * 0.08 + k.to_f32() * room, std.f32.min(end, zero), std.f32.max(room - 1.0, 0.8), std.f32.abs(zero - end), chart.series[k].colour))
+            } }
+        }
+        .Shares => {
+            for t in 0..count {
+                let (whole, sum) = (chart.whole(t), 0.0f32)
+                if whole <= 0.0 { continue }
+                for k in 0..chart.series.len() {
+                    let part = std.f32.max(chart.at(k, t), 0.0) / whole
+                    strokes.push(Stroke.box(first + t.to_f32() * each + each * 0.06, height_of(sum + part, top, bottom, height), each * 0.88, std.f32.max((height - 8.0) * part - 1.0, 0.0), chart.series[k].colour))
+                    sum += part
+                }
+            }
+        }
+    }
+    let words = if count == 0 { " " } else { chart.told(chart.picked, top) }
+    let (place, label) = (chart.place, chart.words)
+    me.draw(place, strokes)
+    me.say(label, words)
+}
+
+/// `day 12: bread 14, flour 3 (up to 20)`, with each name in its colour.
+fn Chart.told(me: Chart, time: u64, top: f32) -> str {
+    let whole = me.whole(time)
+    let all = ["[#${hex(me.series[k].colour)}]${me.series[k].name}[/] ${short_number(me.at(k, time))}${if me.kind == .Shares && whole > 0.0 { " (${std.f32.round(me.at(k, time) / whole * 100.0).to_i64()} %)" } else { "" }}" for k in 0..me.series.len()]
+    "${me.times[time]}: ${std.text.join(all, ", ")}${if me.kind == .Shares { "" } else { ". Top line ${short_number(top)}" }}"
+}
+
+/// One letter each for red, green and blue.
+fn hex(colour: u32) -> str {
+    let letters = "0123456789abcdef"
+    let made = ""
+    for shift in [16u32, 8, 0] { let part = std.num.min(((colour >> shift) & 255) + 8, 255) / 17; let at = part.to_u64(); made = "$made${letters[at..at + 1]}" }
+    made
+}
+
+/// The mouse and the slider choose a time.
+fn Menu.read_charts(mut me: Menu) {
+    if me.charts.len() == 0 { return }
+    let charts = std.mem.take(mut me.charts)
+    for one in move charts { if me.lives(one.on) { me.charts.push(one) } }
+    for i in 0..me.charts.len() {
+        let (place, picker, count) = (me.charts[i].place, me.charts[i].picker, me.charts[i].times.len())
+        if count == 0 { continue }
+        let picked = me.charts[i].picked
+        let mouse = me.ui.hands.at
+        let box = me.ui.control_get_global_rect(place.number)
+        let on = mouse.sub(box.at)
+        if mouse != me.charts[i].mouse && on.x >= 0.0 && on.y >= 0.0 && on.x < box.size.x && on.y < box.size.y && me.ui.seen(place.number) {
+            let part = clamp((on.x - 4.0) / std.f32.max(box.size.x - 8.0, 1.0), 0.0, 0.9999)
+            picked = if me.charts[i].kind == .Lines { std.f32.round(part * (count - 1).to_f32()).to_u64() } else { (part * count.to_f32()).to_u64() }
+            me.set(picker, picked.to_f32())
+        } else if me.changed(picker) { picked = std.f32.round(me.value(picker)).to_u64() }
+        me.charts[i].mouse = mouse
+        picked = std.num.min(picked, count - 1)
+        if picked != me.charts[i].picked { me.charts[i].picked = picked; me.redraw_chart(i) }
+    }
+}

@@ -1,0 +1,55 @@
+/// The words of the file: items, recipes in the same form as in `rules`, and kinds of places.
+namespace goods
+
+/// The number of nothing.
+pub const NONE: u32 = 4294967295
+
+/// `[item.bread]`: `load` is how many somebody carries at once.
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Item { pub load: u32 = 5, pub price: f32 = 1.0 }
+
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Part { pub item: str, pub count: u32 = 1 }
+
+/// `[recipe.bread]`: things that become another thing. Without `from` it is a field or a mine, and without `item` somebody uses the things up.
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Recipe { pub from: Vec<Part> = [], pub item: str = "", pub count: u32 = 1, pub seconds: f32 = 5.0 }
+
+/// `[place.bakery]`: `makes` are its recipes, the first one that is possible counts. `holds` is the most of each item that lies here.
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Place {
+    pub makes: Vec<str> = []
+    pub holds: bloodbit.Book<u32> = .{}
+    /// Who gets things first when there are not enough for all: 2 before 1.
+    pub first: f32 = 1.0
+}
+
+/// A file with all of them: `goods.read(mut app, "goods")` in `start`.
+@derive(bloodbit.Content, papers.Kept, std.Show) pub struct Laws { pub item: bloodbit.Book<Item> = .{}, pub recipe: bloodbit.Book<Recipe> = .{}, pub place: bloodbit.Book<Place> = .{} }
+
+/// Reads `assets/NAME.toml`, and tells names in it that nothing has.
+pub fn read(mut app: bloodbit.App, name: str) -> Laws {
+    let laws: Laws = app.content(name)
+    for fault in laws.faults() { app.scene.trouble("$name: $fault") }
+    laws
+}
+
+fn index(names: [str], name: str) -> u32 { for i in 0..names.len() { if names[i] == name { return i.to_u32() } }; NONE }
+
+/// Names that nothing has, and places that can never work.
+pub fn Laws.faults(me: Laws) -> Vec<str> {
+    let faults: Vec<str> = []
+    for i in 0..me.recipe.names.len() {
+        let (name, one) = (me.recipe.names[i].clone(), me.recipe.all[i].clone())
+        if one.item != "" && index(me.item.names, one.item) == NONE { faults.push("recipe.$name: there is no item `${one.item}`") }
+        for part in one.from { if index(me.item.names, part.item) == NONE { faults.push("recipe.$name: there is no item `${part.item}`") } }
+    }
+    for i in 0..me.place.names.len() {
+        let (name, one) = (me.place.names[i].clone(), me.place.all[i].clone())
+        for item in one.holds.names { if index(me.item.names, item) == NONE { faults.push("place.$name: there is no item `$item`") } }
+        for recipe in one.makes {
+            let at = index(me.recipe.names, recipe)
+            if at == NONE { faults.push("place.$name: there is no recipe `$recipe`"); continue }
+            let what = me.recipe.all[at.to_u64()]
+            for part in what.from { if (one.holds.get(part.item) ?? 0) < part.count { faults.push("place.$name: `$recipe` needs ${part.count} ${part.item}, and `holds` has room for ${one.holds.get(part.item) ?? 0}") } }
+            if what.item != "" && (one.holds.get(what.item) ?? 0) < what.count { faults.push("place.$name: `$recipe` makes ${what.count} ${what.item}, and `holds` has room for ${one.holds.get(what.item) ?? 0}") }
+        }
+    }
+    faults
+}

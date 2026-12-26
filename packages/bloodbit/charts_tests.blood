@@ -1,0 +1,70 @@
+namespace bloodbit
+
+fn Menu.read(mut me: Menu, wheel: f32 = 0.0) { me.read_charts(); me.read_tables(wheel) }
+fn Menu.push(mut me: Menu, control: Control) { me.press(control); me.read() }
+
+test "a history keeps the last values and joins the old ones" {
+    let bread = History {}
+    for i in 0..9000u32 { bread.add(i.to_f32()) }
+    let all = bread.all()
+    let count = 0u32
+    for one in all { count += one.count }
+    assert count == 9000 && all.len() < 300
+    assert all[0].low == 0.0 && all[0].count == 512 && all[0].high == 511.0 && geo.nearly(all[0].mean, 255.5)
+    assert bread.last(3) == [8997.0f32, 8998.0, 8999.0] && bread.last(64).len() == 64
+    assert History {}.last(5).len() == 0 && History {}.all().len() == 0
+}
+
+test "the mouse and the slider choose a time of a chart, and the words tell its values" {
+    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
+    let chart = menu.chart(menu.panel(.TopLeft), 208.0, 100.0)
+    let days = ["day ${i}" for i in 1..12u32]
+    menu.plot(chart, [Series { name: "bread", values: [(i * 100).to_f32() for i in 1..12u32] }, Series { name: "flour", values: [0.5f32 for _ in 1..12u32] }], days.clone())
+    menu.pass()
+    menu.read()
+    let (place, picker) = (menu.charts[0].place, menu.charts[0].picker)
+    assert menu.chosen_time(chart) == 10
+    assert menu.charts[0].told(10, 2000.0) == "day 11: [#5be]bread[/] 1100, [#e90]flour[/] 0.5. Top line 2000"
+    menu.ui.hands.at = menu.ui.control_get_global_rect(place.number).at.add(geo.vec2(4.0 + 200.0 * 0.31, 40.0))
+    menu.read()
+    assert menu.chosen_time(chart) == 3 && menu.value(picker) == 3.0 && menu.charts[0].told(3, 2000.0).starts_with("day 4: ")
+    menu.plot(chart, [Series { name: "bread", values: [7.0f32] }], ["day 1"])
+    assert menu.chosen_time(chart) == 0
+    menu.plot(chart, [], [])
+    menu.read()
+    assert menu.chosen_time(chart) == 0
+}
+
+test "round numbers for the top line, short numbers for people" {
+    assert [round_top(value) for value in [0.0f32, 0.3, 1.0, 14.0, 21.0, 730.0]] == [1.0f32, 0.5, 1.0, 20.0, 50.0, 1000.0]
+    assert std.text.join([short_number(value) for value in [1240.0f32, 0.5, -0.5, 25300.0, 3.0e6]], " ") == "1240 0.5 -0.5 25.3k 3M"
+}
+
+fn Menu.lines(me: Menu) -> Vec<str> { let table = me.tables[0]; [table.rows[table.order[at].to_u64()].cells[1].words() for at in table.top..std.num.min(table.top + 6, table.order.len())] }
+
+test "a table of five thousand rows sorts, searches and gives the chosen row" {
+    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
+    let table = menu.table(menu.panel(.TopLeft), ["Name", "People"], 6)
+    menu.fill(table, [TableRow { number: i, cells: [.Words("house ${i}"), .Number(((i * 7919) % 5000).to_f64())] } for i in 0..5000u32])
+    menu.pass()
+    menu.read()
+    let (heads, cells, find, bar) = (menu.tables[0].heads.clone(), menu.tables[0].cells.clone(), menu.tables[0].find, menu.tables[0].bar)
+    menu.push(heads[1])
+    assert menu.lines() == ["0", "1", "2", "3", "4", "5"]
+    menu.push(heads[1])
+    assert menu.lines()[0] == "4999" && menu.tables[0].down
+    menu.push(cells[2][0])
+    assert menu.chosen(table) is .Some(number) && (number * 7919) % 5000 == 4997
+    menu.hear()
+    menu.read()
+    assert menu.chosen(table) == .None
+    menu.ui.hands.at = menu.ui.control_get_global_rect(cells[0][0].number).middle()
+    menu.read(-2.0)
+    assert menu.lines()[0] == "4993" && menu.value(bar) == 6.0
+    menu.say(find, "HOUSE 499")
+    menu.sort_table(0)
+    assert menu.tables[0].order.len() == 11
+    menu.say(find, "nothing")
+    menu.sort_table(0)
+    assert menu.lines().len() == 0
+}

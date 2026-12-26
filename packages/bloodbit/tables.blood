@@ -1,0 +1,126 @@
+/// Large tables in menus: thousands of rows that sort and filter. Only the rows that are seen have controls.
+namespace bloodbit
+
+/// A cell with words or with a number. Numbers sort by their size.
+@derive(Eq, std.Show) pub enum Field { Words(str), Number(f64) }
+
+/// `number` is what `menu.chosen` gives back, such as the number of a house.
+@derive(Eq, std.Show) pub struct TableRow { pub number: u32, pub cells: Vec<Field> }
+
+struct LongTable {
+    on: Control
+    names: Vec<str>
+    heads: Vec<Control>
+    find: Control
+    count: Control
+    cells: Vec<Vec<Control>>
+    grid: Control
+    bar: Control
+    rows: Vec<TableRow> = []
+    /// The rows that fit the search, in their order.
+    order: Vec<u32> = []
+    sorted: u64 = 0
+    down: bool = false
+    top: u64 = 0
+    chosen: Option<u32> = Option.None
+}
+
+/// A table with a field to search, a head of buttons that sort, and `seen` rows. The wheel, the slider below, and its keys go through the others.
+pub fn Menu.table(mut me: Menu, parent: Control, names: [str], seen: u32 = 10, search: str = "Search") -> Control {
+    let on = me.column(parent)
+    let above = me.row(on)
+    let (find, count) = (me.field(above, search), me.label(above, ""))
+    let grid = me.grid(on, names.len().to_u32())
+    let heads = [me.button(grid, name) for name in names]
+    let cells: Vec<Vec<Control>> = []
+    for _ in 0..seen { cells.push([if i == 0 { me.button(grid, " ") } else { me.label(grid, "") } for i in 0..names.len()]) }
+    let bar = me.slider(on, 0.0, 1.0, 0.0)
+    me.ui.range_set_step(bar.number, 1.0)
+    me.tables.push(LongTable { on, names: names.to_vec(), heads, find, count, cells, grid, bar })
+    on
+}
+
+/// The rows of a table from now on, as often as they change. The search, the order and the place stay.
+pub fn Menu.fill(mut me: Menu, table: Control, move rows: Vec<TableRow>) {
+    if !me.mine(table, "fill") { return }
+    for i in 0..me.tables.len() { if me.tables[i].on == table { if me.tables[i].rows == rows { return }; me.tables[i].rows = move rows; me.sort_table(i); return } }
+}
+
+/// The number of the row that the player pressed in this turn.
+pub fn Menu.chosen(me: Menu, table: Control) -> Option<u32> { for one in me.tables { if one.on == table { return one.chosen } }; .None }
+
+fn Field.words(me: Field) -> str { match me { .Words(words) => words.clone(), .Number(value) => short_number(value.to_f32()) } }
+fn Field.before(me: Field, other: Field) -> std.Ordering {
+    match (me, other) {
+        (.Number(a), .Number(b)) => if a < b { .Less } else if a > b { .Greater } else { .Equal }
+        (.Words(a), .Words(b)) => std.Ord.cmp(a, b)
+        (.Number(_), .Words(_)) => .Less
+        (.Words(_), .Number(_)) => .Greater
+    }
+}
+
+fn Menu.sort_table(mut me: Menu, i: u64) {
+    let wanted = std.text.lower(me.words(me.tables[i].find))
+    let table = me.tables[i]
+    let order: Vec<u32> = []
+    for k in 0..table.rows.len() {
+        let fits = wanted == ""
+        for cell in table.rows[k].cells { if !fits && std.text.lower(cell.words()).contains(wanted) { fits = true } }
+        if fits { order.push(k.to_u32()) }
+    }
+    let (at, down) = (table.sorted, table.down)
+    let rows = table.rows
+    order.sort_by({ (a: u32, b: u32) -> std.Ordering =>
+        let (one, two) = (rows[a.to_u64()].cells.get(at) ?? Field.Words(""), rows[b.to_u64()].cells.get(at) ?? Field.Words(""))
+        let first = if down { two.before(one) } else { one.before(two) }
+        if first == .Equal { std.Ord.cmp(a, b) } else { first }
+    })
+    me.tables[i].order = move order
+    me.show_table(i)
+}
+
+fn Menu.show_table(mut me: Menu, i: u64) {
+    let seen = me.tables[i].cells.len()
+    let most = std.u64.saturating_sub(me.tables[i].order.len(), seen)
+    me.tables[i].top = std.num.min(me.tables[i].top, most)
+    let table = me.tables[i]
+    let (bar, top, heads, cells, count) = (table.bar, table.top, table.heads.clone(), table.cells.clone(), table.count)
+    let names = ["${table.names[k]}${if k != table.sorted { "" } else if table.down { " -" } else { " +" }}" for k in 0..table.names.len()]
+    let words = [[if top + line >= table.order.len() { " " } else { (table.rows[table.order[top + line].to_u64()].cells.get(k) ?? Field.Words("")).words() } for k in 0..table.names.len()] for line in 0..seen]
+    let told = if table.order.len() == table.rows.len() { "${table.rows.len()}" } else { "${table.order.len()} of ${table.rows.len()}" }
+    let full = table.order.len()
+    me.ui.range_set_max_value(bar.number, std.num.max(most, 1).to_f64())
+    me.set(bar, top.to_f32())
+    me.show(bar, most > 0)
+    me.say(count, told)
+    for k in 0..heads.len() { me.say(heads[k], names[k]) }
+    for line in 0..seen { for k in 0..cells[line].len() { me.say(cells[line][k], words[line][k]); me.show(cells[line][k], line < full || k > 0) } }
+}
+
+fn Menu.read_tables(mut me: Menu, wheel: f32) {
+    if me.tables.len() == 0 { return }
+    let tables = std.mem.take(mut me.tables)
+    for one in move tables { if me.lives(one.on) { me.tables.push(one) } }
+    for i in 0..me.tables.len() {
+        me.tables[i].chosen = .None
+        for k in 0..me.tables[i].heads.len() {
+            if !me.clicked(me.tables[i].heads[k]) { continue }
+            me.tables[i].down = if me.tables[i].sorted == k { !me.tables[i].down } else { false }
+            me.tables[i].sorted = k
+            me.tables[i].top = 0
+            me.sort_table(i)
+        }
+        if me.changed(me.tables[i].find) { me.tables[i].top = 0; me.sort_table(i) }
+        for line in 0..me.tables[i].cells.len() {
+            if me.tables[i].cells[line].len() == 0 || !me.clicked(me.tables[i].cells[line][0]) { continue }
+            let at = me.tables[i].top + line
+            if at < me.tables[i].order.len() { me.tables[i].chosen = .Some(me.tables[i].rows[me.tables[i].order[at].to_u64()].number) }
+        }
+        let top = me.tables[i].top
+        if me.changed(me.tables[i].bar) { top = std.f32.round(me.value(me.tables[i].bar)).to_u64() }
+        let on = me.ui.hands.at.sub(me.ui.control_get_global_rect(me.tables[i].grid.number).at)
+        let size = me.ui.control_size(me.tables[i].grid.number)
+        if wheel != 0.0 && on.x >= 0.0 && on.y >= 0.0 && on.x < size.x && on.y < size.y && me.ui.seen(me.tables[i].grid.number) { top = std.num.max(top.to_i64() - (wheel * 3.0).to_i64(), 0).to_u64() }
+        if top != me.tables[i].top { me.tables[i].top = top; me.show_table(i) }
+    }
+}

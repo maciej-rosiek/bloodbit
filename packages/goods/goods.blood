@@ -1,0 +1,460 @@
+/// Places with goods, and what is on its way between them. A good or a free place that is promised to somebody is promised only once.
+namespace goods
+
+/// The side of a square of the index, in metres.
+const CELL: f32 = 32.0
+/// With so few places or less all of them are asked.
+const FEW: u64 = 48
+/// A load that waits so many seconds goes before all others.
+const OLD: f64 = 90.0
+
+/// What a kind of place does with an item: it needs it, gives it away, or keeps it for others.
+@derive(Copy, Eq, std.Show) enum Role { None, Needs, Gives, Keeps }
+
+/// A place that stands somewhere. `area`: only places of the same area give each other something, such as those on one island.
+@derive(papers.Kept, std.Show) pub struct Site {
+    pub kind: u32 = 0
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub area: u32 = 0
+    pub gone: bool = false
+    /// The player closed it: it makes nothing and orders nothing.
+    pub closed: bool = false
+    /// How many of each item lie here, in the order of the file, and how many may.
+    pub has: Vec<u32> = []
+    pub most: Vec<u32> = []
+    coming: Vec<u32> = []
+    promised: Vec<u32> = []
+    /// The recipe at work, and the seconds until it is done.
+    pub makes: u32 = NONE
+    pub left: f32 = 0.0
+    /// Seconds without work, and how often a recipe was done.
+    pub stands: f32 = 0.0
+    pub done: u64 = 0
+}
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Stage { Waits, Taken, Carried }
+
+/// Goods on their way. `by` is the one who carries them. A `to` of `NONE` waits until somebody has room.
+@derive(papers.Kept, Copy, std.Show) pub struct Load {
+    pub number: u32 = 0
+    pub item: u32 = 0
+    pub count: u32 = 0
+    pub from_: u32 = NONE
+    pub to: u32 = NONE
+    pub stage: Stage = Stage.Waits
+    pub by: u32 = NONE
+    pub since: f64 = 0.0
+    need: f32 = 0.0
+}
+
+/// What was made, used and lost of an item since the start.
+@derive(papers.Kept, Copy, Eq, std.Show) pub struct Sum { pub made: u64 = 0, pub used: u64 = 0, pub lost: u64 = 0 }
+
+/// Numbers of places or loads, in squares of the land.
+struct Near { cells: std.Map<(i32, i32), Vec<u32>> = std.Map.new(), all: Vec<u32> = [] }
+
+/// `goods: goods.Goods` in the world of the game, and `goods.step(0.1)` in each step.
+pub struct Goods {
+    pub laws: Laws = Laws {}
+    pub sites: Vec<Site> = []
+    /// In the order of their numbers.
+    pub loads: Vec<Load> = []
+    pub sums: Vec<Sum> = []
+    pub time: f64 = 0.0
+    last: u32 = 0
+    roles: Vec<Vec<Role>> = []
+    recipes: Vec<Vec<u32>> = []
+    /// For each item who makes some to give, which stores have some, and who wants some.
+    spare: Vec<Near> = []
+    stored: Vec<Near> = []
+    short: Vec<Vec<u32>> = []
+    changed: Vec<bool> = []
+    /// For each place and item whether it stands in these lists.
+    listed: Vec<(bool, bool)> = []
+    /// Loads that wait for somebody.
+    waits: Near = Near {}
+    awake: Vec<bool> = []
+}
+
+fn cell_of(at: geo.Vec3) -> (i32, i32) { (std.f32.floor(at.x / CELL).to_i32(), std.f32.floor(at.z / CELL).to_i32()) }
+fn far(a: geo.Vec3, b: geo.Vec3) -> f32 { a.with_y(0.0).distance_to(b.with_y(0.0)) }
+
+fn Near.add(mut me: Near, number: u32, at: geo.Vec3) {
+    let cell = cell_of(at)
+    let there = me.cells.lookup(cell).clone() ?? []
+    there.push(number)
+    let _ = me.cells.insert(cell, there)
+    me.all.push(number)
+}
+fn Near.drop(mut me: Near, number: u32, at: geo.Vec3) {
+    let cell = cell_of(at)
+    let there = me.cells.lookup(cell).clone() ?? []
+    there.retain({ (one: u32) -> bool => one != number })
+    if there.len() == 0 { let _ = me.cells.remove(cell) ?? [] } else { let _ = me.cells.insert(cell, there) }
+    me.all.retain({ (one: u32) -> bool => one != number })
+}
+
+/// The one with the lowest `cost`, which must not be less than the distance. An infinite cost is no.
+fn Near.best(me: Near, at: geo.Vec3, cost: |u32| -> f32) -> u32 {
+    let best = (NONE, std.f32.INFINITY)
+    if me.all.len() <= FEW { for one in me.all { let much = cost(one); if much < best.1 { best = (one, much) } }; return best.0 }
+    let (x, z) = cell_of(at)
+    let seen = 0u64
+    for ring in 0..200i32 {
+        if best.1 < (ring - 1).to_f32() * CELL || seen >= me.all.len() { break }
+        for dx in -ring..ring + 1 {
+            for dz in -ring..ring + 1 {
+                if std.num.max(std.i32.abs(dx), std.i32.abs(dz)) != ring { continue }
+                if me.cells.lookup((x + dx, z + dz)) is .Some(list) { for one in list { seen += 1; let much = cost(one); if much < best.1 { best = (one, much) } } }
+            }
+        }
+    }
+    best.0
+}
+
+pub fn Goods.of(move laws: Laws) -> Goods {
+    let me = Goods { laws: move laws }
+    me.sums = Vec.filled(me.laws.item.names.len(), Sum {})
+    me.learn()
+    me
+}
+
+/// Makes the lists again that a saved game does not have.
+fn Goods.learn(mut me: Goods) {
+    let items = me.laws.item.names.len()
+    me.roles = []
+    me.recipes = []
+    for kind in me.laws.place.all {
+        let (roles, recipes): (Vec<Role>, Vec<u32>) = (Vec.filled(items, .None), [])
+        for name in kind.holds.names { let item = index(me.laws.item.names, name); if item != NONE { roles[item.to_u64()] = .Keeps } }
+        for name in kind.makes { let recipe = index(me.laws.recipe.names, name); if recipe != NONE { recipes.push(recipe) } }
+        for recipe in recipes { let item = index(me.laws.item.names, me.laws.recipe.all[recipe.to_u64()].item); if item != NONE { roles[item.to_u64()] = .Gives } }
+        for recipe in recipes { for part in me.laws.recipe.all[recipe.to_u64()].from { let item = index(me.laws.item.names, part.item); if item != NONE { roles[item.to_u64()] = .Needs } } }
+        me.roles.push(move roles)
+        me.recipes.push(move recipes)
+    }
+    me.spare = [Near {} for _ in 0..items]
+    me.stored = [Near {} for _ in 0..items]
+    me.short = [[] for _ in 0..items]
+    me.changed = Vec.filled(items, true)
+    me.listed = Vec.filled(items * me.sites.len(), (false, false))
+    me.waits = Near {}
+    me.awake = Vec.filled(me.sites.len(), true)
+    for load in me.loads.clone() { if load.stage == .Waits { me.waits.add(load.number, me.sites[load.from_.to_u64()].at) } }
+    for i in 0..me.sites.len() { for item in 0..items { me.look(i.to_u32(), item.to_u32()) } }
+}
+
+pub fn Goods.item(me: Goods, name: str) -> u32 { index(me.laws.item.names, name) }
+pub fn Goods.kind(me: Goods, name: str) -> u32 { index(me.laws.place.names, name) }
+
+fn Goods.role(me: Goods, site: u32, item: u32) -> Role { me.roles[me.sites[site.to_u64()].kind.to_u64()][item.to_u64()] }
+fn Goods.free(me: Goods, site: u32, item: u32) -> u32 { let one = me.sites[site.to_u64()]; let i = item.to_u64(); if one.gone { 0 } else { std.u32.saturating_sub(one.most[i], one.has[i] + one.coming[i]) } }
+fn Goods.left(me: Goods, site: u32, item: u32) -> u32 { let one = me.sites[site.to_u64()]; let i = item.to_u64(); if one.gone { 0 } else { one.has[i] - one.promised[i] } }
+
+/// Less than this is not worth a way.
+fn Goods.few(me: Goods, site: u32, item: u32) -> u32 { std.num.max(std.num.min(me.laws.item.all[item.to_u64()].load, me.sites[site.to_u64()].most[item.to_u64()] / 2), 1) }
+
+/// Sees again whether a place has some of an item to give, or wants some.
+fn Goods.look(mut me: Goods, site: u32, item: u32) {
+    let (i, role) = (item.to_u64(), me.role(site, item))
+    if role == .None { return }
+    let few = me.few(site, item)
+    let left = me.left(site, item)
+    let gives = role != .Needs && left > 0 && (left >= few || me.sites[site.to_u64()].makes == NONE)
+    let wants = role != .Gives && !me.sites[site.to_u64()].closed && me.free(site, item) >= few
+    let at = me.sites[site.to_u64()].at
+    let k = site.to_u64() * me.changed.len() + i
+    let listed = me.listed[k]
+    me.listed[k] = (gives, wants)
+    if gives != listed.0 {
+        if role == .Keeps { if gives { me.stored[i].add(site, at) } else { me.stored[i].drop(site, at) } } else if gives { me.spare[i].add(site, at) } else { me.spare[i].drop(site, at) }
+    }
+    if gives { me.changed[i] = true }
+    if wants != listed.1 { if wants { me.short[i].push(site) } else { me.short[i].retain({ (one: u32) -> bool => one != site }) } }
+    if wants { me.changed[i] = true }
+    me.awake[site.to_u64()] = true
+}
+
+/// Puts a place into the world: `goods.put("mill", at)`. Its number stays its own for ever.
+pub fn Goods.put(mut me: Goods, kind: str, at: geo.Vec3, area: u32 = 0) -> u32 {
+    let k = me.kind(kind)
+    if k == NONE { return NONE }
+    let empty: Vec<u32> = Vec.filled(me.laws.item.names.len(), 0)
+    let most = empty.clone()
+    let law = me.laws.place.all[k.to_u64()]
+    for i in 0..law.holds.names.len() { let item = index(me.laws.item.names, law.holds.names[i]); if item != NONE { most[item.to_u64()] = law.holds.all[i] } }
+    me.sites.push(Site { kind: k, at, area, has: empty.clone(), coming: empty.clone(), promised: empty.clone(), most })
+    me.awake.push(true)
+    for _ in me.laws.item.names { me.listed.push((false, false)) }
+    let number = (me.sites.len() - 1).to_u32()
+    for item in 0..me.laws.item.names.len().to_u32() { me.look(number, item) }
+    number
+}
+
+/// Takes a place away with all that lies in it. What is on the way to it looks for another goal.
+pub fn Goods.remove(mut me: Goods, site: u32) {
+    let s = site.to_u64()
+    if s >= me.sites.len() || me.sites[s].gone { return }
+    for i in 0..me.sites[s].has.len() { me.sums[i].lost += me.sites[s].has[i].to_u64() }
+    for load in me.loads.clone() {
+        if load.from_ == site && load.stage != .Carried { me.cancel(load); continue }
+        if load.to == site { if load.stage == .Carried { me.lead(load.number, NONE) } else { me.cancel(load) } }
+    }
+    let nothing: Vec<u32> = Vec.filled(me.sites[s].has.len(), 0)
+    me.sites[s].has = nothing.clone()
+    me.sites[s].promised = nothing.clone()
+    me.sites[s].coming = nothing.clone()
+    me.sites[s].makes = NONE
+    me.sites[s].gone = true
+    for item in 0..nothing.len().to_u32() { me.look(site, item) }
+    me.lead_all()
+}
+
+/// Closes a place or opens it again.
+pub fn Goods.close(mut me: Goods, site: u32, closed: bool = true) {
+    me.sites[site.to_u64()].closed = closed
+    for item in 0..me.laws.item.names.len().to_u32() { me.look(site, item) }
+}
+
+/// Another limit for an item in this place. What is already there or on its way still comes.
+pub fn Goods.limit(mut me: Goods, site: u32, item: u32, most: u32) { me.sites[site.to_u64()].most[item.to_u64()] = most; me.look(site, item) }
+
+/// Goods from outside, such as those of the start. Gives how many found room.
+pub fn Goods.add(mut me: Goods, site: u32, item: u32, count: u32) -> u32 {
+    let some = std.num.min(count, me.free(site, item))
+    me.sites[site.to_u64()].has[item.to_u64()] += some
+    me.sums[item.to_u64()].made += some.to_u64()
+    me.look(site, item)
+    some
+}
+
+/// Takes goods out of the world, such as for a building or a sale: all or none. What is promised to others stays.
+pub fn Goods.use(mut me: Goods, site: u32, item: u32, count: u32) -> bool {
+    if me.left(site, item) < count { return false }
+    me.sites[site.to_u64()].has[item.to_u64()] -= count
+    me.sums[item.to_u64()].used += count.to_u64()
+    me.look(site, item)
+    true
+}
+
+fn Goods.at_load(me: Goods, number: u32) -> Option<u64> {
+    let (low, high) = (0u64, me.loads.len())
+    while low < high { let middle = (low + high) / 2; if me.loads[middle].number < number { low = middle + 1 } else { high = middle } }
+    if low < me.loads.len() && me.loads[low].number == number { .Some(low) } else { .None }
+}
+/// A load, while it is there. Somebody who carries one asks in each step where it goes.
+pub fn Goods.load(me: Goods, number: u32) -> Option<Load> { let i = me.at_load(number) ?? { return .None }; .Some(me.loads[i]) }
+
+fn Goods.cancel(mut me: Goods, load: Load) {
+    let i = me.at_load(load.number) ?? { return }
+    let _ = me.loads.remove(i) ?? { return }
+    if load.stage == .Waits { me.waits.drop(load.number, me.sites[load.from_.to_u64()].at) }
+    me.sites[load.from_.to_u64()].promised[load.item.to_u64()] -= load.count
+    if load.to != NONE { me.sites[load.to.to_u64()].coming[load.item.to_u64()] -= load.count; me.look(load.to, load.item) }
+    me.look(load.from_, load.item)
+}
+
+/// Gives a carried load another goal.
+fn Goods.lead(mut me: Goods, number: u32, to: u32) {
+    let i = me.at_load(number) ?? { return }
+    let load = me.loads[i]
+    if load.to != NONE { me.sites[load.to.to_u64()].coming[load.item.to_u64()] -= load.count; me.look(load.to, load.item) }
+    if to != NONE { me.sites[to.to_u64()].coming[load.item.to_u64()] += load.count; me.look(to, load.item) }
+    me.loads[i].to = to
+}
+
+/// Loads without a goal go to who needs them, or to a store with room.
+fn Goods.lead_all(mut me: Goods) {
+    for load in [load for load in me.loads if load.to == NONE] {
+        if load.to != NONE || load.stage != .Carried { continue }
+        let (at, area) = (me.sites[load.from_.to_u64()].at, me.sites[load.from_.to_u64()].area)
+        let best = (NONE, std.f32.INFINITY)
+        for site in me.short[load.item.to_u64()] {
+            if me.free(site, load.item) < load.count || me.sites[site.to_u64()].area != area { continue }
+            let much = far(me.sites[site.to_u64()].at, at) + (if me.role(site, load.item) == .Keeps { 1000.0 } else { 0.0 })
+            if much < best.1 { best = (site, much) }
+        }
+        if best.0 != NONE { me.lead(load.number, best.0) }
+    }
+}
+
+/// The best load for somebody at a place who can carry `most`: near, and for one who needs it much. It is theirs until `bring` or `leave`. A part that is too much waits for others.
+pub fn Goods.take(mut me: Goods, by: u32, at: geo.Vec3, most: u32 = 1000000, area: u32 = 0) -> Option<Load> {
+    let number = me.oldest(area)
+    if number == NONE {
+        number = me.waits.best(at, { one => 
+            let load = me.loads[me.at_load(one) ?? { return std.f32.INFINITY }]
+            let from_ = me.sites[load.from_.to_u64()]
+            if from_.area == area { far(from_.at, at) + (1.0 - load.need) * CELL } else { std.f32.INFINITY }
+        })
+    }
+    if number == NONE || most == 0 { return .None }
+    let i = me.at_load(number) ?? { return .None }
+    let load = me.loads[i]
+    me.waits.drop(number, me.sites[load.from_.to_u64()].at)
+    if load.count > most {
+        me.last += 1
+        me.loads.push(Load { number: me.last, count: load.count - most, ..load })
+        me.waits.add(me.last, me.sites[load.from_.to_u64()].at)
+        me.loads[i].count = most
+    }
+    me.loads[i].stage = .Taken
+    me.loads[i].by = by
+    .Some(me.loads[i])
+}
+
+fn Goods.oldest(me: Goods, area: u32) -> u32 {
+    if me.waits.all.len() == 0 { return NONE }
+    let number = me.waits.all[0]
+    let load = me.loads[me.at_load(number) ?? { return NONE }]
+    if me.time - load.since > OLD && me.sites[load.from_.to_u64()].area == area { number } else { NONE }
+}
+
+/// The carrier is at `from_` and has the goods now.
+pub fn Goods.pick(mut me: Goods, number: u32) -> bool {
+    let i = me.at_load(number) ?? { return false }
+    let load = me.loads[i]
+    if load.stage != .Taken { return false }
+    me.loads[i].stage = .Carried
+    let from_ = load.from_.to_u64()
+    me.sites[from_].promised[load.item.to_u64()] -= load.count
+    me.sites[from_].has[load.item.to_u64()] -= load.count
+    me.look(load.from_, load.item)
+    true
+}
+
+/// The carrier is at `to` and puts the goods down.
+pub fn Goods.bring(mut me: Goods, number: u32) -> bool {
+    let i = me.at_load(number) ?? { return false }
+    let load = me.loads[i]
+    if load.stage != .Carried || load.to == NONE { return false }
+    let _ = me.loads.remove(i) ?? { return false }
+    let to = load.to.to_u64()
+    me.sites[to].coming[load.item.to_u64()] -= load.count
+    me.sites[to].has[load.item.to_u64()] += load.count
+    me.look(load.to, load.item)
+    true
+}
+
+/// The carrier gives up. Goods that they had are lost; others wait for somebody else.
+pub fn Goods.leave(mut me: Goods, number: u32) {
+    let i = me.at_load(number) ?? { return }
+    let load = me.loads[i]
+    if load.stage != .Carried { me.loads[i].stage = .Waits; me.loads[i].by = NONE; if load.stage == .Taken { me.waits.add(number, me.sites[load.from_.to_u64()].at) }; return }
+    me.lead(number, NONE)
+    let _ = me.loads.remove(i) ?? { return }
+    me.sums[load.item.to_u64()].lost += load.count.to_u64()
+}
+
+/// One even step: work goes on, and new loads come for those who need something.
+pub fn Goods.step(mut me: Goods, seconds: f32) {
+    let before = me.time
+    me.time += seconds.to_f64()
+    for i in 0..me.sites.len() { me.work(i.to_u32(), seconds) }
+    for item in 0..me.changed.len() { if me.changed[item] { me.changed[item] = false; me.promise(item.to_u32()) } }
+    if std.f64.floor(before) != std.f64.floor(me.time) { me.lead_all() }
+}
+
+fn Goods.work(mut me: Goods, site: u32, seconds: f32) {
+    let s = site.to_u64()
+    if me.sites[s].gone { return }
+    if me.sites[s].makes != NONE {
+        me.sites[s].left -= seconds
+        if me.sites[s].left > 0.0 { return }
+        let recipe = me.laws.recipe.all[me.sites[s].makes.to_u64()].clone()
+        me.sites[s].makes = NONE
+        me.sites[s].done += 1
+        let item = index(me.laws.item.names, recipe.item)
+        if item != NONE { me.sites[s].has[item.to_u64()] += recipe.count; me.sums[item.to_u64()].made += recipe.count.to_u64(); me.look(site, item) }
+        me.awake[s] = true
+    }
+    if me.awake[s] && !me.sites[s].closed {
+        me.awake[s] = false
+        for recipe in me.recipes[me.sites[s].kind.to_u64()].clone() { if me.lacks(site, recipe) == NONE && me.has_room(site, recipe) { me.begin(site, recipe); return } }
+    }
+    me.sites[s].stands += seconds
+}
+
+/// The first item that a recipe has not enough of here.
+fn Goods.lacks(me: Goods, site: u32, recipe: u32) -> u32 {
+    for part in me.laws.recipe.all[recipe.to_u64()].from { let item = index(me.laws.item.names, part.item); if me.sites[site.to_u64()].has[item.to_u64()] < part.count { return item } }
+    NONE
+}
+fn Goods.has_room(me: Goods, site: u32, recipe: u32) -> bool {
+    let what = me.laws.recipe.all[recipe.to_u64()]
+    let item = index(me.laws.item.names, what.item)
+    item == NONE || me.sites[site.to_u64()].has[item.to_u64()] + what.count <= me.sites[site.to_u64()].most[item.to_u64()]
+}
+
+fn Goods.begin(mut me: Goods, site: u32, recipe: u32) {
+    let what = me.laws.recipe.all[recipe.to_u64()].clone()
+    for part in what.from {
+        let item = index(me.laws.item.names, part.item)
+        me.sites[site.to_u64()].has[item.to_u64()] -= part.count
+        me.sums[item.to_u64()].used += part.count.to_u64()
+        me.look(site, item)
+    }
+    me.sites[site.to_u64()].makes = recipe
+    me.sites[site.to_u64()].left = what.seconds
+    me.sites[site.to_u64()].stands = 0.0
+    let made = index(me.laws.item.names, what.item)
+    if made != NONE { me.look(site, made) }
+}
+
+/// How much a place needs an item: from 0 to 1, times `first` of its kind. A store has less than all others.
+fn Goods.need(me: Goods, site: u32, item: u32) -> f32 {
+    let one = me.sites[site.to_u64()]
+    let part = me.free(site, item).to_f32() / std.num.max(one.most[item.to_u64()], 1).to_f32()
+    if me.role(site, item) == .Keeps { part * 0.001 } else { part * me.laws.place.all[one.kind.to_u64()].first }
+}
+
+fn Goods.nearest(me: Goods, list: Near, to: Site) -> u32 { list.best(to.at, { one => if me.sites[one.to_u64()].area == to.area { far(me.sites[one.to_u64()].at, to.at) } else { std.f32.INFINITY } }) }
+
+/// New loads of an item: who needs it most gets it first, from the nearest place that has some.
+fn Goods.promise(mut me: Goods, item: u32) {
+    let i = item.to_u64()
+    if me.spare[i].all.len() == 0 && me.stored[i].all.len() == 0 { return }
+    let all = [(me.need(site, item), site) for site in me.short[i]]
+    all.sort_by({ (a: (f32, u32), b: (f32, u32)) -> std.Ordering => std.Ord.cmp(((b.0 * 100000.0).to_i64(), a.1), ((a.0 * 100000.0).to_i64(), b.1)) })
+    let much = std.num.max(me.laws.item.all[i].load, 1)
+    for (need, site) in all {
+        let to = me.sites[site.to_u64()].clone()
+        let keeps = me.role(site, item) == .Keeps
+        if me.spare[i].all.len() == 0 && (keeps || me.stored[i].all.len() == 0) { break }
+        while me.free(site, item) >= me.few(site, item) {
+            let room = me.free(site, item)
+            let from_ = me.nearest(me.spare[i], to)
+            if !keeps { let store = me.nearest(me.stored[i], to); if from_ == NONE || store != NONE && far(me.sites[store.to_u64()].at, to.at) < far(me.sites[from_.to_u64()].at, to.at) { from_ = store } }
+            if from_ == NONE { break }
+            let count = std.num.min(std.num.min(room, me.left(from_, item)), much)
+            me.last += 1
+            me.loads.push(Load { number: me.last, item, count, from_, to: site, since: me.time, need: geo.clamp(need, 0.0, 1.0) })
+            me.waits.add(me.last, me.sites[from_.to_u64()].at)
+            me.sites[from_.to_u64()].promised[i] += count
+            me.sites[site.to_u64()].coming[i] += count
+            me.look(from_, item)
+            me.look(site, item)
+        }
+    }
+    me.changed[i] = false
+}
+
+impl papers.Kept for Goods {
+    fn write(me: Goods, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "laws", me.laws)
+        papers.put(mut on, table, "sites", me.sites)
+        papers.put(mut on, table, "loads", me.loads)
+        papers.put(mut on, table, "sums", me.sums)
+        papers.put(mut on, table, "time", me.time)
+        papers.put(mut on, table, "last", me.last)
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Goods {
+        let me = Goods { laws: papers.wanted<Laws>(mut on, at, "laws"), sites: papers.wanted<Vec<Site>>(mut on, at, "sites"), loads: papers.wanted<Vec<Load>>(mut on, at, "loads"), sums: papers.wanted<Vec<Sum>>(mut on, at, "sums") }
+        papers.other(mut on, at, "time", mut me.time)
+        papers.other(mut on, at, "last", mut me.last)
+        me.learn()
+        me
+    }
+}
