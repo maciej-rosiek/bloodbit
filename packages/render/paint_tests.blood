@@ -20,7 +20,7 @@ fn a_stage(mut old: stage.Stage) -> stage.Stage {
 /// The colours of the middle and of a corner.
 fn Renderer.look_at_two(mut me: Renderer, mut scene: stage.Stage, side: u32 = 64) -> ([u8; 3], [u8; 3]) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     me.device.start()?
-    let picture = me.render(scene, side, side)?
+    let picture = me.render(mut scene, side, side)?
     me.device.send()?
     let loaded = std.mem.take(mut me.loaded)
     let _ = scene.unload(loaded)
@@ -144,7 +144,7 @@ fn traces_outside_the_view(mut renderer: Renderer, mut scene: stage.Stage) needs
     let _ = scene.still(stage.box(geo.Vec3.ONE), material)
     let (lit, sky) = renderer.look_at_two(mut scene)?
     assert lit[0] > 200 && sky == [0u8, 0, 255]
-    assert renderer.view is .Some(view) && view.wish.hardware == renderer.device.ray_queries
+    assert renderer.seat.view is .Some(view) && view.wish.hardware == renderer.device.ray_queries
     let plain = scene.look(PLAIN)
     let red = scene.material(plain)
     let blocker = scene.still(stage.box(geo.Vec3.ONE), red)
@@ -168,7 +168,7 @@ fn traces_outside_the_view(mut renderer: Renderer, mut scene: stage.Stage) needs
 fn RayMesh.told(mesh: RayMesh) -> (u32, u64, u64) { (mesh.version, mesh.first, if mesh.tree is .Some(tree) { tree.handle } else { 0 }) }
 
 fn Renderer.mesh_told(me: Renderer, mesh: u32) -> (u32, u64, u64) {
-    if me.view is .Some(view) && view.rays is .Some(rays) && rays.meshes[mesh.to_u64()] is .Some(one) { return one.told() }
+    if me.seat.view is .Some(view) && view.rays is .Some(rays) && rays.meshes[mesh.to_u64()] is .Some(one) { return one.told() }
     (0, 0, 0)
 }
 
@@ -277,7 +277,7 @@ fn bends_by_bones(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Na
     assert renderer.look_at_two(mut scene)?.0 == white
     scene.remove(ball)
     assert renderer.look_at_two(mut scene)?.0 == sky
-    if renderer.view is .Some(view) && view.rays is .Some(rays) { assert rays.shelf.free.len() == 1 && rays.shelf.free[0].1 == rays.room.meshes } else { assert false }
+    if renderer.seat.view is .Some(view) && view.rays is .Some(rays) { assert rays.shelf.free.len() == 1 && rays.shelf.free[0].1 == rays.room.meshes } else { assert false }
 }
 
 /// Red on the left and see-through green on the right, in quarters.
@@ -408,7 +408,7 @@ const SHADED: str = "shader_type spatial;\nrender_mode unshaded;\nvoid fragment(
 
 fn Renderer.pixels_of(mut me: Renderer, mut scene: stage.Stage) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     me.device.start()?
-    let picture = me.render(scene, 128, 72)?
+    let picture = me.render(mut scene, 128, 72)?
     me.device.send()?
     me.device.read_back(picture)?
 }
@@ -496,7 +496,7 @@ fn bars_at(turned: f32) -> Vec<f32> {
 
 fn Renderer.whole(mut me: Renderer, mut scene: stage.Stage, width: u32, height: u32) -> Vec<u8> needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     me.device.start()?
-    let picture = me.render(scene, width, height)?
+    let picture = me.render(mut scene, width, height)?
     me.device.send()?
     me.device.read_back(picture)?
 }
@@ -563,6 +563,58 @@ fn traces(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, st
     renderer.forget()
     scene = a_stage(mut scene)
     shines_as_without_rays(mut renderer, mut scene)?
+}
+
+/// The colour at a place, without the last bit: many pictures together round it.
+fn pixel(pixels: [u8], across: u64, x: u64, y: u64) -> [u8; 3] { let at = (y * across + x) * 4; [pixels[at] | 1, pixels[at + 1] | 1, pixels[at + 2] | 1] }
+
+/// The scene has a green box at the middle and a red one far to the right. The camera of the stage sees the green one in the left half, and a
+/// second one sees in the right half how the red one stands low in its picture. A blue board shows the red box as a picture.
+fn shows_more_than_one_view(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let green = scene.material(scene.look(PLAIN))
+    let red = scene.material(scene.look(PLAIN.replace("0.0, 1.0, 0.0", "1.0, 0.0, 0.0")))
+    scene.still(stage.box(geo.Vec3.ONE), green)
+    let low = scene.still(stage.box(geo.Vec3.ONE), red)
+    scene.set_instances(low, [1.0f32, 0.0, 0.0, 50.0, 0.0, 1.0, 0.0, -0.8, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    let there = stage.Camera { place: geo.placed(geo.vec3(50.0, 0.0, 3.0), geo.Quat.IDENTITY, geo.Vec3.ONE), ..scene.camera }
+    scene.area = .Some(stage.Area { width: 0.5 })
+    scene.sides.push(stage.Side { key: 1, name: "right", camera: there, area: stage.Area { x: 0.5, width: 0.5 } })
+    let (sky, first, second) = ([1u8, 1, 255], [1u8, 255, 1], [255u8, 1, 1])
+    let all = renderer.quality
+    for quality in [all, Quality { samples: 4, smooth: true, ..all }, Quality { growth: .Gathered, ..all }] {
+        renderer.take_quality(quality)?
+        for _ in 0..3 { let _ = renderer.pixels_of(mut scene)? }
+        let pixels = renderer.pixels_of(mut scene)?
+        assert pixel(pixels, 128, 32, 36) == first && pixel(pixels, 128, 2, 2) == sky
+        assert pixel(pixels, 128, 96, 50) == second && pixel(pixels, 128, 96, 20) == sky && pixel(pixels, 128, 126, 70) == sky
+    }
+    renderer.take_quality(all)?
+    scene.sides[0].without = [low]
+    assert pixel(renderer.pixels_of(mut scene)?, 128, 96, 50) == sky
+    scene.sides[0].without = []
+
+    scene.area = .None
+    let sheet = scene.picture(stage.Picture { width: 32, height: 32, painted: true })
+    let board = scene.material(scene.look("shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D sheet : source_color, filter_nearest;\nvoid fragment() { ALBEDO = texture(sheet, UV).rgb; }\n"))
+    scene.set_picture(board, "sheet", .Some(sheet))
+    let shown = scene.still(stage.box(geo.vec3(2.0, 2.0, 1.2)), board)
+    scene.sides = [stage.Side { key: 2, name: "board", camera: there, onto: .Some(sheet), plain: true, through: .Some(shown) }]
+    let _ = renderer.pixels_of(mut scene)?
+    let pixels = renderer.pixels_of(mut scene)?
+    assert pixel(pixels, 128, 64, 48) == second && pixel(pixels, 128, 64, 24) == sky
+    assert renderer.sides.len() == 1 && renderer.sides[0].key == 2 && renderer.wall is .None
+    scene.sides = []
+    let _ = renderer.pixels_of(mut scene)?
+    assert renderer.sides.is_empty()
+}
+
+test "a renderer shows more than one view in a frame, in parts of the window and as a picture" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("views")?
+        let old = stage.Stage {}
+        let scene = a_stage(mut old)
+        shows_more_than_one_view(mut renderer, mut scene)?
+    }
 }
 
 test "a renderer shows what is there, forgets what is gone, tells of a wrong shader, leaves no memory behind, hides what is behind a wall, cuts fine meshes and makes a small picture large" {

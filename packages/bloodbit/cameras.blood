@@ -1,0 +1,348 @@
+/// More than one camera in a frame: a split screen, a small map, a screen in the world, a mirror, a portal. And what happens to a camera:
+/// it changes softly to another one, and it shakes.
+namespace bloodbit
+
+/// A part of the window: where it starts and how large it is, from 0 to 1, across and down.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub width: f32 = 1.0, pub height: f32 = 1.0 }
+
+/// What the picture of a camera is for. A mirror and a portal have a material of their own.
+@derive(Copy, papers.Kept) enum Use { Split(Area), Inset(Area), Film(Texture), Mirror(Texture, Material), Portal(Node, Texture, Material) }
+
+/// `from_`: the camera, or the node that is a mirror or a portal.
+@derive(papers.Kept) struct Show { key: u32 = 0, from_: Node = Node.NONE, on: Use = Use.Split(Area {}), sharp: f32 = 1.0, light: bool = true, only: Node = Node.NONE, without: Vec<Node> = [] }
+
+/// How the picture of `Scene.film` is made.
+@derive(Copy, std.Show) pub struct Film {
+    pub width: u32 = 512
+    pub height: u32 = 512
+    /// For a menu: with the tone, the exposure and the glow of the scene. A material gets these from the scene that shows it.
+    pub finished: bool = false
+    /// Shows only this node and what it carries, before `Scene.background`.
+    pub only: Node = Node.NONE
+}
+
+/// The old camera goes over into the new one.
+@derive(Copy) struct LensChange { from_: stage.Camera, lasts: f32, spent: f32 = 0.0 }
+
+const LOOKED_THROUGH: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled;\nuniform sampler2D seen : source_color, filter_linear, repeat_disable;\nuniform float turned = 0.0;\nvoid fragment() { ALBEDO = textureLod(seen, vec2(mix(SCREEN_UV.x, 1.0 - SCREEN_UV.x, turned), SCREEN_UV.y), 0.0).rgb * COLOR.rgb; }\n"
+
+fn Scene.show_from(mut me: Scene, move show: Show) {
+    for one in me.shows { show.key = std.num.max(show.key, one.key) }
+    show.key += 1
+    me.shows.push(move show)
+}
+
+fn Scene.is_camera(mut me: Scene, node: Node, work: str) -> bool {
+    if me.entries[me.mine(node, work)].what is .Camera(_) { return true }
+    if me.alive(node) { me.trouble("`$work` needs a node of `scene.camera`.") }
+    false
+}
+
+/// Gives each of these cameras a part of the window: two stand side by side, or one over the other with `stacked`, and more get a grid.
+/// The first one becomes `scene.eye`. With one camera or none the window is whole again.
+pub fn Scene.split(mut me: Scene, cameras: [Node], stacked: bool = false) {
+    me.shows.retain({ (old: Show) -> bool => match old.on { .Split(_) => false, _ => true } })
+    me.area = .None
+    for camera in cameras { if !me.is_camera(camera, "split") { return } }
+    if cameras.len() == 0 { return }
+    me.eye = cameras[0]
+    if cameras.len() == 1 { return }
+    let across: u64 = if cameras.len() == 2 { if stacked { 1 } else { 2 } } else { std.f32.ceil(std.f32.sqrt(cameras.len().to_f32())).to_u64() }
+    let down = (cameras.len() + across - 1) / across
+    let (width, height) = (1.0 / across.to_f32(), 1.0 / down.to_f32())
+    for i in 0..cameras.len() {
+        let area = Area { x: (i % across).to_f32() * width, y: (i / across).to_f32() * height, width, height }
+        if i == 0 { me.area = .Some(area) } else { me.show_from(Show { from_: cameras[i], on: .Split(area) }) }
+    }
+}
+
+/// The picture of one more camera over a part of the window, such as a small map: `app.scene.inset(above, .{ x: 0.75, y: 0.05, width: 0.2, height: 0.3 })`.
+/// It is there as long as the camera is shown. A second call for the camera moves it.
+pub fn Scene.inset(mut me: Scene, camera: Node, area: Area) {
+    if !me.is_camera(camera, "inset") { return }
+    for i in 0..me.shows.len() { if me.shows[i].from_ == camera { if me.shows[i].on is .Inset(_) { me.shows[i].on = .Inset(area); return } } }
+    me.show_from(Show { from_: camera, on: .Inset(area) })
+}
+
+fn Scene.painted(mut me: Scene, width: u32, height: u32) -> Texture {
+    let (index, age) = me.texture_places.take()
+    put_at(mut me.textures, index, Pixels { width, height, painted: true })
+    Texture { index, age }
+}
+
+/// What a camera sees, as a texture for materials and for `Menu.film`: a screen in the world, or a thing in a menu. It is new in each frame
+/// as long as the camera is shown.
+pub fn Scene.film(mut me: Scene, camera: Node, film: Film = Film {}) -> Texture {
+    if !me.is_camera(camera, "film") { return Texture.NONE }
+    let texture = me.painted(geo.clamp_whole(film.width.to_i32(), 1, 8192).to_u32(), geo.clamp_whole(film.height.to_i32(), 1, 8192).to_u32())
+    me.show_from(Show { from_: camera, on: .Film(texture), light: !film.finished, only: film.only })
+    texture
+}
+
+fn Scene.glass(mut me: Scene, node: Node, turned: bool, work: str) -> Option<(Texture, Material)> {
+    if me.entries[me.mine(node, work)].what is .Mesh { .. } {
+        me.stop_showing(node)
+        let texture = me.painted(16, 16)
+        let material = me.shader(LOOKED_THROUGH)
+        me.give(material, "turned", [if turned { 1.0 } else { 0.0 }])
+        me.give_texture(material, "seen", texture)
+        me.set_material(node, material)
+        return .Some((texture, material))
+    }
+    if me.alive(node) { me.trouble("`$work` needs a node with a flat shape, such as that of `scene.quad`.") }
+    .None
+}
+
+/// A flat node, such as `scene.quad`, shows what it mirrors, on its side of +z. The scene is drawn once more for it, with `sharp` times as many
+/// pixels each way, for each camera of the window that has it in its picture. A camera of `film` and another mirror see it as it was for `scene.eye`.
+pub fn Scene.mirror(mut me: Scene, node: Node, sharp: f32 = 1.0) { if me.glass(node, true, "mirror") is .Some(made) { me.show_from(Show { from_: node, on: .Mirror(made.0, made.1), sharp }) } }
+
+/// Who looks at the flat node `from_` looks out of the front of `to`. Call it a second time for the way back. `Scene.through` gives the place where
+/// somebody comes out who goes in.
+pub fn Scene.portal(mut me: Scene, from_: Node, to: Node, sharp: f32 = 1.0) {
+    if !me.alive(to) { let _ = me.mine(to, "portal"); return }
+    if me.glass(from_, false, "portal") is .Some(made) { me.show_from(Show { from_, on: .Portal(to, made.0, made.1), sharp }) }
+}
+
+/// The place behind a portal that belongs to a place before it: `app.scene.through(door, app.scene.world(hero))`.
+pub fn Scene.through(me: Scene, portal: Node, place: geo.Transform) -> geo.Transform {
+    for show in me.shows { if show.from_ == portal { if show.on is .Portal(to, _, _) { return me.other_side(portal, to, place) } } }
+    place
+}
+
+fn Scene.stands(me: Scene, node: Node) -> geo.Transform { geo.placed(me.world_position(node), me.world_turn(node), geo.Vec3.ONE) }
+
+fn Scene.other_side(me: Scene, from_: Node, to: Node, place: geo.Transform) -> geo.Transform {
+    me.stands(to).mul(geo.placed(geo.Vec3.ZERO, geo.Quat.turned(geo.Vec3.UP, geo.PI), geo.Vec3.ONE)).mul(me.stands(from_).inverse()).mul(place)
+}
+
+/// Takes the picture of a camera out of the frame, or makes a mirror and a portal plain nodes again.
+pub fn Scene.stop_showing(mut me: Scene, from_: Node) {
+    let kept: Vec<Show> = []
+    for show in move std.mem.take(mut me.shows) { if show.from_ == from_ { me.drop_show(show) } else { kept.push(move show) } }
+    me.shows = move kept
+}
+
+fn Scene.drop_show(mut me: Scene, show: Show) {
+    match show.on {
+        .Film(texture) => me.free_texture(texture),
+        .Mirror(texture, material) | .Portal(_, texture, material) => {
+            if me.alive(show.from_) { if me.entries[show.from_.index.to_u64()].what is .Mesh { material: old, .. } { if old == material { me.set_material(show.from_, me.material()) } } }
+            me.free_texture(texture)
+            me.free_material(material)
+        }
+        _ => {}
+    }
+}
+
+/// This camera, mirror or portal does not show the node, for example a roof that hides the small map. Its shadow stays.
+pub fn Scene.hide_from(mut me: Scene, from_: Node, node: Node) {
+    let _ = me.mine(node, "hide_from")
+    let found = false
+    for i in 0..me.shows.len() { if me.shows[i].from_ == from_ { found = true; if !me.shows[i].without.contains(node) { me.shows[i].without.push(node) } } }
+    if !found { me.trouble("`hide_from` needs a camera of `inset`, `split` or `film`, a mirror or a portal, and not the first camera.") }
+}
+
+/// The game sees through another camera from now on. With `seconds` the picture goes softly from the old one to the new one.
+pub fn Scene.look_through(mut me: Scene, camera: Node, seconds: f32 = 0.0) {
+    if !me.is_camera(camera, "look_through") { return }
+    let old = me.seen_through()
+    me.change = if seconds > 0.0 && me.alive(me.eye) { .Some(LensChange { from_: old, lasts: seconds }) } else { .None }
+    me.eye = camera
+}
+
+/// Shakes a camera: 0.2 is a step of something heavy, 1 an explosion. More shakes together never go over 1. `Scene.shaking` makes all of them smaller.
+pub fn Scene.shake(mut me: Scene, camera: Node, much: f32) {
+    if !me.is_camera(camera, "shake") { return }
+    for i in 0..me.shakes.len() { if me.shakes[i].0 == camera { me.shakes[i].1 = geo.clamp(me.shakes[i].1 + much, 0.0, 1.0); return } }
+    me.shakes.push((camera, geo.clamp(much, 0.0, 1.0)))
+}
+
+/// So much of a shake ends in a second.
+const CALMS: f32 = 0.9
+
+fn Scene.advance_cameras(mut me: Scene, seconds: f32) {
+    if me.change is .Some(old) { me.change = if old.spent + seconds < old.lasts { .Some(LensChange { spent: old.spent + seconds, ..old }) } else { .None } }
+    for i in 0..me.shakes.len() { me.shakes[i].1 -= CALMS * seconds }
+    me.shakes.retain({ (one: (Node, f32)) -> bool => one.1 > 0.0 })
+}
+
+/// Three slow and quick waves together, from -1 to 1. Another `from_` gives other ones.
+fn trembles(time: f32, from_: f32) -> f32 { (geo.sin(time * 37.0 + from_ * 5.1) + geo.sin(time * 61.0 + from_ * 9.7) * 0.7 + geo.sin(time * 23.0 + from_ * 2.3) * 0.8) / 2.5 }
+
+fn Scene.shaken(me: Scene, camera: Node, place: geo.Transform) -> geo.Transform {
+    for (one, much) in me.shakes {
+        if one != camera { continue }
+        let strength = much * much * me.shaking
+        let turn = geo.Quat.from_euler(geo.vec3(trembles(me.time, 1.0) * 0.05, trembles(me.time, 2.0) * 0.05, trembles(me.time, 3.0) * 0.08).scale(strength))
+        return place.mul(geo.placed(geo.vec3(trembles(me.time, 4.0), trembles(me.time, 5.0), 0.0).scale(strength * 0.25), turn, geo.Vec3.ONE))
+    }
+    place
+}
+
+/// How a camera of the scene sees.
+fn Scene.camera_at(me: Scene, node: Node) -> stage.Camera {
+    let lens = me.lens_of(node)
+    let place = if me.alive(node) { me.shaken(node, me.stands(node)) } else { geo.Transform {} }
+    let flat = lens.flat > 0.0
+    stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
+}
+
+fn between(a: stage.Camera, b: stage.Camera, part: f32) -> stage.Camera {
+    if a.perspective != b.perspective { return b }
+    let t = geo.smooth_step(0.0, 1.0, part)
+    let turn = geo.Quat.of_basis(a.place.basis).slerp(geo.Quat.of_basis(b.place.basis), t)
+    stage.Camera { place: geo.placed(a.place.origin.lerp(b.place.origin, t), turn, geo.Vec3.ONE), size: a.size + (b.size - a.size) * t, ..b }
+}
+
+fn Scene.seen_through(me: Scene) -> stage.Camera {
+    if me.guest is .Some(camera) { return camera }
+    let now = me.camera_at(me.eye)
+    if me.change is .Some(old) { between(old.from_, now, old.spent / old.lasts) } else { now }
+}
+
+/// Which camera paints a point of the window, and its part of the window.
+fn Scene.camera_under(me: Scene, at: geo.Vec2) -> (stage.Camera, Area) {
+    let found = (me.seen_through(), me.area ?? Area {})
+    if me.guest is .Some(_) { return found }
+    for show in me.shows { if show.on is .Split(area) | .Inset(area) { if at.x >= area.x && at.y >= area.y && at.x < area.x + area.width && at.y < area.y + area.height && me.shown(show.from_) { found = (me.camera_at(show.from_), area) } } }
+    found
+}
+
+fn turned_back(way: geo.Vec3, out: geo.Vec3) -> geo.Vec3 { way.sub(out.scale(2.0 * out.dot(way))) }
+
+/// Where a mirror stands, how it sees the camera, and whether that is before it.
+fn Scene.mirrored(me: Scene, node: Node, eye: stage.Camera) -> (stage.Camera, bool) {
+    let glass = me.stands(node)
+    let out = glass.basis.z.normalized()
+    let before = out.dot(eye.place.origin.sub(glass.origin))
+    let basis = geo.Basis { x: turned_back(eye.place.basis.x, out).neg(), y: turned_back(eye.place.basis.y, out), z: turned_back(eye.place.basis.z, out) }
+    let place = geo.Transform { basis, origin: eye.place.origin.sub(out.scale(2.0 * before)) }
+    (stage.Camera { place, from_plane: .Some(out.with_w(-out.dot(glass.origin))), ..eye }, before > 0.0)
+}
+
+fn Scene.beyond(me: Scene, from_: Node, to: Node, eye: stage.Camera) -> (stage.Camera, bool) {
+    let glass = me.stands(from_)
+    let end = me.stands(to)
+    let out = end.basis.z.normalized()
+    let place = me.other_side(from_, to, eye.place)
+    (stage.Camera { place, from_plane: .Some(out.with_w(-out.dot(end.origin))), ..eye }, glass.basis.z.dot(eye.place.origin.sub(glass.origin)) > 0.0)
+}
+
+fn Scene.mark_apart(mut me: Scene, node: Node) {
+    if !me.alive(node) { return }
+    me.apart.insert(node.index)
+    for child in me.entries[node.index.to_u64()].children.clone() { me.mark_apart(child) }
+}
+
+/// Forgets the pictures of nodes that are gone, and finds the nodes that some cameras see and others do not.
+fn Scene.tidy_shows(mut me: Scene) {
+    me.apart.clear()
+    if me.shows.is_empty() { return }
+    let kept: Vec<Show> = []
+    for show in move std.mem.take(mut me.shows) { if me.alive(show.from_) { kept.push(move show) } else { me.drop_show(show) } }
+    for i in 0..kept.len() { for node in kept[i].without { me.mark_apart(node) }; me.mark_apart(kept[i].only) }
+    me.shows = move kept
+}
+
+fn Scene.things_under(me: Scene, node: Node, shown: Shown, mut found: Vec<u32>) {
+    if !me.alive(node) { return }
+    if me.thing_of(shown, node.index) is .Some(thing) { found.push(thing) }
+    for child in me.entries[node.index.to_u64()].children { me.things_under(child, shown, mut found) }
+}
+
+fn stage_area(area: Area) -> stage.Area { stage.Area { x: area.x, y: area.y, width: area.width, height: area.height } }
+
+/// A mirror or a portal for one more camera of the window, which sees something else in it.
+fn Shown.glass_for(mut me: Shown, at: u64, thing: u32, turned: bool, mut to: stage.Stage) -> (u32, u32) {
+    if at == me.glasses.len() {
+        let picture = to.picture(stage.Picture { width: 16, height: 16, painted: true })
+        let material = to.material(to.look(LOOKED_THROUGH))
+        to.set_picture(material, "seen", .Some(picture))
+        me.glasses.push((to.thing(stage.Thing { mesh: to.things[thing.to_u64()].mesh, material, shadow: false, seen: false }), material, picture))
+    }
+    let (own, material, picture) = me.glasses[at]
+    to.set(material, "turned", [if turned { 1.0 } else { 0.0 }])
+    to.things[own.to_u64()].mesh = to.things[thing.to_u64()].mesh
+    if to.things[own.to_u64()].instances != to.things[thing.to_u64()].instances { to.set_instances(own, to.things[thing.to_u64()].instances.clone()) }
+    to.show(own, true)
+    (own, picture)
+}
+
+const GLASSES: u32 = 0x4000_0000
+
+fn Scene.give_shows(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    to.sides.clear()
+    for glass in shown.glasses { to.show(glass.0, false) }
+    let alone = me.guest is .Some(_)
+    to.area = if me.area is .Some(area) && !alone { .Some(stage_area(area)) } else { .None }
+    let insets: Vec<stage.Side> = []
+    for show in me.shows {
+        if !me.shown(show.from_) { continue }
+        let side = stage.Side { key: show.key, name: me.name_beside(show.from_), camera: me.camera_at(show.from_), without: me.hidden_for(show, shown, to) }
+        match show.on {
+            .Split(area) => { if !alone { side.area = stage_area(area); to.sides.push(move side) } }
+            .Inset(area) => { if !alone { side.area = stage_area(area); insets.push(move side) } }
+            .Film(texture) => {
+                if !me.texture_places.has(texture.index, texture.age) { continue }
+                side.onto = .Some(shown.pictures[texture.index.to_u64()].0)
+                side.plain = show.light
+                to.sides.push(move side)
+            }
+            _ => {}
+        }
+    }
+    for inset in move insets { to.sides.push(move inset) }
+    let windows: Vec<(u32, stage.Camera)> = []
+    for side in to.sides { if side.onto is .None { windows.push((side.key, side.camera)) } }
+    let glasses: u64 = 0
+    for show in me.shows {
+        let (end, texture) = match show.on { .Mirror(texture, _) => (Node.NONE, texture), .Portal(end, texture, _) => (end, texture), _ => (Node.NONE, Texture.NONE) }
+        if texture == Texture.NONE || !me.shown(show.from_) || end != Node.NONE && !me.alive(end) { continue }
+        let thing = me.thing_of(shown, show.from_.index) ?? continue
+        let hidden = me.hidden_for(show, shown, to)
+        if end == Node.NONE { hidden.push(thing) } else { me.things_under(end, shown, mut hidden) }
+        let name = me.name_beside(show.from_)
+        let base = stage.Side { key: show.key, name: name.clone(), camera: to.camera, onto: .Some(shown.pictures[texture.index.to_u64()].0), plain: true, sharp: show.sharp, through: .Some(thing) }
+        if me.looked_into(show.from_, end, to.camera) is .Some(camera) { to.sides.push(stage.Side { camera, without: hidden.clone(), ..move base }) }
+        for (key, eye) in windows {
+            let camera = me.looked_into(show.from_, end, eye) ?? continue
+            let (own, picture) = shown.glass_for(glasses, thing, end == Node.NONE, mut to)
+            for i in 0..to.sides.len() { if to.sides[i].key == key { to.sides[i].own.push(own); to.sides[i].without.push(thing) } }
+            to.sides.push(stage.Side { key: GLASSES + glasses.to_u32(), name: name.clone(), camera, onto: .Some(picture), plain: true, sharp: show.sharp, through: .Some(own), viewer: key, without: hidden.clone() })
+            glasses += 1
+        }
+    }
+}
+
+/// The things that the camera of a picture does not see.
+fn Scene.hidden_for(me: Scene, show: Show, shown: Shown, to: stage.Stage) -> Vec<u32> {
+    let without: Vec<u32> = []
+    for node in show.without { me.things_under(node, shown, mut without) }
+    if me.alive(show.only) {
+        let kept: Vec<u32> = []
+        me.things_under(show.only, shown, mut kept)
+        for i in 0..to.things.len() { if to.things[i].shown && !kept.contains(i.to_u32()) { without.push(i.to_u32()) } }
+    }
+    without
+}
+
+/// The camera that paints what somebody sees in a mirror or in a portal, or nothing for who stands behind it.
+fn Scene.looked_into(me: Scene, node: Node, end: Node, eye: stage.Camera) -> Option<stage.Camera> {
+    let (camera, before) = if end == Node.NONE { me.mirrored(node, eye) } else { me.beyond(node, end, eye) }
+    if before { .Some(camera) } else { .None }
+}
+
+/// Gives the menus the pictures of the scene that they show.
+fn App.lend_films(mut app: App) {
+    let films = std.mem.take(mut app.menu.films)
+    films.retain({ (one: (u64, u64, Texture)) -> bool => app.menu.ui.lives(one.0) })
+    for (control, texture, film) in films {
+        let there = app.scene.texture_places.has(film.index, film.age)
+        let pixels = app.scene.textures[if there { film.index.to_u64() } else { 0 }]
+        app.menu.ui.lend_picture(texture, control, if there { .Some(app.shown.pictures[film.index.to_u64()].0) } else { .None }, pixels.width, pixels.height)
+    }
+    app.menu.films = move films
+}
+
+fn Scene.name_beside(me: Scene, node: Node) -> str { let name = me.entries[me.row(node)].own_name(); if name == "" { "camera ${node.index}" } else { name } }

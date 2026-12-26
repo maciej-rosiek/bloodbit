@@ -1,0 +1,132 @@
+/// A camera that behaves: it follows somebody, looks ahead, stays before walls, and keeps more than one player in the picture.
+namespace bloodbit
+
+/// Follows a place from a distance. Keep one for each camera, and call `update` or `frame` in each turn, and `avoid` after it:
+/// `game.view.update(mut app, app.scene.world_position(hero))`.
+@derive(Copy, std.Show, papers.Kept) pub struct Follow {
+    /// Without one it moves `scene.eye`.
+    pub camera: Node = Node.NONE
+    pub distance: f32 = 6.0
+    /// The angle round the target, and the angle above it, in radians.
+    pub turn: f32 = 0.0
+    pub lift: f32 = 0.35
+    /// What it looks at, seen from the target.
+    pub above: geo.Vec3 = geo.Vec3 { x: 0.0, y: 1.2, z: 0.0 }
+    /// How many seconds before a moving target it looks.
+    pub ahead: f32 = 0.0
+    /// How fast it goes behind a moving target, as a part of the angle in a second: 2 is calm. With 0 the turn stays as the game sets it.
+    pub behind: f32 = 0.0
+    /// The angle that `behind` goes to, for a target that also walks backwards. Without it the way of the target counts.
+    pub heading: Option<f32> = Option.None
+    /// How long it needs for most of a way, in seconds.
+    pub soft: f32 = 0.15
+    /// The distances that `frame` uses.
+    pub nearest: f32 = 4.0
+    pub farthest: f32 = 60.0
+    /// How much room `avoid` keeps round the camera, in metres.
+    pub thick: f32 = 0.25
+    at: geo.Vec3 = geo.Vec3 {}
+    before: geo.Vec3 = geo.Vec3 {}
+    way: geo.Vec3 = geo.Vec3 {}
+    far: f32 = 0.0
+    free: f32 = 1.0
+    begun: bool = false
+}
+
+pub fn Follow.turned(me: Follow) -> geo.Quat { geo.Quat.from_euler(geo.vec3(-me.lift, me.turn, 0.0)) }
+/// Where the camera stands when no wall is there.
+pub fn Follow.place(me: Follow) -> geo.Vec3 { me.at.add(me.turned().apply(geo.vec3(0.0, 0.0, me.far))) }
+
+/// The next picture stands at once where it belongs, for example when the target was moved to another place.
+pub fn Follow.jump(mut me: Follow) { me.begun = false }
+
+/// Turns it by hand, in radians: `view.look(-app.input.moved.x * 0.005, app.input.moved.y * 0.005)`.
+pub fn Follow.look(mut me: Follow, across: f32, up: f32) {
+    me.turn += across
+    me.lift = geo.clamp(me.lift + up, -STEEPEST, STEEPEST)
+}
+
+fn part_in(seconds: f32, soft: f32) -> f32 { if soft > 0.0 { 1.0 - std.f32.exp(-seconds / soft) } else { 1.0 } }
+
+/// Goes one turn further after the target. It costs nothing to follow something that does not move.
+pub fn Follow.update(mut me: Follow, mut app: App, target: geo.Vec3) { me.follow(target, me.distance, app.seconds); me.put(mut app.scene) }
+
+fn Follow.follow(mut me: Follow, target: geo.Vec3, distance: f32, seconds: f32) {
+    if !me.begun { me.at = target.add(me.above); me.way = geo.Vec3.ZERO; me.far = distance; me.free = 1.0 } else if seconds > 0.0 {
+        me.way = me.way.lerp(target.sub(me.before).scale(1.0 / seconds), part_in(seconds, 0.2))
+        let goal = target.add(me.above).add(me.way.scale(me.ahead))
+        me.at = me.at.lerp(goal, part_in(seconds, me.soft))
+        me.far += (distance - me.far) * part_in(seconds, me.soft)
+        let flat = geo.vec3(me.way.x, 0.0, me.way.z)
+        if me.behind > 0.0 && (me.heading is .Some(_) || flat.length() > 0.3) {
+            let wish = me.heading ?? std.f32.atan2(-flat.x, -flat.z)
+            me.turn += (geo.wrap(wish - me.turn + geo.PI, geo.TAU) - geo.PI) * (1.0 - std.f32.exp(-me.behind * seconds))
+        }
+    }
+    me.before = target
+    me.begun = true
+}
+
+fn Follow.put(me: Follow, mut scene: Scene) {
+    let camera = if me.camera == Node.NONE { scene.eye } else { me.camera }
+    if !scene.alive(camera) { return }
+    scene.move_to(camera, me.at.add(me.turned().apply(geo.vec3(0.0, 0.0, me.far * me.free))))
+    scene.set_turn(camera, me.turned())
+}
+
+/// Keeps all these places in the picture, with `room` metres round each: for two players or more in one picture. It looks at their middle and goes
+/// between `nearest` and `farthest`. A camera without depth sees more or fewer metres instead.
+pub fn Follow.frame(mut me: Follow, mut app: App, places: [geo.Vec3], room: f32 = 1.5) {
+    if places.len() == 0 { return }
+    let camera = if me.camera == Node.NONE { app.scene.eye } else { me.camera }
+    let (low, high) = (places[0], places[0])
+    for place in places { low = low.min(place); high = high.max(place) }
+    let middle = low.add(high).scale(0.5)
+    let lens = app.scene.lens_of(camera)
+    let aspect = app.scene.aspect_of(camera, app.aspect())
+    let tall = if lens.flat > 0.0 { 1.0 } else { std.f32.tan(geo.radians(lens.angle) / 2.0) }
+    let back = me.turned().inverse()
+    let wish: f32 = 0.0
+    for place in places {
+        let seen = back.apply(place.sub(middle))
+        let reach = std.f32.max((std.f32.abs(seen.x) + room) / (tall * aspect), (std.f32.abs(seen.y) + room) / tall)
+        wish = std.f32.max(wish, if lens.flat > 0.0 { reach } else { reach + seen.z })
+    }
+    wish = geo.clamp(wish, me.nearest, me.farthest)
+    if lens.flat > 0.0 {
+        let part = if me.begun { part_in(app.seconds, me.soft) } else { 1.0 }
+        app.scene.set_lens(camera, Lens { flat: lens.flat + (wish * 2.0 - lens.flat) * part, ..lens })
+    }
+    me.follow(middle.sub(me.above), if lens.flat > 0.0 { me.distance } else { wish }, app.seconds)
+    me.put(mut app.scene)
+}
+
+/// Brings the camera before a wall that stands between it and the target. It goes there at once and comes back softly.
+/// `asked` names what it does not meet: `game.view.avoid(mut app, game.space, but: hero.body)`.
+pub fn Follow.avoid(mut me: Follow, mut app: App, space: bump.Space, asked: bump.Asked = bump.Asked {}) {
+    let ball = bump.Shape.Ball { radius: me.thick }
+    let start = me.before.add(me.above)
+    if space.sweep(ball, start, me.at.sub(start), asked) is .Some(hit) { me.at = start.add(me.at.sub(start).normalized().scale(hit.distance)) }
+    let way = me.place().sub(me.at)
+    let long = way.length()
+    if long < 0.001 { return }
+    let free = if space.sweep(ball, me.at, way, asked) is .Some(hit) { geo.clamp(hit.distance / long, 0.02, 1.0) } else { 1.0f32 }
+    me.free = if free < me.free { free } else { me.free + (free - me.free) * part_in(app.seconds, std.f32.max(me.soft * 2.0, 0.2)) }
+    me.put(mut app.scene)
+}
+
+fn Scene.lens_of(me: Scene, node: Node) -> Lens { if me.alive(node) { match me.entries[me.row(node)].what { .Camera(lens) => lens, _ => Lens {} } } else { Lens {} } }
+
+/// How much wider than high the picture of a camera is, when the window has the form `whole`.
+pub fn Scene.aspect_of(me: Scene, camera: Node, whole: f32) -> f32 {
+    if camera == me.eye { if me.area is .Some(area) { return whole * area.width / area.height } }
+    for show in me.shows {
+        if show.from_ != camera { continue }
+        match show.on {
+            .Split(area) | .Inset(area) => { return whole * area.width / area.height }
+            .Film(texture) => { return me.textures[texture.index.to_u64()].width.to_f32() / me.textures[texture.index.to_u64()].height.to_f32() }
+            _ => {}
+        }
+    }
+    whole
+}

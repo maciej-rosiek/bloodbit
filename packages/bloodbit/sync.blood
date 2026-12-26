@@ -29,6 +29,8 @@ struct Shown {
     bones: Option<u32> = Option.None
     bone_rows: u64 = 0
     bone_numbers: Vec<f32> = []
+    /// Mirrors and portals once more for each other camera of the window: the thing, its material and its picture.
+    glasses: Vec<(u32, u32, u32)> = []
 }
 
 @derive(Copy, std.Show) struct GivenSkin { made: u32, version: u32, age: u32 }
@@ -49,22 +51,11 @@ fn Shown.drop_batches(mut me: Shown, geometry: Option<u32>, material: Option<u32
     }
 }
 
-const PANORAMA: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nuniform sampler2D panorama : source_color, filter_linear, repeat_enable;\nuniform float turn;\nuniform float energy;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { vec3 way = normalize(far); ALBEDO = engine_sky_fog(texture(panorama, engine_panorama_at(way, turn)).rgb * energy, way); }"
+const PANORAMA: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nuniform sampler2D panorama : source_color, filter_linear, repeat_enable;\nuniform float turn;\nuniform float energy;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * way.xyz; }\nvoid fragment() { vec3 way = normalize(far); ALBEDO = engine_sky_fog(texture(panorama, engine_panorama_at(way, turn)).rgb * energy, way); }"
 
 const SKY: str = "shader_type spatial;\nrender_mode unshaded, fog_disabled, shadows_disabled, depth_draw_never, cull_disabled;\nvarying vec3 far;\nvoid vertex() { POSITION = vec4(VERTEX.xy * 2.0, 0.0, 1.0); vec4 way = INV_PROJECTION_MATRIX * vec4(VERTEX.xy * 2.0, 0.5, 1.0); far = mat3(INV_VIEW_MATRIX) * (way.xyz / way.w); }\nvoid fragment() { ALBEDO = engine_sky_fog(engine_sky_light(engine_sky_top.rgb, engine_sky_middle.rgb, engine_sky_ground.rgb, normalize(far), 0.0), normalize(far)); }"
 
-fn Scene.lens(me: Scene) -> Lens {
-    if !me.alive(me.eye) { return Lens {} }
-    if me.entries[me.row(me.eye)].what is .Camera(lens) { lens } else { Lens {} }
-}
-
-fn Scene.seen_through(me: Scene) -> stage.Camera {
-    if me.guest is .Some(camera) { return camera }
-    let lens = me.lens()
-    let place = if me.alive(me.eye) { geo.placed(me.world_position(me.eye), me.world_turn(me.eye), geo.Vec3.ONE) } else { geo.Transform {} }
-    let flat = lens.flat > 0.0
-    stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
-}
+fn Scene.lens(me: Scene) -> Lens { me.lens_of(me.eye) }
 
 /// The scene keeps no bytes that the stage has.
 fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
@@ -78,9 +69,9 @@ fn Scene.give_textures(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let bytes = std.mem.take(mut me.textures[i].bytes)
         let copies = std.mem.take(mut me.textures[i].copies)
         let pixels = me.textures[i]
-        let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: !pixels.wide && !pixels.single, packed: pixels.packed, pixels: if pixels.wide { .Rgba16 } else { .Rgba8 } }
+        let picture = stage.Picture { width: pixels.width, height: pixels.height, mips: !pixels.wide && !pixels.single && !pixels.painted, painted: pixels.painted, packed: pixels.packed, pixels: if pixels.wide { .Rgba16 } else { .Rgba8 } }
         let slow = copies.len() > 0 && age % 2 == 0 && me.slow_textures.contains(i.to_u32())
-        if copies.len() > 0 { picture.ready = [move copies] } else { picture.layers = [move bytes] }
+        if pixels.painted { } else if copies.len() > 0 { picture.ready = [move copies] } else { picture.layers = [move bytes] }
         shown.pictures[i] = (if age % 2 == 0 { to.picture(move picture) } else { 0 }, age)
         if slow { to.coming.push(.Picture(shown.pictures[i].0)) }
     }
@@ -204,7 +195,7 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
             if !me.geometry_places.has(geometry.index, geometry.age) || !me.skin_places.has(material.index, material.age) { return me.gather_children(i, place, mut shown, mut found, mut to) }
             let skin = shown.materials[material.index.to_u64()].made
             let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
-            let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear { i.to_u32() + 1 } else { 0 } }
+            let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear || me.apart.contains(i.to_u32()) { i.to_u32() + 1 } else { 0 } }
             let at = shown.known.lookup(kin) ?? {
                 let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()].0, material: skin, shadow: one.shadow })
                 let made = shown.free_batches.pop() ?? shown.batches.len()
@@ -233,7 +224,7 @@ pub fn Scene.thing_of(me: Scene, shown: Shown, index: u32) -> Option<u32> {
     let one = me.entries[index.to_u64()]
     match one.what {
         .Mesh { geometry, material } => {
-            for alone in [0u32, index + 1] {
+            for alone in if me.apart.contains(index) { [index + 1, 0] } else { [0u32, index + 1] } {
                 if shown.known.lookup(Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone }) is .Some(batch) { return .Some(shown.batches[batch].thing) }
             }
             .None
@@ -288,6 +279,7 @@ fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
 
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    me.tidy_shows()
     me.give_textures(mut shown, mut to)
     me.give_bones(mut shown, mut to)
     me.give_geometries(mut shown, mut to)
@@ -363,5 +355,6 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         }
     }
     if shown.sky is .Some(now) { to.show(now.0, me.sky is .Some(_)) }
+    me.give_shows(mut shown, mut to)
     if me.surroundings is .Some(around) { to.around = .Some(stage.Around { at: .Some(around.at), room: around.room, version: around.version }) }
 }

@@ -109,10 +109,25 @@ pub fn Matrix.undone(m: Matrix) -> Matrix {
     Matrix { x: Vec4 { x: m.x.x, y: m.y.x, z: m.z.x }, y: Vec4 { x: m.x.y, y: m.y.y, z: m.z.y }, z: Vec4 { x: m.x.z, y: m.y.z, z: m.z.z }, w: Vec4 { x: -vec3(m.x.x, m.x.y, m.x.z).dot(origin), y: -vec3(m.y.x, m.y.y, m.y.z).dot(origin), z: -vec3(m.z.x, m.z.y, m.z.z).dot(origin), w: 1.0 } }
 }
 
-/// Undoes `parallel` and `perspective`, also when the picture is shifted to a side.
+/// Undoes `parallel` and `perspective`, also when the picture is shifted to a side or begins at a plane.
 pub fn Matrix.unproject(m: Matrix) -> Matrix {
-    if m.w.w != 0.0 { return Matrix { x: Vec4 { x: 1.0 / m.x.x }, y: Vec4 { y: 1.0 / m.y.y }, z: Vec4 { z: 1.0 / m.z.z }, w: Vec4 { x: -m.w.x / m.x.x, y: -m.w.y / m.y.y, z: -m.w.z / m.z.z, w: 1.0 } } }
-    Matrix { x: Vec4 { x: 1.0 / m.x.x }, y: Vec4 { y: 1.0 / m.y.y }, z: Vec4 { w: 1.0 / m.w.z }, w: Vec4 { x: m.z.x / m.x.x, y: m.z.y / m.y.y, z: -1.0, w: m.z.z / m.w.z } }
+    let across = m.x.z / m.x.x
+    let down = m.y.z / m.y.y
+    if m.w.w != 0.0 { return Matrix { x: Vec4 { x: 1.0 / m.x.x, z: -across / m.z.z }, y: Vec4 { y: 1.0 / m.y.y, z: -down / m.z.z }, z: Vec4 { z: 1.0 / m.z.z }, w: Vec4 { x: -m.w.x / m.x.x, y: -m.w.y / m.y.y, z: (across * m.w.x + down * m.w.y - m.w.z) / m.z.z, w: 1.0 } } }
+    Matrix { x: Vec4 { x: 1.0 / m.x.x, w: -across / m.w.z }, y: Vec4 { y: 1.0 / m.y.y, w: -down / m.w.z }, z: Vec4 { w: 1.0 / m.w.z }, w: Vec4 { x: m.z.x / m.x.x, y: m.z.y / m.y.y, z: -1.0, w: (m.z.z - across * m.z.x - down * m.z.y) / m.w.z } }
+}
+
+/// The same picture, but it begins at a plane: what lies on its other side is not seen. `plane` is seen from the eye, its normal shows
+/// to what stays, and the eye is on the other side. A plane that the picture does not reach changes nothing.
+pub fn Matrix.from_plane(m: Matrix, plane: Vec4) -> Matrix {
+    if plane.w >= 0.0 { return m }
+    let far = m.unproject().apply(vec4(if plane.x * m.x.x >= 0.0 { 1.0 } else { -1.0 }, if plane.y * m.y.y >= 0.0 { 1.0 } else { -1.0 }, 0.0, 1.0))
+    let corner = vec4(far.x / far.w, far.y / far.w, far.z / far.w, 1.0)
+    let beyond = plane.dot(corner)
+    if beyond <= 0.0 { return m }
+    let depth = vec4(m.x.w, m.y.w, m.z.w, m.w.w)
+    let row = depth.sub(plane.scale(depth.dot(corner) / beyond))
+    Matrix { x: Vec4 { z: row.x, ..m.x }, y: Vec4 { z: row.y, ..m.y }, z: Vec4 { z: row.z, ..m.z }, w: Vec4 { z: row.w, ..m.w } }
 }
 
 pub fn Basis.from_scale(by: Vec3) -> Basis { Basis.stretched(by) }

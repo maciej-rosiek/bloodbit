@@ -35,7 +35,7 @@ const MOST_BYTES: u64 = 4 << 20
 
 @derive(papers.Kept) struct ShapeText { basic: Option<Form> = Option.None, layout: Layout = Layout.Full, numbers: Vec<f32> = [], corners: Vec<u32> = [], age: u32 = 0 }
 
-@derive(papers.Kept) struct PictureText { source: str = "", width: u32 = 1, height: u32 = 1, single: bool = false, wide: bool = false, bytes: Vec<u8> = [], age: u32 = 0 }
+@derive(papers.Kept) struct PictureText { source: str = "", width: u32 = 1, height: u32 = 1, single: bool = false, wide: bool = false, painted: bool = false, bytes: Vec<u8> = [], age: u32 = 0 }
 
 /// A model stays in its file. Here is which geometries, textures and materials of the scene are its own.
 @derive(papers.Kept) struct ModelText { file: str = "", geometries: Vec<Geometry> = [], textures: Vec<Texture> = [], materials: Vec<Material> = [], skinned: Vec<Option<Material>> = [], age: u32 = 0 }
@@ -57,6 +57,9 @@ const MOST_BYTES: u64 = 4 << 20
     bloom: Option<Bloom> = Option.None
     occlusion: Option<Occlusion> = Option.None
     grade: Option<Grade> = Option.None
+    shaking: f32 = 1.0
+    area: Option<Area> = Option.None
+    shows: Vec<Show> = []
     time: f32 = 0.0
     node: papers.Rows<Entry> = papers.Rows<Entry> {}
     material: papers.Rows<SkinText> = papers.Rows<SkinText> {}
@@ -92,8 +95,8 @@ fn Places.freed(me: Places) -> Vec<(u32, u32)> {
 fn Scene.told(me: Scene, files: std.Map<str, Model>, mut lost: Vec<str>) -> SceneText {
     let text = SceneText {
         eye: me.eye, background: me.background, sky: me.sky, surroundings: me.surroundings, ambient: me.ambient, tone: me.tone, exposure: me.exposure, view: me.view, ray_tracing: me.ray_tracing
-        sampled_lights: me.sampled_lights.clone(), filter_light: me.filter_light, motion_blur: me.motion_blur, fog: me.fog, bloom: me.bloom, occlusion: me.occlusion, grade: me.grade, time: me.time
-        tweens: me.tweens.clone(), free_materials: me.skin_places.freed(), free_geometries: me.geometry_places.freed(), free_textures: me.texture_places.freed(), free_models: me.kit_places.freed(), free_puppets: me.free_puppets.clone()
+        sampled_lights: me.sampled_lights.clone(), filter_light: me.filter_light, motion_blur: me.motion_blur, fog: me.fog, bloom: me.bloom, occlusion: me.occlusion, grade: me.grade, shaking: me.shaking, area: me.area, time: me.time
+        shows: me.shows.clone(), tweens: me.tweens.clone(), free_materials: me.skin_places.freed(), free_geometries: me.geometry_places.freed(), free_textures: me.texture_places.freed(), free_models: me.kit_places.freed(), free_puppets: me.free_puppets.clone()
     }
     for index in me.free { text.free_nodes.push((index, me.entries[index.to_u64()].age)) }
     for i in 1..me.entries.len() {
@@ -127,8 +130,8 @@ fn Scene.told(me: Scene, files: std.Map<str, Model>, mut lost: Vec<str>) -> Scen
     for i in 0..me.textures.len() {
         if me.texture_places.ages[i] % 2 == 1 || from_models.contains((i.to_u32(), false)) { continue }
         let pixels = me.textures[i]
-        let one = PictureText { source: pixels.source.clone(), width: pixels.width, height: pixels.height, single: pixels.single, wide: pixels.wide, age: me.texture_places.ages[i] }
-        if pixels.source == "" {
+        let one = PictureText { source: pixels.source.clone(), width: pixels.width, height: pixels.height, single: pixels.single, wide: pixels.wide, painted: pixels.painted, age: me.texture_places.ages[i] }
+        if pixels.source == "" && !pixels.painted {
             one.bytes = if pixels.bytes.is_empty() { pixels.own.clone() } else { pixels.bytes.clone() }
             if one.bytes.is_empty() || one.bytes.len() > MOST_BYTES { lost.push("texture $i is larger than 1024 x 1024 pixels, or it came ready made") }
         }
@@ -234,7 +237,7 @@ fn Scene.cannot_be(me: Scene, text: SceneText, files: std.Map<str, Model>) -> Ve
     for one in text.texture.all {
         let picture = one.1
         let need = picture.width.to_u64() * picture.height.to_u64() * (if picture.wide { 8u64 } else { 4 })
-        if picture.source == "" { if picture.bytes.len() != need || need == 0 { wrong.push("scene.texture.${one.0}: ${picture.width} x ${picture.height} pixels need $need bytes, not ${picture.bytes.len()}") } }
+        if picture.painted { } else if picture.source == "" { if picture.bytes.len() != need || need == 0 { wrong.push("scene.texture.${one.0}: ${picture.width} x ${picture.height} pixels need $need bytes, not ${picture.bytes.len()}") } }
         else if picture.source != WORDS && me.texture_from(picture.source, []) is .None { wrong.push("scene.texture.${one.0}: the game does not have `${picture.source}`; ask for it in `start`") }
     }
     let puppets: std.Map<u32, u64> = std.Map.new()
@@ -302,7 +305,7 @@ fn App.become_scene(mut app: App, move text: SceneText) {
     let new = Scene {
         eye: text.eye, background: text.background, sky: text.sky, surroundings: text.surroundings, ambient: text.ambient, tone: text.tone, exposure: text.exposure, view: text.view, ray_tracing: text.ray_tracing
         sampled_lights: std.mem.take(mut text.sampled_lights), filter_light: text.filter_light, motion_blur: text.motion_blur, fog: text.fog, bloom: text.bloom, occlusion: text.occlusion, grade: text.grade, time: text.time
-        tweens: std.mem.take(mut text.tweens), troubles: std.mem.take(mut old.troubles), told: std.mem.take(mut old.told)
+        shaking: text.shaking, area: text.area, shows: std.mem.take(mut text.shows), tweens: std.mem.take(mut text.tweens), troubles: std.mem.take(mut old.troubles), told: std.mem.take(mut old.told)
     }
     let geometries: Vec<(u32, u32)> = []
     let textures: Vec<(u32, u32)> = []
@@ -343,7 +346,7 @@ fn App.become_scene(mut app: App, move text: SceneText) {
         let (index, row) = move one
         place_in(mut new.textures, index, Pixels { width: 1, height: 1 })
         textures.push((index, row.age))
-        if row.source == "" { new.textures[index.to_u64()] = Pixels { width: row.width, height: row.height, single: row.single, wide: row.wide, bytes: move row.bytes }; continue }
+        if row.source == "" { new.textures[index.to_u64()] = Pixels { width: row.width, height: row.height, single: row.single, wide: row.wide, painted: row.painted, bytes: move row.bytes }; continue }
         if row.source == WORDS { new.textures[index.to_u64()] = Pixels { width: 1, height: 1, bytes: [255u8, 255, 255, 0], source: WORDS }; continue }
         let from_ = old.texture_from(row.source, used) ?? old.texture_from(row.source, []) ?? continue
         used.push(from_)

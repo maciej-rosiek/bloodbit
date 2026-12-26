@@ -1,0 +1,207 @@
+/// A frame can show the scene more than once: for a part of the window, or for a picture that materials and menus use. A seat keeps
+/// what one camera needs from frame to frame.
+namespace render
+
+struct Seat {
+    /// The number of its `stage.Side`; 0 is the camera of the stage.
+    key: u32 = 0
+    name: str = ""
+    camera: Eye
+    suns: Vec<Eye>
+    sun_steps: Vec<SunStep> = []
+    /// What each picture of this frame sees: the camera, the steps of the sun, the lamps.
+    sights: Vec<Sight> = []
+    tint: Option<u32> = Option.None
+    /// The state of `Renderer.bindings` and `Renderer.rows_made` that its groups have.
+    bound: u32 = 0
+    sun_rows: u32 = 0
+    sieve_rows: u32 = 0
+    /// How many pixels the camera moved this picture.
+    shift: geo.Vec2 = geo.Vec2 {}
+    /// How the camera saw the world on the last picture.
+    before: Option<geo.Matrix> = Option.None
+    sampled: gpu.Buffer
+    history: u64 = 0
+    screen: gpu.Buffer
+    sieve: Option<Sieve> = Option.None
+    hidden_by: Option<Hider> = Option.None
+    /// Only the camera of the stage has one: it needs much room on the card.
+    cutter: Option<Cutter> = Option.None
+    view: Option<View> = Option.None
+    view_version: u32 = 0
+}
+
+/// All parts of the window together.
+@derive(Copy) struct Wall { picture: gpu.Picture, copy: gpu.Group }
+
+fn seat_for(mut device: gpu.Device, layout: gpu.GroupLayout, nothing: [gpu.Bound], key: u32, name: str) -> Seat needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let eyes: Vec<Eye> = []
+    for _ in 0..5 {
+        let numbers = device.buffer(gpu.UNIFORM, FRAME * 4)?
+        let bounds: Vec<gpu.Bound> = [.Uniform(numbers, FRAME * 4)]
+        for one in nothing[1..nothing.len()] { bounds.push(one) }
+        eyes.push(Eye { numbers, group: device.group(layout, bounds)? })
+    }
+    Seat { key, name: name.clone(), camera: eyes[0], suns: eyes[1..5].to_vec(), sampled: device.buffer(gpu.UNIFORM, SAMPLED * 4)?, screen: device.buffer(gpu.UNIFORM, SCREEN * 4)? }
+}
+
+fn Renderer.mark(mut me: Renderer, name: str) needs { gpu.Nri } { me.device.mark(if me.seat.key == 0 { name.clone() } else { "${me.seat.name}: $name" }) }
+
+/// Frees what a seat holds beside its view.
+fn Renderer.drop_seat(mut me: Renderer, move seat: Seat) {
+    let own = std.mem.replace(mut me.seat, move seat)
+    me.drop_view()
+    let old = std.mem.replace(mut me.seat, move own)
+    for eye in old.suns { me.device.free_group(eye.group); me.device.free_buffer(eye.numbers) }
+    me.device.free_group(old.camera.group)
+    for buffer in [old.camera.numbers, old.sampled, old.screen] { me.device.free_buffer(buffer) }
+    if old.hidden_by is .Some(hider) { me.device.free_group(hider.group) }
+    if old.sieve is .Some(sieve) {
+        if sieve.group is .Some(group) { me.device.free_group(group) }
+        for store in sieve.stores { if store.buffer is .Some(buffer) { me.device.free_buffer(buffer) } }
+    }
+}
+
+/// Retires the pictures and passes of all cameras.
+pub fn Renderer.drop_views(mut me: Renderer) {
+    me.drop_view()
+    for side in move std.mem.take(mut me.sides) { me.drop_seat(move side) }
+    if std.mem.take(mut me.wall) is .Some(wall) { me.device.free_group(wall.copy); me.device.free_picture(wall.picture) }
+}
+
+fn Renderer.drop_empty_seats(mut me: Renderer, scene: stage.Stage) {
+    let i: u64 = 0
+    while i < me.sides.len() {
+        let wanted = false
+        for view in scene.sides { if view.key == me.sides[i].key { wanted = true } }
+        if wanted { i += 1 } else { let old = me.sides.remove(i) ?? return; me.drop_seat(move old) }
+    }
+}
+
+/// The pixels of a part of the window: where it starts and how large it is.
+fn pixels_of(area: stage.Area, across: u32, down: u32) -> (u32, u32, u32, u32) {
+    let (wide, high) = (across.to_f32(), down.to_f32())
+    let left = std.f32.round(geo.clamp(area.x, 0.0, 1.0) * wide)
+    let top = std.f32.round(geo.clamp(area.y, 0.0, 1.0) * high)
+    let right = std.f32.round(geo.clamp(area.x + area.width, 0.0, 1.0) * wide)
+    let bottom = std.f32.round(geo.clamp(area.y + area.height, 0.0, 1.0) * high)
+    (left.to_u32(), top.to_u32(), std.f32.max(right - left, 0.0).to_u32(), std.f32.max(bottom - top, 0.0).to_u32())
+}
+
+/// Whether a camera has a thing before it.
+fn in_sight(scene: stage.Stage, camera: stage.Camera, thing: u32, aspect: f32) -> bool {
+    if thing.to_u64() >= scene.things.len() || !scene.things[thing.to_u64()].shown { return false }
+    let room = scene.room(thing)
+    Sight { sides: sides_of(camera.projection(aspect).mul(camera.place.inverse().matrix())) }.catches(room)
+}
+
+/// A mirror that nobody saw yet is drawn too, because another mirror may show it.
+fn Renderer.has_seat(me: Renderer, key: u32) -> bool {
+    for side in me.sides { if side.key == key { return true } }
+    false
+}
+
+/// Draws the scene for another camera and gives its picture, as long as `keep` does not come.
+fn Renderer.render_side(mut me: Renderer, mut scene: stage.Stage, at: u64, across: u32, down: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let key = scene.sides[at].key
+    let found: Option<u64> = .None
+    for i in 0..me.sides.len() { if me.sides[i].key == key { found = .Some(i) } }
+    let place = found ?? me.sides.len()
+    if found is .None { me.sides.push(seat_for(mut me.device, me.frame_layout, me.lit_by_nothing(me.globals), key, scene.sides[at].name)?) }
+    std.mem.swap(mut me.seat, mut me.sides[place])
+    let (camera, tone, exposure, strength, bloom, covered) = (scene.camera, scene.tone, scene.exposure, scene.grade.strength, scene.effects.bloom, scene.covered)
+    let brightness = me.brightness
+    let seen: Vec<bool> = []
+    let changed = scene.sides[at].without.clone()
+    let hidden = changed.len()
+    for one in scene.sides[at].own { changed.push(one) }
+    for i in 0..changed.len() { seen.push(scene.things[changed[i].to_u64()].seen); scene.things[changed[i].to_u64()].seen = i >= hidden }
+    scene.camera = scene.sides[at].camera
+    if scene.sides[at].plain {
+        scene.tone = .Clip
+        scene.exposure = 1.0
+        me.brightness = 1.0
+        scene.grade.strength = 0.0
+        scene.effects.bloom = .None
+    }
+    if scene.sides[at].onto is .Some(_) { scene.covered = false }
+    let shown: Option<gpu.Picture> = .None
+    try { shown = .Some(me.render_seat(scene, across, down)?) } catch { gpu.Error { message } => { me.fault = message.clone() } }
+    scene.camera = camera
+    scene.tone = tone
+    scene.exposure = exposure
+    me.brightness = brightness
+    scene.grade.strength = strength
+    scene.effects.bloom = bloom
+    scene.covered = covered
+    for i in 0..changed.len() { let k = changed.len() - 1 - i; scene.things[changed[k].to_u64()].seen = seen[k] }
+    std.mem.swap(mut me.seat, mut me.sides[place])
+    shown ?? fail gpu.Error { message: me.fault.clone() }
+}
+
+/// Paints a finished picture over a part of another one.
+fn Renderer.copy_onto(mut me: Renderer, from_: gpu.Picture, onto: gpu.Picture, part: (u32, u32, u32, u32), clear: bool) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let pass = me.device.pass([gpu.Paint { view: onto.view, clear: if clear { .Some([0.0, 0.0, 0.0, 1.0]) } else { .None } }], .None)
+    if part.2 > 0 && part.3 > 0 {
+        let group = me.device.group(me.copy_layout, [.View(from_.view)])?
+        pass.part(part.0, part.1, part.2, part.3)
+        pass.pipeline(me.copy_over)
+        pass.group(0, group)
+        pass.draw(3, 1, 0)
+        me.device.free_group(group)
+    }
+    pass.end()
+}
+
+/// Gives a picture the size that somebody sees who looks through it.
+fn Renderer.fit_picture(mut me: Renderer, scene: stage.Stage, picture: u32, sharp: f32, width: u32, height: u32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
+    let old = me.pictures[picture.to_u64()] ?? return
+    let shape = gpu.TextureShape { width: std.num.max((width.to_f32() * sharp).to_u32(), 1), height: std.num.max((height.to_f32() * sharp).to_u32(), 1), ..old.picture.shape }
+    if (shape.width, shape.height) == (old.picture.shape.width, old.picture.shape.height) { return }
+    me.device.free_picture(old.picture)
+    me.pictures[picture.to_u64()] = .Some(Shown { picture: me.device.picture(shape)?, ..old })
+    for i in 0..std.num.min(me.skins.len(), scene.materials.len()) { if scene.materials[i].pictures.contains(.Some(picture)) { me.drop_skin(i) } }
+}
+
+/// Draws the views that are pictures, before the materials that show them.
+fn Renderer.render_pictures(mut me: Renderer, mut scene: stage.Stage, across: u32, down: u32) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    for i in 0..scene.sides.len() {
+        if !scene.sides[i].on { continue }
+        let picture = scene.sides[i].onto ?? continue
+        if scene.sides[i].through is .Some(thing) {
+            let (camera, area) = (scene.camera, scene.area ?? stage.Area {})
+            for side in scene.sides { if side.key == scene.sides[i].viewer { camera = side.camera; area = side.area } }
+            let (_, _, width, height) = pixels_of(area, across, down)
+            if scene.covered || width == 0 || height == 0 || me.has_seat(scene.sides[i].key) && !in_sight(scene, camera, thing, width.to_f32() / height.to_f32()) { continue }
+            me.fit_picture(scene, picture, scene.sides[i].sharp, width, height)?
+        }
+        let to = me.pictures[picture.to_u64()] ?? continue
+        let shown = me.render_side(mut scene, i, to.picture.shape.width, to.picture.shape.height)?
+        me.copy_onto(shown, to.picture, (0, 0, to.picture.shape.width, to.picture.shape.height), true)?
+    }
+}
+
+fn has_parts(scene: stage.Stage) -> bool {
+    if scene.area is .Some(_) { return true }
+    for view in scene.sides { if view.on && view.onto is .None { return true } }
+    false
+}
+
+/// Draws the views in parts of the window and puts all parts together, `own` of the camera of the stage first.
+fn Renderer.render_parts(mut me: Renderer, mut scene: stage.Stage, own: gpu.Picture, across: u32, down: u32) -> gpu.Picture needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    if me.wall is .Some(old) { if (old.picture.shape.width, old.picture.shape.height) != (across, down) { me.device.free_group(old.copy); me.device.free_picture(old.picture); me.wall = .None } }
+    if me.wall is .None {
+        let picture = me.device.picture(gpu.TextureShape { width: across, height: down, format: .Rgba8, drawn: true })?
+        me.wall = .Some(Wall { picture, copy: me.device.group(me.copy_layout, [.View(picture.view)])? })
+    }
+    let wall = (me.wall ?? fail gpu.Error { message: "no picture for the parts of the window" }).picture
+    let parts: Vec<(gpu.Picture, (u32, u32, u32, u32))> = [(own, pixels_of(scene.area ?? stage.Area {}, across, down))]
+    for i in 0..scene.sides.len() {
+        if scene.covered || !scene.sides[i].on || scene.sides[i].onto is .Some(_) { continue }
+        let part = pixels_of(scene.sides[i].area, across, down)
+        if part.2 == 0 || part.3 == 0 { continue }
+        parts.push((me.render_side(mut scene, i, part.2, part.3)?, part))
+    }
+    for i in 0..parts.len() { me.copy_onto(parts[i].0, wall, parts[i].1, i == 0)? }
+    wall
+}

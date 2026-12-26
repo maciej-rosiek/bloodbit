@@ -1,0 +1,122 @@
+/// Tag for two in one window. Red has W, A, S, D and blue has the arrows; who carries the light has to touch the other one. The two doors of light lead to each other. 1 shows both in one picture, 2 splits it.
+namespace tag
+
+const FAST: f32 = 6.0
+
+@derive(Copy) struct Runner { node: bloodbit.Node, walker: bump.Walker, view: bloodbit.Follow, turn: f32, points: u32 = 0 }
+
+struct Tag {
+    runners: [Runner; 2], space: bump.Space, light: bloodbit.Node, score: bloodbit.Control
+    doors: [bloodbit.Node; 2], together: bloodbit.Follow, guard: bloodbit.Node, above: bloodbit.Node
+    hunter: u64 = 0, rest: f32 = 0.0, one: bool = false
+}
+
+fn runner(mut app: bloodbit.App, colour: u32, at: geo.Vec3, turn: f32) -> Runner {
+    let node = app.scene.group(at: at)
+    app.scene.capsule(0.35, 1.5, at: .{ y: 0.75 }, parent: node, colour: colour)
+    app.scene.box(0.5, 0.16, 0.2, at: .{ y: 1.2, z: -0.28 }, parent: node, colour: 0x212529)
+    let camera = app.scene.camera(angle: 60.0)
+    Runner { node, turn, walker: bump.Walker { at, height: 1.5 }, view: bloodbit.Follow { camera, turn, distance: 5.5, behind: 4.0, ahead: 0.15 } }
+}
+
+fn door(mut app: bloodbit.App, at: geo.Vec3, turn: f32, colour: u32) -> bloodbit.Node {
+    let node = app.scene.quad(2.2, 2.8, at: at, turn: .{ y: turn })
+    for side in [-1.15f32, 1.15] { app.scene.box(0.12, 2.9, 0.12, at: .{ x: side }, parent: node, colour: colour, unlit: true) }
+    app.scene.box(2.42, 0.12, 0.12, at: .{ y: 1.45 }, parent: node, colour: colour, unlit: true)
+    node
+}
+
+fn Tag.look(mut me: Tag, mut app: bloodbit.App) {
+    app.scene.inset(me.above, .{ x: if me.one { 0.83 } else { 0.42 }, y: 0.67, width: 0.16, height: 0.32 })
+    if me.one { app.scene.split([]); app.scene.look_through(me.together.camera, 0.8) } else { app.scene.split([me.runners[0].view.camera, me.runners[1].view.camera]) }
+}
+
+fn Tag.run(mut me: Tag, mut app: bloodbit.App, i: u64, steer: f32, ahead: f32) {
+    let one = me.runners[i]
+    one.turn -= steer * 2.8 * app.seconds
+    let old = one.walker.at
+    one.walker.walk(me.space, geo.Quat.turned(bloodbit.UP, one.turn).apply(bloodbit.vec3(0.0, 0.0, -ahead * FAST)), app.seconds)
+    for door in me.doors {
+        let place = app.scene.world(door).inverse()
+        let (before, now) = (place.apply(old), place.apply(one.walker.at))
+        if before.z <= 0.0 || now.z > 0.0 || std.f32.abs(now.x) > 1.1 { continue }
+        let out = app.scene.through(door, geo.placed(one.walker.at, geo.Quat.turned(bloodbit.UP, one.turn), geo.Vec3.ONE))
+        one.walker.at = out.origin
+        one.turn = std.f32.atan2(out.basis.z.x, out.basis.z.z)
+        one.view.turn = one.turn
+        one.view.jump()
+        break
+    }
+    app.scene.move_to(one.node, one.walker.at)
+    app.scene.turn_to(one.node, y: one.turn)
+    one.view.heading = .Some(one.turn)
+    one.view.update(mut app, one.walker.at)
+    one.view.avoid(mut app, me.space)
+    me.runners[i] = one
+}
+
+impl bloodbit.Game for Tag {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Tag", width: 1280, height: 640 } }
+
+    fn start(mut app: bloodbit.App) -> Tag {
+        app.scene.sun(energy: 1.6, steps: 2)
+        app.scene.sky = .Some(bloodbit.Sky { energy: 0.8 })
+        app.scene.occlusion = .Some(bloodbit.Occlusion {})
+        let (stone, wood) = (app.scene.material(colour: 0xe9dcc9, roughness: 0.9), app.scene.material(colour: 0x9c6b4a, roughness: 0.8))
+        let solid = [app.scene.box(28.0, 0.4, 28.0, at: .{ y: -0.2 }, colour: 0x7f9f6b, roughness: 0.95)].to_vec()
+        for side in [-1.0f32, 1.0] {
+            solid.push(app.scene.box(28.0, 3.4, 0.5, at: .{ y: 1.7, z: side * 14.0 }, material: stone))
+            solid.push(app.scene.box(0.5, 3.4, 28.0, at: .{ x: side * 14.0, y: 1.7 }, material: stone))
+            solid.push(app.scene.box(0.4, 2.6, 6.0, at: .{ x: side * 3.0, y: 1.3 }, material: stone))
+            solid.push(app.scene.box(4.0, 1.2, 1.2, at: .{ x: side * 8.0, y: 0.6, z: side * 5.0 }, material: wood))
+            solid.push(app.scene.cylinder(0.6, 3.0, at: .{ x: side * -11.0, y: 1.5, z: side * 3.0 }, material: stone))
+        }
+        let roof = app.scene.box(7.4, 0.3, 7.0, at: .{ y: 2.8 }, colour: 0xb5533c)
+        solid.push(roof)
+        let doors = [door(mut app, .{ x: -10.0, y: 1.4, z: 9.0 }, 2.4, 0x74c0fc), door(mut app, .{ x: 10.0, y: 1.4, z: -9.0 }, -0.7, 0xffa94d)]
+        app.scene.portal(doors[0], doors[1])
+        app.scene.portal(doors[1], doors[0])
+        app.scene.box(5.4, 2.8, 0.1, at: .{ x: -4.0, y: 1.6, z: -13.7 }, material: wood)
+        app.scene.mirror(app.scene.quad(5.0, 2.4, at: .{ x: -4.0, y: 1.6, z: -13.6 }))
+
+        let runners = [runner(mut app, 0xff6b6b, .{ x: -5.0, z: 4.0 }, 2.4), runner(mut app, 0x4dabf7, .{ x: 2.5, z: -6.0 }, 0.8)]
+        let above = app.scene.camera(at: .{ y: 30.0 }, to: .{ z: -0.01 }, flat: 29.0)
+        let guard = app.scene.camera(at: .{ x: 13.0, y: 6.0, z: 13.0 }, angle: 50.0)
+        let film = app.scene.film(guard, .{ width: 480, height: 270 })
+        app.scene.box(4.2, 2.5, 0.2, at: .{ x: 5.0, y: 1.7, z: -13.7 }, colour: 0x212529)
+        app.scene.quad(4.0, 2.25, at: .{ x: 5.0, y: 1.7, z: -13.55 }, picture: film, unlit: true)
+
+        let head = app.menu.row(app.menu.panel(.TopLeft, 12.0, 6.0))
+        let score = app.menu.label(head, "")
+        for one in runners {
+            let face = app.scene.camera(at: .{ x: 1.1, y: 1.5, z: -2.4 }, to: .{ y: 0.9 }, angle: 32.0)
+            app.scene.attach(face, one.node)
+            app.menu.film(head, app.scene.film(face, .{ width: 96, height: 96, finished: true, only: one.node }), 48.0, 48.0)
+        }
+        let me = Tag { runners, space: bump.Space {}, light: app.scene.sphere(0.16, colour: 0xffe066, unlit: true, shadow: false), score, doors, guard, above, together: bloodbit.Follow { camera: app.scene.camera(angle: 45.0), lift: 0.95, nearest: 12.0, farthest: 34.0 } }
+        for node in solid { app.scene.body(node, mut me.space) }
+        me.look(mut app)
+        app.scene.hide_from(above, roof)
+        me
+    }
+
+    fn turn(mut me: Tag, mut app: bloodbit.App) {
+        me.run(mut app, 0, app.input.axis(.A, .D), app.input.axis(.S, .W))
+        me.run(mut app, 1, app.input.axis(.Left, .Right), app.input.axis(.Down, .Up))
+        let (red, blue) = (me.runners[0].walker.at, me.runners[1].walker.at)
+        me.together.frame(mut app, [red, blue], 2.5)
+        app.scene.look_at(me.guard, red.lerp(blue, 0.5))
+        me.rest = std.f32.max(me.rest - app.seconds, 0.0)
+        if me.rest == 0.0 && red.distance_to(blue) < 0.95 {
+            me.runners[me.hunter].points += 1
+            for one in me.runners { app.scene.shake(one.view.camera, 0.6) }
+            me.hunter = 1 - me.hunter
+            me.rest = 2.0
+        }
+        app.scene.move_to(me.light, me.runners[me.hunter].walker.at.add(bloodbit.vec3(0.0, 1.9 + bloodbit.sin(app.time * 5.0) * 0.08, 0.0)))
+        for (key, one) in [(bloodbit.Key.One, true), (.Two, false)] { if app.input.pressed(key) && me.one != one { me.one = one; me.look(mut app) } }
+        app.say(me.score, "Red ${me.runners[0].points} : ${me.runners[1].points} Blue")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Tag>() } }

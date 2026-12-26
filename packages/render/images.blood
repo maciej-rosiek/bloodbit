@@ -86,8 +86,8 @@ fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound fails { gpu
         .Colours => .Light(if view.rays is .Some(rays) && rays.pictures.sheets is .Some(sheets) { sheets.view } else { me.blank_array.view }),
         .Panorama => .Light(if view.rays is .Some(rays) && rays.pictures.panorama is .Some(panorama) { panorama.picture.view } else { me.blank.view }),
         .Tiled => .Sampler(me.tiled),
-        .Lamps => .Uniform(me.sampled, SAMPLED * 4),
-        .Numbers => .Uniform(me.screen, SCREEN * 4),
+        .Lamps => .Uniform(me.seat.sampled, SAMPLED * 4),
+        .Numbers => .Uniform(me.seat.screen, SCREEN * 4),
     }
 }
 
@@ -112,8 +112,8 @@ fn Renderer.painter(mut me: Renderer, part: Part, samples: u32) -> str needs { g
 }
 
 /// Retire the pictures, bindings and acceleration structures of this view.
-pub fn Renderer.drop_view(mut me: Renderer) {
-    if std.mem.take(mut me.view) is .Some(old) {
+fn Renderer.drop_view(mut me: Renderer) {
+    if std.mem.take(mut me.seat.view) is .Some(old) {
         for (_, picture) in old.pictures { me.device.free_picture(picture) }
         for step in old.steps { if step is .Some(step) { me.device.free_group(step.group) } }
         if std.mem.take(mut old.rays) is .Some(rays) {
@@ -126,9 +126,9 @@ pub fn Renderer.drop_view(mut me: Renderer) {
 
 /// Makes the pictures and the passes of a wish, when they are not there yet.
 fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    if me.view is .Some(old) { if old.asked == (across, down) && old.wish == wish { return } }
+    if me.seat.view is .Some(old) { if old.asked == (across, down) && old.wish == wish { return } }
     me.drop_view()
-    me.history = 0
+    me.seat.history = 0
     let scale = std.f32.min(me.quality.scale, 1.0)
     let width = std.num.max((across.to_f32() * scale).to_u32(), 1)
     let height = std.num.max((down.to_f32() * scale).to_u32(), 1)
@@ -157,8 +157,9 @@ fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) ne
         for read in part.reads { bounds.push(me.bound(view, read)?) }
         if me.painters.get_view(key) is .Some(painter) { view.steps.push(.Some(Step { pipeline: painter.pipeline, group: me.device.group(painter.layout, bounds)? })) }
     }
-    me.view = .Some(move view)
-    me.view_version += 1
+    me.seat.view = .Some(move view)
+    me.views_made += 1
+    me.seat.view_version = me.views_made
 }
 
 fn Renderer.paint_whole(me: Renderer, view: View, at: u64) needs { gpu.Native, std.Unsafe } {

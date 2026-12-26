@@ -149,6 +149,8 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - The cross and the lower button work the menus while a control has the focus. A key or a button that a menu took does not reach the game.
 - Cameras that know all of this: one call in `start` and nothing in `turn`. `app.orbit()` turns round a place (labels of `Orbit`: `target`, `distance`, `turn`, `lift`, `drift`), `app.walk()`
   is first person. `app.hold_camera()` gives the camera back to the game. For a walk that walls stop: `Walk.step` with a `bump.Walker`, see `examples/walk`.
+- A camera that follows somebody, stays before walls and holds two players: `bloodbit.Follow`. A split screen, a small map, a screen in the world, a thing in a menu, mirrors and portals:
+  `scene.split`, `inset`, `film`, `mirror`, `portal`. A soft change and a shake: `scene.look_through(camera, 0.8)`, `scene.shake(camera, 0.6)`. See [cameras.md](cameras.md).
 
 ## Menus
 

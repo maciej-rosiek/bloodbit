@@ -245,7 +245,7 @@ export function gpuCalls({ memory, card, canvas, complain }) {
                 mipLevelCount: shape.mips,
                 sampleCount: samplesOf(shape.samples),
                 usage: GPUTextureUsage.TEXTURE_BINDING | (drawn ? GPUTextureUsage.RENDER_ATTACHMENT : GPUTextureUsage.COPY_DST),
-                viewFormats: (!drawn || shape.layers > 1) && LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
+                viewFormats: LIGHT_VIEWS[format] ? [LIGHT_VIEWS[format]] : [],
             });
             if (format !== FORMATS[shape.format]) unpacked.add(texture);
             return give(to, texture);

@@ -134,7 +134,7 @@ fn in_picture(copies: [f32], mesh: stage.Mesh, sight: Sight, detail: Detail, coa
 
 /// Lets the card pick for these pictures: first the camera, then the steps of the sun, then the lamps.
 fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: Detail, around: Option<Hidden>) needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
-    let sieve = std.mem.take(mut me.sieve) ?? sieve_for(mut me.device, me.texts)?
+    let sieve = std.mem.take(mut me.seat.sieve) ?? sieve_for(mut me.device, me.texts)?
     sieve.jobs.clear()
     sieve.of_thing = Vec.filled(scene.things.len(), 0)
     let copies: u64 = 0
@@ -142,7 +142,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     let cells: u64 = 0
     let draws: u64 = 0
     me.find_cuts(scene)?
-    let cuts = if me.cutter is .Some(cutter) { cutter.jobs.len() } else { 0u64 }
+    let cuts = if me.seat.cutter is .Some(cutter) { cutter.jobs.len() } else { 0u64 }
     let guessed: f32 = 0.0
     let numbers: Vec<u32> = []
     for i in 0..scene.things.len() {
@@ -153,7 +153,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
         if me.held[i] is .Some(held) && me.shapes[thing.mesh.to_u64()] is .Some(_) {
             let mesh = scene.meshes[thing.mesh.to_u64()]
             let count = held.instance_count.to_u64()
-            if cuts > 0 && me.cutter is .Some(cutter) { if cutter.jobs_of(i.to_u32()) is .Some(_) { continue } }
+            if cuts > 0 && me.seat.cutter is .Some(cutter) { if cutter.jobs_of(i.to_u32()) is .Some(_) { continue } }
             if count < 2 || count * mesh.full().to_u64() / 3 < LEAST || chunks + chunks_of(count) > MOST_CHUNKS { continue }
             let levels = std.num.min(mesh.levels.len() + 1, LEVELS)
             sieve.jobs.push(Job { thing: i.to_u32(), count, levels, kept: copies, draws })
@@ -175,7 +175,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     let views = if copies == 0 && cuts > 0 { wanted } else { views_for(copies, wanted) }
     sieve.again = if views > sights.len() { .Some(sights.len()) } else { .None }
     sieve.views = views
-    if views == 0 { me.sieve = .Some(move sieve); return }
+    if views == 0 { me.seat.sieve = .Some(move sieve); return }
     let list: Vec<u32> = Vec.with_capacity(draws * views * DRAW)
     let first_kept: u64 = 0
     let first_draw: u64 = 0
@@ -198,7 +198,7 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             }
         }
     }
-    if std.mem.take(mut me.cutter) is .Some(cutter) { let cutter = move cutter; cutter.push_draws(mut list, views); me.cutter = .Some(move cutter) }
+    if std.mem.take(mut me.seat.cutter) is .Some(cutter) { let cutter = move cutter; cutter.push_draws(mut list, views); me.seat.cutter = .Some(move cutter) }
     let grown = sieve.make_room(mut me.device, [numbers.len(), chunks * 2, VIEWS * EYE, cells * views * 3, copies * views, list.len(), chunks * 4, HIDE, if hide is .Some(hide) { squares_of(hide.width, hide.height) } else { 1 }])?
     let counts: Vec<u64> = []
     for job in sieve.jobs { counts.push(job.count) }
@@ -214,17 +214,17 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
     if sieve.stores[2].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, eyes) }
     if sieve.stores[5].buffer is .Some(buffer) { me.device.write_numbers(buffer, 0, list) }
     if sieve.stores[7].buffer is .Some(buffer) { me.device.write_floats(buffer, 0, hide_numbers(hide, sieve.again)) }
-    if grown || me.rows_changed {
+    if grown || me.seat.sieve_rows != me.rows_made {
         if sieve.group is .Some(old) { me.device.free_group(old) }
         let bounds: Vec<gpu.Bound> = [.Rows(me.rows.buffer, me.rows.bytes())]
         for i in 0..9 { if sieve.stores[i].buffer is .Some(buffer) { bounds.push(match i { 0 | 1 => .Rows(buffer, sieve.stores[i].room * 4), 2 => .Uniform(buffer, VIEWS * EYE * 4), 7 => .Uniform(buffer, HIDE * 4), _ => .Written(buffer, sieve.stores[i].room * 4) }) } }
         sieve.group = .Some(me.device.group(sieve.layout, bounds)?)
-        me.rows_changed = false
+        me.seat.sieve_rows = me.rows_made
     }
     sieve.chunks = chunks
     sieve.written = list.len()
     if sieve.group is .Some(group) && sieve.stores[5].buffer is .Some(written) {
-        me.device.mark("sieve")
+        me.mark("sieve")
         let now = views.to_u32() - (if sieve.again is .Some(_) { 1u32 } else { 0 })
         if chunks > 0 {
             me.device.compute(sieve.see, group, chunks.to_u32(), now)
@@ -232,15 +232,15 @@ fn Renderer.sift(mut me: Renderer, scene: stage.Stage, sights: [Sight], detail: 
             me.device.compute(sieve.keep, group, chunks.to_u32(), now)
         }
         me.cut(scene, sieve, grown)?
-        if sieve.again is .None { me.device.ask(written, sieve.written)? }
+        if sieve.again is .None && me.seat.key == 0 { me.device.ask(written, sieve.written)? }
     }
-    if grown { if std.mem.take(mut me.hidden_by) is .Some(old) { me.device.free_group(old.group) } }
-    me.sieve = .Some(move sieve)
+    if grown { if std.mem.take(mut me.seat.hidden_by) is .Some(old) { me.device.free_group(old.group) } }
+    me.seat.sieve = .Some(move sieve)
 }
 
 /// Counts what the card drew by itself in the last frame that it finished.
 fn Renderer.count_sifted(mut me: Renderer) {
-    if me.sieve is .Some(sieve) {
+    if me.seat.sieve is .Some(sieve) {
         if sieve.views == 0 { return }
         let told = me.device.told.view_of()
         for i in 0..told.len() / DRAW {

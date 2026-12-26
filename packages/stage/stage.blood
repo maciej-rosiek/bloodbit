@@ -51,6 +51,36 @@ pub fn Stage.room(me: Stage, thing: u32) -> geo.Aabb {
     pub size: f32 = 90.0
     pub near: f32 = 1.0
     pub far: f32 = 400.0
+    /// A plane of the world: only what lies where its normal shows is seen, and the camera is on the other side.
+    pub from_plane: Option<geo.Vec4> = Option.None
+}
+
+/// A part of the window: where it starts and how large it is, from 0 to 1, across and down.
+@derive(Copy, Eq) pub struct Area { pub x: f32 = 0.0, pub y: f32 = 0.0, pub width: f32 = 1.0, pub height: f32 = 1.0 }
+
+/// The scene once more in the same frame, seen by another camera: in a part of the window, or as a picture for materials and menus.
+pub struct Side {
+    /// Another number than each other view has, and not 0.
+    pub key: u32
+    /// The times of the card have it.
+    pub name: str = ""
+    pub camera: Camera = Camera {}
+    pub on: bool = true
+    pub area: Area = Area {}
+    /// The picture that gets it, made with `painted`; then `area` counts nothing.
+    pub onto: Option<u32> = Option.None
+    /// Without tone, exposure, bloom and grade, because those come when the scene shows the picture.
+    pub plain: bool = false
+    /// Things that this camera does not see. Their shadows stay.
+    pub without: Vec<u32> = []
+    /// Things with `seen` off that this camera sees nevertheless.
+    pub own: Vec<u32> = []
+    /// The thing that shows the picture as if one looks through it. The picture has the form of that of `viewer`, `sharp` times
+    /// as many pixels each way, and is only drawn when that one has the thing before it.
+    pub through: Option<u32> = Option.None
+    /// The key of the side that looks through; 0 is the camera of the stage.
+    pub viewer: u32 = 0
+    pub sharp: f32 = 1.0
 }
 
 @derive(Copy) pub struct Sun {
@@ -174,6 +204,9 @@ pub struct Stage {
     /// Meshes that wait for lists of fewer triangles.
     pub level_jobs: Vec<LevelJob> = []
     pub camera: Camera = Camera {}
+    /// The part of the window that `camera` has, when it is not all of it.
+    pub area: Option<Area> = Option.None
+    pub sides: Vec<Side> = []
     pub sun: Sun = Sun {}
     pub lamps: Vec<Lamp> = []
     pub ray_tracing: bool = false
@@ -408,7 +441,11 @@ pub fn push_instance(mut to: Vec<f32>, place: geo.Transform, colour: geo.Colour,
 
 /// From the space of the camera to the picture. Near is 1 and far is 0.
 pub fn Camera.projection(camera: Camera, aspect: f32) -> geo.Matrix {
-    if camera.perspective { geo.Matrix.perspective(geo.radians(camera.size), aspect, camera.near, camera.far) } else { geo.Matrix.parallel(camera.size * aspect, camera.size, camera.near, camera.far) }
+    let whole = if camera.perspective { geo.Matrix.perspective(geo.radians(camera.size), aspect, camera.near, camera.far) } else { geo.Matrix.parallel(camera.size * aspect, camera.size, camera.near, camera.far) }
+    let plane = camera.from_plane ?? return whole
+    let normal = geo.vec3(plane.x, plane.y, plane.z)
+    let basis = camera.place.basis
+    whole.from_plane(geo.vec4(basis.x.dot(normal), basis.y.dot(normal), basis.z.dot(normal), normal.dot(camera.place.origin) + plane.w))
 }
 
 /// Where a line of sight starts and where it goes; `at` runs from 0 to 1 over the view, down from the top.
