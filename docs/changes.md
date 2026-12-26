@@ -12,9 +12,12 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 - [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models.
 - `Scene.material_of(node)` and `Scene.numbers_of(material, "colour")` tell what a shape of a model looks like, so that a shader of the game can take its place.
-- [Forgotten Temple](../examples/temple/temple.blood) is a whole game now: a mech in scanned ruins, more and more aliens, a small map with arrows to those behind you, gems, levels, and new weapons to choose.
+- [Forgotten Temple](../examples/temple/temple.blood) is a whole game now: a mech in scanned ruins, more and more aliens, a small map with arrows to those behind you, gems, levels, new weapons to choose, three cameras, and a launcher that can aim and fire by itself.
 - `Fog.beams` shows the light of the sun in the fog, with the shadows of leaves and walls in it.
-- `app.option("rain", "Rain")` adds a check box of the game to the settings, keeps what the player chose, and `app.chosen("rain")` asks for it.
+- `app.option("rain", "Rain")` adds a check box of the game to the settings, keeps what the player chose, `app.chosen("rain")` asks for it, and `app.choose("rain", false)` switches it from the game.
+- `app.show_frames(true)` shows the frames a second and the panel with the times in each start of a game, without `BLOODBIT_METER=1`.
+- The frames a second of `BLOODBIT_METER=1` are there again in games with model files.
+- `Scene.fall(..., blast: place, hard: 6.0)` throws each limb away from an explosion on its own.
 - `Scene.fall` works for a skeleton whose bones do not hang on each other, as in many files from Rigify.
 - The pictures of a `Particles.picture` with `across` and `down` go over softly into each other.
 - `tools/bit GAME store` makes the pictures that the App Store and Google Play ask for, and [shipping.md](shipping.md#privacy-and-age) has the answers about privacy and age.

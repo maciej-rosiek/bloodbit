@@ -66,7 +66,7 @@ A field in which the player writes shows Arabic letters unjoined and from left t
   `app.start_again()` begins the game again. `bloodbit.PauseWords` has other words; a line with no words is not there. For more than one language see [people.md](people.md).
 - **Settings**: sound, the fineness of the picture, the size of the words, the language, subtitles, the whole screen, and the first key (or button of the gamepad) of each `app.action`. The player presses a key, and an action that had it gets the old one.
   All of it stays with `app.save`. They are in the pause menu; `app.settings(panel)` puts them into a menu of your own.
-  `app.option("rain", "Rain")` in `start` adds a check box of the game, for example for an effect that costs time. `app.chosen("rain")` asks for it in `turn`.
+  `app.option("rain", "Rain")` in `start` adds a check box of the game, for example for an effect that costs time. `app.chosen("rain")` asks for it in `turn`, and `app.choose("rain", false)` switches it, for example with a key.
 - **Bags**: `let bag = menu.bag(panel, 6, 24)` is a grid of cells. `menu.give(bag, bloodbit.Goods { icon: "apple", count: 3, words: "Apple" })`, `menu.take(bag, "apple", 2)`, `menu.lay(bag, cell, goods)`
   and `menu.goods(bag, cell)`. The player drags a thing to another cell, also of another bag, or presses one cell and then the other. `menu.changed(bag)` tells it to the game.
 - **Small map**: `let map = app.map(panel, hero, 170.0, metres: 60.0)` shows the hero in the middle. `app.map_mark(map, node, 0x7cc25a)` adds a dot, and `app.map_ground(map, shapes)` the ground in metres:

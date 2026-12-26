@@ -1,4 +1,5 @@
 /// Forgotten Temple. Click to take the mouse, Escape for the menu with the graphics. Walk with W, A, S and D, aim with the mouse, fire with Space or the left button.
+/// V or the wheel changes the camera, up to the eyes of the robot. R lets the launcher fire by itself, T lets it aim by itself.
 /// Beaten aliens leave gems. Gems bring levels, and each level a new weapon or a better one. More and faster aliens come all the time: how long do you live?
 /// Shows: Scanned stone, light and water, and a whole game. The sun shines in beams through mist and leaves, puddles mirror the ruins, and rockets light it all up.
 namespace temple
@@ -22,6 +23,7 @@ struct Temple {
     walk: bloodbit.Walk = bloodbit.Walk { at: .{ z: 5.0 }, lift: -0.02, speed: SPEED, fast: 1.0, weight: 0.0 }
     time: f32 = 0.0, health: f32 = HEALTH, level: u32 = 1, gems: u32 = 0, beaten: u32 = 0, hurt: f32 = 0.0, doll: Option<bloodbit.Doll> = .None
     heading: f32 = 0.0, pace: f32 = 0.0, captured: bool = false, slow: f32 = 0.0
+    view: View = View {}, told: (bool, bool), away: f32 = NEAR
 }
 
 struct Tones { gem: bloodbit.Sound, level: bloodbit.Sound, hurt: bloodbit.Sound }
@@ -46,13 +48,18 @@ impl bloodbit.Game for Temple {
         app.scene.stretch_to(launcher, x: 1.9, y: 1.9, z: 1.9)
         app.pause_menu(title: "Forgotten Temple")
         app.hints(true, way: "Walk")
+        app.action("view", "Camera", keys: [.V])
+        app.option("autofire", "Fire by itself (R)", false)
+        app.option("autoaim", "Aim by itself (T)", false)
+        say_switches(mut app)
+        app.show_frames(true)
         app.action("fire", "Fire", keys: [.Space], mouse: [.Left], pad: [.RightShoulder])
         let ashes = app.scene.particles(.{ rate: 0.0, life: 1.5, area: .{ x: 0.7, y: 0.25, z: 0.7 }, speed: 1.1, differ: 0.7, angle: 0.7, pull: .{ y: 0.7 }, size: 0.05, size_end: 0.01, colour: 0xffb45c, colour_end: 0xff2f05, alpha_end: 0.6, energy: 9.0, add: true, spin: 2.0 })
         let hand = app.scene.find(hero, "CC_Base_R_Hand_083") ?? hero
         let tones = Tones { gem: app.sounds.make(tone(880.0, 1320.0, 0.16, 0.16)), level: app.sounds.make(tone(440.0, 1100.0, 0.9, 0.34)), hurt: app.sounds.make(tone(150.0, 55.0, 0.3, 0.6)) }
         let (aliens, loot) = (new_aliens(mut app), Loot.new(mut app))
         let radar = Radar.new(mut app, aliens, loot)
-        let game = Temple { ruins, hero, hand, launcher, aliens, rockets: Rockets.new(mut app), space: solid(), ashes, loot, arms: Arms.new(mut app), hud: Hud.new(mut app), radar, tones }
+        let game = Temple { ruins, hero, hand, launcher, aliens, rockets: Rockets.new(mut app), space: solid(), ashes, loot, arms: Arms.new(mut app), hud: Hud.new(mut app), radar, tones, view: app.saved<View>("view") ?? View {}, told: switches(app) }
         let best = app.saved<Best>("best") ?? Best {}
         game.hud.tell(mut app, "Forgotten Temple", "Aliens come out of the ruins, more and more of them. Beat them, take their gems, and choose a better weapon at each level. How long do you live?${if best.seconds > 0.0 { "\n\nYour best: ${clock(best.seconds)}, ${best.aliens} aliens" } else { "" }}", "Start")
         game.pose(mut app)
@@ -63,6 +70,7 @@ impl bloodbit.Game for Temple {
         me.spare(mut app)
         me.ruins.dress(mut app)
         me.ruins.update(mut app, me.walk.at)
+        me.switch(mut app)
         app.menu.move_to(me.hud.cross, app.size().x * 0.5 - 20.0, app.size().y * 0.5 - 20.0)
         match me.stage {
             .Before => { if app.clicked(me.hud.go) { me.hud.close(mut app); me.fight(mut app) }; me.pose(mut app) }
@@ -114,10 +122,12 @@ fn Temple.play(mut me: Temple, mut app: bloodbit.App) {
     me.pose(mut app)
     me.horde.grow(mut app, mut me.aliens, me.walk.at, me.time)
     me.move_aliens(mut app)
-    if !capture && (app.input.does("fire") || app.input.did("fire")) && me.rockets.cool <= 0.0 {
+    let ahead = me.ahead(if app.chosen("autoaim") { 0.7 } else { 0.2 })
+    let wants = !capture && (app.input.does("fire") || app.input.did("fire")) || app.chosen("autofire") && ahead is .Some(_)
+    if wants && me.rockets.cool <= 0.0 {
         let ray = app.scene.ray(.{ x: 0.5, y: 0.5 }, app.aspect())
         me.rockets.cool = 0.75 / me.perks.times(.Load, 0.2)
-        me.rockets.fire(mut app, me.muzzle(app.scene), me.aimed(ray), 1 + me.perks.level(.Tubes))
+        me.rockets.fire(mut app, me.muzzle(app.scene), if app.chosen("autoaim") { ahead ?? me.aimed(ray) } else { me.aimed(ray) }, 1 + me.perks.level(.Tubes))
     }
     let blasts = me.arms.work(mut app, me.perks, me.walk.at, me.aliens, mut me.rockets)
     for at in me.rockets.advance(mut app, me.aliens) {
@@ -132,6 +142,23 @@ fn Temple.play(mut me: Temple, mut app: bloodbit.App) {
     if me.health <= 0.0 { me.fall(mut app) }
 }
 
+/// The best alien in front of the player: near, near to the middle, and not behind a wall. `wide` is the angle to each side.
+fn Temple.ahead(me: Temple, wide: f32) -> Option<geo.Vec3> {
+    let own = bloodbit.turned(bloodbit.UP, -me.walk.turn)
+    let best: Option<geo.Vec3> = .None
+    let least = std.f32.INFINITY
+    for one in me.aliens {
+        if one.life != .Comes { continue }
+        let gap = own.apply(one.at.sub(me.walk.at))
+        let aside = std.f32.atan2(gap.x.abs(), -gap.z)
+        let worth = gap.length() * (1.0 + aside * 2.0)
+        if gap.length() > SHOOTS || aside > wide || worth >= least || !in_sight(me.walk.at, one.at) { continue }
+        least = worth
+        best = .Some(one.middle())
+    }
+    best
+}
+
 /// What the mark in the middle lies on: an alien, the ground, or a place far away.
 fn Temple.aimed(me: Temple, ray: geo.Ray) -> geo.Vec3 {
     let far = if ray.way.y < -0.01 { std.f32.min(-ray.from_.y / ray.way.y, 40.0) } else { 40.0 }
@@ -139,7 +166,7 @@ fn Temple.aimed(me: Temple, ray: geo.Ray) -> geo.Vec3 {
         if one.life != .Comes { continue }
         let along = one.middle().sub(ray.from_).dot(ray.way)
         let aside = one.middle().sub(ray.from_.add(ray.way.scale(along))).length()
-        if along > 5.0 && along < far && aside < one.wide() { far = along }
+        if along > me.away + 1.0 && along < far && aside < one.wide() { far = along }
     }
     ray.from_.add(ray.way.scale(far))
 }
@@ -198,6 +225,7 @@ fn Temple.gather(mut me: Temple, mut app: bloodbit.App) {
 fn Temple.fall(mut me: Temple, mut app: bloodbit.App) {
     me.stage = .Over
     app.catch_mouse(false)
+    if me.view.first() { me.view = View {}; me.away = NEAR; me.pose(mut app) }
     app.scene.show(me.launcher, false)
     app.menu.show(me.radar.arrows, false)
     me.rockets.explode(mut app, me.walk.at.add(.{ y: 1.0 }))
@@ -239,28 +267,29 @@ fn Temple.spare(mut me: Temple, mut app: bloodbit.App) {
     }
 }
 
-fn Temple.muzzle(me: Temple, scene: bloodbit.Scene) -> geo.Vec3 { scene.world_position(me.hand).add(me.walk.turn().apply(.{ y: 0.1, z: -1.1 })) }
+fn Temple.muzzle(me: Temple, scene: bloodbit.Scene) -> geo.Vec3 {
+    if me.view.first() { return scene.position(scene.eye).add(me.walk.turn().apply(.{ x: 0.5, y: -0.42, z: -1.5 })) }
+    scene.world_position(me.hand).add(me.walk.turn().apply(.{ y: 0.1, z: -1.1 }))
+}
 
-fn Temple.pose(me: Temple, mut app: bloodbit.App) {
+fn Temple.pose(mut me: Temple, mut app: bloodbit.App) {
     let kick = geo.clamp((me.rockets.cool - 0.53) * 5.0, 0.0, 1.0)
     let heading = bloodbit.turned(bloodbit.UP, me.walk.turn)
     app.scene.move_to(me.hero, me.walk.at)
     app.scene.turn_to(me.hero, x: kick * 0.07, y: me.walk.turn + me.heading)
     app.scene.gaze(me.hero, me.walk.at.add(heading.apply(.{ y: 1.9, z: -40.0 })), 1.0, CHEST)
-    let pivot = me.walk.at.add(heading.apply(.{ x: 1.25, y: 2.15 }))
-    let behind = me.walk.turn().apply(.{ z: 1.0 })
-    let distance = 4.0f32
-    for i in 1..11 {
-        let d = i.to_f32() * 0.4
-        let point = pivot.add(behind.scale(d))
-        let ground = bloodbit.vec3(point.x, 0.0, point.z)
-        if ground.length() > EDGE + 3.5 || clear_of_ruins(ground) != ground { distance = std.f32.max(0.55, d - 0.45); break }
-    }
-    let eye = pivot.add(behind.scale(distance))
+    let looks = me.walk
+    looks.lift -= std.f32.max(0.0, me.away - NEAR) * 0.035
+    let pivot = me.walk.at.add(heading.apply(if me.view.first() { bloodbit.vec3(0.0, 2.5, -0.35) } else { bloodbit.vec3(1.25, 2.15, 0.0) }))
+    let behind = looks.turn().apply(.{ z: 1.0 })
+    let free = me.view.free(pivot, behind)
+    me.away = if free < me.away || me.view.first() { free } else { std.f32.min(free, me.away + app.seconds * 14.0) }
+    let eye = pivot.add(behind.scale(me.away))
     eye.y = std.f32.max(eye.y, 0.35)
+    app.scene.show(me.hero, !me.view.first())
     app.scene.move_to(app.scene.eye, eye)
-    app.scene.set_turn(app.scene.eye, me.walk.turn())
-    me.ruins.reflect(mut app, eye, me.walk.turn, me.walk.lift)
+    app.scene.set_turn(app.scene.eye, looks.turn())
+    me.ruins.reflect(mut app, eye, looks.turn, looks.lift)
     app.scene.move_to(me.launcher, me.muzzle(app.scene).add(me.walk.turn().apply(.{ y: -0.55, z: 0.75 + kick * 0.35 })))
     app.scene.set_turn(me.launcher, me.walk.turn())
 }

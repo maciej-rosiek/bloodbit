@@ -1,0 +1,63 @@
+/// The camera, from the eyes of the robot to far above, and the switches for weapons that work by themselves.
+namespace temple
+
+const NEAR: f32 = 4.0
+const VIEWS: [f32; 3] = [NEAR, 10.0, 0.0]
+const FARTHEST: f32 = 15.0
+/// The launcher finds aliens up to here by itself.
+const SHOOTS: f32 = 24.0
+
+/// How far the player wants the camera behind the robot. 0 looks out of its eyes.
+@derive(Copy, bind.Pack) struct View { away: f32 = NEAR }
+
+fn View.first(me: View) -> bool { me.away < 1.0 }
+
+/// The next of the three cameras.
+fn View.next(me: View) -> View {
+    for i in 0..VIEWS.len { if (VIEWS[i] - me.away).abs() < 0.01 { return View { away: VIEWS[(i + 1) % VIEWS.len] } } }
+    View {}
+}
+
+/// The wheel: away from the player goes nearer. Between the eyes and the back there is nothing.
+fn View.zoomed(me: View, wheel: f32) -> View {
+    if me.first() { return if wheel < 0.0 { View { away: 2.5 } } else { me } }
+    let away = me.away - wheel
+    View { away: if away < 2.4 { 0.0 } else { std.f32.min(away, FARTHEST) } }
+}
+
+/// How far the camera can go back until a wall or the edge of the temple. Over the walls it is free.
+fn View.free(me: View, pivot: geo.Vec3, behind: geo.Vec3) -> f32 {
+    if me.first() { return 0.0 }
+    let steps = (me.away / 0.1).to_u32()
+    for i in 1..=steps {
+        let far = i.to_f32() * 0.1
+        let point = pivot.add(behind.scale(far))
+        let ground = point.with_y(0.0)
+        if ground.length() > EDGE + 3.5 || point.y < 6.0 && clear_of_ruins(ground) != ground { return std.f32.max(0.55, far - 0.45) }
+    }
+    me.away
+}
+
+fn in_sight(from_: geo.Vec3, to: geo.Vec3) -> bool {
+    let gap = to.sub(from_)
+    let steps = gap.length().to_u32() * 2
+    for i in 1..steps {
+        let point = from_.add(gap.scale(i.to_f32() / steps.to_f32())).with_y(0.0)
+        if clear_of_ruins(point).sub(point).length() > 0.5 { return false }
+    }
+    true
+}
+
+fn switches(app: bloodbit.App) -> (bool, bool) { (app.chosen("autofire"), app.chosen("autoaim")) }
+
+fn say_switches(mut app: bloodbit.App) {
+    app.action("autofire", if app.chosen("autofire") { "Auto fire: on" } else { "Auto fire: off" }, keys: [.R])
+    app.action("autoaim", if app.chosen("autoaim") { "Auto aim: on" } else { "Auto aim: off" }, keys: [.T])
+}
+
+fn Temple.switch(mut me: Temple, mut app: bloodbit.App) {
+    for name in ["autofire", "autoaim"] { if app.input.did(name) { app.choose(name, !app.chosen(name)) } }
+    if me.told != switches(app) { me.told = switches(app); say_switches(mut app) }
+    let view = if app.input.did("view") { me.view.next() } else if app.input.wheel != 0.0 && me.stage == .Fights { me.view.zoomed(app.input.wheel) } else { me.view }
+    if view.away != me.view.away { me.view = view; app.save("view", view) }
+}

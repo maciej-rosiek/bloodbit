@@ -14,8 +14,12 @@ const ABSENCE: f64 = 1000.0
 @derive(Copy, std.Show) struct Reading { rate: f64 = 0.0, mean: f64 = 0.0, least: f64 = 0.0, slow: f64 = 0.0, most: f64 = 0.0, work: f64 = 0.0, wait: f64 = 0.0, card: f64 = 0.0 }
 
 struct Meter {
+    /// False in a program without a window, for pictures and tapes, and with `BLOODBIT_METER=0`.
+    may: bool = false
     on: bool = false
     open: bool = false
+    /// The game asked for it once: after that the player decides, also in the next round.
+    asked: bool = false
     frames: std.VecDeque<Took> = std.VecDeque.new<Took>()
     whole: f64 = 0.0
     unsaid: f64 = SAID_EACH
@@ -28,6 +32,9 @@ struct Meter {
     names: Control = Control {}
     values: Control = Control {}
 }
+
+/// For the next start of the game: the same choices, no panel yet.
+fn Meter.renewed(me: Meter) -> Meter { Meter { may: me.may, on: me.on, open: me.open, asked: me.asked } }
 
 fn Meter.note(mut me: Meter, took: Took) {
     if took.frame > ABSENCE { return }
@@ -46,6 +53,13 @@ fn Meter.reading(me: Meter) -> Reading {
     times.sort_by({ (a: f64, b: f64) -> std.Ordering => if a < b { .Less } else if a > b { .Greater } else { .Equal } })
     let part = 1.0 / count.to_f64()
     Reading { rate: 1000.0 / (sum.frame * part), mean: sum.frame * part, least: times[0], slow: times[(count - 1) * 99 / 100], most: times[count - 1], work: sum.work * part, wait: sum.wait * part, card: sum.card * part }
+}
+
+/// Shows the frames a second in a corner of the window, in a game for players too. `open` shows the panel with the times, the draws and the triangles at once, but not on a phone. F3 or `debug` opens and closes it.
+pub fn App.show_frames(mut app: App, open: bool = false) {
+    app.meter.on = app.meter.may
+    if !app.meter.asked && open && !app.fingers() { app.meter.open = app.meter.may }
+    app.meter.asked = true
 }
 
 fn milliseconds(time: f64) -> str { "${std.f64.round(time * 10.0) / 10.0} ms" }
@@ -104,7 +118,7 @@ fn Play.show_meter<G>(mut play: Play<G>, events: [window.Event]) needs { gpu.Nat
     let turned = play.app.menu.clicked(play.app.meter.link)
     for event in events { if event is .Key { key, pressed, echo, .. } && pressed && !echo && key == Key.F3.number() { turned = !turned } }
     if turned { play.app.meter.open = !play.app.meter.open }
-    if turned && play.app.meter.open { play.machine.renderer.device.time()? }
+    if play.app.meter.open && (turned || play.app.meter.panel == Control {}) { play.machine.renderer.device.time()? }
     if turned || play.app.meter.dense != play.app.dense() || play.app.meter.at != play.app.meter_corner() { play.app.lay_meter() }
     let card: f64 = 0.0
     for part in play.machine.renderer.device.spent { card += part.1 }

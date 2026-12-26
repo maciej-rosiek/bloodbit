@@ -148,7 +148,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   `widest`, `wind`. A cape without bones gets them with `tools/bit add hero.glb --loose Cape`.
 - Faces: `scene.face(hero, "smile", 0.8, 0.3)` moves a shape of the model (shape key, morph target) softly over 0.3 seconds, on top of the clips; 0 takes it away. `scene.faces(hero)`
   has the names. A mouth that speaks sets it in every turn with 0 seconds.
-- A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`.
+- A character that falls together: `let doll = scene.fall(hero, mut me.space, speed: me.walker.speed)`, then in each turn `me.space.step(app.seconds)` and `scene.limp(doll, mut me.space)`. `blast: place, hard: 6.0` throws the limbs away from an explosion, each with a push of its own.
   `space.push(doll.part(app.scene, "head"), hard, at)` hits a limb. `me.walker.at = scene.rise(doll, mut me.space)` ends it, and the next clip takes over softly.
 - Particles: `scene.particles(at: ..)` with the labels of `Particles`, `scene.burst(node, 200)`, `scene.set_particles`, `scene.flying`. Pictures in the scene: `scene.sprite`, `scene.sprites`.
   `meets: .Ends`, `.Rests` or `.Bounces` lets them stop, lie or bounce where they come to the shapes of the scene, `then: node, then_count: 8` starts particles of another node where one ends, `shape: geometry` makes them
@@ -209,7 +209,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Ready: `app.pause_menu()` (go on, settings with sound, picture, language, size of words, subtitles and keys, start again, quit), `app.settings(panel)`, a check box of the game in them with `app.option("rain", "Rain")` and `app.chosen("rain")`, `menu.bag(panel, 6, 24)` with `menu.give`, `menu.take`, `menu.goods`, `menu.lay`,
   and `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`.
 
-- Frames a second: `BLOODBIT_METER=1` shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
+- Frames a second: `app.show_frames()` in `start`, or `BLOODBIT_METER=1`, shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
   the card, the draws and the triangles. All examples have it. For a finished game it is off.
 
 ## Sound
