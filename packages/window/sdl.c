@@ -1,5 +1,6 @@
 // Passes calls on to SDL, and turns its events into one flat record. Keys get the numbers that Godot gives them.
 #include <SDL3/SDL.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <string.h>
 
@@ -20,6 +21,25 @@ static char typed[256];
 static float wheel_x, wheel_y;
 static Happening waiting[64];
 static int waiting_count;
+
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+// The log says when the loudspeaker takes sound after a start or a sleep, for the test with fingers.
+static _Atomic bool unheard = true;
+static _Atomic bool slept;
+
+// SDL never queues the events of sleep: only a watcher sees them.
+static bool SDLCALL watch_sleep(void* nothing, SDL_Event* event) {
+    (void)nothing;
+    if (event->type == SDL_EVENT_WILL_ENTER_BACKGROUND) slept = true;
+    if (event->type == SDL_EVENT_DID_ENTER_FOREGROUND) unheard = true;
+    return true;
+}
+
+static void SDLCALL heard(void* nothing, SDL_AudioStream* stream, int more, int whole) {
+    (void)nothing, (void)stream;
+    if (whole > 0 && more < whole && atomic_exchange(&unheard, false)) SDL_Log("bloodbit sound plays");
+}
+#endif
 
 int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint32_t height, uint32_t* system, void** display, void** surface) {
     char name[128] = {0};
@@ -48,6 +68,9 @@ int32_t window_open(const uint8_t* title, uint64_t length, uint32_t width, uint3
     window = SDL_CreateWindowWithProperties(wish);
     SDL_DestroyProperties(wish);
     if (!window) return 2;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    SDL_AddEventWatch(watch_sleep, NULL);
+#endif
     SDL_PropertiesID held = SDL_GetWindowProperties(window);
     *display = NULL;
 #if defined(SDL_PLATFORM_WINDOWS)
@@ -304,6 +327,15 @@ int32_t window_next(Happening* to) {
             memmove(waiting, waiting + 1, sizeof(Happening) * (size_t)waiting_count);
             return 1;
         }
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        if (atomic_exchange(&slept, false)) {
+            pointer = 0;
+            for (int i = 0; i < pane_count; i++) panes[i].finger = 0;
+            memset(to, 0, sizeof(*to));
+            to->kind = AWAY;
+            return 1;
+        }
+#endif
         SDL_Event event;
         if (!SDL_PollEvent(&event)) return 0;
         Happening made;
@@ -321,11 +353,6 @@ int32_t window_next(Happening* to) {
             case SDL_EVENT_FINGER_CANCELED:
                 finger_event(event.tfinger);
                 continue;
-            case SDL_EVENT_WILL_ENTER_BACKGROUND:
-                pointer = 0;
-                for (int i = 0; i < pane_count; i++) panes[i].finger = 0;
-                made.kind = AWAY;
-                break;
 #endif
             case SDL_EVENT_QUIT:
                 made.kind = QUIT;
@@ -434,6 +461,9 @@ int32_t window_speaker(uint32_t rate) {
     SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, (int)rate};
     speaker = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
     if (!speaker) return 2;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+    SDL_SetAudioStreamGetCallback(speaker, heard, NULL);
+#endif
     SDL_ResumeAudioStreamDevice(speaker);
     return 0;
 }

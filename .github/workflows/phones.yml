@@ -3,44 +3,31 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['tools/mobile/**', 'packages/bit/pack.blood', 'packages/window/mobile.c', '.github/workflows/phones.yml']
+    paths: ['tools/mobile/**', 'packages/bit/pack.blood', 'packages/bit/phone.blood', 'packages/window/*.c', '.github/workflows/phones.yml']
 permissions:
   contents: read
 jobs:
   simulator:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - run: |
           command -v ninja || brew install ninja
           sh tools/setup.sh
-      - name: Boot an iPhone and play both games
+      - name: Play both games on an iPhone
         run: |
-          device=$(xcrun simctl list devices available | awk -F '[()]' '/iPhone.*Shutdown/ {print $(NF-3); exit}')
-          test -n "$device"
-          xcrun simctl boot "$device"
-          xcrun simctl bootstatus "$device" -b
-          mkdir -p dist/phones
+          xcodebuild -version
           ended=
           for game in cube coins; do
-            tools/bit pack "$game" ios-sim
-            xcrun simctl install "$device" "dist/$game-ios-sim/build/$game.app"
-            pid=$(xcrun simctl launch --stdout="$PWD/dist/phones/$game.txt" --stderr="$PWD/dist/phones/$game.txt" "$device" "org.bloodbit.$game" | awk '{print $NF}')
-            sleep 12
-            if ! kill -0 "$pid" || grep "bloodbit exited" "dist/phones/$game.txt"; then
-              ended="$ended $game"
-              tail -60 "dist/phones/$game.txt"
-              xcrun simctl spawn "$device" log show --last 3m --style compact --predicate "process == \"$game\"" >"dist/phones/$game-system.txt" || true
-              grep -iE 'assert|exception|metal|fault' "dist/phones/$game-system.txt" | tail -40 || true
-              cp ~/Library/Logs/DiagnosticReports/"$game"*.ips dist/phones/ || true
-              continue
-            fi
-            xcrun simctl io "$device" screenshot "dist/phones/$game.png"
-            xcrun simctl terminate "$device" "org.bloodbit.$game"
+            tools/bit "$game" phone for 12 && continue
+            ended="$ended $game"
+            xcrun simctl spawn booted log show --last 3m --style compact --predicate "process == \"$game\"" >"dist/phones/$game-system.txt" || true
+            grep -iE 'assert|exception|metal|fault' "dist/phones/$game-system.txt" | tail -40 || true
+            cp ~/Library/Logs/DiagnosticReports/"$game"*.ips dist/phones/ || true
           done
           test -z "$ended"
-          echo "device=$device" >>"$GITHUB_ENV"
+          echo "device=$(xcrun simctl list devices booted | grep -oE '[0-9A-F-]{36}' | head -1)" >>"$GITHUB_ENV"
       - name: Play coins with fingers, sleep, turn and start again
         run: sh tools/mobile/touch/run.sh "$device" dist/phones
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

@@ -89,12 +89,15 @@ This makes a debug-signed ARM64 APK. Keep the key in `.tools/android/debug.jks` 
 
 ### iOS from an Apple silicon Mac
 
-The experimental target needs Xcode, an installed iOS Simulator runtime, CMake and Ninja. After setup and booting an iPhone simulator, run the following.
+It needs Xcode with an iOS Simulator runtime, CMake and Ninja. When Xcode is new, `sudo xcodebuild -runFirstLaunch` once; without it `xcodebuild` finds no simulator.
 
 ```sh
-tools/bit pack cube ios-sim
-xcrun simctl install booted dist/cube-ios-sim/build/cube.app
-xcrun simctl launch booted org.bloodbit.cube
+tools/bit coins phone          # builds, installs, starts, waits 6 seconds, answers
+tools/bit coins phone for 20   # waits longer
 ```
 
-The `phones` workflow boots a simulator and takes pictures. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there. MoltenVK also stops there when it uses the argument buffers of Metal, so `mobile.c` switches them off. It has no sampler that compares depths, so `pack ios-sim` gives the shaders `COMPARED_BY_HAND`, and they compare the depths of a shadow themselves. `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays coins there with fingers: the stick, the pause menu, sleep and wake, a turned phone, and a setting that stays after a new start. It reads the words on each picture. For an iPhone build, `tools/bit pack cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.
+The answer is a picture (`dist/phones/coins.png`), the mean and the slowest time of a frame, and what the game wrote. It takes the iPhone simulator that is open, or opens the first one. When nothing changed it takes about 5 seconds, after a change of the code about 15, and the first time in a checkout about a minute, because it builds SDL and NRI. The simulator draws with the card of the Mac, so its times say nothing about a phone.
+
+`tools/bit coins phone ios` does the same on a connected iPhone, with its name in `PHONE` and signed as below. Xcode has no command for a picture of a phone, so that answer has the times and the words only. **Nobody has tried it on an iPhone yet.** By hand: `tools/bit pack coins ios-sim`, then `xcrun simctl install booted dist/coins-ios-sim/build/coins.app` and `xcrun simctl launch booted org.bloodbit.coins`.
+
+The `phones` workflow does this with cube and coins. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there. MoltenVK also stops there when it uses the argument buffers of Metal, so `mobile.c` switches them off. It has no sampler that compares depths, so `pack ios-sim` gives the shaders `COMPARED_BY_HAND`, and they compare the depths of a shadow themselves. `sh tools/mobile/touch/run.sh DEVICE FOLDER` plays coins there with fingers: the stick, the pause menu, sleep and wake, a turned phone, and a setting that stays after a new start. It reads the words on each picture, and the log says whether the loudspeaker takes sound after the start and after the sleep. SDL gives the events of sleep only to a watcher (`SDL_AddEventWatch`), never to the queue. For an iPhone build, `tools/bit pack cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.

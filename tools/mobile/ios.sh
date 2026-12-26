@@ -9,7 +9,7 @@ if [ "$target" = ios-sim ]; then
 fi
 SDKROOT=$(xcrun --sdk "$sdk" --show-sdk-path)
 export SDKROOT
-printf '%s\n' ../ir/*.ll entry.ll | xargs -P 4 -n 1 xcrun --sdk "$sdk" clang -target "$triple" -O1 -c
+printf '%s\n' ../ir/*.ll entry.ll | xargs -P 4 -n 1 xcrun --sdk "$sdk" clang -target "$triple" -O1 -Wno-override-module -c
 root=$bloodbit/.tools/$target
 mkdir -p "$root"
 cd "$root"
@@ -28,9 +28,14 @@ if [ ! -d NRI ]; then
     # The card of the simulator cannot change the size of a corner while it draws. NRI then takes the one of the pipeline.
     [ "$target" = ios ] || sed -i '' 's/features.extendedDynamicState = ExtendedDynamicStateFeatures.extendedDynamicState;/features.extendedDynamicState = false;/' NRI/Source/VK/DeviceVK.hpp
 fi
-cmake -G Ninja -S "$bloodbit/tools/mobile" -B "$out/build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_BUILD_TYPE=Release -DROOT="$root" -DOUT="$out" -DGAME="$name"
-cmake --build "$out/build" --target "$name"
+# All games share the build of SDL and NRI. Another SDK gets a build of its own.
+build=$root/build-$(xcrun --sdk "$sdk" --show-sdk-version)
+rm -rf "$build/$name.app"
+cmake -G Ninja -S "$bloodbit/tools/mobile" -B "$build" -DCMAKE_SYSTEM_NAME=iOS -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_SYSROOT="$SDKROOT" -DCMAKE_OSX_DEPLOYMENT_TARGET=17.4 -DCMAKE_BUILD_TYPE=Release -DROOT="$root" -DOUT="$out" -DGAME="$name"
+cmake --build "$build" --target "$name"
 app="$out/build/$name.app"
+mkdir -p "$out/build"
+cp -R "$build/$name.app" "$app"
 mkdir -p "$app/Frameworks"
 cp -R "$root/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/$slice/MoltenVK.framework" "$app/Frameworks/"
 cp -R "$out/assets/game" "$app/"
