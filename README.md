@@ -17,6 +17,25 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 | --- | --- | --- |
 | [stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/): 10,000 leaves and one lantern | [tarn](https://anything-that-has-blood.github.io/bloodbit/tarn/): dig, build, and survive the night | [underbough](https://anything-that-has-blood.github.io/bloodbit/underbough/): caves below an old tree |
 
+## What it has
+
+| | |
+| --- | --- |
+| **Light** | [ray tracing and path tracing](https://anything-that-has-blood.github.io/bloodbit/rays/) with global illumination, reflections and glass, on cards with and without ray queries; [hundreds of lights](https://anything-that-has-blood.github.io/bloodbit/relight/), cascaded shadows, HDR sky, [2D global illumination](https://anything-that-has-blood.github.io/bloodbit/glow/) |
+| **Picture** | Vulkan and WebGPU, PBR materials, [your own shaders](https://anything-that-has-blood.github.io/bloodbit/shore/), [bloom, fog, ambient occlusion](https://anything-that-has-blood.github.io/bloodbit/mist/), [depth of field](https://anything-that-has-blood.github.io/bloodbit/studio/), motion blur, SMAA, [upscaling with FSR 1, or DLSS as an add-on on Linux](docs/drawing.md#fewer-pixels), GPU particles, decals |
+| **Large scenes** | [GPU-driven drawing](docs/drawing.md), instancing, occlusion culling, automatic levels of detail, [meshes with millions of triangles](https://anything-that-has-blood.github.io/bloodbit/rocks/), [terrain](docs/land.md) |
+| **ECS and threads** | [entities in tight arrays with systems on all threads](docs/ecs.md), [a job system](docs/jobs.md), loading while the game runs |
+| **Physics** | [rigid bodies, joints, motors, ray casts, character controller](docs/bump.md), [2D physics and water](docs/pixel.md), [voxel worlds that break](docs/voxel.md) |
+| **Networking** | [rollback multiplayer](docs/peers.md) for 2 to 8 players, the same state on each computer; you bring the connection |
+| **Animation** | skeletons, blending, inverse kinematics, [clips for another skeleton](docs/assets.md#clips-for-another-skeleton), tweens |
+| **World and AI** | [pathfinding and crowds](docs/ways.md), [people with a day and needs](docs/folk.md), [quests and dialogue](docs/story.md), [abilities and loot](docs/rules.md), [saves](docs/saving.md) |
+| **2D** | [pixel art, tile maps, 2D light](docs/pixel.md), [sprites, atlases, parallax](docs/drawn.md), [levels from Tiled and LDtk](docs/building.md#levels-from-tiled-and-ldtk) |
+| **Sound and menus** | [3D sound, echo, music in layers](docs/sound.md), [menus](docs/menus.md), keys, gamepad and touch, [languages, subtitles, screen reader](docs/people.md) |
+| **Assets** | [glTF, FBX, OBJ, Blender](docs/assets.md), search and download of free assets with one command |
+| **For agents** | [play, look, measure and test with one command](docs/games.md#the-loop), hot reload, [record and replay, time travel](docs/judge.md#time-back-to-the-cause-several-ways-old-tapes), [bots that play your game](docs/games.md#the-loop) |
+
+[The roadmap](docs/roadmap.md#have) has the whole list, and also what is missing.
+
 ## A whole game
 
 ```rust
