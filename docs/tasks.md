@@ -127,6 +127,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Is the sound right** (loudness, clipping, too quiet, missing sound, mix, mastering, late sound): `tools/bit GAME hear all`, see [judge.md](judge.md#ears-what-a-player-heard), [sound.md](sound.md), [test of coins](../examples/coins/test.txt)
 - **See it as on a phone** (portrait, touch buttons, thumb, small window): `tools/bit GAME resize 780 1688 phone look` with the notch, the buttons and the size of the words; the page with `tools/bit browser FOLDER --portrait`, see [platforms.md](platforms.md)
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
+- **How fast and how small is the engine** (benchmark, numbers, download size, compare, three.js, godot): [measures.md](measures.md), [sizes.md](sizes.md)
 - **Hot phone, battery, limit the frame rate** (fps cap, vsync, throttling, power saving): the engine does it, `app.menu.ui.screen.most_frames`, see [platforms.md](platforms.md#heat-and-battery), [pocket](../examples/pocket/pocket.blood)
 - **Notch, safe area, keyboard on a phone, small words on a dense screen**: the engine does it, see [menus.md](menus.md#phones)
 - **Tilt the phone to steer, turn it to aim** (accelerometer, gyro, gyroscope, motion sensor, motion controls): `app.tilts`, `app.input.tilt`, `app.input.swung`, see [api.md](api.md), [marble](../examples/marble/marble.blood)

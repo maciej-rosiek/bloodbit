@@ -36,6 +36,8 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 
 [The roadmap](docs/roadmap.md#have) has the whole list, and also what is missing.
 
+**Measured** on an RTX 3070: 100,000 boxes in 0.85 ms, 47,600 trees with shadows in 9.2 ms, a million entities in about 1.2 ms. [Speed and size](docs/measures.md) has all numbers, also beside three.js and Godot.
+
 ## A whole game
 
 ```rust

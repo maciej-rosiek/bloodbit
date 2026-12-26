@@ -14,19 +14,19 @@ Examples without a twin use what three.js alone does not have: bodies, voxels, e
 
 | Example | bloodbit | three.js | Part |
 | --- | ---: | ---: | ---: |
-| bells | 2309 | 3696 | 62 % |
-| chrome | 1884 | 3378 | 55 % |
+| bells | 2320 | 3696 | 62 % |
+| chrome | 1946 | 3378 | 57 % |
 | city | 2371 | 4345 | 54 % |
-| coins | 4195 | 4196 | 99 % |
+| coins | 4194 | 4196 | 99 % |
 | cube | 537 | 1520 | 35 % |
-| hero | 1546 | 3584 | 43 % |
-| lights | 1198 | 2238 | 53 % |
-| materials | 2003 | 3255 | 61 % |
+| hero | 1557 | 3584 | 43 % |
+| lights | 1209 | 2238 | 54 % |
+| materials | 2014 | 3255 | 61 % |
 | mist | 2180 | 3490 | 62 % |
-| paint | 2119 | 2637 | 80 % |
-| pick | 1583 | 3573 | 44 % |
-| shapes | 1543 | 2978 | 51 % |
-| tree | 1236 | 2299 | 53 % |
-| tweens | 1116 | 2707 | 41 % |
+| paint | 2319 | 2637 | 87 % |
+| pick | 1594 | 3573 | 44 % |
+| shapes | 1553 | 2978 | 52 % |
+| tree | 1247 | 2299 | 54 % |
+| tweens | 1126 | 2707 | 41 % |
 | walk | 1713 | 3524 | 48 % |
-| **all** | 27533 | 47420 | 58 % |
+| **all** | 27880 | 47420 | 58 % |

@@ -47,7 +47,7 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - `wasm-ld` comes with LLVM on Windows, with `apt install lld` on Ubuntu and with `brew install lld` on macOS. On Windows the command is `tools\bloodbit.ps1 bit web cube`.
 - `tools/bit web` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
-- The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 1.5 to 2 MB for an
+- The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 2.7 to 3 MB for an
   example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.
 - A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
