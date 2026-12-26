@@ -1,8 +1,29 @@
 /// The city that stands there at the start: the centre at the river, suburbs in the west, works on the other side, and free land all around.
 namespace mayor
 
-fn Town.road(mut me: Town, from_: (i32, i32), to: (i32, i32)) { let _ = me.act(.Street, from_, to) }
+/// A street over all land that is flat enough. Only one that `crosses` goes over the water.
+fn Town.road(mut me: Town, from_: (i32, i32), to: (i32, i32), crosses: bool = false) {
+    for (x, z) in tiles_of(.Street, from_, to) {
+        if me.steep[slot(x, z)] || me.wet[slot(x, z)] && !crosses { continue }
+        me.tiles[slot(x, z)] = Tile { use_: Use.Street }
+        me.changed.push((x, z))
+    }
+}
 fn Town.zoned(mut me: Town, zone: Zone, from_: (i32, i32), to: (i32, i32)) { let _ = me.act(.Zone(zone), from_, to) }
+
+/// Takes streets and zones away again, for something that needs more room than one block.
+fn Town.opened(mut me: Town, from_: (i32, i32), to: (i32, i32)) { for (x, z) in tiles_of(.Clear, from_, to) { me.tiles[slot(x, z)] = Tile {}; me.changed.push((x, z)) } }
+
+/// A park with paths and old trees on all free tiles.
+fn Town.garden(mut me: Town, from_: (i32, i32), to: (i32, i32)) {
+    for (x, z) in tiles_of(.Clear, from_, to) {
+        if me.at(x, z).use_ == .Free && !me.wet[slot(x, z)] && !me.steep[slot(x, z)] { me.tiles[slot(x, z)] = Tile { garden: true }; me.changed.push((x, z)) }
+    }
+}
+
+/// Puts a building with its first corner on this tile.
+fn Town.put(mut me: Town, shape: u64, x: i32, z: i32) { let more = (SHAPES[shape].wide - 1) / 2; let _ = me.act(.Build(shape), (x + more, z + more), (x + more, z + more)) }
+fn shape_of(file: str) -> u64 { for i in 0..SHAPES.len() { if SHAPES[i].file == file { return i } }; 0 }
 
 /// Fills the free lots of a rectangle with shapes of this level and below, as if many years went by.
 fn Town.fill(mut me: Town, level: i32, from_: (i32, i32), to: (i32, i32), part: f32) {
@@ -14,7 +35,7 @@ fn Town.fill(mut me: Town, level: i32, from_: (i32, i32), to: (i32, i32), part: 
             let (best, fewest): (Option<u64>, f32) = (.None, 1000000.0)
             for shape in 0..SHAPES.len() {
                 let kind = SHAPES[shape]
-                if kind.zone != tile.zone || kind.level != now || kind.zone == .Shops && now == 3 && me.standing[shape] > 0 { continue }
+                if kind.zone != tile.zone || kind.level != now || kind.zone == .Shops && now == 3 && me.standing[shape] > 2 { continue }
                 let often = me.standing[shape].to_f32() * 3.0 + me.chance.single() * 1.5 - kind.wide.to_f32() * 0.6
                 if often < fewest && me.vacant(x, z, kind) { best = .Some(shape); fewest = often }
             }
@@ -29,42 +50,73 @@ fn Town.vacant(me: Town, x: i32, z: i32, kind: Shape) -> bool {
     me.room(kind.zone, x, z, kind)
 }
 
+/// The rows and columns of streets. Blocks of three tiles hold towers, and those of two tiles houses.
+fn Town.streets(mut me: Town) {
+    for i in 0..16i32 {
+        let (z, crosses) = (i * 4 + 2, i == 2 || i == 5 || i == 9 || i == 13)
+        me.road((19, z), (if crosses { 63 } else { 41 }, z), crosses)
+        me.road((46, z), (63, z))
+    }
+    for x in [19i32, 23, 27, 31, 35, 39, 47, 51, 55, 59, 63] { me.road((x, 0), (x, 63)) }
+    for x in [1i32, 4, 7, 10, 13, 16] { me.road((x, 22), (x, 62)) }
+    for z in [22i32, 30, 38, 46, 54, 62] { me.road((0, z), (19, z)) }
+}
+
 fn Town.begin(mut me: Town) {
     me.money = 1000000
-    for z in [17i32, 24, 31, 38, 45] { me.road((4, z), (37, z)) }
-    for x in [19i32, 24, 28, 32, 37] { me.road((x, 17), (x, 45)) }
-    for x in [4i32, 7, 10, 13, 16] { me.road((x, 24), (x, 45)) }
-    me.road((0, 31), (4, 31))
-    me.road((24, 0), (24, 17))
-    me.road((28, 45), (28, 63))
-    for z in [24i32, 38] { me.road((37, z), (61, z)) }
-    for x in [49i32, 54, 61] { me.road((x, 20), (x, 45)) }
-    me.road((49, 31), (61, 31))
-    me.road((61, 31), (63, 31))
-    let _ = me.act(.Build(PLANT), (57, 27), (57, 27))
-    for (x, z) in [(20i32, 21i32), (34, 28), (30, 40), (11, 30), (5, 37), (26, 36), (14, 41)] { let _ = me.act(.Build(PARK), (x, z), (x, z)) }
-    let _ = me.act(.Build(SCHOOL), (21, 41), (21, 41))
-    let _ = me.act(.Build(POLICE), (30, 19), (30, 19))
-    me.zoned(.Shops, (25, 25), (36, 37))
-    me.zoned(.Homes, (20, 18), (36, 23))
-    me.zoned(.Homes, (20, 25), (23, 37))
-    me.zoned(.Homes, (25, 39), (36, 44))
-    me.zoned(.Homes, (5, 25), (18, 44))
-    me.zoned(.Shops, (14, 32), (18, 33))
-    me.zoned(.Shops, (17, 25), (18, 37))
-    me.zoned(.Works, (50, 25), (60, 44))
-    me.zoned(.Works, (50, 21), (60, 23))
+    me.streets()
+    // The big park, the bank towers, the stadium, the school with its field, and the power stations.
+    me.opened((24, 27), (30, 33))
+    me.opened((32, 23), (38, 29))
+    me.opened((56, 55), (62, 61))
+    me.opened((8, 55), (15, 61))
+    me.opened((52, 23), (62, 33))
+    for (x, z) in [(52i32, 23i32), (58, 23), (52, 28)] { me.put(PLANT, x, z) }
+    for (x, z) in [(27i32, 30i32), (24, 27), (30, 33), (21, 16), (37, 41), (29, 52), (5, 26), (14, 34), (8, 43), (2, 50), (33, 5), (49, 4), (57, 8), (49, 48)] { me.put(PARK, x, z) }
+    me.put(STADIUM, 57, 56)
+    me.put(SCHOOL, 9, 56)
+    me.put(SCHOOL, 32, 26)
+    me.put(HOSPITAL, 20, 39)
+    me.put(HOSPITAL, 52, 7)
+    me.put(POLICE, 32, 43)
+    me.put(POLICE, 48, 55)
+    for (file, x, z) in [("peak", 32i32, 22i32 + 1), ("exchange", 36, 23)] { if me.vacant(x, z, SHAPES[shape_of(file)]) { let _ = me.raise(shape_of(file), x, z) } }
+    me.garden((24, 27), (30, 33))
+    me.garden((8, 55), (15, 61))
+    me.garden((56, 55), (62, 61))
+    for i in 0..5i32 { for k in 0..16i32 {
+        let (x, z) = (20 + i * 4, k * 4 - 1)
+        let middle_ = k > 3 && k < 12
+        me.zoned(if middle_ && (i + k) % 3 != 0 { .Shops } else { .Homes }, (x, std.num.max(z, 0)), (x + 2, z + 2))
+    } }
+    me.zoned(.Homes, (0, 23), (18, 61))
+    me.zoned(.Shops, (2, 37), (18, 39))
+    me.zoned(.Shops, (17, 23), (18, 61))
+    me.zoned(.Homes, (48, 0), (62, 9))
+    me.zoned(.Shops, (48, 11), (50, 21))
+    me.zoned(.Works, (52, 11), (62, 21))
+    me.zoned(.Works, (48, 23), (50, 37))
+    me.zoned(.Works, (57, 28), (62, 33))
+    me.zoned(.Works, (52, 35), (62, 41))
+    me.zoned(.Shops, (48, 39), (50, 41))
+    me.zoned(.Homes, (48, 43), (62, 53))
+    me.zoned(.Homes, (48, 55), (54, 61))
     me.count()
-    me.fill(3, (25, 25), (36, 37), 0.4)
-    me.fill(2, (25, 25), (36, 37), 0.8)
-    me.fill(3, (25, 18), (36, 23), 0.8)
-    me.fill(3, (25, 39), (36, 44), 0.8)
-    me.fill(2, (20, 18), (36, 44), 0.95)
-    me.fill(1, (5, 25), (18, 44), 0.9)
-    me.fill(3, (50, 21), (60, 44), 0.12)
-    me.fill(2, (50, 21), (60, 44), 0.35)
-    me.fill(1, (50, 21), (60, 44), 0.8)
-    for _ in 0..3 { me.fill(1, (20, 18), (36, 44), 0.8) }
+    me.fill(3, (20, 15), (38, 33), 0.85)
+    me.fill(3, (20, 39), (38, 45), 0.7)
+    me.fill(3, (20, 0), (38, 14), 0.45)
+    me.fill(3, (20, 46), (38, 61), 0.5)
+    me.fill(3, (48, 43), (54, 57), 0.5)
+    me.fill(3, (52, 11), (62, 41), 0.3)
+    me.fill(2, (20, 0), (38, 61), 0.95)
+    me.fill(2, (48, 0), (62, 61), 0.5)
+    me.fill(2, (14, 23), (18, 61), 0.25)
+    for _ in 0..3 { me.fill(1, (0, 0), (63, 63), 0.9) }
+    for z in FIRST..LAST { for x in 30..56i32 { if me.at(x, z).zone == .None && me.at(x, z).use_ == .Free && (me.shore(x, z)) { me.garden((x, z), (x, z)) } } }
+    for z in FIRST..LAST { for x in FIRST..LAST { if me.at(x, z).use_ == .Free { me.changed.push((x, z)) } } }
     me.count()
     me.money = 60000
 }
+
+/// Whether water is not more than two tiles away.
+fn Town.shore(me: Town, x: i32, z: i32) -> bool { for i in -2..3i32 { if inside(x + i, z) && me.wet[slot(x + i, z)] { return true } }; false }

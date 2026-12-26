@@ -210,7 +210,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
   `app.map(panel, hero, 170.0)` with `app.map_mark` and `app.map_ground`, and arrows to what the camera does not see with `app.point_to(enemy, hero)`.
 
 - Frames a second: `app.show_frames()` in `start`, or `BLOODBIT_METER=1`, shows them in the lower right corner of the window, on a phone where no thumb lies, with a link `debug` (or F3) to the shortest, mean and longest frame, the work of the processor and
-  the card, the draws and the triangles. All examples have it. For a finished game it is off.
+  the card, the draws and the triangles. `if app.debugs() { app.debug("Enemies", "12") }` adds a line of the game while the panel is open. All examples have it. For a finished game it is off.
 
 ## Sound
 

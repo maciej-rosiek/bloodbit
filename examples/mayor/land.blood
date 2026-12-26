@@ -2,53 +2,69 @@
 namespace mayor
 
 const WATER_LINE: f32 = -2.4
-const HALF: f32 = 512.0
+/// How far the land of the city goes from the middle, and how far the city of the start does.
+const HALF: f32 = 1024.0
+const CORE: f32 = 512.0
 
 fn river_x(z: f32) -> f32 { 168.0 + bloodbit.sin(z * 0.0065 + 1.2) * 26.0 + bloodbit.sin(z * 0.017) * 10.0 }
 
 /// 0 on all land where a city can stand, below it in the river, above it in the hills.
 fn height(x: f32, z: f32) -> f32 {
     let from_river = std.f32.abs(x - river_x(z))
-    let bed = -8.0 * geo.smooth_step(46.0, 18.0, from_river)
+    let bed = -8.0 * geo.smooth_step(42.0, 22.0, from_river)
     let far = std.f32.max(std.f32.abs(x), std.f32.abs(z))
     let rough = geo.Noise { seed: 3, wide: 420.0, layers: 5 }.flat(x, z)
-    let rim = geo.smooth_step(500.0, 1200.0, far + (rough - 0.5) * 300.0)
+    let rim = geo.smooth_step(1130.0, 1900.0, far + (rough - 0.5) * 300.0)
     let (dx, dz) = (x + 360.0, z + 350.0)
     let knob = geo.smooth_step(120.0, 20.0, std.f32.sqrt(dx * dx + dz * dz) + (rough - 0.5) * 60.0)
     let dry = geo.smooth_step(70.0, 330.0, from_river)
     bed + (rim * (40.0 + rough * 230.0) + knob * 42.0 * (0.6 + rough)) * dry
 }
 
-/// Lines of the mesh: each 4 metres where the city stands, and wider far away.
+/// Lines of the mesh: each 4 metres in the middle, where the river and the hill are, and wider outside.
 fn lines() -> Vec<f32> {
     let out: Vec<f32> = []
-    let (at, step) = (HALF, 4.0f32)
-    while at < 2600.0 { step *= 1.09; at += step; out.push(at) }
+    for i in 1..33u32 { out.push(CORE + i.to_f32() * 16.0) }
+    let (at, step) = (HALF, 16.0f32)
+    while at < 2900.0 { step *= 1.09; at += step; out.push(at) }
     let all: Vec<f32> = []
     for i in 0..out.len() { all.push(-out[out.len() - 1 - i]) }
-    for i in 0..257u32 { all.push(i.to_f32() * 4.0 - HALF) }
+    for i in 0..257u32 { all.push(i.to_f32() * 4.0 - CORE) }
     for one in out { all.push(one) }
     all
 }
 
-fn ground_mesh() -> stage.Mesh {
-    let mesh = bloodbit.mesh()
+const PATCH: u64 = 64
+
+/// The ground in patches, each with one level of its own that no camera is far enough for: a simpler ground sinks below the water at the banks.
+fn ground_meshes() -> Vec<stage.Mesh> {
     let all = lines()
-    let count = all.len().to_u32()
-    for z in all { for x in all {
+    let made: Vec<stage.Mesh> = []
+    for row in 0..(all.len() - 2) / PATCH + 1 { for column in 0..(all.len() - 2) / PATCH + 1 {
+        let (across, down) = (all[column * PATCH..std.num.min((column + 1) * PATCH + 1, all.len())], all[row * PATCH..std.num.min((row + 1) * PATCH + 1, all.len())])
+        made.push(patch(across, down))
+    } }
+    made
+}
+
+fn patch(across: [f32], down: [f32]) -> stage.Mesh {
+    let mesh = bloodbit.mesh()
+    let count = across.len().to_u32()
+    for z in down { for x in across {
         let slope = geo.vec3(height(x - 1.5, z) - height(x + 1.5, z), 3.0, height(x, z - 1.5) - height(x, z + 1.5)).normalized()
         let _ = mesh.corner(stage.Corner { place: geo.vec3(x, height(x, z), z), normal: slope })
     } }
-    for i in 0..count - 1 { for k in 0..count - 1 {
+    for i in 0..down.len().to_u32() - 1 { for k in 0..count - 1 {
         let a = i * count + k
         mesh.triangle(a, a + 1, a + count + 1)
         mesh.triangle(a, a + count + 1, a + count)
     } }
+    mesh.level(1000000.0, [0, 1, count.to_i32()])
     mesh
 }
 
 /// Soft noise and the shadows of clouds, for all shaders of the city.
-const NOISE: str = "float grit(vec2 i) { vec3 h = fract(i.xyx * 0.1031); h += dot(h, h.yzx + 33.33); return fract((h.x + h.y) * h.z); }
+const NOISE: str = "float grit(vec2 i) { ivec2 k = ivec2(floor(i)); uint h = uint(k.x) * 374761393u + uint(k.y) * 668265263u; h = (h ^ (h >> 13)) * 1274126177u; return float((h ^ (h >> 16)) & 0xffffffu) / 16777216.0; }
 float grain(vec2 p) { vec2 i = floor(p); vec2 f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(grit(i), grit(i + vec2(1.0, 0.0)), f.x), mix(grit(i + vec2(0.0, 1.0)), grit(i + vec2(1.0, 1.0)), f.x), f.y); }
 float clouds(vec2 p) { p = p * 0.0032 + vec2(TIME * 0.007, TIME * 0.004); return 1.0 - 0.32 * smoothstep(0.52, 0.78, grain(p) * 0.6 + grain(p * 2.3) * 0.28 + grain(p * 5.1) * 0.12); }
 "
@@ -64,13 +80,13 @@ uniform float lines;
 uniform float dirt;
 varying vec3 world;
 void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
-vec4 tile(vec2 at) { return at.x < 0.0 || at.y < 0.0 || at.x > 63.5 || at.y > 63.5 ? vec4(0.0) : floor(texelFetch(tiles, ivec2(at), 0) * 255.0 + 0.5); }
+vec4 tile(vec2 at) { return at.x < 0.0 || at.y < 0.0 || at.x > 127.5 || at.y > 127.5 ? vec4(0.0) : floor(texelFetch(tiles, ivec2(at), 0) * 255.0 + 0.5); }
 float strip(float x, float a, float b, float w) { return clamp((min(x + w * 0.5, b) - max(x - w * 0.5, a)) / w, 0.0, 1.0); }
 float dashes(float x, float each, float part, float w) { return mix(step(fract(x / each), part), part, smoothstep(0.2, 0.7, w / each)); }
 bool arm(int arms, int one) { return (arms & one) != 0; }
 void fragment() {
     vec2 p = world.xz;
-    vec2 place = p / 16.0 + 32.0;
+    vec2 place = p / 16.0 + 64.0;
     vec2 id = floor(place);
     vec2 at = (fract(place) - 0.5) * 16.0;
     float w = max(max(fwidth(p.x), fwidth(p.y)), 0.01);
@@ -83,18 +99,25 @@ void fragment() {
     vec3 beach = texture(sand, p / 6.0).rgb;
     float patches = grain(p * 0.011) * 0.6 + grain(p * 0.043) * 0.4;
     vec3 green = meadow * mix(vec3(0.34, 0.66, 0.30), vec3(0.66, 0.82, 0.40), patches) * (0.6 + 1.9 * dot(wide, vec3(0.33)));
+    green = dot(green, vec3(0.3, 0.6, 0.1)) * mix(vec3(0.52, 0.86, 0.22), vec3(0.72, 0.84, 0.34), patches) * 0.62;
     float steep = smoothstep(0.86, 0.70, up.y + (grain(p * 0.09) - 0.5) * 0.12);
     vec3 colour = mix(green, stone, steep);
-    float shore = smoothstep(-0.5, -1.5, world.y + (grain(p * 0.3) - 0.5) * 0.7);
-    colour = mix(colour, beach * (world.y < -2.3 ? 0.55 : 1.0), shore);
+    float uneven = (grain(p * 0.06) - 0.5) * 1.5 + (grain(p * 0.31) - 0.5) * 0.9 + (grain(p * 1.3) - 0.5) * 0.4;
+    float shore = smoothstep(-0.8, -1.5, world.y + uneven);
+    float bank = smoothstep(0.1, -1.2, world.y + uneven);
+    vec3 bed = beach * mix(vec3(0.50, 0.43, 0.33), vec3(0.82, 0.72, 0.55), grain(p * 0.12));
+    float stones = smoothstep(0.50, 0.58, grain(p * 0.10) * 0.45 + grain(p * 0.75) * 0.55);
+    bed = mix(bed, stone * (0.55 + 0.9 * grain(p * 1.1)), stones * 0.85);
+    bed *= mix(1.0, 0.45, smoothstep(-1.7, -2.3, world.y + (grain(p * 0.4) - 0.5) * 0.5));
+    colour = mix(mix(colour, colour * vec3(0.62, 0.70, 0.55), bank), bed, shore);
     float rough = 0.95;
     vec4 here = tile(id);
     int use_ = int(here.r) & 3;
     int zone = int(here.r) >> 2;
     float glow = 0.0;
-    if (night > 0.01 && abs(p.x) < 530.0 && abs(p.y) < 530.0) for (int k = -1; k <= 1; k++) for (int i = -1; i <= 1; i++) {
+    if (night > 0.01 && abs(p.x) < 1040.0 && abs(p.y) < 1040.0) for (int k = -1; k <= 1; k++) for (int i = -1; i <= 1; i++) {
         vec2 near = id + vec2(float(i), float(k));
-        if ((int(tile(near).r) & 3) == 1) { float d = length(p - ((near - 32.0) * 16.0 + 8.0 + (mod(near.x + near.y, 2.0) < 0.5 ? vec2(6.2, 6.2) : vec2(-6.2, -6.2)))); glow += 1.0 / (1.0 + d * d * 0.045) * smoothstep(20.0, 8.0, d); }
+        if ((int(tile(near).r) & 3) == 1) { float d = length(p - ((near - 64.0) * 16.0 + 8.0 + (mod(near.x + near.y, 2.0) < 0.5 ? vec2(6.2, 6.2) : vec2(-6.2, -6.2)))); glow += 1.0 / (1.0 + d * d * 0.045) * smoothstep(20.0, 8.0, d); }
     }
     if (use_ == 1) {
         int arms = int(here.g);
@@ -120,11 +143,11 @@ void fragment() {
         }
         float walk = smoothstep(-w * 0.5, w * 0.5, d);
         float worn = 0.86 + 0.22 * grain(p * 0.35) - 0.10 * strip(abs(abs(line) - 2.3), 0.0, 0.5, w);
-        vec3 lane = road * vec3(0.62, 0.64, 0.68) * worn;
+        vec3 lane = road * vec3(0.27, 0.26, 0.29) * worn;
         float marks = 0.0;
         if (count <= 2) {
             float yellow = strip(abs(line), 0.10, 0.26, w);
-            lane = mix(lane, vec3(0.62, 0.42, 0.06), yellow * 0.85);
+            lane = mix(lane, vec3(0.62, 0.40, 0.05), yellow * 0.9);
             marks = strip(abs(line), 4.05, 4.2, w);
         } else {
             vec2 a = abs(at);
@@ -135,20 +158,25 @@ void fragment() {
             if (open) marks = strip(out_, 5.4, 7.4, w) * dashes(side + 40.0, 1.2, 0.5, w) * step(abs(side), 4.2);
         }
         lane = mix(lane, vec3(0.66), marks * 0.75);
-        vec3 path = slabs * vec3(1.02, 1.0, 0.95);
+        vec3 path = slabs * vec3(1.12, 0.98, 0.98);
         path = mix(path, vec3(0.52, 0.51, 0.48), strip(d, 0.0, 0.32, w) * 0.8);
         path *= 1.0 - 0.45 * strip(d, -0.12, 0.02, w);
         colour = mix(lane, path, walk);
         rough = mix(0.82, 0.9, walk);
     } else if (use_ == 2) {
-        colour = zone == 1 ? green * vec3(0.92, 1.12, 0.80) : zone == 3 ? mix(road * 1.25, beach * 0.8, smoothstep(0.4, 0.7, grain(p * 0.12))) : zone == 0 ? green * vec3(0.9, 1.1, 0.8) : slabs * 0.86;
+        colour = zone == 1 ? green * vec3(0.85, 1.15, 0.80) : zone == 3 ? mix(road * 1.25, beach * 0.8, smoothstep(0.4, 0.7, grain(p * 0.12))) : zone == 0 ? green * vec3(0.9, 1.1, 0.8) : slabs * vec3(1.02, 0.90, 0.90);
+    } else if (use_ == 3) {
+        colour = green * vec3(0.95, 1.12, 0.85);
+        vec2 way = abs(mod(p + vec2(sin(p.y * 0.09), sin(p.x * 0.07)) * 5.0, 48.0) - 24.0);
+        float path = strip(min(way.x, way.y), 0.0, 1.3, w);
+        colour = mix(colour, slabs * vec3(1.0, 0.93, 0.78), path);
     } else if (zone > 0) {
         vec3 tint = zone == 1 ? vec3(0.10, 0.55, 0.10) : zone == 2 ? vec3(0.08, 0.26, 0.80) : vec3(0.85, 0.62, 0.05);
         vec2 rim = 8.0 - abs(at);
         colour = mix(colour, tint * (0.55 + dot(colour, vec3(1.2))), 0.16 + 0.45 * strip(min(rim.x, rim.y), 0.0, 0.7, w));
     }
     if (dirt > 0.5) { float much = here.a / 255.0; colour = mix(colour, mix(vec3(0.10, 0.45, 0.12), mix(vec3(0.85, 0.65, 0.05), vec3(0.65, 0.05, 0.02), smoothstep(0.35, 0.8, much)), smoothstep(0.02, 0.35, much)), 0.72); }
-    if (lines > 0.01 && abs(p.x) < 512.0 && abs(p.y) < 512.0 && use_ != 1) { vec2 rim = 8.0 - abs(at); colour = mix(colour, vec3(0.9), strip(min(rim.x, rim.y), 0.0, 0.14, w) * 0.35 * lines); }
+    if (lines > 0.01 && abs(p.x) < 1024.0 && abs(p.y) < 1024.0 && use_ != 1) { vec2 rim = 8.0 - abs(at); colour = mix(colour, vec3(0.9), strip(min(rim.x, rim.y), 0.0, 0.14, w) * 0.35 * lines); }
     vec3 shine = vec3(0.0);
     if (here.b > 0.5) {
         vec2 rim = 8.0 - abs(at);
@@ -166,6 +194,7 @@ void fragment() {
 /// Reads the depth and the light under it: clear at the shore, deep in the middle, with the sun on small waves.
 const WATER: str = "uniform sampler2D depths : hint_depth_texture, filter_nearest, repeat_disable;
 uniform sampler2D under : hint_screen_texture, filter_linear, repeat_disable;
+uniform float night;
 varying vec3 world;
 float metres(vec2 at) { vec4 place = INV_PROJECTION_MATRIX * vec4(at * 2.0 - 1.0, max(texture(depths, at).r, 0.0000001), 1.0); return -place.z / place.w; }
 float wave(vec2 p) { return grain(p * 0.22 + vec2(TIME * 0.25, TIME * 0.4)) * 1.2 + grain(p * 0.61 - vec2(TIME * 0.5, -TIME * 0.3)) * 0.5 + grain(p * 1.7 + vec2(0.0, TIME * 0.9)) * 0.18; }
@@ -173,18 +202,25 @@ void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
     vec2 p = world.xz;
     float e = 0.5;
-    vec3 up = normalize(vec3(wave(p) - wave(p + vec2(e, 0.0)), 5.0 * e, wave(p) - wave(p + vec2(0.0, e))));
+    vec3 up = normalize(vec3(wave(p) - wave(p + vec2(e, 0.0)), 1.7 * e, wave(p) - wave(p + vec2(0.0, e))));
     float here = -VERTEX.z;
-    vec2 bent = SCREEN_UV + up.xz * 0.004;
+    float straight = max(metres(SCREEN_UV) - here, 0.0);
+    vec2 bent = SCREEN_UV + up.xz * 0.004 * clamp(straight, 0.0, 1.0);
     float far = metres(bent);
     if (far < here) { bent = SCREEN_UV; far = metres(bent); }
-    float thick = far - here;
-    vec3 taken = exp(-thick * vec3(0.60, 0.26, 0.20));
-    float foam = smoothstep(1.0, 0.2, (metres(SCREEN_UV) - here) + grain(p * 0.9 + TIME * 0.15) * 0.8) * 0.18;
+    float thick = max(far - here, 0.0);
+    vec3 taken = exp(-thick * vec3(0.85, 0.42, 0.34));
+    float drift = grain(p * 0.018 + vec2(TIME * 0.01, TIME * 0.03)) * 0.6 + grain(p * vec2(0.09, 0.035) + vec2(0.0, TIME * 0.06)) * 0.4;
+    vec3 body = mix(vec3(0.050, 0.130, 0.140), vec3(0.026, 0.056, 0.098), smoothstep(1.0, 9.0, thick)) * mix(0.72, 1.35, drift);
+    float broken = grain(p * 0.7 + vec2(TIME * 0.2, -TIME * 0.1));
+    float lap = smoothstep(0.62, 0.95, fract(straight * 0.55 + TIME * 0.12 + grain(p * 0.16) * 1.6)) * smoothstep(4.2, 0.6, straight) * smoothstep(0.35, 0.65, broken);
+    float foam = clamp(lap * 0.42 + smoothstep(0.9, 0.05, straight) * smoothstep(0.25, 0.6, broken) * 0.55, 0.0, 1.0);
+    vec2 spot = floor(p * 0.9);
+    float glint = step(0.991, grit(spot)) * smoothstep(0.86, 1.0, sin(TIME * (1.2 + grit(spot + 7.0) * 1.8) + grit(spot + 3.0) * 6.28)) * smoothstep(0.55, 0.1, length(fract(p * 0.9) - 0.5)) * smoothstep(2.0, 5.0, straight);
     NORMAL = normalize((VIEW_MATRIX * vec4(up, 0.0)).xyz);
-    EMISSION = texture(under, bent).rgb * taken * (1.0 - foam);
-    ALBEDO = mix(vec3(0.030, 0.105, 0.125) * (1.0 - taken.g), vec3(0.75), foam) * clouds(p);
-    ROUGHNESS = mix(0.16, 0.9, foam);
+    EMISSION = texture(under, bent).rgb * taken * (1.0 - foam) + vec3(1.0, 0.95, 0.85) * glint * mix(0.9, 0.25, night);
+    ALBEDO = mix(body * (1.0 - taken.g) * mix(1.0, 0.4, night), vec3(0.72, 0.76, 0.76), foam) * clouds(p);
+    ROUGHNESS = mix(0.22, 0.9, foam);
 }"
 
 fn painted(mode: str, text: str) -> str { "shader_type spatial;\nrender_mode $mode;\n$NOISE$text" }

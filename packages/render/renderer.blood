@@ -486,7 +486,17 @@ pub fn Renderer.forget(mut me: Renderer) needs { gpu.Native, std.Unsafe } {
     me.graded = 0
 }
 
-/// Which triangles of a mesh are good enough when a pixel is this many metres wide: the first index and the count.
+/// How much larger than its mesh the largest copy of a thing is.
+fn largest(copies: [f32]) -> f32 {
+    let most: f32 = 0.0
+    for i in 0..copies.len() / stage.INSTANCE { for k in 0..3u64 {
+        let at = i * stage.INSTANCE + k
+        most = std.f32.max(most, geo.vec3(copies[at], copies[at + 4], copies[at + 8]).length())
+    } }
+    most
+}
+
+/// Which triangles of a mesh are good enough when a pixel is this many units of the mesh wide: the first index and the count.
 fn Renderer.chosen(me: Renderer, scene: stage.Stage, index: u32, metres: f32, pixels: f32) -> (u32, u32) {
     let mesh = scene.meshes[index.to_u64()]
     let best = (0u32, mesh.full())
@@ -769,7 +779,7 @@ fn Renderer.draw(mut me: Renderer, mut pass: gpu.Pass, scene: stage.Stage, sight
                 continue
             } }
             if only_sifted { continue }
-            let part = me.chosen(scene, thing.mesh, detail.at(held.room), scene.coarse)
+            let part = me.chosen(scene, thing.mesh, if scene.meshes[thing.mesh.to_u64()].levels.is_empty() { 0.0 } else { detail.at(held.room) / std.f32.max(largest(thing.instances), 0.000001) }, scene.coarse)
             let row = me.row_of(held) + (if held.changed == me.pictures_drawn { me.rows.every_moved() } else { 0 })
             pass.vertices(1, me.rows.every, row * 4)
             pass.draw_indexed(part.1, held.instance_count, part.0)
@@ -886,12 +896,12 @@ fn Renderer.render_seat(mut me: Renderer, scene: stage.Stage, across: u32, down:
         for step in me.seat.sun_steps { me.seat.sights.push(Sight { step: if me.seat.sun_steps.len() > 1 { .Some(sides_of(step.projection.mul(step.view))) } else { .None }, pixel: step.metres, ..casters }) }
         let lamps_shine = me.lamps_painted != me.pictures_drawn
         if lamps_shine { for one in me.lamps.views { me.seat.sights.push(Sight { sides: sides_of(one.projection.mul(one.view)) }) } }
-        me.sift(scene, me.seat.sights, from_eye, if me.quality.hide { .Some(Hidden { seen: turned_over(looks), width, height }) } else { .None })?
+        me.sift(scene, me.seat.sights, detail, if me.quality.hide { .Some(Hidden { seen: turned_over(looks), width, height }) } else { .None })?
         for i in 0..view.plan.parts.len() {
             me.mark(view.plan.parts[i].name)
             match view.plan.parts[i].work {
-                .SunShadow => me.draw_sun_shadow(scene, from_eye),
-                .LampShadows => if lamps_shine { me.draw_lamp_shadows(scene, from_eye); me.lamps_painted = me.pictures_drawn },
+                .SunShadow => me.draw_sun_shadow(scene, detail),
+                .LampShadows => if lamps_shine { me.draw_lamp_shadows(scene, detail); me.lamps_painted = me.pictures_drawn },
                 .Solid => { me.paint_around(scene, view)?; me.mark("solid"); me.draw_solid(view, scene, seen, detail); me.draw_again(view, scene, seen, detail)? }
                 .Blended => me.draw_blended(view, scene, seen, detail),
                 .Learn => me.learn(view),

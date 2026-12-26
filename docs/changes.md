@@ -10,7 +10,13 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
-- [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models.
+- [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models: a rich city by a river, seen without perspective, with a radio for the day and one for the night.
+- `Survey { flat: true, step: 1.26, sides: 4 }` looks down as the city games of old: no depth, a step of the wheel at once, and Q and E to the next side.
+- `app.debug("Enemies", "12")` adds a line of the game to the panel behind F3.
+- A flat camera shows the fine triangles of near things. It took the simplest shapes before when it stood far away, and houses lost their roofs and walls.
+- `tools/bit add` writes the errors of simpler shapes in the units of the mesh. For models with scaled nodes the scale counted two times, so they became simple too early or too late. Bring such a model again.
+- The shadows of the sun reach the edge of the picture of a flat camera that looks down. They ended at `Light.reach` before, on a line that moved over the ground with the camera.
+- A shader that reads `MODEL_MATRIX` in `fragment()` or `light()` gets a message now. It read a random number before.
 - `Scene.material_of(node)` and `Scene.numbers_of(material, "colour")` tell what a shape of a model looks like, so that a shader of the game can take its place.
 - [Forgotten Temple](../examples/temple/temple.blood) is a whole game now: a mech in scanned ruins, more and more aliens, a small map with arrows to those behind you, gems, levels, new weapons to choose, three cameras, and a launcher that can aim and fire by itself.
 - `Fog.beams` shows the light of the sun in the fog, with the shadows of leaves and walls in it.

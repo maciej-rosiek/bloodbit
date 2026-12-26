@@ -23,6 +23,7 @@ struct Scenery {
     dust: bloodbit.Node
     looks: Vec<(bloodbit.Material, bloodbit.Material)>
     ground: bloodbit.Material
+    water: bloodbit.Material
     bulbs: bloodbit.Material
     tiles: bloodbit.Texture
     bytes: Vec<u8>
@@ -33,7 +34,7 @@ const BULB: str = "uniform float night;
 void fragment() { ALBEDO = vec3(0.5); EMISSION = vec3(1.0, 0.72, 0.38) * night * 6.0; }"
 
 fn new_plant(mut app: bloodbit.App, name: str, mut looks: Vec<(bloodbit.Material, bloodbit.Material)>, gain: f32) -> bloodbit.Node {
-    let node = app.model("$FOLDER/$name.model")
+    let node = light_model(mut app, name)
     dress(mut app.scene, node, mut looks, LEAVES, 0.4, gain)
     app.scene.show(node, false)
     node
@@ -44,7 +45,8 @@ fn new_shape(mut app: bloodbit.App, kind: Shape, mut looks: Vec<(bloodbit.Materi
     let all = app.scene.group()
     let sides: Vec<f32> = if kind.twins { [-4.0, 4.0] } else { [0.0] }
     for side in sides {
-        let part = app.model("$FOLDER/${kind.file}.model", at: .{ x: side })
+        let part = light_model(mut app, kind.file)
+        app.scene.move_to(part, x: side)
         app.scene.size_to(part, kind.size)
         dress(mut app.scene, part, mut looks, WALLS, 0.2, kind.tone)
         app.scene.attach(part, all)
@@ -65,17 +67,17 @@ fn new_scenery(mut app: bloodbit.App) -> Scenery {
         first.push(node)
     }
     let bytes: Vec<u8> = Vec.filled(TILES * 4, 0)
-    let tiles = app.scene.texture(bloodbit.Pixels { width: 64, height: 64, bytes: bytes.clone(), single: true })
+    let tiles = app.scene.texture(bloodbit.Pixels { width: WIDE.to_u32(), height: WIDE.to_u32(), bytes: bytes.clone(), single: true })
     let ground = app.scene.shader(painted("cull_back", GROUND))
     app.scene.give_texture(ground, "tiles", tiles)
     for name in ["grass", "asphalt", "pavement", "rock", "sand"] { app.scene.give_texture(ground, name, app.texture("$FOLDER/$name.picture")) }
-    let land = app.scene.add(ground_mesh(), material: ground)
-    app.scene.cast_shadow(land, false)
+    let land = app.scene.group()
+    for mesh in ground_meshes() { app.scene.cast_shadow(app.scene.add(mesh.clone(), material: ground, parent: land), false) }
     let water = app.scene.shader(painted("cull_back", WATER))
     app.scene.cast_shadow(app.scene.plane(700.0, 5400.0, at: .{ x: 168.0, y: WATER_LINE }, material: water), false)
     let bulbs = app.scene.shader(painted("cull_back", BULB))
     let lamp = app.scene.group()
-    app.scene.attach(app.model("$FOLDER/lamp.model"), lamp)
+    app.scene.attach(light_model(mut app, "lamp"), lamp)
     app.scene.cast_shadow(app.scene.sphere(0.24, parent: lamp, at: .{ x: -0.8, y: 7.15 }, material: bulbs), false)
     app.scene.show(lamp, false)
     let scenery = Scenery {
@@ -84,7 +86,7 @@ fn new_scenery(mut app: bloodbit.App) -> Scenery {
         lamp, deck: new_deck(mut app, ground), houses: std.Map.new(), small: [[] for _ in 0..TILES]
         flash: app.texture("$FOLDER/zap.svg")
         dust: app.scene.particles(rate: 0.0, life: 2.2, speed: 7.0, angle: 1.5, drag: 1.2, area: .{ x: 10.0, y: 1.0, z: 10.0 }, size: 4.0, size_end: 13.0, colour: 0xc9b896, alpha: 0.4)
-        looks: move looks, ground, bulbs, tiles, bytes: move bytes
+        looks: move looks, ground, water, bulbs, tiles, bytes: move bytes
     }
     scenery.forest(mut app)
     scenery
@@ -112,16 +114,32 @@ fn Scenery.plant(mut me: Scenery, mut app: bloodbit.App, kind: bloodbit.Node, x:
     node
 }
 
-/// Woods on the hills round the city, which nobody can build on.
+/// How many tiles beyond the city of the start the woods become thin.
+const RIM: f32 = 26.0
+
+/// Whether one of the five trees that a free tile can have stands there. The woods are thick at the city and thin far away.
+fn has_tree(x: i32, z: i32, steep: bool, which: i32) -> bool {
+    let away = std.num.max(std.num.max(-x, x - 63), std.num.max(-z, z - 63)).to_f32() / RIM
+    if chance(x, z, which + 50) < geo.clamp(away * 0.95, 0.0, 0.86) { return false }
+    let wood = geo.Noise { seed: 9, wide: 130.0, layers: 3 }.flat(middle(x), middle(z))
+    which < if steep || wood > 0.52 { 5 } else if wood > 0.45 { 4 } else if wood > 0.4 { 3 } else if chance(x, z, 0) > 0.4 { 2 } else { 0 }
+}
+
+fn Scenery.grow(mut me: Scenery, mut app: bloodbit.App, x: i32, z: i32, which: i32) -> bloodbit.Node {
+    let kind = if chance(x, z, which + 40) < 0.22 { me.plants.pine } else if chance(x, z, which + 40) < 0.3 { me.plants.fir } else if chance(x, z, which + 40) < 0.45 { me.plants.maple } else if chance(x, z, which + 40) > 0.9 { me.plants.bush } else { me.plants.oak }
+    me.plant(mut app, kind, middle(x) + (chance(x, z, which + 10) - 0.5) * 14.0, middle(z) + (chance(x, z, which + 20) - 0.5) * 14.0, 0.8 + chance(x, z, which + 30) * 0.6)
+}
+
+/// Woods on the hills round the land of the city, which nobody can build on.
 fn Scenery.forest(mut me: Scenery, mut app: bloodbit.App) {
-    let chance = geo.Chance.new(11)
+    let random = geo.Chance.new(11)
     let woods = geo.Noise { seed: 9, wide: 190.0, layers: 3 }
     for _ in 0..9000 {
-        let (x, z) = (chance.single() * 3000.0 - 1500.0, chance.single() * 3000.0 - 1500.0)
+        let (x, z) = (random.single() * 4200.0 - 2100.0, random.single() * 4200.0 - 2100.0)
         if std.f32.abs(x) < HALF && std.f32.abs(z) < HALF { continue }
         let here = height(x, z)
-        if here < -0.2 || woods.flat(x, z) < 0.5 - geo.clamp(here * 0.002, 0.0, 0.14) { continue }
-        let _ = me.plant(mut app, if chance.single() < geo.clamp(here * 0.008, 0.12, 0.8) { if chance.single() < 0.5 { me.plants.pine } else { me.plants.fir } } else { me.plants.oak }, x, z, 0.9 + chance.single() * 0.7)
+        if here < -0.2 || woods.flat(x, z) < 0.46 - geo.clamp(here * 0.002, 0.0, 0.14) { continue }
+        let _ = me.plant(mut app, if random.single() < geo.clamp(here * 0.008, 0.12, 0.8) { if random.single() < 0.5 { me.plants.pine } else { me.plants.fir } } else { me.plants.oak }, x, z, 0.9 + random.single() * 0.7)
     }
 }
 
@@ -133,7 +151,7 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
     if !inside(x, z) { return }
     let at = slot(x, z)
     let (tile, arms) = (town.tiles[at], town.arms(x, z))
-    let use_ = match tile.use_ { .Free => 0u8, .Street => 1, .Lot => 2 }
+    let use_ = match tile.use_ { .Free => if tile.garden && tile.zone == .None { 3u8 } else { 0 }, .Street => 1, .Lot => 2 }
     let zone = match tile.zone { .None => 0u8, .Homes => 1, .Shops => 2, .Works => 3 }
     me.bytes[at * 4] = use_ + zone * 4
     me.bytes[at * 4 + 1] = arms.to_u8()
@@ -143,12 +161,7 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
     let new: Vec<bloodbit.Node> = []
     match tile.use_ {
         .Free => {
-            let wood = geo.Noise { seed: 9, wide: 130.0, layers: 3 }.flat(mx, mz)
-            let count = if town.wet[at] || tile.zone != .None { 0 } else if wood > 0.56 { 6 } else if wood > 0.5 { 4 } else if wood > 0.45 { 2 } else if chance(x, z, 0) > 0.55 { 1 } else { 0i32 }
-            for i in 0..count {
-                let kind = if chance(x, z, i + 40) < 0.22 { me.plants.pine } else if chance(x, z, i + 40) < 0.3 { me.plants.fir } else if chance(x, z, i + 40) < 0.45 { me.plants.maple } else if chance(x, z, i + 40) > 0.9 { me.plants.bush } else { me.plants.oak }
-                new.push(me.plant(mut app, kind, mx + (chance(x, z, i + 10) - 0.5) * 14.0, mz + (chance(x, z, i + 20) - 0.5) * 14.0, 0.8 + chance(x, z, i + 30) * 0.6))
-            }
+            if !town.wet[at] && tile.zone == .None { for i in 0..5i32 { if tile.garden || has_tree(x, z, town.steep[at], i) { new.push(me.grow(mut app, x, z, i)) } } }
         }
         .Lot => if tile.zone == .Homes && town.building(tile.building) is .Some(one) && SHAPES[one.shape].wide == 1 {
             let (dx, dz) = WAYS[one.facing.to_u64()]
@@ -177,6 +190,9 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
     me.small[at] = move new
 }
 
+/// Many models bring a thin plate of ground. It lies so high over the land that the two never share a place.
+const FLOOR: f32 = 0.25
+
 fn stands(one: Building) -> (f32, f32) { let more = (SHAPES[one.shape].wide.to_f32() - 1.0) * 0.5 * CELL; (middle(one.x) + more, middle(one.z) + more) }
 
 /// Takes over what changed in the city. With `at_once` new buildings do not rise.
@@ -195,10 +211,11 @@ fn Scenery.follow(mut me: Scenery, mut app: bloodbit.App, mut town: Town, at_onc
     for one in std.mem.take(mut town.came) {
         if town.building(one.number) is .None { continue }
         let (x, z) = stands(one)
-        let node = app.scene.another(me.first[one.shape], at: .{ x, y: if at_once { 0.0 } else { -me.highs[one.shape] }, z }, turn: .{ y: geo.PI + one.facing.to_f32() * geo.PI * 0.5 })
+        let node = app.scene.another(me.first[one.shape], at: .{ x, y: if at_once { FLOOR } else { -me.highs[one.shape] }, z }, turn: .{ y: geo.PI + one.facing.to_f32() * geo.PI * 0.5 })
         app.scene.show(node, true)
+        app.scene.tint(node, paint_of(one))
         if !at_once {
-            app.scene.tween(node, .Move(geo.vec3(x, 0.0, z)), seconds: 1.0 + me.highs[one.shape] * 0.03, ease: .Out)
+            app.scene.tween(node, .Move(geo.vec3(x, FLOOR, z)), seconds: 1.0 + me.highs[one.shape] * 0.03, ease: .Out)
             app.scene.move_to(me.dust, x: x, y: 1.0, z: z)
             app.scene.burst(me.dust, 24)
         }
@@ -207,13 +224,17 @@ fn Scenery.follow(mut me: Scenery, mut app: bloodbit.App, mut town: Town, at_onc
     if me.stale { me.stale = false; app.scene.repaint(me.tiles, me.bytes.clone()) }
 }
 
+/// Plaster, brick, sandstone and slate: houses of the same shape do not all have one colour.
+const PAINTS: [u32; 8] = [0xffffff, 0xffeedb, 0xffd2b8, 0xfff4e4, 0xffe4c8, 0xf4f0ff, 0xffc6ae, 0xfff8ee]
+fn paint_of(one: Building) -> u32 { if SHAPES[one.shape].zone == .None { bloodbit.WHITE } else { PAINTS[(one.number * 5 + one.shape) % PAINTS.len()] } }
+
 /// Buildings without power lose their colour and get a flash over the roof.
 fn Scenery.power(mut me: Scenery, mut app: bloodbit.App, town: Town) {
     for one in town.buildings {
         let known = me.dark.any({ (old: (u64, bloodbit.Node)) -> bool => old.0 == one.number })
         if known == !one.lit { continue }
         let node = me.houses.get(one.number) ?? continue
-        app.scene.tint(node, if one.lit { bloodbit.WHITE } else { 0xb4b8c0 })
+        app.scene.tint(node, if one.lit { paint_of(one) } else { 0xb4b8c0 })
         if one.lit { continue }
         let (x, z) = stands(one)
         me.dark.push((one.number, app.scene.sprite(picture: me.flash, colour: 0xffd23c, at: .{ x, y: me.highs[one.shape] + 8.0, z }, width: 9.0, height: 9.0, through: true)))
@@ -226,5 +247,6 @@ fn Scenery.power(mut me: Scenery, mut app: bloodbit.App, town: Town) {
 fn Scenery.night(me: Scenery, mut app: bloodbit.App, night: f32) {
     for (_, look) in me.looks { app.scene.give(look, "night", [night]) }
     app.scene.give(me.ground, "night", [night])
+    app.scene.give(me.water, "night", [night])
     app.scene.give(me.bulbs, "night", [night])
 }

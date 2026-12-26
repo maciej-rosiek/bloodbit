@@ -62,6 +62,26 @@ fn keeps_corners_on_the_card(mut renderer: Renderer, mut scene: stage.Stage) nee
     assert renderer.look_at_two(mut scene)?.1 == [0u8, 255, 0]
 }
 
+/// The simpler triangles stand for a mesh when they are wrong by less than a pixel, with the size of the thing, and for a flat camera without its distance.
+fn keeps_what_a_pixel_shows(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let old = scene.camera
+    scene.camera = stage.Camera { place: geo.placed(geo.vec3(0.0, 0.0, 900.0), geo.Quat.IDENTITY, geo.Vec3.ONE), perspective: false, size: 6.4, near: 0.1, far: 1000.0 }
+    let material = scene.material(scene.look(PLAIN))
+    for (wrong, size, whole) in [(0.5f32, 1.0f32, true), (0.05, 1.0, false), (0.05, 10.0, true), (0.5, 0.1, false)] {
+        let mesh = stage.box(geo.vec3(2.0, 2.0, 2.0).scale(1.0 / size))
+        mesh.level(wrong, [0, 0, 0])
+        for copies in [1u64, 300] {
+            let thing = scene.still(mesh.clone(), material)
+            let rows: Vec<f32> = []
+            for _ in 0..copies { stage.push_instance(mut rows, geo.placed(geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.vec3(size, size, size)), geo.Colour.WHITE, geo.Vec4 {}) }
+            scene.set_instances(thing, rows)
+            assert (renderer.look_at_two(mut scene)?.0 == [0u8, 255, 0]) == whole
+            scene.remove(thing)
+        }
+    }
+    scene.camera = old
+}
+
 /// A mesh and a picture that come in small parts are not seen before they are whole, and then they are the same as at once.
 fn brings_small_parts(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
     let look = scene.look("shader_type spatial;\nrender_mode unshaded;\nuniform sampler2D sheet : filter_nearest;\nvoid fragment() { ALBEDO = textureLod(sheet, vec2(0.5, 0.999), 0.0).rgb; }\n")
@@ -646,6 +666,7 @@ test "a renderer shows what is there, forgets what is gone, tells of a wrong sha
         let scene = stage.Stage {}
         renderer.forget()
         scene = a_stage(mut scene)
+        keeps_what_a_pixel_shows(mut renderer, mut scene)?
         shows_and_forgets(mut renderer, mut scene)?
         renderer.forget()
         scene = a_stage(mut scene)

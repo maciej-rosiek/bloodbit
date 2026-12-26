@@ -1,14 +1,17 @@
 /// The rules of the city, without a picture: streets, zones, what grows there, power, money.
 namespace mayor
 
-const SIDE: i32 = 64
+/// The tiles go from `FIRST` to `LAST` in both ways. The city of the start stands on those from 0 to 63, with free land all around.
+const FIRST: i32 = -32
+const LAST: i32 = 96
+const WIDE: i32 = LAST - FIRST
 const CELL: f32 = 16.0
-const TILES: u64 = 4096
+const TILES: u64 = 16384
 
 @derive(Copy, Eq, std.Show) enum Zone { None, Homes, Shops, Works }
 @derive(Copy, Eq, std.Show) enum Use { Free, Street, Lot }
 
-@derive(Copy) struct Tile { zone: Zone = Zone.None, use_: Use = Use.Free, building: u64 = 0, lit: bool = false }
+@derive(Copy) struct Tile { zone: Zone = Zone.None, use_: Use = Use.Free, building: u64 = 0, lit: bool = false, garden: bool = false }
 
 /// A shape of a building. `level` says how much the place must please before it comes, and `holds` how many live or work there.
 /// `file` is its model, `size` and `tone` change its size and how bright it is, and with `twins` two of them stand side by side.
@@ -135,15 +138,15 @@ struct Town {
 
 const WAYS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)]
 
-fn inside(x: i32, z: i32) -> bool { x >= 0 && z >= 0 && x < SIDE && z < SIDE }
-fn slot(x: i32, z: i32) -> u64 { (z * SIDE + x).to_u64() }
+fn inside(x: i32, z: i32) -> bool { x >= FIRST && z >= FIRST && x < LAST && z < LAST }
+fn slot(x: i32, z: i32) -> u64 { ((z - FIRST) * WIDE + x - FIRST).to_u64() }
 /// The middle of a tile, in metres.
-fn middle(x: i32) -> f32 { (x.to_f32() + 0.5 - SIDE.to_f32() * 0.5) * CELL }
-fn tile_of(metres: f32) -> i32 { std.f32.floor(metres / CELL).to_i32() + SIDE / 2 }
+fn middle(x: i32) -> f32 { (x.to_f32() + 0.5 - (FIRST + LAST).to_f32() * 0.5) * CELL }
+fn tile_of(metres: f32) -> i32 { std.f32.floor(metres / CELL).to_i32() + (FIRST + LAST) / 2 }
 
 fn Town.new(height: |f32, f32| -> f32, seed: i32 = 4) -> Town {
     let (wet, steep): (Vec<bool>, Vec<bool>) = ([], [])
-    for z in 0..SIDE { for x in 0..SIDE {
+    for z in FIRST..LAST { for x in FIRST..LAST {
         let (low, high) = (0.0f32, 0.0f32)
         for (i, k) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (0.0, 0.0)] {
             let here = height(middle(x) + i * CELL * 0.5, middle(z) + k * CELL * 0.5)
@@ -153,7 +156,7 @@ fn Town.new(height: |f32, f32| -> f32, seed: i32 = 4) -> Town {
         wet.push(low < -0.3)
         steep.push(high > 0.3)
     } }
-    Town { tiles: Vec.filled(TILES, Tile {}), wet: move wet, steep: move steep, pleasant: spread.Grid.new(64, 64, CELL), dirt: spread.Grid.new(64, 64, CELL), chance: geo.Chance.new(seed), standing: Vec.filled(SHAPES.len(), 0) }
+    Town { tiles: Vec.filled(TILES, Tile {}), wet: move wet, steep: move steep, pleasant: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), dirt: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), chance: geo.Chance.new(seed), standing: Vec.filled(SHAPES.len(), 0) }
 }
 
 fn Town.at(me: Town, x: i32, z: i32) -> Tile { if inside(x, z) { me.tiles[slot(x, z)] } else { Tile {} } }
@@ -306,7 +309,7 @@ fn Town.light(mut me: Town) {
         for (i, k) in WAYS {
             if !inside(x + i, z + k) { continue }
             let next = slot(x + i, z + k)
-            if me.tiles[next].lit || me.tiles[next].use_ == .Free && me.tiles[next].zone == .None { continue }
+            if me.tiles[next].lit || me.tiles[next].use_ == .Free && me.tiles[next].zone == .None && !me.tiles[next].garden { continue }
             me.tiles[next].lit = true
             open.push((x + i, z + k))
         }
@@ -349,10 +352,12 @@ fn Town.month(mut me: Town) {
         if wanted <= 0.0 { continue }
         let left = 1 + (wanted * 4.0).to_i32()
         let most = me.held(zone) + 200 + me.people / 50
-        for _ in 0..500u32 {
+        let zoned: Vec<(i32, i32)> = []
+        for z in FIRST..LAST { for x in FIRST..LAST { if me.tiles[slot(x, z)].zone == zone { zoned.push((x, z)) } } }
+        for _ in 0..if zoned.len() == 0 { 0u32 } else { 80 } {
             if left == 0 || me.held(zone) > most { break }
-            let (x, z) = (me.chance.within(0, SIDE), me.chance.within(0, SIDE))
-            if me.tiles[slot(x, z)].zone == zone && me.grow(zone, x, z) { left -= 1 }
+            let (x, z) = zoned[me.chance.within(0, zoned.len().to_i32()).to_u64()]
+            if me.grow(zone, x, z) { left -= 1 }
         }
     }
     me.count()

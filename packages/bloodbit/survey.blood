@@ -30,12 +30,22 @@ namespace bloodbit
     pub glide: f32 = 0.1
     /// Minimum width divided by height, as in `Orbit`.
     pub fit: f32 = 0.0
+    /// Sees no depth, as the city games of old: things far away are as big as near ones. `distance` still tells how much it sees.
+    pub flat: bool = false
+    /// Not 0: a step of the wheel makes it so many times nearer or farther at once, without a glide, and it never stops between two steps. Let `farthest` be some steps from `nearest`.
+    pub step: f32 = 0.0
+    /// Not 0: each press of Q or E turns it to the next of so many sides, beginning with `turn`.
+    pub sides: u32 = 0
     /// It stays with this node until the player moves it.
     pub follows: Node = Node.NONE
     /// The part of the window above and below the room for menus, in points.
     above: f32 = 0.0
     goal: geo.Vec3 = geo.Vec3.ZERO
     wish: f32 = 0.0
+    /// The part of a step that the wheel or the fingers did.
+    pulled: f32 = 0.0
+    /// How far it still has to turn to its next side.
+    rest: f32 = 0.0
 }
 
 /// The player looks down on the scene from now on, as on a town: `app.survey(distance: 60.0, reach: .{ x: 100.0, y: 80.0 })`. For hills keep a `Survey` in the game and call its `update`.
@@ -69,6 +79,9 @@ pub fn Survey.place(me: Survey) -> geo.Vec3 { me.target.add(me.turned().apply(ge
 /// The ground of a scene without hills is as high as the place that it looks at.
 fn Survey.height(me: Survey) -> f32 { if me.wish <= 0.0 { me.target.y } else { me.goal.y } }
 
+/// How far from the ground the camera stands. Without depth it stands behind all that could be in the way.
+fn Survey.away(me: Survey, scale: f32) -> f32 { if me.flat { std.f32.max(me.farthest, me.distance) * 2.0 } else { me.distance * scale } }
+
 fn Survey.begin(mut me: Survey) { if me.wish <= 0.0 { me.goal = me.target; me.wish = me.distance } }
 
 /// The player takes the camera back from the one that it follows.
@@ -87,10 +100,35 @@ fn Survey.under(me: Survey, point: geo.Vec2, size: geo.Vec2, angle: f32, distanc
     let half = std.f32.tan(geo.radians(angle) / 2.0)
     let turn = geo.Quat.from_euler(geo.vec3(-me.lift_at(distance), me.turn, 0.0))
     let high = size.y + me.above * 2.0
-    let way = turn.apply(geo.vec3((point.x * 2.0 - size.x) / high * half, (size.y - point.y * 2.0) / high * half, -1.0))
-    let from_ = turn.apply(geo.vec3(0.0, 0.0, distance * scale))
+    let (x, y) = ((point.x * 2.0 - size.x) / high * half, (size.y - point.y * 2.0) / high * half)
+    let way = turn.apply(if me.flat { geo.vec3(0.0, 0.0, -1.0) } else { geo.vec3(x, y, -1.0) })
+    let from_ = turn.apply(if me.flat { geo.vec3(x, y, 1.0) } else { geo.vec3(0.0, 0.0, 1.0) }).scale(distance * scale)
     if way.y > -0.05 { return .None }
     .Some(from_.add(way.scale(from_.y / -way.y)))
+}
+
+/// The distance that the player wants after so much of the wheel or the fingers, more than 0 for nearer.
+fn Survey.wished(mut me: Survey, nearer: f32, wheel: f32) -> f32 {
+    if me.step <= 1.0 { return geo.clamp(me.wish * std.f32.exp(-nearer - wheel * 0.15), me.nearest, me.farthest) }
+    let whole = std.f32.ln(me.step)
+    me.pulled += nearer / whole + wheel
+    let steps = std.f32.round(me.pulled)
+    if steps == 0.0 { return me.wish }
+    me.pulled = 0.0
+    geo.clamp(me.wish * std.f32.exp(-steps * whole), me.nearest, me.farthest)
+}
+
+fn Survey.turns(mut me: Survey, input: Input, part: f32, seconds: f32) {
+    if me.sides == 0 {
+        me.turn += (input.axis(.E, .Q) - (if me.stick { input.stick(.Right).x } else { 0.0 })) * 1.6 * seconds
+        return
+    }
+    let side = geo.PI * 2.0 / me.sides.to_f32()
+    if input.pressed(.Q) { me.rest += side }
+    if input.pressed(.E) { me.rest -= side }
+    let now = if std.f32.abs(me.rest) < 0.0005 { me.rest } else { me.rest * part }
+    me.turn += now
+    me.rest -= now
 }
 
 fn at_edge(at: f32, size: f32, edge: f32) -> f32 { if at < edge { -1.0 } else if at > size - edge { 1.0 } else { 0.0 } }
@@ -101,7 +139,8 @@ pub fn Survey.feel(mut me: Survey, input: Input, size: geo.Vec2, angle: f32, fin
     let way = input.way()
     if me.edge > 0.0 && !fingers && input.mouse != geo.Vec2.ZERO { way = way.add(geo.vec2(at_edge(input.mouse.x, size.x, me.edge), -at_edge(input.mouse.y, size.y, me.edge))) }
     if way.length() > 1.0 { way = way.normalized() }
-    me.turn += (input.axis(.E, .Q) - (if me.stick { input.stick(.Right).x } else { 0.0 })) * 1.6 * seconds
+    let part = if me.glide > 0.0 { 1.0 - std.f32.exp(-seconds / me.glide) } else { 1.0 }
+    me.turns(input, part, seconds)
     if way.length() > 0.0 {
         me.leave()
         me.goal = me.goal.add(geo.Quat.turned(geo.Vec3.UP, me.turn).apply(geo.vec3(way.x, 0.0, -way.y)).scale(me.distance * scale * me.speed * seconds))
@@ -111,15 +150,17 @@ pub fn Survey.feel(mut me: Survey, input: Input, size: geo.Vec2, angle: f32, fin
         let (old, new) = (me.under(input.mouse.sub(input.moved), size, angle, me.distance, scale), me.under(input.mouse, size, angle, me.distance, scale))
         if old is .Some(from_) && new is .Some(to) { me.leave(); me.goal = me.goal.add(from_.sub(to)); me.target = me.target.add(from_.sub(to)) }
     }
-    let wish = geo.clamp(me.wish * std.f32.exp((input.trigger(.Left) - input.trigger(.Right)) * 1.5 * seconds - input.wheel * 0.15 - input.pinch), me.nearest, me.farthest)
+    let wish = me.wished((input.trigger(.Right) - input.trigger(.Left)) * 1.5 * seconds + input.pinch, input.wheel)
     if input.wheel != 0.0 && me.follows == Node.NONE {
-        if me.under(input.mouse, size, angle, me.wish, scale) is .Some(from_) && me.under(input.mouse, size, angle, wish, scale) is .Some(to) { me.goal = me.goal.add(from_.sub(to)) }
+        if me.under(input.mouse, size, angle, me.wish, scale) is .Some(from_) && me.under(input.mouse, size, angle, wish, scale) is .Some(to) {
+            me.goal = me.goal.add(from_.sub(to))
+            if me.step > 1.0 { me.target = me.target.add(from_.sub(to)) }
+        }
     }
     me.wish = wish
     me.goal = geo.vec3(geo.clamp(me.goal.x, me.home.x - me.reach.x, me.home.x + me.reach.x), me.goal.y, geo.clamp(me.goal.z, me.home.z - me.reach.y, me.home.z + me.reach.y))
-    let part = if me.glide > 0.0 { 1.0 - std.f32.exp(-seconds / me.glide) } else { 1.0 }
     me.target = me.target.lerp(me.goal, part)
-    me.distance = geo.mix(me.distance, me.wish, part)
+    me.distance = if me.step > 1.0 { me.wish } else { geo.mix(me.distance, me.wish, part) }
 }
 
 /// Feels the player and puts the camera of the scene there. `ground` tells how high the land is: `me.survey.update(mut app, { x, z => height(x, z) })`.
@@ -133,6 +174,10 @@ pub fn Survey.update(mut me: Survey, mut app: App, ground: |f32, f32| -> f32) {
     me.goal.y = ground(me.goal.x, me.goal.z)
     if !app.scene.alive(app.scene.eye) { return }
     // The angle stays that of the distance without `fit`.
-    app.scene.move_to(app.scene.eye, me.target.add(me.turned().apply(geo.vec3(0.0, 0.0, me.distance * scale))))
+    app.scene.move_to(app.scene.eye, me.target.add(me.turned().apply(geo.vec3(0.0, 0.0, me.away(scale)))))
     app.scene.set_turn(app.scene.eye, me.turned())
+    if me.flat {
+        let lens = app.scene.lens()
+        app.scene.set_lens(app.scene.eye, Lens { flat: 2.0 * me.distance * scale * std.f32.tan(geo.radians(lens.angle) / 2.0), fit: 0.0, ..lens })
+    }
 }

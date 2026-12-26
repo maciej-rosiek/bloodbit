@@ -10,7 +10,8 @@ varying vec3 world;
 void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
 void fragment() {
     vec4 paint = texture(picture, UV);
-    vec3 colour = min(paint.rgb * tone.rgb * gain, vec3(0.9)) * COLOR.rgb;
+    vec3 raw = paint.rgb * tone.rgb * gain;
+    vec3 colour = clamp(mix(vec3(dot(raw, vec3(0.3, 0.6, 0.1))), raw, 1.2), vec3(0.0), vec3(0.8)) * COLOR.rgb;
     vec3 up = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);
     float upright = smoothstep(0.45, 0.2, abs(up.y));
     float bright = dot(colour, vec3(0.3, 0.6, 0.1));
@@ -26,7 +27,7 @@ void fragment() {
     float whole = step(0.84, grit(vec2(cell.y, turn * 71.0)));
     float lit = step(0.62, grit(cell + turn * 37.0)) * 0.8 + whole * 0.4;
     lit = mix(lit, 0.42, smoothstep(0.5, 1.4, w));
-    lit *= smoothstep(0.5, 0.8, COLOR.b);
+    lit *= smoothstep(0.5, 0.75, COLOR.r);
     vec3 warm = mix(vec3(1.0, 0.52, 0.18), vec3(1.0, 0.82, 0.56), grit(cell * 1.7 + 5.0));
     float street = exp(-max(world.y, 0.0) * 0.13) * 0.55;
     ALBEDO = colour * clouds(world.xz) * mix(0.82, 1.0, smoothstep(0.0, 5.0, world.y));
@@ -42,8 +43,9 @@ uniform float gain;
 uniform float night;
 uniform float glass;
 varying vec3 world;
+varying vec3 root;
 void vertex() {
-    vec3 root = MODEL_MATRIX[3].xyz;
+    root = MODEL_MATRIX[3].xyz;
     float high = max((MODEL_MATRIX * vec4(VERTEX, 0.0)).y, 0.0);
     VERTEX.x += sin(TIME * 1.4 + root.x * 0.35 + root.z * 0.2) * high * high * 0.0016;
     world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -51,9 +53,8 @@ void vertex() {
 void fragment() {
     vec4 paint = texture(picture, UV);
     if (paint.a < glass || !FRONT_FACING) discard;
-    vec3 root = MODEL_MATRIX[3].xyz;
     NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-    vec3 colour = min(paint.rgb, vec3(0.45)) * tone.rgb * gain * mix(vec3(0.86, 1.0, 0.72), vec3(1.12, 1.04, 0.8), grit(floor(root.xz)));
+    vec3 colour = min(paint.rgb, vec3(0.45)) * tone.rgb * gain * mix(vec3(0.50, 0.66, 0.42), vec3(0.72, 0.70, 0.42), grit(floor(root.xz + 0.5)));
     ALBEDO = colour * clouds(world.xz);
     EMISSION = colour * vec3(1.0, 0.64, 0.32) * exp(-max(world.y, 0.0) * 0.16) * 0.35 * night;
     ROUGHNESS = 0.95;
@@ -79,4 +80,26 @@ fn dress(mut scene: bloodbit.Scene, node: bloodbit.Node, mut looks: Vec<(bloodbi
         if known is .Some(new) { scene.set_material(node, new) }
     }
     for child in scene.children(node) { dress(mut scene, child, mut looks, text, glass, gain) }
+}
+
+/// A model with only the nodes that show something: a tree from a file for films has twenty that carry nothing, and thirty thousand trees stand here.
+fn light_model(mut app: bloodbit.App, name: str) -> bloodbit.Node {
+    let (all, whole) = (app.scene.group(), app.model("$FOLDER/$name.model"))
+    take_shapes(mut app.scene, whole, all, geo.Vec3.ZERO, geo.Quat.IDENTITY, geo.Vec3.ONE)
+    app.scene.remove(whole)
+    all
+}
+
+fn take_shapes(mut scene: bloodbit.Scene, node: bloodbit.Node, all: bloodbit.Node, from_: geo.Vec3, turned: geo.Quat, size: geo.Vec3) {
+    let at = from_.add(turned.apply(scene.position(node).mul(size)))
+    let (turn, larger) = (turned.mul(scene.turn(node)), size.mul(scene.size(node)))
+    if scene.material_of(node) != bloodbit.Material.NONE {
+        let shape = scene.another(node)
+        scene.attach(shape, all)
+        scene.move_to(shape, at)
+        scene.set_turn(shape, turn)
+        scene.stretch_to(shape, larger)
+        return
+    }
+    for child in scene.children(node) { take_shapes(mut scene, child, all, at, turn, larger) }
 }
