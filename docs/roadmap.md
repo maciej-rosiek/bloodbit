@@ -219,7 +219,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
   - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
     many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
-  - a step on many threads.
+  - a step on many threads: more than half of the time was the search for contacts, which is now twice as fast on one thread. Threads pay only from about 10,000 moving bodies on, and `turn` cannot reach them yet.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. [Native apps](platforms.md#phones) are in progress ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)). Android runs cube and coins on the emulator. Check the same games on the iOS Simulator, then phones.
 - **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).

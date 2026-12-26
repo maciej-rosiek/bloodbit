@@ -241,8 +241,8 @@ One thread, release, on an Apple M4 Pro: `blood build toys.measure.main --releas
 
 | What | Time |
 | --- | --- |
-| `step` of 200 boxes and balls that fall on a heap | 0.2 ms |
-| The same with 1,000 and 3,000 | 0.8 ms and 2.6 ms |
+| `step` of 200 boxes and balls that fall on a heap | 0.1 ms |
+| The same with 1,000 and 3,000 | 0.6 ms and 1.8 ms |
 | 1,000 bodies that lie | 0.05 ms |
 | `sees` and `sight` between 100 boxes | 0.0002 ms and 0.18 ms |
 | 1,000 sprites of 8 x 8 pixels | 0.07 ms |
@@ -264,5 +264,5 @@ Soft light, one thread, release, on an AMD Ryzen 7 5700X: `blood build glow.meas
 - A `poly` is convex and has up to eight corners. Weld some for other forms.
 - Only a `wall` stops light: sprites and maps do not by themselves. A light has 1024 rays, so the shadows of very far ones (more than 300 pixels) get steps.
 - Soft light knows the picture and 16 cells round it (32 pixels). A lamp farther out gives no light. A wall gives back light in one mean colour, and all walls are dull: no mirrors.
-- One thread does the steps and the light.
+- One thread does the steps and the light. `step` runs inside `turn`, and a `turn` cannot share its work among threads. A game with several thousand moving bodies can give its whole space to another thread with `app.beside`.
 - `bump` and `flat` do not know each other: a body is in one of them.

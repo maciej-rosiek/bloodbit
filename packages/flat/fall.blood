@@ -166,7 +166,7 @@ fn Space.wake(mut space: Space, mover: u64) { space.movers[mover].asleep = false
 
 fn Space.wake_around(mut space: Space, index: u64) {
     if space.movers.is_empty() { return }
-    let (low, high) = space.held[index].core.room()
+    let (low, high) = (space.held[index].low, space.held[index].high)
     let room = geo.vec2(SOON * 2.0 * space.metre, SOON * 2.0 * space.metre)
     let found: Vec<u32> = []
     space.near(low.sub(room), high.add(room), { item => found.push(item) })
@@ -406,21 +406,17 @@ fn Space.find_contacts(mut space: Space, seconds: f32) {
     let pairs: Vec<u64> = []
     for contact in old { if space.keeps(contact) { pairs.push(contact.pair) } }
     let resting = pairs.len()
-    for i in 1..space.movers.len() {
-        let mover = space.movers[i]
-        if mover.held == NOTHING || mover.asleep || mover.light == 0.0 { continue }
-        let index = mover.held
-        let held = space.held[index.to_u64()]
-        let (low, high) = held.core.room()
-        let room = geo.vec2(soon, soon)
-        space.near(low.sub(room), high.add(room), { item =>
-            let other = space.held[item.to_u64()]
-            let them = space.movers[other.mover.to_u64()]
-            let twice = other.mover != 0 && them.light > 0.0 && !them.asleep && item < index
-            if item != index && !twice && layers_meet(held.kept, other.kept) && !(held.kept.ghost && other.kept.ghost) && !space.joined(i.to_u32(), other.mover) {
-                pairs.push(if item < index { item.to_u64() << 32 | index.to_u64() } else { index.to_u64() << 32 | item.to_u64() })
-            }
-        })
+    let awake: u64 = 0
+    for mover in space.movers { if mover.light > 0.0 && !mover.asleep { awake += 1 } }
+    if awake * 4 > space.count() {
+        space.tree.pairs(soon, { one, other => if space.stirs(one) || space.stirs(other) { if space.may_meet(one, other, soon) { pairs.push(pair_of(one, other)) } } })
+    } else {
+        for mover in space.movers {
+            let index = mover.held
+            if index == NOTHING || !space.stirs(index) { continue }
+            let room = geo.vec2(soon, soon)
+            space.near(space.held[index.to_u64()].low.sub(room), space.held[index.to_u64()].high.add(room), { item => if item != index && !(item < index && space.stirs(item)) && space.may_meet(index, item, soon) { pairs.push(pair_of(index, item)) } })
+        }
     }
     if pairs.len() > resting { pairs.sort() }
     let made: Vec<Contact> = Vec.with_capacity(pairs.len())
@@ -440,6 +436,20 @@ fn Space.find_contacts(mut space: Space, seconds: f32) {
         }
     }
     space.contacts = move made
+}
+
+fn pair_of(one: u32, other: u32) -> u64 { if one < other { one.to_u64() << 32 | other.to_u64() } else { other.to_u64() << 32 | one.to_u64() } }
+
+/// Whether it has weight and is awake.
+fn Space.stirs(space: Space, item: u32) -> bool { let at = space.held[item.to_u64()].mover.to_u64(); at != 0 && space.movers[at].light > 0.0 && !space.movers[at].asleep }
+
+fn Space.may_meet(space: Space, one: u32, other: u32, soon: f32) -> bool {
+    let (a, b) = (one.to_u64(), other.to_u64())
+    let (low, high, foot, head) = (space.held[a].low, space.held[a].high, space.held[b].low, space.held[b].high)
+    let far = soon * 1.01
+    if low.x > head.x + far || foot.x > high.x + far || low.y > head.y + far || foot.y > high.y + far { return false }
+    let (mine, theirs) = (space.held[a].kept, space.held[b].kept)
+    layers_meet(mine, theirs) && !(mine.ghost && theirs.ghost) && !space.joined(space.held[a].mover, space.held[b].mover)
 }
 
 /// Between bodies that both sleep or have no weight nothing changes.
