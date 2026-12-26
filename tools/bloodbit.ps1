@@ -1,5 +1,5 @@
 # The commands of bloodbit on Windows, in PowerShell:
-#   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and builds NRI (graphics) and SDL (window, input, loudspeaker)
+#   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and the ready C libraries NRI (graphics) and SDL (window, input, loudspeaker)
 #   tools\bloodbit.ps1 setup blood      gets only Blood and glslang, which is enough for `bit add` and the like: no C++ compiler
 #   tools\bloodbit.ps1 build cube       builds an example to dist
 #   tools\bloodbit.ps1 run cube         builds it and opens it
@@ -8,8 +8,10 @@
 #   tools\bloodbit.ps1 bit coins look   the command for agents, like tools/bit on Linux and macOS (see AGENTS.md)
 #   tools\bloodbit.ps1 bit web cube     makes the page of a game for browsers in dist\cube-web; Rust must be there: winget install Rustlang.Rustup
 #   tools\bloodbit.ps1 bit add fox.glb  brings an asset into the game, `bit search fox` looks for one (see docs/assets.md)
-# Install first: git, CMake 3.30, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
-#   winget install Git.Git Kitware.CMake LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
+#   tools\bloodbit.ps1 bit update      in a game: brings its engine to the newest version
+# Install first: git, LLVM 16 or newer, and the Visual Studio Build Tools with C++ and a Windows SDK:
+# (CMake 3.30 too when the C libraries have to be built here, see tools/ready.sh)
+#   winget install Git.Git LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
     [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check", "bit")][string]$Do,
     [Parameter(Position = 1)][string]$Name = "",
@@ -24,8 +26,6 @@ $from = $PWD
 $tools = Join-Path $root ".tools"
 $bloodVersion = "0.0.23"
 $glslangVersion = "16.7.0"
-$nriVersion = "v192"
-$sdlVersion = "release-3.4.20"
 
 function Stop-OnFailure([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 
@@ -45,47 +45,10 @@ function Set-Tools {
     $env:PATH = (($places | Where-Object { Test-Path -LiteralPath $_ }) + $env:PATH) -join ";"
 }
 
-function New-WorkFolder {
-    $folder = Join-Path ([IO.Path]::GetTempPath()) ("bloodbit-" + [guid]::NewGuid().ToString("N").Substring(0, 8))
-    New-Item -ItemType Directory -Path $folder | Out-Null
-    $folder
-}
-
-function Build-Nri {
-    $to = "$root\packages\gpu\vendor\nri"
-    if (Test-Path -LiteralPath "$to\lib\NRI.lib") { return }
-    $work = New-WorkFolder
-    git -c advice.detachedHead=false clone -q --depth 1 -b $nriVersion https://github.com/NVIDIA-RTX/NRI.git "$work\src"; Stop-OnFailure "fetching NRI"
-    $formats = "$work\src\Source\VK\SwapChainVK.hpp"
-    (Get-Content -Raw $formats).Replace("priority = 3;", "priority = 5;") | Set-Content -NoNewline $formats
-    cmake -S "$work\src" -B "$work\build" -DNRI_STATIC_LIBRARY=ON -DNRI_ENABLE_NVTX_SUPPORT=OFF -DNRI_ENABLE_NONE_SUPPORT=OFF -DNRI_ENABLE_WGPU_SUPPORT=OFF -DNRI_ENABLE_D3D11_SUPPORT=OFF -DNRI_ENABLE_D3D12_SUPPORT=OFF; Stop-OnFailure "cmake for NRI"
-    cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building NRI"
-    New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\Extensions" | Out-Null
-    Copy-Item "$work\src\Include\*.h" "$to\include"
-    Copy-Item "$work\src\Include\Extensions\*.h" "$to\include\Extensions"
-    Copy-Item "$work\src\LICENSE.txt" $to
-    Get-ChildItem -Recurse -Path "$work\src\_Bin", "$work\build" -Filter "NRI*.lib" | Copy-Item -Destination "$to\lib"
-}
-
-function Build-Sdl {
-    $to = "$root\packages\window\vendor\sdl"
-    if (Test-Path -LiteralPath "$to\lib\SDL3-static.lib") { return }
-    $work = New-WorkFolder
-    git -c advice.detachedHead=false clone -q --depth 1 -b $sdlVersion https://github.com/libsdl-org/SDL.git "$work\src"; Stop-OnFailure "fetching SDL"
-    $without = "GPU", "RENDER", "CAMERA", "HAPTIC", "SENSOR", "DIALOG", "OPENGL", "OPENGLES", "VULKAN" | ForEach-Object { "-DSDL_$_=OFF" }
-    cmake -S "$work\src" -B "$work\build" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF @without; Stop-OnFailure "cmake for SDL"
-    cmake --build "$work\build" --config Release --parallel; Stop-OnFailure "building SDL"
-    New-Item -ItemType Directory -Force -Path "$to\lib", "$to\include\SDL3" | Out-Null
-    Copy-Item "$work\src\include\SDL3\*.h" "$to\include\SDL3"
-    Copy-Item "$work\src\LICENSE.txt" $to
-    Copy-Item "$work\build\Release\SDL3-static.lib" "$to\lib"
-}
-
 function Install-All {
     New-Item -ItemType Directory -Force -Path $tools | Out-Null
     Set-Tools
-    $needed = if ($Name -eq "blood") { "git", "clang", "lld-link" } else { "git", "cmake", "clang", "lld-link" }
-    $missing = $needed | Where-Object { -not (Test-Command $_) }
+    $missing = "git", "clang", "lld-link" | Where-Object { -not (Test-Command $_) }
     if ($missing) { throw "Install first: $($missing -join ', '). The top of this script names the packages." }
     if (-not (Test-Command "blood")) {
         Get-Checked "https://raw.githubusercontent.com/anomalyco/blood/v$bloodVersion/tools/install/install.ps1" "68054b2c7d02595580bd62ad697130fba586b082cade2b52a941c9aac8bab69a" "$tools\install-blood.ps1"
@@ -99,8 +62,14 @@ function Install-All {
     }
     blood pkg fetch; Stop-OnFailure "fetching the packages of Blood"
     if ($Name -eq "blood") { return }
-    Build-Nri
-    Build-Sdl
+    Start-Script "ready.sh" @("parts") | Write-Host
+    if ($LASTEXITCODE -ne 0) {
+        if (-not (Test-Command "cmake")) { throw "There are no ready C libraries for this system. Install first, to build them: winget install Kitware.CMake" }
+        . "$PSScriptRoot\parts.ps1"
+        Build-Nri
+        Build-Sdl
+        Start-Script "ready.sh" @("mark"); Stop-OnFailure "marking the C libraries"
+    }
     Write-Host "Ready. Try: tools\bloodbit.ps1 run cube"
 }
 
@@ -119,17 +88,26 @@ function Build-Newer([string]$package, [string[]]$from, [string]$to) {
     try { blood build $package --release -o $to | Write-Host; Stop-OnFailure "building $package" } finally { Pop-Location }
 }
 
-function Start-Assets([string[]]$words) {
-    $reader = "$tools\reader\build\bloodbit-read.exe"
+function Get-Sh {
     $git = Split-Path -Parent (Get-Command git).Source
     while ($git -and -not (Test-Path -LiteralPath "$git\bin\sh.exe")) { $git = Split-Path -Parent $git }
     if (-not $git) { throw "The sh.exe of Git for Windows is missing. Install first: winget install Git.Git" }
+    "$git\bin\sh.exe"
+}
+
+function Start-Script([string]$script, [string[]]$words) {
+    $path = "$root\tools\$script".Replace("\", "/")
+    & (Get-Sh) $path @words
+}
+
+function Start-Assets([string[]]$words) {
+    $reader = "$tools\reader\build\bloodbit-read.exe"
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
     if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
     $env:BLOODBIT_HOME = $root
     $env:BLOODBIT_READER = $reader
     $env:BLOODBIT_GETTER = "$root\tools\reader.sh"
-    $env:BLOODBIT_SHELL = "$git\bin\sh.exe"
+    $env:BLOODBIT_SHELL = Get-Sh
     $env:BLOODBIT_LOOK = "$root\dist\look.exe"
     Push-Location $from
     try { & "$root\dist\bring.exe" @words } finally { Pop-Location }
@@ -137,11 +115,12 @@ function Start-Assets([string[]]$words) {
 
 function Start-Bit([string[]]$words) {
     if ($words.Count -gt 0 -and $words[0] -in "add", "search", "credits", "licences") { Start-Assets $words; return }
+    if ($words.Count -gt 0 -and $words[0] -eq "update") { Start-Script "update.sh" @($words | Select-Object -Skip 1); return }
     $bit = "$tools\bit.exe"
     $newest = Get-ChildItem -Recurse -File "$root\packages\bit" | Sort-Object LastWriteTime | Select-Object -Last 1
     if (-not (Test-Path -LiteralPath $bit) -or $newest.LastWriteTime -gt (Get-Item -LiteralPath $bit).LastWriteTime) {
         Push-Location $root
-        try { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } finally { Pop-Location }
+        try { Start-Script "ready.sh" @("bit"); if ($LASTEXITCODE -ne 0) { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } } finally { Pop-Location }
     }
     $inside = $words.Count -gt 0 -and $words[0] -in "how", "api", "sizes", "together", "site"
     $env:BLOODBIT_HERE = (Get-Location).Path

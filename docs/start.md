@@ -1,21 +1,20 @@
 # Get started
 
-You need `git`, `cmake`, `ninja`, a C++ compiler and `curl`; [`tools/setup.sh`](../tools/setup.sh) names the packages of your system. It gets Blood itself.
+You need `git`, `curl` and `clang` (on Ubuntu: `apt install git curl clang`). The setup gets the rest ready made: Blood, the shader compiler, and the two C libraries NRI and SDL. On Windows see [the page of the platforms](platforms.md).
 
 ```sh
 git clone https://github.com/anything-that-has-blood/bloodbit.git && cd bloodbit
-sh tools/setup.sh      # once
+sh tools/setup.sh      # once, about a minute
 sh tools/run.sh cube   # builds an example and opens it
 ```
 
-**On a Mac** you need macOS 15 or newer on Apple silicon, and [Homebrew](https://brew.sh). Do this first, then the three lines above:
+**On a Mac** you need macOS 15 or newer on Apple silicon. Do this first, then the three lines above:
 
 ```sh
-xcode-select --install     # the C++ compiler and git of Apple
-brew install cmake ninja   # for web pages also: brew install lld rust node
+xcode-select --install     # clang and git of Apple. For web pages also: brew install lld rust node
 ```
 
-The setup gets the rest: Blood, the shader compiler, and MoltenVK, which gives a Mac Vulkan. More in [the page of the platforms](platforms.md).
+There the setup also gets MoltenVK, which gives a Mac Vulkan. More in [the page of the platforms](platforms.md).
 
 Your own game, with bloodbit as a Git submodule. A third word such as `shooter` begins with [a small whole game](games.md#recipes):
 
@@ -23,6 +22,8 @@ Your own game, with bloodbit as a Git submodule. A third word such as `shooter` 
 sh tools/new.sh ../my-game
 cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 ```
+
+The game takes the newest [version](changes.md). Later `bloodbit/tools/bit update` brings it to the next one.
 
 | System | State |
 | --- | --- |

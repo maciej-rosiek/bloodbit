@@ -3,6 +3,7 @@
 set -e
 cd "$(dirname "$0")/.."
 . tools/env.sh
+sh tools/version.sh > /dev/null
 tools/bit api --check
 tools/bit sizes
 blood check

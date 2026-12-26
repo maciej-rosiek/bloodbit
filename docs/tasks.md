@@ -6,6 +6,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## Begin
 
 - **A new game** (start, project, template, hello world): `sh tools/new.sh ../my-game`, see [games.md](games.md), [cube](../examples/cube/cube.blood)
+- **A newer engine for my game** (update, upgrade, version, release notes, what changed, breaking changes): `bloodbit/tools/bit update`, see [changes.md](changes.md), [games.md](games.md#start)
 - **A whole small game to learn from** (sample, tutorial, complete, win, lose, round, restart): one file with keys, words, a shader, saves and tests, [coins](../examples/coins/coins.blood), [its tests](../examples/coins/coins_tests.blood)
 - **Work on the engine** (feature, repair, contribute, renderer): [engine.md](engine.md), what is planned: [roadmap.md](roadmap.md), what is only an idea: [ideas.md](ideas.md), how well new agents do: [newcomers.md](newcomers.md)
 - **A package of my own or of somebody else** (plugin, library, extension, addon): `tools/bit package new NAME`, see [packages.md](packages.md)

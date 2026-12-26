@@ -1,6 +1,6 @@
 #!/bin/sh
 # Makes a new game from the template: `sh tools/new.sh ../my-game`, or from a recipe: `sh tools/new.sh ../my-game shooter`.
-# BLOODBIT_FROM names another place to take bloodbit from.
+# The engine in it is the newest version. BLOODBIT_VERSION names another one, or a commit. BLOODBIT_FROM names another place to take bloodbit from, and then the newest commit there counts.
 set -e
 to="$1"
 kind="$2"
@@ -8,7 +8,18 @@ here=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "$to" ] && [ ! -e "$to" ] || { echo "Give the name of a new folder." >&2; exit 1; }
 [ -z "$kind" ] || [ -f "$here/recipes/$kind/$kind.blood" ] || { echo "No recipe $kind. There are:" $(ls "$here/recipes") >&2; exit 1; }
 from="${BLOODBIT_FROM:-https://github.com/anything-that-has-blood/bloodbit.git}"
-cp -r "$here/template" "$to"
+mkdir -p "$to"
+to=$(cd "$to" && pwd)
+git init -q "$to"
+git -C "$to" submodule add -q "$from" bloodbit
+version="$BLOODBIT_VERSION"
+[ -n "$version" ] || [ -n "$BLOODBIT_FROM" ] || version=$(git -C "$to/bloodbit" tag --list 'v[0-9]*' --sort=-version:refname | head -1)
+case "$version" in [0-9]*.*.*) version="v$version" ;; esac
+[ -z "$version" ] || git -C "$to/bloodbit" checkout -q "$version"
+# The template belongs to the engine that the game gets.
+here="$to/bloodbit"
+[ -z "$kind" ] || [ -f "$here/recipes/$kind/$kind.blood" ] || { echo "bloodbit $version has no recipe $kind." >&2; exit 1; }
+cp -r "$here/template/." "$to"
 if [ -n "$kind" ]; then
     rm "$to"/game/*
     for file in "$here/recipes/$kind"/*; do
@@ -26,8 +37,6 @@ if [ -n "$kind" ]; then
     done
 fi
 cd "$to"
-git init -q
-git submodule add -q "$from" bloodbit
 . bloodbit/tools/env.sh
 blood pkg lock
 git add -A

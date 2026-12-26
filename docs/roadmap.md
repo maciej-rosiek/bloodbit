@@ -23,7 +23,7 @@ The order of the work:
 
 1. "Made for agents", because it makes all other work faster.
 2. "Ready to take" ([#75](https://github.com/anything-that-has-blood/bloodbit/issues/75)).
-3. The core that much other work builds on: the form of exact places ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
+3. The core that much other work builds on: exact places as `f64`, as decided ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)), work on all threads ([#78](https://github.com/anything-that-has-blood/bloodbit/issues/78)), more content than memory ([#89](https://github.com/anything-that-has-blood/bloodbit/issues/89)).
 4. Phones, as far as they need no true phone: [#98](https://github.com/anything-that-has-blood/bloodbit/issues/98), [#92](https://github.com/anything-that-has-blood/bloodbit/issues/92), [#96](https://github.com/anything-that-has-blood/bloodbit/issues/96).
 5. The rest of the core, in the lists below and in the large goals. Time and difficulty are no reason to leave a large goal out.
 6. Optional packages and the large examples, when a game needs them. Terraforming ([#76](https://github.com/anything-that-has-blood/bloodbit/issues/76)) and vehicles ([#72](https://github.com/anything-that-has-blood/bloodbit/issues/72)) come first, because others build on them.
@@ -302,7 +302,7 @@ What a game such as Microsoft Flight Simulator needs when all other lists here a
 
 Core, because many games use them:
 
-- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form of a place is decided before the rest of 12 below, because everything that counts in metres builds on it.
+- **Exact places on a whole planet** ([#41](https://github.com/anything-that-has-blood/bloodbit/issues/41)): the form is decided: a place in the world is three `f64` (`geo.Place`), and all that is relative stays `f32`. A tile with an `f32` place in it was slower, and it lost 2.6 m in an hour of small steps. Open: to build it, before the rest of 12 below.
 - **Steering wheels, pedals, flight sticks and throttles** ([#104](https://github.com/anything-that-has-blood/bloodbit/issues/104)): several devices for one player, and force in the wheel. Only gamepads work today.
 - **A sky with true air** ([#105](https://github.com/anything-that-has-blood/bloodbit/issues/105)): colours from the height of the sun and the camera, far mountains that fade, clouds to fly through.
 - **Packed files from a server** ([#106](https://github.com/anything-that-has-blood/bloodbit/issues/106)): a store on the disk with a limit, and a journey without a network.

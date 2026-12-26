@@ -1,0 +1,41 @@
+/// `tools/bit api --against FOLDER`: which public names of an older bloodbit are gone, without a word in docs/changes.md.
+namespace bit
+
+/// A function, a type or a field with its type before it. A field of a struct in brackets is one too.
+fn public_names(things: [Thing]) -> Vec<str> {
+    let names: Vec<str> = []
+    for one in things {
+        names.push(one.name.clone())
+        for field in one.fields() { names.push("${one.name}.$field") }
+    }
+    names
+}
+
+fn names_gone(old: [Thing], new: [Thing], changes: str) -> Vec<str> {
+    let there: Set<str> = Set.new()
+    for name in public_names(new) { there.insert(name.clone()) }
+    let told: Set<str> = Set.new()
+    for part in changes.split("`") { told.insert(part[0..part.find("(") ?? part.len()].clone()) }
+    [name.clone() for name in public_names(old) if !there.contains(name) && !told.contains(name)]
+}
+
+fn api_against(folder: str) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let old: Vec<Thing> = []
+    let new: Vec<Thing> = []
+    for package in PACKAGES {
+        if is_folder("$folder/packages/$package") { for one in things_in("$folder/packages/$package")? { old.push(one.clone()) } }
+        for one in things_in("packages/$package")? { new.push(one.clone()) }
+    }
+    if old.len() == 0 { fail Trouble { message: "$folder has no bloodbit" } }
+    let gone = names_gone(old, new, text_of("docs/changes.md")?)
+    if gone.len() > 0 { fail Trouble { message: "These names are gone, and docs/changes.md says nothing of them. Each needs a line under \"Changed names\", such as - `Scene.old(...)` is `Scene.new(...)` now:\n${std.text.join(gone, "\n")}" } }
+    say("ok: docs/changes.md names every public name that is gone")
+    0
+}
+
+test "a name that goes away needs a line in the list of changes" {
+    let old = things_of("a", "a.blood", "pub fn Scene.sphere(a: u8) {}\npub fn Scene.box() {}\npub struct Lens { pub fit: f32 }\n")
+    let new = things_of("a", "a.blood", "pub fn Scene.round(a: u8) {}\npub fn Scene.box() {}\npub struct Lens { pub wide: f32 }\n")
+    assert names_gone(old, new, "") == ["Scene.sphere", "Lens.fit"].to_vec()
+    assert names_gone(old, new, "- `Scene.sphere(...)` is `Scene.round(...)` now\n- `Lens.fit` is `Lens.wide` now") == Vec.new()
+}

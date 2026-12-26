@@ -1,0 +1,81 @@
+name: ready
+
+# Builds NRI, SDL and `tools/bit` on each system and puts them into the release `ready`. A file that is there stays, because tools/ready.txt names its checksum.
+# `tools/release.sh` starts it for a version and writes the checksums into tools/ready.txt. After another change of the C libraries: `sh tools/ready.sh lines > tools/ready.txt`.
+on:
+  push:
+    branches: [main]
+    paths: ['tools/nri.sh', 'tools/sdl.sh', 'tools/parts.ps1', '.github/workflows/ready.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  READY: 'OFF'
+  # Blood compiles for the processor that it runs on, and players and agents have others.
+  BLOOD_CPU: x86-64
+
+jobs:
+  unix:
+    strategy:
+      matrix:
+        # An old Linux, because its files also work on newer ones: glibc 2.35.
+        runner: [ubuntu-22.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the packages of the system
+        if: runner.os == 'Linux'
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo tee /etc/apt/trusted.gpg.d/llvm.asc > /dev/null
+          echo "deb https://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm.list > /dev/null
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends clang-18 lld-18 ninja-build pkg-config \
+            libwayland-dev wayland-protocols libxkbcommon-dev libegl-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxtst-dev
+          echo /usr/lib/llvm-18/bin >> "$GITHUB_PATH"
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - run: sh tools/setup.sh
+      - run: tools/bit how a ball
+      - run: sh tools/ready.sh pack
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ready-${{ runner.os }}
+          path: dist/ready
+
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: tools\bloodbit.ps1 setup
+      - run: tools\bloodbit.ps1 bit how a ball
+      - run: sh tools/ready.sh pack
+        shell: bash
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ready-Windows
+          path: dist/ready
+
+  release:
+    needs: [unix, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: gh run download ${{ github.run_id }} --dir new
+      - name: Put the new files into the release
+        run: |
+          gh release view ready >/dev/null 2>&1 || gh release create ready --target "$GITHUB_SHA" --latest=false --title "Ready parts" \
+            --notes "The C libraries NRI and SDL with their licences, and the command \`tools/bit\`, for the setup of bloodbit, which gets them by itself. The name of a file has the key of its source (\`sh tools/ready.sh key parts\`); the checksums are in \`tools/ready.txt\`."
+          gh release view ready --json assets -q '.assets[].name' > there.txt
+          for file in new/*/*; do grep -qxF "$(basename "$file")" there.txt || gh release upload ready "$file"; done
+      - name: The lines for tools/ready.txt
+        run: sh tools/ready.sh lines | tee -a "$GITHUB_STEP_SUMMARY"

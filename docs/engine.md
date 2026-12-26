@@ -16,7 +16,10 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 
 ## Commands
 
-- `sh tools/setup.sh`: once, builds the two C libraries into `packages/*/vendor` (not in Git).
+- `sh tools/setup.sh`: once, gets the two C libraries into `packages/*/vendor` (not in Git). `READY=OFF sh tools/setup.sh` builds them. After a change of `tools/nri.sh`, `tools/sdl.sh` or `tools/parts.ps1` the CI builds new ready ones
+  (`ready.yml`); then `sh tools/ready.sh lines > tools/ready.txt` and commit it.
+- `sh tools/release.sh 0.2.0`: makes a version. First `VERSION` in `packages/bloodbit/parts.blood` gets the number, and "Next" in [changes.md](changes.md) becomes its heading; push that. The script waits for the CI, writes the checksums and pushes
+  the tag; `release.yml` makes a new game on three clean systems and then the release. `sh tools/update_test.sh` tries `tools/bit update`.
 - `sh tools/check.sh`: compiles all, runs the tests and the linter. About 25 seconds, and a minute after many changes. The tests are optimised (`blood test --release`): for one package `blood test --release coins`.
 - `tools/bit sizes`: no example may be longer than the same one in three.js (`compare/three`, [`docs/sizes.md`](sizes.md)). `tools/check.sh` runs it.
 - `sh tools/push.sh`: the only way to `main`: takes the work of others, checks, compares some pictures, and pushes when all is good.
@@ -57,6 +60,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 - A feature is done when agents can find it: a line in [api.md](api.md) or a page of its own in `docs`, and in both cases a line in
   [tasks.md](tasks.md) in the words of somebody who wants to make a game ("inventory", "checkpoint"), because `tools/bit how` answers from there. `tools/check.sh` fails for a public name
   that nothing explains, for a call in the documents that is not in the code, for a link to a missing file, and for an example or a page that [tasks.md](tasks.md) does not name.
+- **[changes.md](changes.md)**: a new thing for games gets a line under "Next", and a public name that goes away gets one with the old and the new name. `sh tools/version.sh names` finds those that you forgot.
 - `recipes` has small whole games that `tools/new.sh NAME KIND` copies. A change of the API that makes a game shorter changes them too. They stay small: one of each kind, and a technique alone goes into `examples`.
 - It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and a new example gets its line in [examples.md](examples.md).
 - **`examples/tarn` shows all that the engine can do.** When a feature is done (light, ray tracing, water, sound, physics, menus, anything that a game of blocks can use), add it to `tarn` in the same work,

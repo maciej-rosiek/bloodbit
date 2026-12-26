@@ -7,6 +7,7 @@
 | Find the part for a task | `bloodbit/tools/bit how WORDS` | `bloodbit\tools\bloodbit.ps1 bit how WORDS` |
 | Read one function, with its callers | `bloodbit/tools/bit code NAME` | `bloodbit\tools\bloodbit.ps1 bit code NAME` |
 | Look for faults | `bloodbit/tools/bit game check` | `bloodbit\tools\bloodbit.ps1 bit game check` |
+| Newer engine | `bloodbit/tools/bit update` | `bloodbit\tools\bloodbit.ps1 bit update` |
 | Finished game | `bloodbit/tools/bit pack game` | `bloodbit\tools\bloodbit.ps1 bit pack game` |
 | Web page | `bloodbit/tools/bit web game` | `bloodbit\tools\bloodbit.ps1 bit web game` |
 

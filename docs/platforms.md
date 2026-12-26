@@ -24,14 +24,15 @@ pages that a push changes, plays `cube` in Chrome, and puts them on [the site](h
 
 ## What each system needs
 
-**Linux.** glibc 2.27 or newer. `tools/setup.sh` names the packages. ARM: Blood has a build for it, bloodbit was not tried there.
+**Linux.** `git`, `curl` and `clang` 16 or newer. The ready C libraries and `tools/bit` are made on glibc 2.35 (Ubuntu 22.04) and work on newer ones; on an older or another system the setup builds them, and `tools/setup.sh` names the packages for it.
+Blood itself needs glibc 2.27. ARM: Blood has a build for it, bloodbit was not tried there.
 
-**Windows.** Windows 10 or 11 with a Vulkan 1.2 driver; the drivers of NVIDIA, AMD and Intel bring it. Blood calls its Windows
+**Windows.** Git, LLVM and the Visual Studio Build Tools; the top of `tools/bloodbit.ps1` has the line for `winget`. Windows 10 or 11 with a Vulkan 1.2 driver; the drivers of NVIDIA, AMD and Intel bring it. Blood calls its Windows
 support [experimental](https://github.com/anomalyco/blood/blob/v0.0.23/docs/targets.md). A finished game brings the C runtime of Microsoft.
 A processor without AVX2 needs a build with `BLOOD_CPU=x86-64`. The MSVC builds of lavapipe (25.3.6 to 26.3.3) crash in their own
 compiled shaders; `tools/software-vulkan.ps1` takes the MinGW build.
 
-**macOS.** macOS 15 on Apple silicon. First `xcode-select --install` and `brew install cmake ninja`, then `sh tools/setup.sh`. `tools/env.sh` takes the
+**macOS.** macOS 15 on Apple silicon. First `xcode-select --install`, then `sh tools/setup.sh`. `tools/env.sh` takes the
 SDK of the chosen Xcode; for another one set `SDKROOT`. Blood can compile for Intel, but does not test it, and neither do we. A finished game is an `.app`
 with MoltenVK inside. Without a certificate it is signed for the own computer only, so macOS asks other players before the first start: [signed programs](shipping.md). Khronos
 [does not develop MoltenVK any more](https://github.com/KhronosGroup/MoltenVK) and recommends KosmicKrisp for Apple silicon. It is a

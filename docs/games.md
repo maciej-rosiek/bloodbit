@@ -7,6 +7,9 @@ For a game that uses bloodbit. For work on bloodbit itself see [engine.md](engin
 `sh tools/new.sh ../my-game` in a checkout of bloodbit makes a game of its own: a Git repository with the engine as the submodule `bloodbit`. A game does not go into `examples`: those show the engine.
 `sh tools/new.sh ../my-game shooter` begins with a [recipe](#recipes) in place of an empty floor. After a fresh clone: `git submodule update --init && sh bloodbit/tools/setup.sh`. The other commands are in the `README.md` of the game.
 
+The game keeps the version of the engine that it has. `bloodbit/tools/bit update` brings it to the newest one: it shows [what is new](changes.md), names each changed call that the code of the game has with its line, and compiles the game.
+It changes nothing when `bloodbit` has changes of its own, and it says how to go back. `update 0.2.0` takes that version.
+
 ## Recipes
 
 Small whole games to begin with or to take parts from. Each has a start, a way to win and to lose, a new round, sounds from numbers, promises, tests and a page of notes. `tools/bit shooter look` shows one in a checkout of bloodbit.
