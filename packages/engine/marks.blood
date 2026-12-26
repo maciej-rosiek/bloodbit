@@ -1,0 +1,96 @@
+/// Styles inside of words. A style begins and ends with a letter that has no picture and no width, so words with styles break into lines like others.
+namespace engine
+
+/// From here on letters are marks. The begin of a colour has its red, green and blue in 4 bits each, its end is `END` further.
+const MARKS: u32 = 0xf8000
+const END: u32 = 0x1000
+const BOLD: u32 = 0xfa000
+
+/// How letters are written now. An end that comes first begins the style: lines from right to left have their marks the other way round.
+@derive(Copy) struct Pen { tint: Option<u32> = Option.None, bold: bool = false }
+
+fn Pen.meet(mut me: Pen, mark: u32) {
+    if mark >= BOLD { me.bold = !me.bold; return }
+    let tint = (mark - MARKS) % END
+    me.tint = if me.tint is .Some(old) && old == tint { Option.None } else { Option.Some(tint) }
+}
+
+/// The style at a place in the words.
+fn pen_at(letters: [u32], to: u64) -> Pen {
+    let pen = Pen {}
+    for i in 0..to { if letters[i] >= MARKS { pen.meet(letters[i]) } }
+    pen
+}
+
+fn tint_of(tint: u32, clear: f32) -> geo.Colour { geo.rgb((tint >> 8).to_f32() / 15.0, (tint >> 4 & 15).to_f32() / 15.0, (tint & 15).to_f32() / 15.0).with_a(clear) }
+
+/// The mark that `b` or `#fc4` stands for.
+fn mark_of(name: str) -> Option<u32> {
+    if name == "b" { return .Some(BOLD) }
+    if name.len() != 4 || !name.starts_with("#") { return .None }
+    let tint: u32 = 0
+    for at in 1..4u64 {
+        let one = name.byte(at)
+        let part = if one >= '0' && one <= '9' { one - 48 } else if one >= 'a' && one <= 'f' { one - 87 } else if one >= 'A' && one <= 'F' { one - 55 } else { return .None }
+        tint = tint << 4 | part.to_u32()
+    }
+    .Some(MARKS + tint)
+}
+
+/// `[b]` and `[#fc4]` begin a style, `[/]` ends the last one. One without an end stays as it was written.
+fn with_marks(words: str) -> str {
+    if !words.contains("[/]") { return words.clone() }
+    let made = ""
+    let open: Vec<u32> = []
+    let ends = words.split("[/]").len() - 1
+    let at: u64 = 0
+    while at < words.len() {
+        if words.byte(at) == '[' {
+            let rest = words[at..words.len()].clone()
+            if rest.starts_with("[/]") {
+                ends -= 1
+                if open.len() > 0 { let mark = open.pop() ?? BOLD; made.push(private_letter(if mark == BOLD { BOLD } else { mark + END })); at += 3; continue }
+            } else if rest.contains("]") {
+                let close = rest.find("]") ?? 0
+                if mark_of(rest[1..close].clone()) is .Some(mark) && open.len() < ends { open.push(mark); made.push(private_letter(mark)); at += close + 1; continue }
+            }
+        }
+        let next = at + 1
+        while next < words.len() && words.byte(next) >= 128 && words.byte(next) < 192 { next += 1 }
+        made.push(words[at..next])
+        at = next
+    }
+    made
+}
+
+fn without_marks(words: str) -> str {
+    let any = false
+    for letter in letters_of(words) { if letter >= MARKS { any = true } }
+    if !any { return words.clone() }
+    let made = ""
+    let at: u64 = 0
+    for letter in letters_of(words) {
+        let long: u64 = if letter < 0x80 { 1 } else if letter < 0x800 { 2 } else if letter < 0x10000 { 3 } else { 4 }
+        if letter < MARKS { made.push(words[at..at + long]) }
+        at += long
+    }
+    made
+}
+
+/// How many letters a label has, and how many of them it shows. -1 shows all.
+pub fn Engine.label_letters(e: Engine, node: u64) -> i32 { shown_letters(e.nodes[row(node)].words.text).len().to_i32() }
+pub fn Engine.label_set_shown(mut e: Engine, node: u64, count: i32) {
+    if e.nodes[row(node)].words.shown == count { return }
+    e.nodes[row(node)].words.shown = count
+    e.nodes[row(node)].canvas.stale = true
+}
+/// How many lines the words would have with the letters of this label.
+pub fn Engine.label_lines(mut e: Engine, node: u64, words: str, width: f32) -> u32 {
+    let font = e.font_of(node)
+    if font == 0 { return 1 }
+    e.break_lines(font, e.font_size_of(node), words, width, true).len().to_u32()
+}
+pub fn Engine.label_line_height(e: Engine, node: u64) -> f32 {
+    let font = e.font_of(node)
+    if font == 0 { 0.0 } else { e.line_height(font, e.font_size_of(node)) + e.number_of(node, "line_spacing").to_f32() }
+}

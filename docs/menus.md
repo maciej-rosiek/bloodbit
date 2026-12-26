@@ -38,6 +38,9 @@ changes `.Count(250.0)` (the first number in the words of a label), `.Fill(0.5)`
 After `menu.icon("coin", "assets/coin.png")` the words `"12 [coin]"` show the picture, in labels, buttons and hints. Give the names before the words that use them.
 `menu.icon_image` takes the picture from numbers.
 
+Styles inside a line: `"[b]bold[/] and [#fc4]gold[/]"`. The colour has one letter each for red, green and blue, as in CSS, and `[/]` ends the last style. Labels, buttons and hints know them.
+`menu.spell(label, 12)` shows only the first 12 letters, and `menu.count_letters(label)` says how many there are, for words that come one by one.
+
 Latin, Greek, Cyrillic, Hebrew and Arabic letters are always there. Arabic letters are joined, and lines run from right to left where they must. For Chinese, Japanese or
 Korean give a font: `menu.letters_from("assets/noto.ttf")` (TrueType). Such fonts have some megabytes; one with only the letters of the game has some kilobytes.
 A field in which the player writes shows Arabic letters unjoined and from left to right. Letters of India and Thailand, which change their shape in other ways, are not joined.

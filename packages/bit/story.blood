@@ -1,0 +1,50 @@
+/// `tools/bit story`: reads the stories of a game, goes all ways through them, and tells what is wrong.
+namespace bit
+
+/// All files with this ending in a folder and below it.
+fn files_with(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } {
+    let found: Vec<str> = []
+    for one in std.sys.Fs.list(folder) ?? [] {
+        let path = "$folder/${one.name}"
+        if one.name.ends_with(ending) { found.push(path) } else if !one.name.contains(".") { for inner in files_with(path, ending) { found.push(inner.clone()) } }
+    }
+    found.sort()
+    found
+}
+
+/// What stands in a story and what is wrong with it. The second one is false when something is.
+fn story_report(path: str, text: str) -> (str, bool) {
+    let book = story.read(path, text)
+    let faults = book.faults.clone()
+    let lines = book.lines()
+    let words: u64 = 0
+    for line in lines { words += line.words.split(" ").len() }
+    let ways = ""
+    if faults.len() == 0 {
+        let walk = book.walk(story.MOST_MOMENTS)
+        faults = walk.faults.clone()
+        ways = if walk.whole { ", all ways looked at (${walk.moments} moments)" } else { ". It has too many moments to look at all ways: ${walk.moments} were looked at" }
+    }
+    let about = "$path: ${book.scene_names().len()} scenes, ${lines.len()} lines and choices, $words words$ways"
+    let nameless = book.nameless()
+    if nameless.len() > 0 && nameless.len() < lines.len() { for one in nameless { faults.push(one.clone()) } }
+    if nameless.len() == lines.len() && lines.len() > 0 { about.push("\nNo line has an `#id`, so the story has one language") }
+    (if faults.len() == 0 { "$about\nok" } else { "$about\n${std.text.join(faults, "\n")}" }, faults.len() == 0)
+}
+
+fn stories(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    let paths: Vec<str> = []
+    if words.len() == 1 && words[0].ends_with(".talk") { paths.push(words[0].clone()) } else {
+        let work = Workshop.find()?
+        let folder = if words.len() == 0 { "." } else { (work.game_named(words[0]) ?? fail Trouble { message: "no game `${words[0]}`, and no file with the ending .talk" }).folder.clone() }
+        for path in files_with(folder, ".talk") { paths.push(path.clone()) }
+        if paths.len() == 0 { fail Trouble { message: "there is no story (a file with the ending .talk) in $folder" } }
+    }
+    let fine = true
+    for path in paths {
+        let (text, good) = story_report(path, std.sys.Fs.read_text(path) ?? fail Trouble { message: "cannot read $path" })
+        say(text)
+        fine = fine && good
+    }
+    if fine { 0 } else { 1 }
+}

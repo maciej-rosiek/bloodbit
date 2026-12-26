@@ -1,0 +1,127 @@
+/// Goes all ways through a story, and tells what nobody can reach.
+namespace story
+
+struct Nothing {}
+impl Known for Nothing {
+    fn fact(me: Nothing, name: str) -> Option<Value> { .None }
+    fn step(me: Nothing, quest: str) -> Option<i64> { .None }
+    fn seen(me: Nothing, scene: str) -> bool { false }
+}
+
+/// A moment of the story: where it is, what all facts are, which choices are gone, and which scenes were seen. What the game decides is not known.
+struct Stand { at: u64, facts: Vec<Option<Value>>, gone: Vec<u64>, seen: Vec<bool> }
+
+struct Seer { facts: Vec<str>, scenes: Vec<str>, stand: Stand }
+impl Known for Seer {
+    fn fact(me: Seer, name: str) -> Option<Value> { for i in 0..me.facts.len() { if me.facts[i] == name { return me.stand.facts[i].clone() } }; .None }
+    fn step(me: Seer, quest: str) -> Option<i64> { .None }
+    fn seen(me: Seer, scene: str) -> bool { for i in 0..me.scenes.len() { if me.scenes[i] == scene { return me.stand.seen[i] } }; false }
+}
+
+/// What the walk found. `whole` is false when the story has more moments than it looked at.
+pub struct Walk { pub faults: Vec<str> = [], pub moments: u64 = 0, pub whole: bool = true }
+
+pub const MOST_MOMENTS: u64 = 50000
+
+fn Stand.mark(me: Stand) -> str {
+    let mark = "${me.at}"
+    for one in me.facts { if one is .Some(value) { mark.push("|${value.shown()}") } else { mark.push("|?") } }
+    for one in me.gone { mark.push(",$one") }
+    for one in me.seen { mark.push(if one { "x" } else { "." }) }
+    mark
+}
+
+fn choice_number(at: u64, pick: u64) -> u64 { at * 64 + pick }
+
+pub fn Book.walk(me: Book, most: u64) -> Walk {
+    let found = Walk {}
+    let came: Vec<bool> = Vec.filled(me.deeds.len(), false)
+    let offered: Vec<u64> = []
+    let empty: Vec<u64> = []
+    let marks: std.Map<str, bool> = std.Map.new()
+    let first = Stand { at: 0, facts: [if one.given { Option<Value>.None } else { Option.Some(one.first.clone()) } for one in me.facts], gone: [], seen: Vec.filled(me.scenes.len(), false) }
+    let open: Vec<Stand> = []
+    for name in me.begins { let one = first.clone(); one.at = me.place(name) ?? continue; open.push(one) }
+    let names: Vec<str> = [one.name.clone() for one in me.facts]
+    let scenes = me.scene_names()
+    let next: u64 = 0
+    while next < open.len() {
+        if next >= most { found.whole = false; break }
+        let seer = Seer { facts: names.clone(), scenes: scenes.clone(), stand: open[next].clone() }
+        next += 1
+        let at = seer.stand.at
+        came[at] = true
+        let here: u64 = 0
+        for i in 0..me.scenes.len() { if me.scenes[i].at <= at { here = i } }
+        let after: Vec<u64> = []
+        match me.deeds[at].act {
+            .Say(_) | .Send(_, _) | .Task(_, _) => after.push(at + 1),
+            .Go(to) => after.push(to),
+            .End => for name in me.begins { after.push(me.place(name) ?? continue) },
+            .Set(name, steps) => {
+                let value = solve(steps, me, seer)
+                for i in 0..me.facts.len() { if me.facts[i].name == name { seer.stand.facts[i] = value.clone() } }
+                after.push(at + 1)
+            }
+            .Unless(steps, to) => {
+                let truth = solve(steps, me, seer)
+                if !(truth is .Some(.Truth(false))) { after.push(at + 1) }
+                if !(truth is .Some(.Truth(true))) { after.push(to) }
+            }
+            .Ask(picks, on) => {
+                let sure = false
+                for i in 0..picks.len() {
+                    let number = choice_number(at, i)
+                    if seer.stand.gone.contains(number) { continue }
+                    let truth: Option<Value> = if picks[i].when.len() == 0 { .Some(.Truth(true)) } else { solve(picks[i].when, me, seer) }
+                    if truth is .Some(.Truth(false)) { continue }
+                    if truth is .Some(_) { sure = true }
+                    if !offered.contains(number) { offered.push(number) }
+                    let one = seer.stand.clone()
+                    one.at = picks[i].to
+                    if picks[i].once { one.gone.push(number); one.gone.sort() }
+                    note(mut marks, mut open, one)
+                }
+                if !sure {
+                    if me.deeds[on].act is .End && !empty.contains(at) { empty.push(at) }
+                    after.push(on)
+                }
+            }
+        }
+        for to in after {
+            let one = seer.stand.clone()
+            one.at = to
+            if me.begins_at(to) { one.seen[here] = true }
+             note(mut marks, mut open, one)
+        }
+    }
+    found.moments = next
+    if !found.whole { return found }
+    let quiet: u32 = 0
+    for at in 0..me.deeds.len() {
+        let row = me.deeds[at].row
+        if me.deeds[at].act is .Ask(picks, _) && came[at] {
+            for i in 0..picks.len() { if !offered.contains(choice_number(at, i)) { found.faults.push("${me.file}:${picks[i].row}: nobody can ever get this choice, its condition is never true"); quiet = me.last_row_after(picks[i].to, came) } }
+        }
+        if came[at] || row <= quiet { continue }
+        if me.deeds[at].act is .Go(_) || me.deeds[at].act is .End { continue }
+        found.faults.push("${me.file}:$row: nobody can reach this")
+        quiet = std.num.max(row, me.last_row_after(at, came))
+    }
+    for at in empty { found.faults.push("${me.file}:${me.deeds[at].row}: here all choices can be gone, and nothing comes after them. A choice with `+` stays") }
+    found
+}
+
+fn note(mut marks: std.Map<str, bool>, mut open: Vec<Stand>, stand: Stand) {
+    let mark = stand.mark()
+    if marks.contains(mark) { return }
+    let _ = marks.insert(mark, true)
+    open.push(stand.clone())
+}
+
+/// The last line of a part that nobody reaches, so that it is told once.
+fn Book.last_row_after(me: Book, from_: u64, came: [bool]) -> u32 {
+    let row = me.deeds[std.num.max(from_, 1) - 1].row
+    for at in from_..me.deeds.len() { if came[at] { break }; row = std.num.max(row, me.deeds[at].row) }
+    row
+}

@@ -1,0 +1,195 @@
+/// A story while it is played.
+namespace story
+
+/// What a story remembers between two talks. `app.save("story", talk.memory)` keeps it.
+@derive(Eq, bind.Pack, papers.Kept) pub struct Memory {
+    facts: std.Map<str, Value> = std.Map.new()
+    quests: std.Map<str, str> = std.Map.new()
+    /// Choices that were taken and do not come back, scenes that began, and lines that the player read.
+    gone: Vec<str> = []
+    seen: Vec<str> = []
+    read: Vec<str> = []
+}
+
+/// A choice that the player has now.
+pub struct Choice { pub words: str, pub key: str, number: u64 }
+
+/// What stands there now.
+pub enum Moment { Nothing, Said(Line), Choices(Vec<Choice>) }
+
+pub struct Talk {
+    pub book: Book = Book {}
+    pub memory: Memory = Memory {}
+    pub now: Moment = Moment.Nothing
+    /// The name of the line that is said now, for the files of languages, and whether the player read it before.
+    pub key: str = ""
+    pub known: bool = false
+    /// What `send` told the game: a name, and the words after it.
+    pub sent: Vec<(str, str)> = []
+    /// A wrong use by the game.
+    pub faults: Vec<str> = []
+    at: u64 = 0
+}
+
+impl Known for Talk {
+    fn fact(me: Talk, name: str) -> Option<Value> {
+        if me.memory.facts.lookup_str(name) is .Some(value) { return .Some(value.clone()) }
+        for one in me.book.facts { if one.name == name { return .Some(one.first.clone()) } }
+        .None
+    }
+    fn step(me: Talk, quest: str) -> Option<i64> {
+        let step = me.memory.quests.lookup_str(quest) ?? return .Some(-1)
+        .Some((me.book.quests[me.book.quest(quest) ?? return .Some(-1)].step(step) ?? return .Some(-1)).to_i64())
+    }
+    fn seen(me: Talk, scene: str) -> bool { me.memory.seen.contains(scene) }
+}
+
+pub fn Talk.new(move book: Book) -> Talk { Talk { book: move book } }
+
+fn Talk.fault(mut me: Talk, words: str) { if !me.faults.contains(words) { me.faults.push(words.clone()) } }
+
+/// Goes to a scene, and to its first line. False when there is none of this name.
+pub fn Talk.begin(mut me: Talk, scene: str) -> bool {
+    let at = me.book.place(scene) ?? {
+        me.fault("${me.book.file}: no scene `$scene`${meant(scene, me.book.scene_names())}")
+        return false
+    }
+    if !me.book.begins.contains(scene) { me.fault("${me.book.file}: the game begins `$scene`, so the line `begins` at the top must have it. The check goes from there") }
+    me.at = at
+    me.run()
+    true
+}
+
+pub fn Talk.busy(me: Talk) -> bool { !(me.now is .Nothing) }
+
+/// The next line, after one was said.
+pub fn Talk.next(mut me: Talk) { if me.now is .Said(_) { me.at += 1; me.run() } }
+
+/// Takes one of the choices, from 0. False when there is none of this number.
+pub fn Talk.choose(mut me: Talk, index: u64) -> bool {
+    let number = if me.now is .Choices(all) { if index < all.len() { all[index].number } else { return false } } else { return false }
+    let to = me.at
+    if me.book.deeds[me.at].act is .Ask(picks, _) {
+        to = picks[number].to
+        if picks[number].once { me.memory.gone.push(me.pick_name(picks[number].line)) }
+    }
+    if me.book.begins_at(to) { me.leave() }
+    me.at = to
+    me.run()
+    true
+}
+
+pub fn Talk.stop(mut me: Talk) { me.now = .Nothing }
+
+fn Talk.pick_name(me: Talk, line: Line) -> str { "${me.book.scene_of(me.at)}:${if line.id == "" { line.words } else { line.id }}" }
+
+/// A scene counts as seen when the story goes out of it.
+fn Talk.leave(mut me: Talk) { let scene = me.book.scene_of(me.at); if !me.memory.seen.contains(scene) { me.memory.seen.push(scene) } }
+
+const LONGEST_RUN: u32 = 10000
+
+/// Does all up to the next line or choice.
+fn Talk.run(mut me: Talk) {
+    for _ in 0..LONGEST_RUN {
+        let known: Vec<(str, Value)> = []
+        let next = me.at + 1
+        match me.book.deeds[me.at].act {
+            .Say(line) => {
+                me.key = me.book.key(me.at, line)
+                let name = me.pick_name(line)
+                me.known = me.memory.read.contains(name)
+                if !me.known { me.memory.read.push(name) }
+                me.now = .Said(line.clone())
+                return
+            }
+            .Ask(picks, on) => {
+                let all: Vec<Choice> = []
+                for i in 0..picks.len() {
+                    if picks[i].once && me.memory.gone.contains(me.pick_name(picks[i].line)) { continue }
+                    if picks[i].when.len() > 0 && !(solve(picks[i].when, me.book, me) is .Some(.Truth(true))) { continue }
+                    all.push(Choice { words: picks[i].line.words.clone(), key: me.book.key(me.at, picks[i].line), number: i })
+                }
+                if all.len() > 0 { me.now = .Choices(move all); return }
+                next = on
+            }
+            .Go(to) => next = to,
+            .Unless(steps, to) => if !(solve(steps, me.book, me) is .Some(.Truth(true))) { next = to },
+            .Set(name, steps) => if solve(steps, me.book, me) is .Some(value) { known.push((name.clone(), value)) },
+            .Send(name, words) => me.sent.push((name.clone(), words.clone())),
+            .Task(quest, step) => { let _ = me.memory.quests.insert(quest.clone(), step.clone()) }
+            .End => { me.leave(); me.now = .Nothing; return }
+        }
+        for (name, value) in known { let _ = me.memory.facts.insert(name.clone(), value.clone()) }
+        if me.book.begins_at(next) { me.leave() }
+        me.at = next
+    }
+    me.fault("${me.book.file}:${me.book.deeds[me.at].row}: the story runs in a circle here, without a line or a choice")
+    me.now = .Nothing
+}
+
+/// Whether the story sent this since the game asked the last time: `if talk.took("open_gate") { ... }`.
+pub fn Talk.took(mut me: Talk, name: str) -> bool {
+    for i in 0..me.sent.len() { if me.sent[i].0 == name { let _ = me.sent.remove(i) ?? (name.clone(), ""); return true } }
+    false
+}
+
+/// The value of a fact, for the game and for words with `{coins}`.
+pub fn Talk.value(mut me: Talk, name: str) -> Value {
+    Known.fact(me, name) ?? { let names = me.book.all_names(); me.fault("${me.book.file}: there is no `$name`${meant(name, names)}"); Value.Number(0.0) }
+}
+pub fn Talk.number(mut me: Talk, name: str) -> f64 { if me.value(name) is .Number(number) { number } else { me.fault("${me.book.file}: `$name` is no number"); 0.0 } }
+pub fn Talk.truth(mut me: Talk, name: str) -> bool { if me.value(name) is .Truth(yes) { yes } else { me.fault("${me.book.file}: `$name` is not true or false"); false } }
+
+/// The game changes a fact, which must be `given` in the story: `talk.put("coins", .Number(3.0))`.
+pub fn Talk.put(mut me: Talk, name: str, value: Value) {
+    let names = me.book.all_names()
+    for one in me.book.facts {
+        if one.name != name { continue }
+        if !one.given { me.fault("${me.book.file}:${one.line}: the game changes `$name`, so the story must say `given $name` and not `let $name`") }
+        if one.first.kind() != value.kind() { me.fault("${me.book.file}:${one.line}: `$name` is ${one.first.kind().name()}, and the game gives ${value.kind().name()}"); return }
+        let _ = me.memory.facts.insert(name.clone(), value.clone())
+        return
+    }
+    me.fault("${me.book.file}: there is no `$name`${meant(name, names)}")
+}
+
+/// The step of a quest, empty before its first one, `done` at its end.
+pub fn Talk.step(me: Talk, quest: str) -> str { (me.memory.quests.lookup_str(quest) ?? return "").clone() }
+
+/// The game goes on in a quest: `talk.go_on("ring", "find")`.
+pub fn Talk.go_on(mut me: Talk, quest: str, step: str) {
+    let known = me.book.quest(quest) ?? { let names = me.book.all_names(); me.fault("${me.book.file}: there is no quest `$quest`${meant(quest, names)}"); return }
+    if me.book.quests[known].step(step) is .None { let names = me.book.quests[known].step_names(); me.fault("${me.book.file}: the quest `$quest` has no step `$step`${meant(step, names)}"); return }
+    let _ = me.memory.quests.insert(quest.clone(), step.clone())
+}
+
+/// The quests that began and are not done: the name, the title, and what to do now.
+pub fn Talk.open_quests(me: Talk) -> Vec<(str, str, str)> {
+    let made: Vec<(str, str, str)> = []
+    for quest in me.book.quests {
+        let now = me.step(quest.name)
+        for step in quest.steps { if step.0 == now { made.push((quest.name.clone(), quest.title.clone(), step.1.clone())) } }
+    }
+    made
+}
+
+/// Words with the values in them: `{coins}`.
+pub fn Talk.values(me: Talk) -> Vec<(str, str)> { [(one.name.clone(), (Known.fact(me, one.name) ?? one.first).shown()) for one in me.book.facts] }
+
+/// Words without the signs that a list has.
+fn plain(words: str) -> str { let made = words.clone(); for sign in [",", "[", "]", "{", "}", "(", ")"] { made = made.replace(sign, "") }; made }
+
+/// What `tools/bit GAME value talk` shows and `expect talk.ring = find` asks: what is said now, the choices, the facts and the quests.
+impl std.Show for Talk {
+    fn show(me: Talk, mut out: str) {
+        out.push("Talk { scene: ${if me.busy() { me.book.scene_of(me.at) } else { "none" }}")
+        match me.now {
+            .Said(line) => out.push(", who: ${if line.who == "" { "nobody" } else { plain(line.who) }}, words: ${plain(line.words)}"),
+            .Choices(all) => out.push(", choices: [${std.text.join([plain(one.words) for one in all], ", ")}]"),
+            .Nothing => {}
+        }
+        for (name, value) in me.values() { out.push(", $name: ${plain(value)}") }
+        for quest in me.book.quests { let step = me.step(quest.name); out.push(", ${quest.name}: ${if step == "" { "none" } else { step }}") }
+        out.push(" }")
+    }
+}

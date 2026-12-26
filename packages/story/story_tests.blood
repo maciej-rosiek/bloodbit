@@ -1,0 +1,129 @@
+namespace story
+
+const GATE: str = r#"
+# The gate of the town.
+given coins = 3
+let brave = false
+begins gate, inside
+people Guard, Smith
+
+quest ring "The lost ring"
+    ask: Ask the smith
+    find: Look in the yard
+
+== gate
+Guard (sleepy): Halt! Who goes there? #halt voice
+* A friend. #friend
+    Guard: Friends have a word.
+    set brave = true
+    -> gate
+* if coins >= 2: Take two coins. -> inside #pay
+    send open_gate slowly
+    quest ring ask
++ Nobody. #nobody
+The wind blows.
+
+== inside
+if ring is ask and brave:
+    Smith: My ring is gone.
+else if seen gate:
+    Smith: You came by the gate.
+    if seen inside:
+        Smith: And you were here.
+else:
+    : Smith: nobody is here.
+"#
+
+fn said(talk: Talk) -> str { match talk.now { .Said(line) => "${line.who}|${line.words}", .Choices(all) => std.text.join([one.words.clone() for one in all], "/"), .Nothing => "" } }
+
+test "a talk with choices, a condition, a quest and words for the game" {
+    let book = read("gate.talk", GATE)
+    assert book.faults == []
+    let talk = Talk.new(move book)
+    talk.put("coins", .Number(1.0))
+    assert talk.begin("gate") && said(talk) == "Guard|Halt! Who goes there?" && talk.key == "gate.halt"
+    if talk.now is .Said(line) { assert line.mood == "sleepy" && line.voiced }
+    talk.next()
+    assert said(talk) == "A friend./Nobody."
+    assert talk.choose(0) && said(talk) == "Guard|Friends have a word."
+    talk.next()
+    assert talk.known
+    talk.put("coins", .Number(5.0))
+    talk.next()
+    assert said(talk) == "Take two coins./Nobody."
+    assert talk.choose(0) && said(talk) == "Smith|My ring is gone."
+    assert talk.took("open_gate") && !talk.took("open_gate") && talk.step("ring") == "ask" && talk.open_quests()[0].2 == "Ask the smith"
+    talk.next()
+    assert !talk.busy() && talk.faults == []
+}
+
+test "a line that nobody says keeps its colon, and the else comes when nothing else does" {
+    let talk = Talk.new(read("gate.talk", GATE))
+    let _ = talk.begin("inside")
+    assert said(talk) == "|Smith: nobody is here."
+}
+
+test "what a story remembers goes through bytes" {
+    let talk = Talk.new(read("gate.talk", GATE))
+    let _ = talk.begin("gate")
+    talk.next()
+    let _ = talk.choose(0)
+    let bytes: Vec<u8> = []
+    bind.Pack.pack<Memory>(talk.memory, mut bytes.items)
+    let cursor = bind.reader(bytes)?
+    assert bind.Pack.unpack<Memory>(bytes, mut cursor)? == talk.memory
+}
+
+fn faults_of(text: str) -> str { let book = read("a.talk", text); let all = book.faults.clone(); for one in book.walk(MOST_MOMENTS).faults { all.push(one.clone()) }; std.text.join(all, "\n") }
+
+test "the walk finds the choice that nobody gets, the lines that nobody reaches, and the end without a choice" {
+    assert faults_of(GATE) == ""
+    let found = faults_of("let coins = 3\n== a\n* if coins > 5: Buy it.\n    Ann: Thanks.\n    Ann: Bye.\n+ Go. -> b\nAnn: Never.\n== b\nAnn: Hello.\n* Yes.\n    -> b\n== c\nAnn: Nobody comes here.")
+    assert found == "a.talk:3: nobody can ever get this choice, its condition is never true\na.talk:7: nobody can reach this\na.talk:13: nobody can reach this\na.talk:10: here all choices can be gone, and nothing comes after them. A choice with `+` stays"
+}
+
+test "a fact that counts for ever ends the walk, and it says so" {
+    let walk = read("a.talk", "let n = 0\n== a\nset n = n + 1\nAnn: Again?\n+ Yes. -> a").walk(1000)
+    assert !walk.whole && walk.faults == []
+}
+
+test "mistakes have a line and the likely name" {
+    for (text, wanted) in [
+        ("== a\n-> abd\n== abc\nAnn: x", "a.talk:2: no scene `abd`: did you mean `abc`?"),
+        ("let coins = 1\n== a\nif coin > 2:\n    Ann: x", "a.talk:3: there is no `coin`: did you mean `coins`?"),
+        ("let coins = 1\n== a\nset coins = true", "a.talk:3: this gives true or false, but it must be a number"),
+        ("let coins = 1\n== a\nif coins and true:\n    Ann: x", "`and` stands between a number and true or false"),
+        ("quest ring \"Ring\"\n    ask: Ask\n== a\nquest ring asj", "the quest `ring` has no step `asj`: did you mean `ask`?"),
+        ("== a\nGuard: x\nGuard: y\nGaurd: z", "a.talk:4: `Gaurd` says only this: did you mean `Guard`?"),
+        ("== a\nAnn: x\n    Ann: y", "a.talk:3: this line stands too far in"),
+        ("begins a, x\n== a\nAnn: x", "`begins`: no scene `x`"),
+        ("== a\nAnn: x\n== a\nAnn: y", "a.talk:3: there is a scene `a` already, in line 1"),
+        ("== a\nif true\n    Ann: x", "a condition ends with `:`"),
+    ] {
+        if !faults_of(text).contains(wanted) { assert faults_of(text) == wanted }
+    }
+}
+
+test "wrong use by the game is told, and a circle ends" {
+    let talk = Talk.new(read("a.talk", "let coins = 1\n== a\n-> b\n== b\n-> a"))
+    assert !talk.begin("c") && talk.begin("a") && !talk.busy()
+    talk.put("coins", .Number(2.0))
+    assert talk.faults.len() == 3 && talk.faults[1].contains("circle") && talk.faults[2].contains("given coins")
+}
+
+test "broken stories do not end the program" {
+    let chance: u64 = 88172645463325252
+    for _ in 0..3000 {
+        let bytes = std.bytes.of_str(GATE)
+        for _ in 0..4 {
+            chance = chance ^ chance << 13
+            chance = chance ^ chance >> 7
+            chance = chance ^ chance << 17
+            bytes[chance % bytes.len()] = std.bytes.of_str(" \n\"#:*(-=a")[(chance >> 40) % 10]
+        }
+        let book = read("a.talk", std.text.from_utf8(bytes) ?? "")
+        assert book.walk(300).moments <= 300
+        let talk = Talk.new(move book)
+        if talk.begin("gate") { for _ in 0..20 { if talk.now is .Choices(_) { let _ = talk.choose(0) } else { talk.next() } } }
+    }
+}

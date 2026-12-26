@@ -1,0 +1,269 @@
+/// The text of a story becomes deeds. What stands further in belongs to the line above it.
+namespace story
+
+struct Row { number: u32, deep: u64, text: str }
+
+struct Reader { book: Book = Book {}, rows: Vec<Row> = [], at: u64 = 0, jumps: Vec<(u64, str, u32)> = [] }
+
+pub fn read(file: str, text: str) -> Book {
+    let me = Reader { book: Book { file: file.clone() } }
+    let number: u32 = 0
+    for line in text.replace("\t", "    ").replace("\r", "").split("\n") {
+        number += 1
+        let deep: u64 = 0
+        while deep < line.len() && line.byte(deep) == ' ' { deep += 1 }
+        let words = line.trim().clone()
+        if words == "" || words.starts_with("# ") || words == "#" { continue }
+        me.rows.push(Row { number, deep, text: words })
+    }
+    me.head()
+    for one in me.rows { if one.deep == 0 && one.text.starts_with("== ") { me.book.scenes.push(Scene { name: one.text[3..one.text.len()].trim().clone(), at: 0, row: one.number }) } }
+    if me.book.scenes.len() == 0 { me.fault(1, "there is no scene: `== name` begins one") }
+    let count: u64 = 0
+    while me.at < me.rows.len() {
+        me.at += 1
+        let name = me.book.scenes[count].name.clone()
+        for i in 0..count { if me.book.scenes[i].name == name { me.fault(me.book.scenes[count].row, "there is a scene `$name` already, in line ${me.book.scenes[i].row}") } }
+        me.book.scenes[count].at = me.book.deeds.len()
+        me.block(0)
+        me.put(me.book.scenes[count].row, .End)
+        count += 1
+    }
+    me.join()
+    let names = me.book.scene_names()
+    if me.book.begins.len() == 0 && names.len() > 0 { me.book.begins.push(names[0].clone()) }
+    for name in me.book.begins { if !names.contains(name) { me.fault(1, "`begins`: no scene `$name`${meant(name, names)}") } }
+    me.book.begins.retain({ (one: str) -> bool => names.contains(one) })
+    me.strangers()
+    me.book
+}
+
+fn Reader.fault(mut me: Reader, row: u32, words: str) { me.book.faults.push("${me.book.file}:$row: $words") }
+
+fn Reader.put(mut me: Reader, row: u32, move act: Act) -> u64 { me.book.deeds.push(Deed { row, act }); me.book.deeds.len() - 1 }
+
+/// The rest of a line after its first word, `.None` when it begins with another one.
+fn after(text: str, word: str) -> Option<str> { if text.starts_with("$word ") { .Some(text[word.len() + 1..text.len()].trim().clone()) } else { .None } }
+
+/// What stands before the first scene: facts, quests, people.
+fn Reader.head(mut me: Reader) {
+    while me.at < me.rows.len() {
+        let row = me.rows[me.at].clone()
+        if row.text.starts_with("== ") && row.deep == 0 { return }
+        me.at += 1
+        if after(row.text, "let") is .Some(rest) { me.fact(row.number, rest, false) }
+        else if after(row.text, "given") is .Some(rest) { me.fact(row.number, rest, true) }
+        else if after(row.text, "people") is .Some(rest) { for one in rest.split(",") { me.book.people.push(one.trim().clone()) } }
+        else if after(row.text, "begins") is .Some(rest) { for one in rest.split(",") { me.book.begins.push(one.trim().clone()) } }
+        else if after(row.text, "quest") is .Some(rest) { me.quest(row, rest) }
+        else { me.fault(row.number, "before the first scene stand only `let`, `given`, `quest`, `people` and `begins`. `== name` begins a scene") }
+    }
+}
+
+fn Reader.fact(mut me: Reader, row: u32, rest: str, given: bool) {
+    let parts = rest.split("=")
+    let name = parts[0].trim().clone()
+    if parts.len() != 2 || !is_name(name) { me.fault(row, "this must be a name and its first value, such as `let coins = 3`"); return }
+    if me.book.all_names().contains(name) { me.fault(row, "there is a `$name` already"); return }
+    let first: Option<Value> = try { let (steps, _) = read_sum(parts[1], Book {})?; solve(steps, Book {}, Nothing {}) } catch { Wrong { what } => { me.fault(row, what); Option<Value>.None } }
+    if first is .Some(value) { me.book.facts.push(Fact { name, first: value.clone(), given, line: row }) }
+}
+
+fn is_name(name: str) -> bool {
+    if name == "" || name.byte(0) >= '0' && name.byte(0) <= '9' || ["and", "or", "not", "true", "false", "seen", "is", "reached", "end", "done"].to_vec().contains(name) { return false }
+    for one in std.bytes.of_str(name) { if !is_letter(one) || one == '.' { return false } }
+    true
+}
+
+fn Reader.quest(mut me: Reader, row: Row, rest: str) {
+    let parts = rest.split("\"")
+    let name = parts[0].trim().clone()
+    if parts.len() != 3 || !is_name(name) { me.fault(row.number, "this must be `quest name \"The title\"`"); return }
+    if me.book.all_names().contains(name) { me.fault(row.number, "there is a `$name` already"); return }
+    let made = Quest { name, title: parts[1].clone(), steps: [], line: row.number }
+    while me.at < me.rows.len() && me.rows[me.at].deep > row.deep {
+        let one = me.rows[me.at].clone()
+        me.at += 1
+        let cut = one.text.find(":") ?? { me.fault(one.number, "a step of a quest is `name: what to do`"); continue }
+        let step = one.text[0..cut].clone()
+        if !is_name(step) || made.step(step) is .Some(_) { me.fault(one.number, "`$step` cannot be the name of a step, or is there already"); continue }
+        made.steps.push((step, one.text[cut + 1..one.text.len()].trim().clone()))
+    }
+    if made.steps.len() == 0 { me.fault(row.number, "the quest `${made.name}` has no steps") }
+    me.book.quests.push(made)
+}
+
+/// The lines at one depth, with all that stands further in.
+fn Reader.block(mut me: Reader, deep: u64) {
+    while me.at < me.rows.len() {
+        let row = me.rows[me.at].clone()
+        if row.deep < deep || row.deep == 0 && row.text.starts_with("== ") { return }
+        if row.deep > deep { me.fault(row.number, "this line stands too far in: nothing above it takes it"); me.at += 1; continue }
+        if is_pick(row.text) { me.ask(deep); continue }
+        me.at += 1
+        if after(row.text, "->") is .Some(goal) { me.jump(row.number, goal) }
+        else if after(row.text, "if") is .Some(_) { me.branch(row) }
+        else if row.text == "else:" || after(row.text, "else") is .Some(_) { me.fault(row.number, "there is no `if` right before this `else`"); me.skip(deep) }
+        else if after(row.text, "set") is .Some(rest) { me.set(row.number, rest) }
+        else if after(row.text, "send") is .Some(rest) {
+            let cut = rest.find(" ") ?? rest.len()
+            let _ = me.put(row.number, .Send(rest[0..cut].clone(), rest[cut..rest.len()].trim().clone()))
+        }
+        else if after(row.text, "quest") is .Some(rest) { me.task(row.number, rest) }
+        else { let line = me.line(row.number, row.text); let _ = me.put(row.number, .Say(line)) }
+    }
+}
+
+fn Reader.skip(mut me: Reader, deep: u64) { while me.at < me.rows.len() && me.rows[me.at].deep > deep { me.at += 1 } }
+
+/// What stands further in than the line before.
+fn Reader.inside(mut me: Reader, deep: u64) { if me.at < me.rows.len() && me.rows[me.at].deep > deep { me.block(me.rows[me.at].deep) } }
+
+fn is_pick(text: str) -> bool { text.starts_with("* ") || text.starts_with("+ ") }
+
+fn Reader.jump(mut me: Reader, row: u32, goal: str) { let at = me.put(row, .Go(0)); me.jumps.push((at, goal.clone(), row)) }
+
+/// `Guard (smiles): words #id voice`.
+fn Reader.line(mut me: Reader, row: u32, text: str) -> Line {
+    let made = Line {}
+    let words = text.clone()
+    let marked = " $words".split(" #")
+    if marked.len() > 1 {
+        let last = marked[marked.len() - 1].split(" ")
+        if last.len() == 1 || last.len() == 2 && last[1] == "voice" {
+            if is_name(last[0]) { made.id = last[0].clone(); made.voiced = last.len() == 2; words = words[0..words.len() - marked[marked.len() - 1].len() - 1].trim().clone() }
+        }
+    }
+    if words.starts_with(": ") { made.words = words[2..words.len()].clone(); return made }
+    if words.contains(": ") {
+        let cut = words.find(": ") ?? 0
+        let who = words[0..cut].clone()
+        let mood = ""
+        if who.ends_with(")") && who.contains(" (") { let open = who.find(" (") ?? 0; mood = who[open + 2..who.len() - 1].clone(); who = who[0..open].clone() }
+        let speaks = cut <= 40 && !who.contains(",") && !who.contains(".") && !who.contains("!") && !who.contains("?") && !who.contains("\"") && !who.contains("[")
+        if speaks { made.who = who; made.mood = mood; words = words[cut + 2..words.len()].trim().clone() }
+    }
+    made.words = words
+    if made.words == "" { me.fault(row, "nothing is said here") }
+    made
+}
+
+fn Reader.sum(mut me: Reader, row: u32, text: str, wanted: Option<Kind>) -> Vec<Step> {
+    try {
+        let (steps, kind) = read_sum(text, me.book)?
+        if wanted is .Some(one) { if kind != one { me.fault(row, "this gives ${kind.name()}, but it must be ${one.name()}") } }
+        steps
+    } catch { Wrong { what } => { me.fault(row, what); [.Put(.Truth(true))] } }
+}
+
+/// All choices that stand one after another.
+fn Reader.ask(mut me: Reader, deep: u64) {
+    let first = me.rows[me.at].number
+    let at = me.put(first, .Ask([], 0))
+    let picks: Vec<Pick> = []
+    let ends: Vec<u64> = []
+    while me.at < me.rows.len() && me.rows[me.at].deep == deep && is_pick(me.rows[me.at].text) {
+        let row = me.rows[me.at].clone()
+        me.at += 1
+        let text = row.text[2..row.text.len()].trim().clone()
+        let when: Vec<Step> = []
+        if after(text, "if") is .Some(rest) {
+            if rest.contains(": ") { let cut = rest.find(": ") ?? 0; when = me.sum(row.number, rest[0..cut], .Some(.Truth)); text = rest[cut + 2..rest.len()].trim().clone() }
+            else { me.fault(row.number, "after the condition of a choice comes `: ` and its words") }
+        }
+        let goal = ""
+        if " $text".contains(" -> ") { let cut = " $text".find(" -> ") ?? 0; goal = text[cut + 3..text.len()].trim().clone(); text = text[0..cut].trim().clone() }
+        // The `#id` can stand after the scene too.
+        if goal.contains(" #") { let cut = goal.find(" #") ?? 0; text.push(goal[cut..goal.len()]); goal = goal[0..cut].trim().clone() }
+        // A choice is said by the player, so `Name: words` in it are all words.
+        let line = me.line(row.number, ": $text")
+        picks.push(Pick { line, once: row.text.starts_with("*"), when, to: me.book.deeds.len(), row: row.number })
+        me.inside(deep)
+        if goal != "" { me.jump(row.number, goal) } else { ends.push(me.put(row.number, .Go(0))) }
+    }
+    let on = me.book.deeds.len()
+    for end in ends { me.book.deeds[end].act = .Go(on) }
+    me.book.deeds[at].act = .Ask(picks, on)
+}
+
+fn Reader.branch(mut me: Reader, first: Row) {
+    let ends: Vec<u64> = []
+    let row = first.clone()
+    let last = false
+    while true {
+        let head = if last { "" } else { (after(row.text, "if") ?? after(row.text, "else if") ?? "").clone() }
+        let gate = me.book.deeds.len()
+        if !last {
+            if !head.ends_with(":") { me.fault(row.number, "a condition ends with `:`") }
+            let steps = me.sum(row.number, if head.ends_with(":") { head[0..head.len() - 1].clone() } else { head.clone() }, .Some(.Truth))
+            gate = me.put(row.number, .Unless(steps, 0))
+        }
+        if me.at >= me.rows.len() || me.rows[me.at].deep <= first.deep { me.fault(row.number, "nothing stands further in below this line") }
+        me.inside(first.deep)
+        let more = !last && me.at < me.rows.len() && me.rows[me.at].deep == first.deep && (me.rows[me.at].text == "else:" || after(me.rows[me.at].text, "else if") is .Some(_))
+        if more { ends.push(me.put(row.number, .Go(0))) }
+        if !last {
+            let on = me.book.deeds.len()
+            let act = std.mem.replace(mut me.book.deeds[gate].act, .End)
+            me.book.deeds[gate].act = if move act is .Unless(steps, _) { Act.Unless(steps, on) } else { Act.End }
+        }
+        if !more { break }
+        row = me.rows[me.at].clone()
+        last = row.text == "else:"
+        me.at += 1
+    }
+    let on = me.book.deeds.len()
+    for end in ends { me.book.deeds[end].act = .Go(on) }
+}
+
+fn Reader.set(mut me: Reader, row: u32, rest: str) {
+    let cut = rest.find("=") ?? { me.fault(row, "this must be `set coins = coins + 1`"); return }
+    let name = rest[0..cut].trim().clone()
+    let kind: Option<Kind> = .None
+    for one in me.book.facts { if one.name == name { kind = .Some(one.first.kind()) } }
+    if kind is .None { me.fault(row, "there is no `$name`${meant(name, me.book.all_names())}. `let $name = 0` at the top makes it"); return }
+    let steps = me.sum(row, rest[cut + 1..rest.len()].clone(), kind)
+    let _ = me.put(row, .Set(name, steps))
+}
+
+fn Reader.task(mut me: Reader, row: u32, rest: str) {
+    let words = rest.split(" ")
+    let names: Vec<str> = [one.name.clone() for one in me.book.quests]
+    let at = me.book.quest(words[0]) ?? { me.fault(row, "there is no quest `${words[0]}`${meant(words[0], names)}"); return }
+    if words.len() != 2 || me.book.quests[at].step(words[1]) is .None {
+        let step = if words.len() > 1 { words[1].clone() } else { "" }
+        me.fault(row, "the quest `${words[0]}` has no step `$step`${meant(step, me.book.quests[at].step_names())}")
+        return
+    }
+    let _ = me.put(row, .Task(words[0].clone(), words[1].clone()))
+}
+
+/// Now all scenes have their places.
+fn Reader.join(mut me: Reader) {
+    for (at, goal, row) in std.mem.take(mut me.jumps) {
+        if goal == "end" { me.book.deeds[at].act = .End; continue }
+        if me.book.place(goal) is .Some(to) { me.book.deeds[at].act = .Go(to) } else { me.fault(row, "no scene `$goal`${meant(goal, me.book.scene_names())}"); me.book.deeds[at].act = .End }
+    }
+}
+
+/// People that the list does not have. Without a list: a name that is said once and is nearly another one.
+fn Reader.strangers(mut me: Reader) {
+    let known: Vec<(str, u32)> = []
+    let said: Vec<(str, u32)> = []
+    for deed in me.book.deeds { if deed.act is .Say(line) { if line.who != "" { said.push((line.who.clone(), deed.row)) } } }
+    for (who, _) in said {
+        let found = false
+        for i in 0..known.len() { if known[i].0 == who { known[i].1 += 1; found = true } }
+        if !found { known.push((who.clone(), 1)) }
+    }
+    let people = me.book.people.clone()
+    for (who, row) in said {
+        if people.len() > 0 { if !people.contains(who) { me.fault(row, "`$who` is not in the list `people`${meant(who, people)}. Words that nobody says and that have a `: ` begin with `: `") }; continue }
+        let often: Vec<str> = []
+        let count: u32 = 0
+        for (other, times) in known { if other == who { count = times } else if times > 1 { often.push(other.clone()) } }
+        let near = papers.near_name(who, often)
+        if count == 1 && near != "" && near.len() > 3 { me.fault(row, "`$who` says only this: did you mean `$near`? A line `people` with all names ends this question") }
+    }
+    if people.len() == 0 { me.book.people = [one.0.clone() for one in known] }
+}

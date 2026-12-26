@@ -17,6 +17,8 @@ struct Languages {
     wanted: str = ""
     changed: bool = false
     told: Vec<Told> = []
+    /// Words that stand in other files, with their names there.
+    others: std.Map<str, str> = std.Map.new()
 }
 
 /// The names of the words that the engine itself shows.
@@ -171,11 +173,18 @@ pub fn App.word(mut app: App, name: str, values: Vec<(str, str)> = []) -> str {
     }
 }
 
+/// Words that stand in a file of their own, for example the lines of a story: their names, and the words in the first language. `app.word` finds them,
+/// and `check words` asks for them in the other languages.
+pub fn App.other_words(mut app: App, words: Vec<(str, str)>) { for (name, text) in words { let _ = app.languages.others.insert(name.clone(), text.clone()) } }
+
+/// Puts values into words, as `app.word` does: `app.fill("{found} {found:coin|coins}", [("found", "3")])`.
+pub fn App.fill(app: App, words: str, values: Vec<(str, str)>) -> str { filled(if app.languages.tongues.all.len() == 0 { "en" } else { app.languages.tongues.all[0].name }, words, values) }
+
 /// The words in the language of the player, else in the first language.
 fn App.word_or(app: App, name: str, values: Vec<(str, str)>) -> Option<str> {
     let all = app.languages.tongues.all
-    if all.len() == 0 { return .None }
-    for i in [app.languages.now, 0] { if all[i].words.lookup(name) is .Some(text) { return .Some(filled(all[i].name, text, values)) } }
+    for i in [app.languages.now, 0] { if i >= all.len() { break }; if all[i].words.lookup(name) is .Some(text) { return .Some(filled(all[i].name, text, values)) } }
+    if app.languages.others.lookup(name) is .Some(text) { return .Some(filled(if all.len() == 0 { "en" } else { all[0].name }, text, values)) }
     .None
 }
 
@@ -242,16 +251,17 @@ pub fn App.missing_words(app: App) -> Vec<(str, str)> {
     if all.len() == 0 { return faults }
     let names: Vec<str> = []
     for tongue in all { for name in tongue.words.keys() { if !names.contains(name) { names.push(name.clone()) } } }
+    if all.len() > 1 { for name in app.languages.others.keys() { if !names.contains(name) { names.push(name.clone()) } } }
     if all.len() > 1 { for name in app.words_of_engine() { if !names.contains(name) { names.push(name.clone()) } } }
     names.sort()
     for tongue in all {
         for name in names {
             let text = tongue.words.lookup(name) ?? {
-                let own = OF_PAUSE.to_vec().contains(name) || OF_REPORTS.to_vec().contains(name) || OF_SETTINGS.to_vec().contains(name) || name.starts_with("award.")
+                let own = OF_PAUSE.to_vec().contains(name) || OF_REPORTS.to_vec().contains(name) || OF_SETTINGS.to_vec().contains(name) || name.starts_with("award.") || app.languages.others.contains(name)
                 if !own || main_part(tongue.name) != "en" { faults.push((tongue.name.clone(), "`$name` has no words")) }
                 continue
             }
-            let first = if all[0].words.lookup(name) is .Some(first) { first.clone() } else { text.clone() }
+            let first = (all[0].words.lookup(name) ?? app.languages.others.lookup(name) ?? text).clone()
             let theirs: Vec<str> = [one.0.clone() for one in places_in(first)]
             let ours: Vec<str> = [one.0.clone() for one in places_in(text)]
             for one in theirs { if !ours.contains(one) { faults.push((tongue.name.clone(), "`$name` has no place for {$one}")) } }

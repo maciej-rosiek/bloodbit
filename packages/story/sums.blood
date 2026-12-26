@@ -1,0 +1,186 @@
+/// Conditions and sums in a story: `coins >= 2 and not brave`, `ring is find`, `seen gate`.
+namespace story
+
+enum Step { Put(Value), Fact(str), Is(str, str), Reached(str, str), Seen(str), Not, Minus, Two(str) }
+
+@derive(Copy, Eq, std.Show) enum Kind { Number, Truth, Word }
+
+fn Kind.name(me: Kind) -> str { match me { .Number => "a number", .Truth => "true or false", .Word => "a text" } }
+fn Value.kind(me: Value) -> Kind { match me { .Number(_) => .Number, .Truth(_) => .Truth, .Word(_) => .Word } }
+
+pub fn Value.shown(me: Value) -> str {
+    match me {
+        .Number(number) => if number == std.f64.round(number) && std.f64.abs(number) < 1.0e15 { "${number.to_i64()}" } else { "$number" },
+        .Truth(yes) => "$yes",
+        .Word(word) => word.clone(),
+    }
+}
+
+const SIGNS: [str; 14] = ["==", "!=", "<=", ">=", "<", ">", "+", "-", "*", "/", "(", ")", "and", "or"]
+
+/// A condition in words, signs and texts.
+fn pieces(text: str) -> Vec<str> {
+    let made: Vec<str> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let one = text.byte(at)
+        if one == ' ' { at += 1; continue }
+        let end = at + 1
+        if one == '"' {
+            while end < text.len() && text.byte(end) != '"' { end += 1 }
+            end = std.num.min(end + 1, text.len())
+        } else if is_letter(one) {
+            while end < text.len() && is_letter(text.byte(end)) { end += 1 }
+        } else {
+            for sign in SIGNS { if sign.len() == 2 && text[at..text.len()].starts_with(sign) { end = at + 2 } }
+            while end < text.len() && text.byte(end) >= 128 { end += 1 }
+        }
+        made.push(text[at..end].clone())
+        at = end
+    }
+    made
+}
+
+fn is_letter(one: u8) -> bool { one >= 'a' && one <= 'z' || one >= 'A' && one <= 'Z' || one >= '0' && one <= '9' || one == '_' || one == '.' }
+
+/// What stands wrong in a condition.
+@derive(std.Show) struct Wrong { what: str }
+
+struct Sum { words: Vec<str>, at: u64 = 0, steps: Vec<Step> = [] }
+
+fn Sum.next(me: Sum) -> str { if me.at < me.words.len() { me.words[me.at].clone() } else { "" } }
+fn Sum.took(mut me: Sum, word: str) -> bool { if me.next() != word { return false }; me.at += 1; true }
+
+fn weight(sign: str) -> u32 { match sign { "or" => 1, "and" => 2, "==" | "!=" | "<" | ">" | "<=" | ">=" => 4, "+" | "-" => 5, "*" | "/" => 6, _ => 0 } }
+
+fn Sum.level(mut me: Sum, book: Book, least: u32) -> Kind fails { Wrong } {
+    let kind = me.one(book)?
+    while true {
+        let sign = me.next()
+        let heavy = weight(sign)
+        if heavy == 0 || heavy < least { return kind }
+        me.at += 1
+        let other = me.level(book, heavy + 1)?
+        kind = joined(sign, kind, other)?
+        me.steps.push(.Two(sign))
+    }
+    kind
+}
+
+fn joined(sign: str, one: Kind, other: Kind) -> Kind fails { Wrong } {
+    let wanted: Kind = match weight(sign) { 1 | 2 => .Truth, 4 => if sign == "==" || sign == "!=" { one } else { .Number }, _ => .Number }
+    if one != wanted || other != wanted { fail Wrong { what: "`$sign` stands between ${one.name()} and ${other.name()}" } }
+    if weight(sign) <= 4 { .Truth } else { .Number }
+}
+
+fn Sum.one(mut me: Sum, book: Book) -> Kind fails { Wrong } {
+    let word = me.next()
+    if word == "" { fail Wrong { what: "the condition ends too early" } }
+    me.at += 1
+    if word == "(" {
+        let kind = me.level(book, 1)?
+        if !me.took(")") { fail Wrong { what: "a `)` is missing" } }
+        return kind
+    }
+    if word == "not" {
+        let kind = me.level(book, 3)?
+        if kind != .Truth { fail Wrong { what: "`not` stands before ${kind.name()}" } }
+        me.steps.push(.Not)
+        return .Truth
+    }
+    if word == "-" {
+        let kind = me.one(book)?
+        if kind != .Number { fail Wrong { what: "`-` stands before ${kind.name()}" } }
+        me.steps.push(.Minus)
+        return .Number
+    }
+    if word == "true" || word == "false" { me.steps.push(.Put(.Truth(word == "true"))); return .Truth }
+    if word.starts_with("\"") {
+        if word.len() < 2 || !word.ends_with("\"") { fail Wrong { what: "a text does not end" } }
+        me.steps.push(.Put(.Word(word[1..word.len() - 1].clone())))
+        return .Word
+    }
+    if word.byte(0) >= '0' && word.byte(0) <= '9' { me.steps.push(.Put(.Number(std.num.parse_f64(word) ?? fail Wrong { what: "`$word` is no number" }))); return .Number }
+    if word == "seen" {
+        let scene = me.next()
+        me.at += 1
+        if !book.scene_names().contains(scene) { fail Wrong { what: "no scene `$scene`${meant(scene, book.scene_names())}" } }
+        me.steps.push(.Seen(scene))
+        return .Truth
+    }
+    if book.quest(word) is .Some(at) {
+        let how = me.next()
+        let step = if me.at + 1 < me.words.len() { me.words[me.at + 1].clone() } else { "" }
+        me.at += 2
+        if how != "is" && how != "reached" { fail Wrong { what: "after the quest `$word` comes `is STEP` or `reached STEP`" } }
+        if book.quests[at].step(step) is .None { fail Wrong { what: "the quest `$word` has no step `$step`${meant(step, book.quests[at].step_names())}" } }
+        me.steps.push(if how == "is" { Step.Is(word, step) } else { Step.Reached(word, step) })
+        return .Truth
+    }
+    for fact in book.facts { if fact.name == word { me.steps.push(.Fact(word)); return fact.first.kind() } }
+    fail Wrong { what: "there is no `$word`${meant(word, book.all_names())}. `let $word = 0` at the top makes it" }
+}
+
+fn Quest.step_names(me: Quest) -> Vec<str> { let names: Vec<str> = [one.0.clone() for one in me.steps]; names.push("done"); names }
+
+fn Book.all_names(me: Book) -> Vec<str> { let names: Vec<str> = [one.name.clone() for one in me.facts]; for one in me.quests { names.push(one.name.clone()) }; names }
+
+fn meant(name: str, names: Vec<str>) -> str { let near = papers.near_name(name, names); if near == "" { "" } else { ": did you mean `$near`?" } }
+
+fn read_sum(text: str, book: Book) -> (Vec<Step>, Kind) fails { Wrong } {
+    let sum = Sum { words: pieces(text) }
+    let kind = sum.level(book, 1)?
+    if sum.at < sum.words.len() { fail Wrong { what: "`${sum.next()}` stands where nothing can stand" } }
+    (std.mem.take(mut sum.steps), kind)
+}
+
+/// What is known while a story is played. A check knows less than a game: then a value is `.None`.
+trait Known {
+    fn fact(me: Self, name: str) -> Option<Value>
+    fn step(me: Self, quest: str) -> Option<i64>
+    fn seen(me: Self, scene: str) -> bool
+}
+
+/// `.None` when it depends on something that is not known.
+fn solve<K: Known>(steps: [Step], book: Book, known: K) -> Option<Value> {
+    let stack: Vec<Option<Value>> = []
+    for step in steps {
+        match step {
+            .Put(value) => stack.push(.Some(value.clone())),
+            .Fact(name) => stack.push(known.fact(name)),
+            .Seen(scene) => stack.push(.Some(.Truth(known.seen(scene)))),
+            .Is(quest, step) => stack.push(book.at_step(known.step(quest), quest, step, true)),
+            .Reached(quest, step) => stack.push(book.at_step(known.step(quest), quest, step, false)),
+            .Not => { let one = stack.pop() ?? .None; stack.push(if one is .Some(.Truth(yes)) { Option.Some(Value.Truth(!yes)) } else { Option<Value>.None }) }
+            .Minus => { let one = stack.pop() ?? .None; stack.push(if one is .Some(.Number(number)) { Option.Some(Value.Number(-number)) } else { Option<Value>.None }) }
+            .Two(sign) => { let other = stack.pop() ?? .None; let one = stack.pop() ?? .None; stack.push(two(sign, one, other)) }
+        }
+    }
+    stack.pop() ?? .None
+}
+
+fn Book.at_step(me: Book, now: Option<i64>, quest: str, step: str, exact: bool) -> Option<Value> {
+    let wanted = (me.quests[me.quest(quest) ?? 0].step(step) ?? 0).to_i64()
+    let there = now ?? return .None
+    .Some(.Truth(if exact { there == wanted } else { there >= wanted }))
+}
+
+fn two(sign: str, one: Option<Value>, other: Option<Value>) -> Option<Value> {
+    if sign == "and" || sign == "or" {
+        // One side can be enough.
+        let ends = sign == "or"
+        for side in [one.clone(), other.clone()] { if side is .Some(.Truth(yes)) { if yes == ends { return .Some(.Truth(ends)) } } }
+        if one is .None || other is .None { return .None }
+        return .Some(.Truth(!ends))
+    }
+    let a = (one ?? return .None).clone()
+    let b = (other ?? return .None).clone()
+    if sign == "==" { return .Some(.Truth(a == b)) }
+    if sign == "!=" { return .Some(.Truth(a != b)) }
+    let (x, y) = (if a is .Number(number) { number } else { 0.0 }, if b is .Number(number) { number } else { 0.0 })
+    .Some(match sign {
+        "<" => .Truth(x < y), ">" => .Truth(x > y), "<=" => .Truth(x <= y), ">=" => .Truth(x >= y),
+        "+" => .Number(x + y), "-" => .Number(x - y), "*" => .Number(x * y),
+        _ => .Number(if y == 0.0 { 0.0 } else { x / y }),
+    })
+}

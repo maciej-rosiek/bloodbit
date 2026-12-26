@@ -1,0 +1,118 @@
+/// A story as it was read: its scenes as one list of deeds.
+namespace story
+
+@derive(Eq, std.Show, bind.Pack, papers.Kept) pub enum Value { Number(f64), Truth(bool), Word(str) }
+
+/// A name with its first value. The game changes one that is `given`.
+pub struct Fact { pub name: str, pub first: Value, pub given: bool, line: u32 }
+
+/// Something to do, in steps. Each quest has the step `done` at its end.
+pub struct Quest { pub name: str, pub title: str, pub steps: Vec<(str, str)>, line: u32 }
+
+/// What somebody says, or a choice. Without a `who` nobody says it. `id` is the name for the files of languages.
+@derive(Eq, std.Show) pub struct Line { pub who: str = "", pub mood: str = "", pub words: str = "", pub id: str = "", pub voiced: bool = false }
+
+struct Pick { line: Line, once: bool, when: Vec<Step>, to: u64, row: u32 }
+
+enum Act {
+    Say(Line)
+    /// The choices, and where the story goes on when none is left.
+    Ask(Vec<Pick>, u64)
+    Go(u64)
+    Unless(Vec<Step>, u64)
+    Set(str, Vec<Step>)
+    Send(str, str)
+    Task(str, str)
+    End
+}
+
+struct Deed { row: u32, act: Act }
+
+struct Scene { name: str, at: u64, row: u32 }
+
+pub struct Book {
+    pub file: str = ""
+    /// The mistakes, each with the file and the line.
+    pub faults: Vec<str> = []
+    pub facts: Vec<Fact> = []
+    pub quests: Vec<Quest> = []
+    pub people: Vec<str> = []
+    /// The scenes that the game begins.
+    pub begins: Vec<str> = []
+    scenes: Vec<Scene> = []
+    deeds: Vec<Deed> = []
+}
+
+/// `tools/bit` shows the file of a story and not all of its lines.
+impl std.Show for Book { fn show(me: Book, mut out: str) { out.push("Book { file: ${me.file} }") } }
+
+pub fn Book.scene_names(me: Book) -> Vec<str> { [one.name.clone() for one in me.scenes] }
+
+fn Book.place(me: Book, scene: str) -> Option<u64> { for one in me.scenes { if one.name == scene { return .Some(one.at) } }; .None }
+
+fn Book.quest(me: Book, name: str) -> Option<u64> { for i in 0..me.quests.len() { if me.quests[i].name == name { return .Some(i) } }; .None }
+
+/// Which step of a quest it is, from 0; the last one is `done`.
+fn Quest.step(me: Quest, name: str) -> Option<u64> {
+    for i in 0..me.steps.len() { if me.steps[i].0 == name { return .Some(i) } }
+    if name == "done" { .Some(me.steps.len()) } else { .None }
+}
+
+/// The scene that a deed belongs to.
+fn Book.scene_of(me: Book, at: u64) -> str {
+    let found = ""
+    for one in me.scenes { if one.at <= at { found = one.name.clone() } }
+    found
+}
+
+fn Book.begins_at(me: Book, at: u64) -> bool { for one in me.scenes { if one.at == at { return true } }; false }
+
+/// The name of a line in the files of languages, empty when it has no `#id`.
+fn Book.key(me: Book, at: u64, line: Line) -> str { if line.id == "" { "" } else { "${me.scene_of(at)}.${line.id}" } }
+
+/// All words that another language needs, with their names: the lines and choices with an `#id`, the quests, and the people whose name is one word.
+pub fn Book.words(me: Book) -> Vec<(str, str)> {
+    let made: Vec<(str, str)> = []
+    for at in 0..me.deeds.len() {
+        match me.deeds[at].act {
+            .Say(line) => if line.id != "" { made.push((me.key(at, line), line.words.clone())) },
+            .Ask(picks, _) => for pick in picks { if pick.line.id != "" { made.push((me.key(at, pick.line), pick.line.words.clone())) } },
+            _ => {}
+        }
+    }
+    for quest in me.quests {
+        made.push(("quest.${quest.name}", quest.title.clone()))
+        for step in quest.steps { made.push(("quest.${quest.name}_${step.0}", step.1.clone())) }
+    }
+    for who in me.people { if is_name(who) { made.push(("people.$who", who.clone())) } }
+    made
+}
+
+/// All lines that somebody says.
+pub fn Book.lines(me: Book) -> Vec<Line> {
+    let made: Vec<Line> = []
+    for deed in me.deeds { match deed.act { .Say(line) => made.push(line.clone()), .Ask(picks, _) => for pick in picks { made.push(pick.line.clone()) }, _ => {} } }
+    made
+}
+
+/// The lines without an `#id`, which no other language can have.
+pub fn Book.nameless(me: Book) -> Vec<str> {
+    let made: Vec<str> = []
+    for deed in me.deeds {
+        match deed.act {
+            .Say(line) => if line.id == "" { made.push("${me.file}:${deed.row}: this line has no `#id`, so no other language can have it") },
+            .Ask(picks, _) => for pick in picks { if pick.line.id == "" { made.push("${me.file}:${pick.row}: this choice has no `#id`, so no other language can have it") } },
+            _ => {}
+        }
+    }
+    made
+}
+
+/// The lines with a voice: the name in the files of languages, and the path of the sound without its ending. `#halt voice` in the scene `gate` of `assets/town.talk` is `assets/voices/gate.halt`.
+pub fn Book.voices(me: Book) -> Vec<(str, str)> {
+    let folder = ""
+    for part in me.file.split("/") { if !part.ends_with(".talk") { folder.push("$part/") } }
+    let made: Vec<(str, str)> = []
+    for at in 0..me.deeds.len() { if me.deeds[at].act is .Say(line) { if line.voiced { let key = me.key(at, line); made.push((key.clone(), "${folder}voices/$key")) } } }
+    made
+}

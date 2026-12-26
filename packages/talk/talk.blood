@@ -1,0 +1,208 @@
+/// Shows a story of the package `story` on the window. In `start`: `let talk = talk.open(mut app, "gate")` reads `assets/gate.talk`. In `turn`: `me.talk.turn(mut app)`.
+namespace talk
+
+/// Somebody who talks: the colour of the name, and a picture beside the words, also one for a mood.
+struct Person { name: str, colour: u32, picture: str, mood: str, shown: bloodbit.Control = bloodbit.Control {} }
+
+pub struct Talk {
+    pub story: story.Talk = story.Talk {}
+    /// Letters in a second. 0 shows a line at once.
+    pub pace: f32 = 45.0
+    /// How wide the box is, and how many lines of words it holds.
+    pub width: f32 = 620.0
+    pub rows: u32 = 3
+    /// The next line comes by itself.
+    pub alone: bool = false
+    /// What was said and chosen, for the list.
+    pub past: Vec<(str, str)> = []
+    people: Vec<Person> = []
+    voices: std.Map<str, bloodbit.Sound> = std.Map.new()
+    voice: Option<bloodbit.Voice> = Option.None
+    hurried: bool = false
+    box: bloodbit.Control = bloodbit.Control {}
+    who: bloodbit.Control = bloodbit.Control {}
+    words: bloodbit.Control = bloodbit.Control {}
+    buttons: bloodbit.Control = bloodbit.Control {}
+    next: bloodbit.Control = bloodbit.Control {}
+    auto: bloodbit.Control = bloodbit.Control {}
+    hurry: bloodbit.Control = bloodbit.Control {}
+    back: bloodbit.Control = bloodbit.Control {}
+    options: bloodbit.Control = bloodbit.Control {}
+    choices: Vec<bloodbit.Control> = []
+    list: bloodbit.Control = bloodbit.Control {}
+    close: bloodbit.Control = bloodbit.Control {}
+    /// How many letters stand there, how many there are, and how long all of them stand.
+    letters: f32 = 0.0
+    all: f32 = 0.0
+    waited: f32 = 0.0
+}
+
+const OWN: [(str, str); 5] = [("talk.next", "Go on"), ("talk.auto", "By itself"), ("talk.hurry", "Skip"), ("talk.past", "Before"), ("talk.close", "Close")]
+/// So many moments of a story the box looks at in a start. `tools/bit story` looks at more.
+const MOMENTS: u64 = 2000
+
+/// Reads a story in `start`, and tells its mistakes in `app.faults`.
+pub fn open(mut app: bloodbit.App, name: str) -> Talk {
+    let path = if name.contains(".") { name.clone() } else { "assets/$name.talk" }
+    let made = Talk {}
+    let bytes = app.bytes(path) ?? return made
+    let text = std.text.from_utf8(bytes) ?? ""
+    let book = story.read(path, text)
+    for fault in book.faults { tell(mut app, fault) }
+    if book.faults.len() == 0 { for fault in book.walk(MOMENTS).faults { tell(mut app, fault) } }
+    let words: Vec<(str, str)> = [(one.0.clone(), one.1.clone()) for one in OWN]
+    for one in book.words() { words.push(one.clone()) }
+    app.other_words(words)
+    for (key, voice) in book.voices() { let _ = made.voices.insert(key.clone(), app.sound("$voice.ogg")) }
+    made.story = story.Talk.new(move book)
+    made
+}
+
+fn tell(mut app: bloodbit.App, fault: str) { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+
+/// How somebody looks in the box, in `start`: `talk.person("Guard", 0xffcc44, "assets/guard.png")`. With a `mood` the picture is only for `Guard (angry): ...`.
+pub fn Talk.person(mut me: Talk, name: str, colour: u32 = 0xffffff, picture: str = "", mood: str = "") {
+    if !me.story.book.people.contains(name) && me.story.book.file != "" { me.story.faults.push("${me.story.book.file}: nobody called `$name` says something") }
+    me.people.push(Person { name: name.clone(), colour, picture: picture.clone(), mood: mood.clone() })
+}
+
+/// Begins a scene of the story: `me.talk.begin(mut app, "gate")`.
+pub fn Talk.begin(mut me: Talk, mut app: bloodbit.App, scene: str) {
+    if me.story.begin(scene) { me.show(mut app) }
+}
+
+pub fn Talk.busy(me: Talk) -> bool { me.story.busy() }
+
+/// The words of a line in the language of the player, with its values.
+fn Talk.said(me: Talk, mut app: bloodbit.App, key: str, words: str) -> str { if key == "" { app.fill(words, me.story.values()) } else { app.word(key, me.story.values()) } }
+
+fn Talk.build(mut me: Talk, mut app: bloodbit.App) {
+    me.box = app.menu.panel(.Bottom, 24.0, 16.0)
+    let row = app.menu.row(me.box)
+    for i in 0..me.people.len() { if me.people[i].picture != "" { me.people[i].shown = app.menu.picture(row, me.people[i].picture, 96.0, 96.0) } }
+    let column = app.menu.column(row)
+    me.who = app.menu.label(column, " ")
+    me.words = app.menu.text(column, " ", me.width)
+    me.options = app.menu.column(column)
+    me.choices = []
+    me.buttons = app.menu.row(column)
+    me.next = app.menu.button(me.buttons, app.word("talk.next"))
+    me.auto = app.menu.check(me.buttons, app.word("talk.auto"), me.alone)
+    me.hurry = app.menu.button(me.buttons, app.word("talk.hurry"))
+    me.back = app.menu.button(me.buttons, app.word("talk.past"))
+    app.menu.open(me.box, .Bottom, 0.2)
+    let line: u32 = 0
+    for one in me.story.book.lines() {
+        let lines = app.menu.count_lines(me.words, app.fill(one.words, me.story.values()), me.width)
+        if one.who != "" || one.mood != "" || one.id != "" { line = std.num.max(line, lines); if lines > me.rows { tell(mut app, "${me.story.book.file}: `${one.words}` needs $lines lines, and the box has ${me.rows}") } }
+    }
+}
+
+/// Puts what stands there now into the box.
+fn Talk.show(mut me: Talk, mut app: bloodbit.App) {
+    if !me.story.busy() { me.end(mut app); return }
+    if !app.menu.there(me.box) { me.build(mut app) }
+    for one in me.choices { app.menu.remove(one) }
+    me.choices = []
+    let first = bloodbit.Control {}
+    match me.story.now {
+        .Said(line) => {
+            let words = me.said(mut app, me.story.key, line.words)
+            let who = if app.has_word("people.${line.who}") { app.word("people.${line.who}") } else { line.who.clone() }
+            app.menu.say(me.who, me.painted(line.who, who))
+            app.menu.say(me.words, words)
+            app.menu.size(me.words, me.width, me.rows.to_f32() * app.menu.line_height(me.words))
+            for one in me.people { if one.picture != "" { app.menu.show(one.shown, one.name == line.who && one.mood == me.mood_there(line)) } }
+            me.all = app.menu.count_letters(me.words).to_f32()
+            me.letters = if me.pace <= 0.0 { me.all } else { 0.0 }
+            app.announce(if who == "" { words } else { "$who: $words" })
+            me.past.push((who, words))
+            me.voice = if me.voices.lookup(me.story.key) is .Some(sound) { Option.Some(app.play(sound)) } else { Option<bloodbit.Voice>.None }
+            first = me.next
+        }
+        .Choices(all) => {
+            for i in 0..all.len() {
+                let words = me.said(mut app, all[i].key, all[i].words)
+                me.choices.push(app.menu.button(me.options, "${i + 1}  $words"))
+            }
+            if me.choices.len() > 0 { first = me.choices[0] }
+        }
+        .Nothing => {}
+    }
+    me.waited = 0.0
+    app.menu.show(me.next, me.choices.len() == 0)
+    app.menu.focus(first)
+}
+
+/// The colour of a name.
+fn Talk.painted(me: Talk, who: str, shown: str) -> str {
+    if shown == "" { return " " }
+    for one in me.people { if one.name == who { return "[b][#${hex(one.colour >> 20)}${hex(one.colour >> 12)}${hex(one.colour >> 4)}]$shown[/][/]" } }
+    "[b]$shown[/]"
+}
+
+fn hex(part: u32) -> str { let at = (part & 15).to_u64(); "0123456789abcdef"[at..at + 1].clone() }
+
+/// The mood of the line when the person has a picture for it, else none.
+fn Talk.mood_there(me: Talk, line: story.Line) -> str { for one in me.people { if one.name == line.who && one.mood == line.mood { return line.mood.clone() } }; "" }
+
+fn Talk.end(mut me: Talk, mut app: bloodbit.App) {
+    if app.menu.there(me.box) { app.menu.remove(me.box) }
+    if app.menu.there(me.list) { app.menu.remove(me.list) }
+    me.box = bloodbit.Control {}
+    me.list = bloodbit.Control {}
+    me.hurried = false
+}
+
+/// All that the player does in the box, in `turn`. The game asks `me.talk.busy()` whether somebody talks.
+pub fn Talk.turn(mut me: Talk, mut app: bloodbit.App) {
+    for fault in std.mem.take(mut me.story.faults) { tell(mut app, fault) }
+    if !me.story.busy() { if app.menu.there(me.box) { me.end(mut app) }; return }
+    if !app.menu.there(me.box) || app.language_changed() { me.end(mut app); let _ = me.past.pop() ?? ("", ""); me.show(mut app) }
+    if app.menu.there(me.list) { if app.menu.clicked(me.close) || app.input.pressed(.Escape) { app.menu.remove(me.list); me.list = bloodbit.Control {}; app.menu.focus(me.next) }; return }
+    if app.menu.clicked(me.back) { me.show_past(mut app); return }
+    if app.menu.changed(me.auto) { me.alone = app.menu.on(me.auto) }
+    if me.story.now is .Choices(_) {
+        me.hurried = false
+        for i in 0..me.choices.len() {
+            if app.menu.clicked(me.choices[i]) || i < 9 && app.input.pressed(NUMBERS[i]) {
+                if me.story.now is .Choices(all) { let words = me.said(mut app, all[i].key, all[i].words); me.past.push(("", "> $words")) }
+                let _ = me.story.choose(i)
+                me.show(mut app)
+                return
+            }
+        }
+        return
+    }
+    if app.menu.clicked(me.hurry) { me.hurried = !me.hurried }
+    if me.hurried && !me.story.known { me.hurried = false }
+    let whole = me.letters >= me.all
+    let next = app.menu.clicked(me.next) || app.input.clicked(.Left)
+    if !whole { me.letters = if next || me.hurried { me.all } else { std.f32.min(me.letters + me.pace * app.seconds, me.all) } }
+    app.menu.spell(me.words, if me.letters >= me.all { -1 } else { me.letters.to_i32() })
+    if !whole { return }
+    me.waited += app.seconds
+    let speaks = if me.voice is .Some(voice) { app.sounds.playing(voice) } else { false }
+    if !next && !me.hurried && !(me.alone && !speaks && me.waited > 1.0 + me.all * 0.03) { return }
+    if me.voice is .Some(voice) { app.sounds.stop(voice) }
+    me.story.next()
+    me.show(mut app)
+}
+
+const NUMBERS: [bloodbit.Key; 9] = [.One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine]
+
+/// The list of all that was said.
+fn Talk.show_past(mut me: Talk, mut app: bloodbit.App) {
+    me.list = app.menu.panel(.Middle)
+    let lines = app.menu.list(me.list, me.width, 320.0)
+    for (who, words) in me.past { app.menu.text(lines, if who == "" { words.clone() } else { "[b]$who[/]  $words" }, me.width - 24.0) }
+    me.close = app.menu.button(me.list, app.word("talk.close"))
+    app.menu.focus(me.close)
+}
+
+/// What the player has to do now, one line for each open quest: for a panel or a label of the game.
+pub fn Talk.tasks(me: Talk, mut app: bloodbit.App) -> Vec<(str, str)> {
+    [(app.word("quest.${one.0}"), app.word("quest.${one.0}_${me.story.step(one.0)}")) for one in me.story.open_quests()]
+}
+
+impl std.Show for Talk { fn show(me: Talk, mut out: str) { std.Show.show(me.story, mut out) } }
