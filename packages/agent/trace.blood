@@ -1,0 +1,105 @@
+/// Tries: the game goes on from the present moment with other hands, and each turn is written down. Afterwards it stands where it was.
+namespace agent
+
+/// Where one thing was, before the first turn and after each one. `flat`: a place in two dimensions.
+struct Track { name: str, node: bool, flat: bool, at: Vec<geo.Vec3> = [] }
+
+/// What happened in the turns of one try.
+struct Trace {
+    tracks: Vec<Track> = []
+    eyes: Vec<stage.Camera> = []
+    /// Whether something stood between the camera and the thing that is watched.
+    hidden: Vec<bool> = []
+    /// The pictures of the first turns.
+    shots: Vec<Sheet> = []
+    /// The turn after which a sound began, and its line.
+    sounds: Vec<(u64, str)> = []
+    places: std.Map<str, u64> = std.Map.new()
+}
+
+/// Where a game stood before the first try. `watched` is the name of a place that the camera should see.
+struct Stand { tape: str, turn: u64, length: u64, told: u64, guest: Option<stage.Camera>, watched: str = "" }
+
+fn Trace.track(me: Trace, name: str) -> Option<Track> { if me.places.lookup(name) is .Some(at) { .Some(me.tracks[at].clone()) } else { .None } }
+
+fn Trace.put(mut me: Trace, name: str, node: bool, flat: bool, place: geo.Vec3, moment: u64) {
+    let at = me.places.lookup(name) ?? { me.places.insert(name.clone(), me.tracks.len()); me.tracks.push(Track { name: name.clone(), node, flat }); me.tracks.len() - 1 }
+    while me.tracks[at].at.len() < moment { me.tracks[at].at.push(if me.tracks[at].at.len() == 0 { place } else { me.tracks[at].at[me.tracks[at].at.len() - 1] }) }
+    if me.tracks[at].at.len() == moment { me.tracks[at].at.push(place) }
+}
+
+/// Two or three numbers in a row, which can be a place.
+fn place_in(value: str) -> Option<(geo.Vec3, bool)> {
+    let parts = value.split(" ")
+    if parts.len() != 2 && parts.len() != 3 { return .None }
+    let numbers: Vec<f32> = []
+    for one in parts { numbers.push((number_in(one) ?? return .None).to_f32()) }
+    .Some((geo.vec3(numbers[0], numbers[1], if numbers.len() == 3 { numbers[2] } else { 0.0 }), numbers.len() == 2))
+}
+
+/// The places that the game names in its fields. Those in lists are left out: a player is seldom one of many.
+fn Run.note_places<G: bloodbit.Game>(me: Run<G>, mut to: Trace, moment: u64) {
+    let facts = me.facts()
+    for one in facts.nodes {
+        let node = bloodbit.Node { index: one.1, age: one.2 }
+        if !one.0.contains("[") && me.play.app.scene.alive(node) && node != me.play.app.scene.eye { to.put(one.0, true, false, me.play.app.scene.world_position(node), moment) }
+    }
+    for one in facts.all { if !one.path.contains("[") && place_in(one.value) is .Some((place, flat)) { to.put(one.path, false, flat, place, moment) } }
+    to.eyes.push(me.play.app.scene.seen_through())
+}
+
+fn Run.stand<G>(me: Run<G>) -> Stand { Stand { tape: me.tape.text(), turn: me.turn(), length: me.tape.length, told: me.told, guest: me.play.app.scene.guest } }
+
+/// Goes back to the moment before the tries, with the old input.
+fn Run.go_back<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    me.tape = Tape.read(stand.tape)
+    me.start(lines)?
+    me.play.app.scene.guest = stand.guest
+    me.broken = ""
+    me.promises = bloodbit.Promises {}
+    me.turns(stand.turn, lines, watch)?
+    me.tape.length = stand.length
+    me.told = stand.told
+    me.posts.clear()
+}
+
+/// Nothing nearer than this to a place covers it: it is a part of the thing itself. Nor does a figure with bones, of which a line meets only the box.
+const OWN: f32 = 1.0
+/// The place of a figure is often between its feet, so the camera may also see it so high above.
+const BREAST: f32 = 1.1
+
+fn Run.covers<G>(mut me: Run<G>, found: Trace, watched: str) -> bool {
+    if watched == "" { return false }
+    let track = found.track(watched) ?? return false
+    let eye = found.eyes[found.eyes.len() - 1].place.origin
+    for high in [0.0f32, BREAST] {
+        let way = track.at[track.at.len() - 1].add(geo.vec3(0.0, high, 0.0)).sub(eye)
+        let free = if me.play.app.scene.cast(geo.Ray { from_: eye, way }) is .Some(hit) { hit.distance >= way.length() - OWN || me.play.app.scene.entries[hit.node.index.to_u64()].strings is .Some(_) } else { true }
+        if free { return false }
+    }
+    true
+}
+
+/// Plays `count` turns from there with these hands, each with the number of turns after which it comes. The first `pictures` turns are painted too.
+fn Run.trace<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, hands: [(u64, str)], count: u64, pictures: u64, lines: host.Lines, watch: Watch) -> Trace needs { Machine } fails { gpu.Error } {
+    me.go_back(stand, lines, watch)?
+    me.tape.cut(stand.turn)
+    for (later, text) in hands { me.tape.put(stand.turn + later, text) }
+    std.sys.Fs.write_atomic("${me.folder}/playing", std.bytes.of_str(me.tape.up_to(stand.turn + count))) ?? {}
+    std.sys.Fs.write_atomic("${me.folder}/beat", std.bytes.of_str("${stand.turn}\n${".".repeat(count)}")) ?? {}
+    let found = Trace {}
+    me.note_places(mut found, 0)
+    found.hidden.push(false)
+    if pictures > 0 { let _ = me.see(watch)? }
+    for i in 1..=count {
+        me.one_turn(lines, watch)?
+        me.broken = ""
+        me.note_places(mut found, i)
+        found.hidden.push(me.covers(found, stand.watched))
+        for line in me.play.begun { found.sounds.push((i, line.clone())) }
+        if i <= pictures { found.shots.push(me.see(watch)?) }
+        if me.play.app.menu.ui.closing is .Some(_) { break }
+    }
+    for one in mut found.tracks { one.at.truncate(before_a_leap(one.at, one.flat)) }
+    found
+}

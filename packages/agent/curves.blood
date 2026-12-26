@@ -1,0 +1,115 @@
+/// What the places of a thing over the turns say of its movement: speed, stops and jumps.
+namespace agent
+
+const TURNS_A_SECOND: f64 = 60.0
+/// Nobody presses a key earlier or later than this and still means the same jump.
+const GRACE: u64 = 20
+
+/// How a thing starts and stops while a way is held. Speeds are for a second.
+@derive(Copy, std.Show) struct Pace {
+    speed: f64 = 0.0
+    /// The turns until nearly the full speed, and from the end of the key until it stands. `.None` when it still moves at the end.
+    rise: u64 = 0
+    stop: Option<u64> = Option.None
+    slide: f64 = 0.0
+    /// It was put somewhere else before the key went up.
+    cut: bool = false
+}
+
+/// A jump of `height`, more than 0 in the way of the jump. `sign` is -1 where `y` goes down.
+@derive(Copy, std.Show) struct Leap { height: f64, sign: f64, top: u64, land: u64, pull: f64 }
+
+/// How far a thing goes in each turn, in the plane of the ground, or in 2D along x and y.
+fn steps_of(places: [geo.Vec3], flat: bool) -> Vec<f64> {
+    let found: Vec<f64> = []
+    for i in 1..places.len() { let step = places[i].sub(places[i - 1]); found.push((if flat { step } else { step.with_y(0.0) }).length().to_f64()) }
+    found
+}
+
+/// How many places there are before the thing is put somewhere else, such as back to the start.
+fn before_a_leap(places: [geo.Vec3], flat: bool) -> u64 {
+    let most: f64 = if flat { 16.0 } else { 1.0 }
+    for i in 1..places.len() {
+        let step = places[i].distance_to(places[i - 1]).to_f64()
+        if step < most { continue }
+        let before = 0.0
+        for k in 1..i { before = std.f64.max(before, places[k].distance_to(places[k - 1]).to_f64()) }
+        if step > before * 4.0 { return i }
+    }
+    places.len()
+}
+
+/// The mean of a few turns, because physics with a pace of its own moves a thing by zero or two steps in a turn.
+fn calm(values: [f64], at: u64) -> f64 {
+    let low = if at > 1 { at - 2 } else { 0 }
+    mean_of(values[low..std.num.min(at + 3, values.len())])
+}
+
+/// `held` is the number of turns with the key down.
+fn pace_of(places: [geo.Vec3], flat: bool, longest: u64) -> Pace {
+    let held = std.num.min(longest, places.len() - 1)
+    let steps = steps_of(places, flat)
+    let full = 0.0
+    for i in 0..std.num.min(held, steps.len()) { full = std.f64.max(full, calm(steps[0..std.num.min(held, steps.len())], i)) }
+    let pace = Pace { speed: full * TURNS_A_SECOND, cut: held < longest }
+    if full <= 0.0 { return pace }
+    for i in 0..steps.len() { if steps[i] >= full * 0.95 { pace.rise = i + 1; break } }
+    let last = held
+    for i in held..steps.len() { if steps[i] > full * 0.03 { last = i + 1 } }
+    if last < steps.len() { pace.stop = .Some(last - held) }
+    for i in held..steps.len() { pace.slide += steps[i] }
+    pace
+}
+
+/// The first jump in the heights of a thing: it goes away from its height and comes back near to it or to another ground. `least` is what counts as a jump.
+fn leap_of(heights: [f64], least: f64) -> Option<Leap> {
+    if heights.len() < 6 { return .None }
+    let start = heights[0]
+    let far = 0.0
+    for one in heights { if std.f64.abs(one - start) >= least { far = one - start; break } }
+    if far == 0.0 { return .None }
+    let sign = if far > 0.0 { 1.0 } else { -1.0 }
+    let top: u64 = 0
+    for i in 1..heights.len() {
+        if (heights[i] - heights[top]) * sign > 0.0 { top = i } else if (heights[top] - heights[i]) * sign > least { break }
+    }
+    let height = (heights[top] - start) * sign
+    for i in top + 2..heights.len() {
+        let (step, before) = ((heights[i] - heights[i - 1]) * sign, (heights[i - 1] - heights[i - 2]) * sign)
+        if before < -height * 0.01 && step > before * 0.25 { return .Some(Leap { height, sign, top, land: i - 1, pull: pull_of(heights[top..i - 1]) }) }
+    }
+    .None
+}
+
+/// How much faster a thing falls with each turn.
+fn pull_of(heights: [f64]) -> f64 {
+    let count = heights.len()
+    if count < 5 { return 0.0 }
+    let half = (count - 1) / 2
+    let first = heights[half] - heights[0]
+    let second = heights[half * 2] - heights[half]
+    std.f64.abs(second - first) / (half * half).to_f64()
+}
+
+/// The turn in which a thing leaves an edge: from then on it falls for some time, as fast as after a jump.
+fn edge_in(heights: [f64], leap: Leap) -> Option<(u64, u64)> {
+    for i in 1..heights.len() {
+        let wait: u64 = 0
+        while i + wait < heights.len() && (heights[i + wait] - heights[i + wait - 1]) * leap.sign < 0.0 { wait += 1 }
+        let fallen = (heights[i - 1] - heights[i + wait - 1]) * leap.sign
+        if wait < 8 { continue }
+        let (first, last) = (heights[i - 1] - heights[i], heights[i + wait - 2] - heights[i + wait - 1])
+        if last * leap.sign > first * leap.sign * 3.0 && fallen > leap.pull * (wait * wait).to_f64() * 0.25 && std.f64.abs(first) < leap.pull * 4.0 { return .Some((i, wait)) }
+    }
+    .None
+}
+
+/// Whether a thing goes up again after a turn, by a good part of a jump.
+fn rises_after(heights: [f64], from_: u64, leap: Leap) -> bool {
+    let low = if from_ < heights.len() { heights[from_] } else { return false }
+    for i in from_ + 1..std.num.min(from_ + GRACE + 10, heights.len()) {
+        if (heights[i] - low) * leap.sign < 0.0 { low = heights[i] }
+        if (heights[i] - low) * leap.sign > leap.height * 0.2 { return true }
+    }
+    false
+}

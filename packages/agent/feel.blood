@@ -1,0 +1,393 @@
+/// `feel`: what a player feels in the hands, in numbers. The engine measures, and a limit of the game judges: `expect feel.jump.time < 0.7`.
+namespace agent
+
+/// The first turns after a key are painted, to see when the window answers.
+const ANSWERS: u64 = 12
+/// A way is held so long, and so long the thing may take to stand again.
+const HELD: u64 = 90
+const AFTER: u64 = 60
+/// The longest jump, and how long its key is down.
+const FLIGHT: u64 = 150
+const PRESSED: u64 = 30
+/// So long a way is held in the search for an edge.
+const SEARCH: u64 = 240
+/// So many pixels that differ are seen.
+const NOTICED: u64 = 20
+const SHOWN_ACTIONS: u64 = 10
+/// After so long no new part of the measurement begins.
+const FEEL_TIME: u64 = 70000000000
+
+const WAYS: [(str, geo.Vec2); 4] = [("Right", geo.Vec2 { x: 1.0, y: 0.0 }), ("Up", geo.Vec2 { x: 0.0, y: 1.0 }), ("Left", geo.Vec2 { x: -1.0, y: 0.0 }), ("Down", geo.Vec2 { x: 0.0, y: -1.0 })]
+
+/// What a try with a key did against the same turns without it.
+struct Answer { picture: Option<u64>, place: Option<u64> }
+
+fn turn_words(turns: Option<u64>) -> str { if turns is .Some(turns) { "$turns turn${if turns == 1 { "" } else { "s" }}" } else { "more than $ANSWERS turns" } }
+fn in_seconds(turns: u64) -> str { "${rounded(turns.to_f64() * SECONDS, 2)} s" }
+
+/// The first turn whose picture differs from the one without the key.
+fn first_sight(still: Trace, pressed: Trace) -> Option<u64> {
+    for i in 0..std.num.min(still.shots.len(), pressed.shots.len()) {
+        if still.shots[i].width != pressed.shots[i].width || still.shots[i].height != pressed.shots[i].height { return .Some(i + 1) }
+        if pressed.shots[i].difference(still.shots[i]).changed >= NOTICED { return .Some(i + 1) }
+    }
+    .None
+}
+
+/// The first turn in which a place differs from the one without the key.
+fn first_step(still: Track, pressed: Track) -> Option<u64> {
+    let near = if pressed.flat { 0.05f32 } else { 0.002 }
+    for i in 1..std.num.min(still.at.len(), pressed.at.len()) { if still.at[i].distance_to(pressed.at[i]) > near { return .Some(i) } }
+    .None
+}
+
+/// The thing that the player moves: it goes on as long as the key is down, and it begins first. A place of the physics (`walker.at`) comes before a node that hangs on it.
+fn mover_of(still: Trace, pressed: Trace) -> Option<str> {
+    let found: Vec<(str, u64, f64)> = []
+    for one in pressed.tracks {
+        let old = still.track(one.name) ?? continue
+        let first = first_step(old, one) ?? continue
+        let held = std.num.min(HELD, one.at.len() - 1)
+        if held < 20 || is_speed(one, pressed.tracks) { continue }
+        let steps = steps_of(one.at, one.flat)
+        let whole = one.at[0].distance_to(one.at[held]).to_f64()
+        if whole < 0.05 || mean_of(steps[held - 10..held]) < mean_of(steps[0..held]) * 0.3 && one.at[held].distance_to(one.at[held / 2]).to_f64() < whole * 0.05 { continue }
+        found.push((one.name.clone(), first, whole))
+    }
+    let best: Option<(str, u64, f64)> = .None
+    for one in found {
+        let Some(old) = best else { best = .Some(one.clone()); continue }
+        let near = std.f64.abs(one.2 - old.2) < old.2 * 0.2
+        let better = if one.1 + 1 < old.1 { true } else if one.1 > old.1 + 1 { false } else if near { one.0.ends_with(".at") && !old.0.ends_with(".at") } else { one.2 > old.2 }
+        if better { best = .Some(one.clone()) }
+    }
+    if best is .Some(one) { .Some(one.0.clone()) } else { .None }
+}
+
+/// Whether the numbers of a track are the speed of another one.
+fn is_speed(one: Track, all: [Track]) -> bool {
+    for other in all {
+        if other.name == one.name || other.flat != one.flat { continue }
+        let (moves, same) = (0u64, 0u64)
+        for i in 1..std.num.min(one.at.len(), other.at.len()) {
+            let step = other.at[i].sub(other.at[i - 1]).scale(TURNS_A_SECOND.to_f32())
+            if step.length() < 0.01 { continue }
+            moves += 1
+            if step.distance_to(one.at[i]) < step.length() * 0.15 { same += 1 }
+        }
+        if moves > 10 && same * 10 > moves * 7 { return true }
+    }
+    false
+}
+
+/// The places of a track in the way of a key. In 2D a fall is no part of a walk.
+fn along(track: Track, key: str) -> Vec<geo.Vec3> {
+    if !track.flat { return track.at.clone() }
+    [if key == "Right" || key == "Left" { geo.vec3(one.x, 0.0, 0.0) } else { geo.vec3(0.0, one.y, 0.0) } for one in track.at]
+}
+
+fn heights_of(track: Track) -> Vec<f64> { [one.y.to_f64() for one in track.at] }
+
+/// Metres in 3D; in 2D the numbers have the unit of the game.
+fn far_words(value: f64, flat: bool) -> str { if flat { rounded(value, 1) } else { "${rounded(value, 2)} m" } }
+
+fn Run.felt_as<G>(me: Run<G>, path: str) -> str fails { Trouble } {
+    let known: Vec<str> = []
+    for (name, value) in me.felt { if name == path { return rounded(value, 3) }; known.push(name.clone()) }
+    fail Trouble { message: if known.len() == 0 { "`$path` needs a `feel` before it" } else { "no `$path`; there are: ${std.text.join(known, " ")}" } }
+}
+
+fn Run.feels<G>(mut me: Run<G>, name: str, value: f64) { me.felt.push(("feel.$name", value)) }
+
+/// The first sound after a press that would not have come without it.
+fn first_sound(still: Trace, pressed: Trace) -> Option<(u64, str)> {
+    for (turn, line) in pressed.sounds {
+        let same = false
+        for (other, text) in still.sounds { if other == turn && text == line { same = true } }
+        if !same { return .Some((turn, line.clone())) }
+    }
+    .None
+}
+
+/// The name in a line of a sound: `12 coins/ding.ogg volume 1.0 pitch 1.0`. A sound that the game made of numbers is called `sound 6`.
+fn sound_name(line: str) -> str {
+    let start = (line.find(" ") ?? 0) + 1
+    let name = line[start..line.find(" volume ") ?? line.len()].clone()
+    if name.starts_with("sound ") { name } else { "sound $name" }
+}
+
+fn both(a: [(u64, str)], b: [(u64, str)]) -> Vec<(u64, str)> { let all = a.to_vec(); for one in b { all.push((one.0, one.1.clone())) }; all }
+
+/// What the player steers and how: the best way with its try.
+struct Mover { name: str, flat: bool, node: bool, key: str, pace: Pace }
+
+fn way_hands(key: str, turns: u64) -> Vec<(u64, str)> fails { Trouble } { let number = key_number(key)?; [(0, "press $number"), (turns, "release $number")] }
+
+fn Run.feel<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let began = std.sys.Clock.now()
+    let home = me.stand()
+    if me.turn() < LOADED { me.turns(LOADED - me.turn(), lines, watch)? }
+    let stand = me.stand()
+    me.felt.clear()
+    me.warm(lines, watch)?
+    let still = me.trace(stand, [], HELD + AFTER, ANSWERS, lines, watch)?
+    let mover = me.feel_ways(stand, still, lines, watch)?
+    let names: Vec<str> = []
+    for (name, means) in me.play.app.input.means.entries() { if means.keys.len() + means.mouse.len() + means.pad.len() > 0 { names.push(name.clone()) } }
+    if mover is .None && names.len() == 0 { me.go_back(home, lines, watch)?; me.say("nothing here answers to the hands: the game has no `app.action`, and `input.way` moves nothing"); return }
+    if mover is .None { me.say("way: `input.way` moves nothing here; when a menu is open, close it first") }
+    for i in 0..names.len() {
+        if i == SHOWN_ACTIONS { me.say("and ${names.len() - i} more actions"); break }
+        if std.sys.Clock.now() - began > FEEL_TIME { me.say("careful: no time was left for ${std.text.join(names[i..names.len()].to_vec(), ", ")}; begin nearer to the start of the game"); break }
+        me.feel_action(stand, still, mover, names[i], began, lines, watch)?
+    }
+    if mover is .Some(mover) { me.feel_camera(stand, still, mover, lines, watch)? }
+    me.go_back(home, lines, watch)?
+}
+
+/// Whether an action has this key, so that it is not only a way.
+fn has_a_key(app: bloodbit.App, key: str) -> bool {
+    let number = key_number(key) ?? return false
+    for (_, means) in app.input.means.entries() { for one in means.keys { if one.number() == number { return true } } }
+    false
+}
+
+fn Run.feel_ways<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, still: Trace, lines: host.Lines, watch: Watch) -> Option<Mover> needs { Machine } fails { gpu.Error, Trouble } {
+    let best: Option<Mover> = .None
+    let shown: Option<u64> = .None
+    let moving: Vec<str> = []
+    for (key, _) in WAYS {
+        if has_a_key(me.play.app, key) { continue }
+        let pressed = me.trace(stand, way_hands(key, HELD)?, HELD + AFTER, ANSWERS, lines, watch)?
+        let name = mover_of(still, pressed) ?? continue
+        moving.push(key.clone())
+        let track = pressed.track(name) ?? continue
+        let pace = pace_of(along(track, key), track.flat, HELD)
+        let sight = first_sight(still, pressed)
+        if best is .Some(old) && (pace.cut && !old.pace.cut || old.pace.cut == pace.cut && old.pace.speed >= pace.speed * 0.98) { continue }
+        shown = sight
+        best = .Some(Mover { name, flat: track.flat, node: track.node, key: key.clone(), pace })
+    }
+    if best is .Some(mover) {
+        me.feels("way.speed", mover.pace.speed)
+        me.feels("way.rise", mover.pace.rise.to_f64() * SECONDS)
+        me.feels("way.stop", (mover.pace.stop ?? AFTER).to_f64() * SECONDS)
+        me.feels("way.slide", mover.pace.slide)
+        me.feels("way.first", (shown ?? ANSWERS + 1).to_f64())
+        let stop = if mover.pace.cut { "it was put somewhere else before the key went up, so its stop is not known" } else if mover.pace.stop is .Some(turns) { if turns <= 1 { "stands at once without the key" } else { "stands ${in_seconds(turns)} and ${far_words(mover.pace.slide, mover.flat)} after the key" } } else { "still moves ${in_seconds(AFTER)} after the key" }
+        me.say("way: ${std.text.join(moving, ", ")} move ${mover.name}; the window answers after ${turn_words(shown)}; ${far_words(mover.pace.speed, mover.flat)} in a second, reached after ${in_seconds(mover.pace.rise)}; $stop")
+    }
+    best
+}
+
+fn Run.feel_action<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, still: Trace, mover: Option<Mover>, name: str, began: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let (begin, end) = hands_for(me.play.app, name)?
+    let pressed = me.trace(stand, [(0, begin.clone()), (PRESSED, end.clone())], FLIGHT, ANSWERS, lines, watch)?
+    if me.play.app.menu.ui.closing is .Some(_) { me.say("$name: ends the game"); return }
+    let sight = first_sight(still, pressed)
+    let heard = first_sound(still, pressed)
+    let sound = if heard is .Some((turn, line)) { "${sound_name(line)} after ${turn_words(.Some(turn))}" } else { "no sound" }
+    me.feels("$name.first", (sight ?? ANSWERS + 1).to_f64())
+    me.feels("$name.sound", if heard is .Some((turn, _)) { turn.to_f64() } else { 0.0 })
+    if mover is .Some(mover) {
+        if pressed.track(mover.name) is .Some(track) {
+            if leap_of(heights_of(track), if track.flat { 2.0 } else { 0.08 }) is .Some(leap) {
+                me.feel_jump(stand, mover, name, begin, end, leap, "the window answers after ${turn_words(sight)}; $sound", began, lines, watch)?
+                return
+            }
+        }
+        if first_step(still.track(mover.name) ?? Track { name: "", node: false, flat: false }, pressed.track(mover.name) ?? Track { name: "", node: false, flat: false }) is .None {
+            let both_down = me.trace(stand, both(way_hands(mover.key, HELD)?, [(0, begin.clone()), (HELD, end.clone())]), HELD + AFTER, 0, lines, watch)?
+            if both_down.track(mover.name) is .Some(track) {
+                let pace = pace_of(along(track, mover.key), track.flat, HELD)
+                if std.f64.abs(pace.speed - mover.pace.speed) > mover.pace.speed * 0.05 {
+                    me.feels("$name.speed", pace.speed)
+                    me.say("$name: with a way ${far_words(pace.speed, track.flat)} in a second in place of ${far_words(mover.pace.speed, track.flat)}; $sound")
+                    return
+                }
+            }
+        }
+    }
+    me.say("$name: the window ${if sight is .None { "does not answer in $ANSWERS turns" } else { "answers after ${turn_words(sight)}" }}; $sound")
+}
+
+fn Run.feel_jump<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, mover: Mover, name: str, begin: str, end: str, leap: Leap, rest: str, began: u64, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let flat = mover.flat
+    let least = if flat { 2.0 } else { 0.08 }
+    let parts: Vec<str> = ["$name: ${far_words(leap.height, flat)} high in ${in_seconds(leap.land)}"]
+    me.feels("$name.height", leap.height)
+    me.feels("$name.time", leap.land.to_f64() * SECONDS)
+    let tap = me.trace(stand, [(0, begin.clone()), (1, end.clone())], FLIGHT, 0, lines, watch)?
+    if tap.track(mover.name) is .Some(track) && leap_of(heights_of(track), least * 0.5) is .Some(low) && low.height < leap.height * 0.95 { parts.push("a short press ${far_words(low.height, flat)}"); me.feels("$name.short", low.height) }
+    // The jump begins when the thing has its full speed.
+    let run = std.num.min(mover.pace.rise + 5, 40)
+    let far = me.trace(stand, both(way_hands(mover.key, run + FLIGHT)?, [(run, begin.clone()), (run + PRESSED, end.clone())]), run + leap.land + 20, 0, lines, watch)?
+    if far.track(mover.name) is .Some(track) && track.at.len() > run + 2 {
+        let rising = heights_of(track)[run..track.at.len()].to_vec()
+        if leap_of(rising, least) is .Some(one) {
+            let way = track.at[run + one.land].sub(track.at[run])
+            let long = way.with_y(0.0).length().to_f64()
+            me.feels("$name.length", long)
+            parts.push("${far_words(long, flat)} long at full speed")
+        }
+    }
+    // A key that is let go before the next press, also in a short jump.
+    let held = std.num.min(PRESSED, leap.land / 2)
+    let first = me.trace(stand, [(0, begin.clone()), (held, end.clone())], FLIGHT, 0, lines, watch)?
+    if first.track(mover.name) is .Some(track) && leap_of(heights_of(track), least) is .Some(one) {
+        let most = std.num.min(GRACE, one.land - held - 2)
+        let air = me.jumps_again(stand, mover, [(0, begin.clone()), (held, end.clone())], one.land - most, begin, end, one, lines, watch)?
+        if air && !me.jumps_again(stand, mover, [(0, begin.clone()), (held, end.clone())], one.land + 3, begin, end, one, lines, watch)? { air = false }
+        if air { parts.push("a press in the air also jumps") } else {
+            let (low, high) = (0u64, most)
+            while high - low > 1 { let middle = (low + high) / 2; if me.jumps_again(stand, mover, [(0, begin.clone()), (held, end.clone())], one.land - middle, begin, end, one, lines, watch)? { low = middle } else { high = middle } }
+            me.feels("$name.early", low.to_f64() * SECONDS)
+            parts.push(if low <= 1 { "a press before the ground is lost" } else { "a press ${in_seconds(low)} before the ground counts" })
+        }
+        if std.sys.Clock.now() - began < FEEL_TIME { parts.push(me.feel_late(stand, mover, name, begin, end, one, lines, watch)?) }
+    }
+    parts.push(rest.clone())
+    me.say(std.text.join(parts, "; "))
+}
+
+/// Whether a second press in this turn makes the thing go up again.
+fn Run.jumps_again<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, mover: Mover, before: [(u64, str)], at: u64, begin: str, end: str, leap: Leap, lines: host.Lines, watch: Watch) -> bool needs { Machine } fails { gpu.Error } {
+    let again = me.trace(stand, both(before, [(at, begin.clone()), (at + PRESSED, end.clone())]), at + GRACE + 12, 0, lines, watch)?
+    let track = again.track(mover.name) ?? return false
+    rises_after(heights_of(track), at, leap)
+}
+
+/// Walks over an edge and presses the key too late.
+fn Run.feel_late<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, mover: Mover, name: str, begin: str, end: str, leap: Leap, lines: host.Lines, watch: Watch) -> str needs { Machine } fails { gpu.Error, Trouble } {
+    for (key, _) in WAYS {
+        if has_a_key(me.play.app, key) { continue }
+        let walk = me.trace(stand, way_hands(key, SEARCH)?, SEARCH, 0, lines, watch)?
+        let track = walk.track(mover.name) ?? continue
+        let (edge, falls) = edge_in(heights_of(track), leap) ?? continue
+        let most = std.num.min(GRACE, falls - 2)
+        let hands = way_hands(key, SEARCH)?
+        if !me.jumps_again(stand, mover, hands, edge, begin, end, leap, lines, watch)? { me.feels("$name.late", 0.0); return "a press after an edge is lost" }
+        let (low, high) = (0u64, most)
+        while high - low > 1 { let middle = (low + high) / 2; if me.jumps_again(stand, mover, hands, edge + middle, begin, end, leap, lines, watch)? { low = middle } else { high = middle } }
+        me.feels("$name.late", (low + 1).to_f64() * SECONDS)
+        return if low + 1 == most && most < GRACE { "a press at least ${in_seconds(low + 1)} after an edge counts" } else { "a press ${in_seconds(low + 1)} after an edge counts" }
+    }
+    "no edge within ${in_seconds(SEARCH)} to try a late press"
+}
+
+fn Run.feel_camera<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, still: Trace, mover: Mover, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    if mover.flat { return }
+    let aspect = me.play.app.aspect()
+    let longest: u64 = 0
+    let quickest = 0.0
+    let first_person = false
+    for (key, _) in WAYS {
+        if has_a_key(me.play.app, key) { continue }
+        let walk = me.trace(Stand { watched: mover.name.clone(), ..stand.clone() }, way_hands(key, HELD)?, HELD + AFTER, 0, lines, watch)?
+        let track = walk.track(mover.name) ?? continue
+        let gone: u64 = 0
+        for i in 0..std.num.min(walk.eyes.len(), track.at.len()) {
+            let eye = walk.eyes[i]
+            if i == 0 && eye.place.origin.with_y(0.0).distance_to(track.at[i].with_y(0.0)) < 0.6 && std.f32.abs(eye.place.origin.y - track.at[i].y) < 2.2 { first_person = true }
+            let seen = eye.seen(track.at[i], aspect)
+            if seen.z <= 0.0 || seen.x < 0.0 || seen.x > 1.0 || seen.y < 0.0 || seen.y > 1.0 || walk.hidden[i] { gone += 1; longest = std.num.max(longest, gone) } else { gone = 0 }
+            if i > 0 { quickest = std.f64.max(quickest, turned_between(walk.eyes[i - 1], eye)) }
+        }
+    }
+    let parts: Vec<str> = []
+    if !first_person {
+        me.feels("camera.lost", longest.to_f64() * SECONDS)
+        parts.push(if longest == 0 { "${mover.name} stays in sight" } else { "loses ${mover.name} for ${in_seconds(longest)}, out of the picture or behind something" })
+    }
+    me.feels("camera.turn", quickest * TURNS_A_SECOND)
+    if quickest > 0.0005 { parts.push("turns by up to ${rounded(quickest * TURNS_A_SECOND, 0)} degrees in a second while the player walks") }
+    let size = me.play.app.size()
+    let (x, y) = (size.x / 2.0, size.y / 2.0)
+    let tries: Vec<(str, Vec<(u64, str)>)> = [("the mouse", [(1, "move $x $y"), (2, "move ${x + 100.0} $y")]), ("the mouse with its button down", [(1, "down $x $y 1"), (2, "drag ${x + 100.0} $y 1"), (3, "up ${x + 100.0} $y 1")])]
+    for (what, hands) in tries {
+        let looked = me.trace(stand, hands, 30, 0, lines, watch)?
+        let angle = turned_between(still.eyes[std.num.min(30, still.eyes.len() - 1)], looked.eyes[looked.eyes.len() - 1])
+        if angle < 0.2 { continue }
+        me.feels("camera.mouse", angle)
+        parts.push("100 points of $what turn it by ${rounded(angle, 1)} degrees")
+        break
+    }
+    if parts.len() > 0 { me.say("camera: ${std.text.join(parts, "; ")}") }
+}
+
+/// The angle between two views, in degrees.
+fn turned_between(a: stage.Camera, b: stage.Camera) -> f64 { geo.degrees(a.place.basis.z.angle_to(b.place.basis.z)).to_f64() }
+
+/// `feel hit PATH`: each change of a value from the start to this moment, and what the player hears and sees of it.
+fn Run.feel_hits<G: bloodbit.Game>(mut me: Run<G>, path: str, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let stand = me.stand()
+    me.felt.clear()
+    let last = me.value(path)?
+    me.start(lines)?
+    let hits: Vec<(u64, str)> = []
+    let sounds: Vec<(u64, str)> = []
+    let old = me.value(path) ?? last.clone()
+    for i in 1..=stand.turn {
+        me.one_turn(lines, watch)?
+        for line in me.play.begun { sounds.push((i, line.clone())) }
+        let now = me.value(path) ?? continue
+        if now != old { hits.push((i, "$path $old -> $now")); old = now }
+    }
+    let count = hits.len()
+    if count == 0 { me.go_back(stand, lines, watch)?; fail Trouble { message: "$path never changes from the start to ${me.when()}; play to a hit first" } }
+    let (silent, still, plain) = (0u64, 0u64, 0u64)
+    for i in 0..count {
+        let (turn, words) = hits[i]
+        let answers = me.answers_to(stand, turn, lines, watch)?
+        let sound = "no sound"
+        let heard = false
+        for (at, line) in sounds { if !heard && at + 1 >= turn && at < turn + ANSWERS { heard = true; sound = "${sound_name(line)}${if at <= turn { "" } else { " after ${turn_words(.Some(at - turn))}" }}" } }
+        if !heard { silent += 1 }
+        if !answers.0 { still += 1 }
+        if !answers.1 { plain += 1 }
+        if i < 12 { me.say("${rounded(me.tape.seconds(turn), 2)} s, turn $turn: $words: $sound, ${if answers.0 { "a jolt" } else { "no jolt" }}, ${if answers.1 { "a flash" } else { "no flash" }}") }
+    }
+    if count > 12 { me.say("and ${count - 12} more") }
+    me.feels("hits", count.to_f64())
+    me.feels("hits.silent", silent.to_f64())
+    me.feels("hits.still", still.to_f64())
+    me.feels("hits.plain", plain.to_f64())
+    me.go_back(stand, lines, watch)?
+}
+
+/// Whether the camera or a thing jolts, and whether the window changes much more than in the turns before.
+fn Run.answers_to<G: bloodbit.Game>(mut me: Run<G>, stand: Stand, turn: u64, lines: host.Lines, watch: Watch) -> (bool, bool) needs { Machine } fails { gpu.Error } {
+    let early = if turn > 6 { turn - 6 } else { 0 }
+    me.tape = Tape.read(stand.tape)
+    me.start(lines)?
+    me.turns(early, lines, watch)?
+    let found = Trace {}
+    let changes: Vec<f64> = []
+    let shot = me.see(watch)?
+    me.note_places(mut found, 0)
+    for i in 1..=turn - early + 6 {
+        if early + i > stand.turn + 6 { break }
+        me.one_turn(lines, watch)?
+        me.note_places(mut found, i)
+        let now = me.see(watch)?
+        changes.push(if now.width == shot.width && now.height == shot.height { now.difference(shot).mean } else { 0.0 })
+        shot = move now
+    }
+    let split = std.num.min(turn - early - 1, changes.len())
+    (jolts(found, split), most_of(changes[split..changes.len()]) > most_of(changes[0..split]) * 1.8 + 0.15)
+}
+
+fn most_of(values: [f64]) -> f64 { let most = 0.0; for one in values { most = std.f64.max(most, one) }; most }
+
+/// Whether the camera or a place of the game changes its speed in a turn after `split` much more than before.
+fn jolts(trace: Trace, split: u64) -> bool {
+    let all = [one.at.clone() for one in trace.tracks]
+    all.push([one.place.origin for one in trace.eyes])
+    for places in all {
+        let changes: Vec<f64> = []
+        for i in 2..places.len() { changes.push(places[i].sub(places[i - 1]).sub(places[i - 1].sub(places[i - 2])).length().to_f64()) }
+        let early = std.num.min(if split > 0 { split - 1 } else { 0 }, changes.len())
+        if most_of(changes[early..changes.len()]) > most_of(changes[0..early]) * 3.0 + 0.02 { return true }
+    }
+    false
+}
