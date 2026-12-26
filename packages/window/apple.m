@@ -328,8 +328,22 @@ static void remind(NSString* name, NSString* title, NSString* words, double seco
     }];
 }
 
+/* The answer is that of `curl`: three digits, and 000 when nobody answered. */
+static void send(NSString* address, NSString* report, NSString* answer) {
+    NSMutableURLRequest* wish = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:address]];
+    wish.HTTPMethod = @"POST";
+    wish.timeoutInterval = 60;
+    [wish setValue:@"text/plain; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
+    [[NSURLSession.sharedSession uploadTaskWithRequest:wish fromFile:[NSURL fileURLWithPath:report] completionHandler:^(NSData* data, NSURLResponse* said, NSError* error) {
+        (void)data;
+        if (error) NSLog(@"the report did not go out: %@", error.localizedDescription);
+        const NSInteger number = [said isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse*)said).statusCode : 0;
+        [[NSString stringWithFormat:@"%03ld", (long)number] writeToFile:answer atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    }] resume];
+}
+
 uint32_t phone_ask(uint32_t what, const char* name, const char* title, const char* words, double seconds) {
-    enum { SHARE = 1, REVIEW, REMIND, FORGET };
+    enum { SHARE = 1, REVIEW, REMIND, FORGET, SEND };
     @autoreleasepool {
         if (what == SHARE) return share(@(name), @(words));
         if (what == REVIEW) {
@@ -339,6 +353,7 @@ uint32_t phone_ask(uint32_t what, const char* name, const char* title, const cha
         }
         if (what == REMIND) remind(@(name), @(title), @(words), seconds);
         if (what == FORGET) [UNUserNotificationCenter.currentNotificationCenter removePendingNotificationRequestsWithIdentifiers:@[@(name)]];
-        return what <= FORGET;
+        if (what == SEND) send(@(name), @(title), @(words));
+        return what <= SEND;
     }
 }

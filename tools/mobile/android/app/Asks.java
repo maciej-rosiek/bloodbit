@@ -7,14 +7,21 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
+import android.util.Log;
 import com.google.android.play.core.review.ReviewManager;
 import com.google.android.play.core.review.ReviewManagerFactory;
+import java.io.File;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import org.libsdl.app.SDLActivity;
 
 /** What a game asks of Android. `packages/window/android.c` calls this, with the numbers of `window.Ask`. */
 final class Asks {
-    private static final int SHARE = 1, REVIEW = 2, REMIND = 3, FORGET = 4;
+    private static final int SHARE = 1, REVIEW = 2, REMIND = 3, FORGET = 4, SEND = 5;
 
     private static String text(byte[] bytes) { return new String(bytes, StandardCharsets.UTF_8); }
 
@@ -31,9 +38,34 @@ final class Asks {
                     Reminder.keep(game, text(name), text(title), text(words), System.currentTimeMillis() + (long) (seconds * 1000));
                 }
                 case FORGET -> Reminder.forget(game, text(name));
+                case SEND -> new Thread(() -> send(text(name), new File(text(title)), new File(text(words)))).start();
             }
         });
         return true;
+    }
+
+    /** The answer is that of `curl`: three digits, and 000 when nobody answered. */
+    private static void send(String address, File report, File answer) {
+        String number = "000";
+        try {
+            HttpURLConnection line = (HttpURLConnection) new URL(address).openConnection();
+            line.setConnectTimeout(30000);
+            line.setReadTimeout(30000);
+            line.setRequestMethod("POST");
+            line.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
+            line.setDoOutput(true);
+            line.setFixedLengthStreamingMode(report.length());
+            try (OutputStream output = line.getOutputStream()) { Files.copy(report.toPath(), output); }
+            number = String.valueOf(line.getResponseCode());
+            line.disconnect();
+        } catch (IOException | RuntimeException failed) {
+            Log.w("bloodbit", "the report did not go out: " + failed);
+        }
+        try {
+            Files.write(answer.toPath(), number.getBytes(StandardCharsets.UTF_8));
+        } catch (IOException failed) {
+            Log.w("bloodbit", "no answer kept: " + failed);
+        }
     }
 
     private static void share(Activity game, String picture, String words) {
@@ -51,7 +83,7 @@ final class Asks {
         ReviewManager manager = ReviewManagerFactory.create(game);
         manager.requestReviewFlow().addOnCompleteListener(answer -> {
             if (answer.isSuccessful()) manager.launchReviewFlow(game, answer.getResult());
-            else android.util.Log.i("bloodbit", "no review: " + answer.getException());
+            else Log.i("bloodbit", "no review: " + answer.getException());
         });
     }
 }

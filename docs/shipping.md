@@ -116,10 +116,12 @@ again = true
 With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
 the player, and says what is in the report, also that it has all that was typed. The game stands still for so long. Nothing goes out without a click on "Send"; "Never ask again" also ends the tapes.
 
-- The program `curl` sends it as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. Windows, macOS and most Linux systems have `curl`; without it the player gets the path of the file.
+- It goes as a `POST` with plain text to the address. Any answer from 200 to 299 says that it arrived. A phone sends it by itself. On Windows, macOS and Linux the program `curl` does, which most of them have; without it the player gets the path of the file.
+- A phone may end a game that sleeps. That is no crash, and nobody asks.
+- An Android app has the right to use the network only with `reports`. Phones refuse `http://`, so the address of a game for players begins with `https://`.
 - **Play it again:** `tools/bit coins "load /path/of/the.report"`. The game starts with the seed and the saves of the player and comes to the same turn, when the code is the same version. A crash then happens before your eyes.
 - `app.reports.words` changes the words in `start`, and `[de.reports]` in the file of the languages: `title`, `about`, `send`, `not_now`, `never`, `thanks`, `failed`.
-- `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer.
+- `BLOODBIT_REPORTS=address` takes another address, for a test on your own computer. From the Android emulator it is `http://10.0.2.2:PORT/`: `adb shell am start -n org.bloodbit.coins/org.bloodbit.Game --es BLOODBIT_REPORTS http://10.0.2.2:8734/`, and `adb shell run-as org.bloodbit.coins kill -SEGV PID` is a crash.
 - The tape has up to 32 MB, some hours; after that a session goes on without one. A saved game that the player loaded by its name is not in the report.
 - A report holds what a person did and typed. Say in your privacy notes what you keep and for how long.
 

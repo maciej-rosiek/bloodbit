@@ -38,6 +38,8 @@ const ALIVE: i64 = 5000000000
 /// So long is a tape at most, in letters.
 const LONGEST_TAPE: u64 = 33554432
 const PATIENCE: f32 = 70.0
+/// The last line of a tape while the game sleeps. The system may end it then, and that is no crash.
+const ASLEEP: str = "0 asleep\n"
 
 /// The name of the session files: beside the saves, without their ending.
 fn session_of(path: str) -> str { if path.ends_with(".save") { path[0..path.len() - 5].clone() } else { path.clone() } }
@@ -53,9 +55,11 @@ fn App.begin_session(mut app: App, wish: Window, seed: i32) -> str needs { std.s
     let (tape, report, sending) = ("$name.tape", "$name.report", "$name.sending")
     if there(tape) {
         let written = try { std.sys.Fs.stat(tape)?.modified.ns } catch { _ => 0 }
-        if std.sys.Clock.wall().ns - written < ALIVE { return "" }
-        no_file(sending)
-        std.sys.Fs.rename(tape, report) ?? { return "" }
+        if std.sys.Clock.wall().ns - written < ALIVE && !app.place.on_a_phone() { return "" }
+        if (std.sys.Fs.read_text(tape) ?? "").ends_with(ASLEEP) { no_file(tape) } else {
+            no_file(sending)
+            std.sys.Fs.rename(tape, report) ?? { return "" }
+        }
     }
     if there(sending) {
         if arrived(answer_of(sending)) { no_file(sending) } else if !there(report) { std.sys.Fs.rename(sending, report) ?? {} }
@@ -64,7 +68,7 @@ fn App.begin_session(mut app: App, wish: Window, seed: i32) -> str needs { std.s
     app.reports.address = address
     if there(report) { app.reports.waits = report }
     let screen = app.menu.ui.screen
-    let facts = "$REPORT\ngame: ${wish.title}\nversion: ${wish.version}\nsystem: ${"${std.os.target()}".replace("Os.", "")}\ncard: ${screen.card}\n0 seed $seed\n0 resize ${screen.size.x.to_i32()} ${screen.size.y.to_i32()} ${screen.density / 96.0} ${screen.edge.x} ${screen.edge.y}\n0 saves ${papers.sixty_four(app.saves.whole())}\n"
+    let facts = "$REPORT\ngame: ${wish.title}\nversion: ${wish.version}\nsystem: ${if app.place.on_a_phone() && std.os.target() is .Linux { "Android" } else { "${std.os.target()}".replace("Os.", "") }}\ncard: ${screen.card}\n0 seed $seed\n0 resize ${screen.size.x.to_i32()} ${screen.size.y.to_i32()} ${screen.density / 96.0} ${screen.edge.x} ${screen.edge.y} ${if app.place.on_a_phone() { "1" } else { "0" }}\n0 saves ${papers.sixty_four(app.saves.whole())}\n"
     put_file(tape, std.bytes.of_str(facts))
     tape
 }
@@ -92,7 +96,7 @@ fn App.asks(mut app: App) -> bool {
 }
 
 /// Does what the player said, and looks if the report arrived.
-fn App.work_reports(mut app: App, seconds: f64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+fn App.work_reports(mut app: App, seconds: f64) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, window.Sdl } {
     if std.mem.take(mut app.reports.answer) is .Some(yes) {
         let report = std.mem.replace(mut app.reports.waits, "")
         if yes { app.send_report(report) } else { no_file(report) }
@@ -115,12 +119,13 @@ fn App.report_failed(mut app: App, sending: str) needs { std.sys.Fs } {
     app.tell_player(words, kept)
 }
 
-/// The program `curl` sends it, which Windows, macOS and most Linux systems have. The game does not wait for it, and its end does not stop it.
-fn App.send_report(mut app: App, report: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+/// A phone sends it by itself. Elsewhere the program `curl` does, which Windows, macOS and most Linux systems have. The game does not wait for it, and its end does not stop `curl`.
+fn App.send_report(mut app: App, report: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process, window.Sdl } {
     let sending = report.replace(".report", ".sending")
     std.sys.Fs.rename(report, sending) ?? return
     let answer = "$sending.answer"
     std.sys.Fs.write(answer, []) ?? {}
+    if window.ask(.Send, app.reports.address, sending, answer) { app.reports.sends = sending; app.reports.spent = 0.0; return }
     let command = std.sys.command("curl")
     let nothing = if std.os.target() is .Windows { "NUL" } else { "/dev/null" }
     command.args = ["--silent", "--max-time", "60", "--proto", "=https,http", "--output", nothing, "--write-out", "%{http_code}", "--header", "Content-Type: text/plain; charset=utf-8", "--data-binary", "@$sending", app.reports.address.clone()]
@@ -140,7 +145,7 @@ fn App.open_question(mut app: App) {
     app.menu.ui.keep_keys_in(layer)
     let panel = app.menu.panel_on(app.reports.layer, .Middle, 0.0, 22.0)
     let words = app.reports.words.title.clone()
-    let title = app.menu.label(panel, words)
+    let title = app.menu.text(panel, words, 420.0)
     app.tell_own(title, "reports.title", words)
     app.menu.big(title)
     let about = app.own_word("reports.about", app.reports.words.about)

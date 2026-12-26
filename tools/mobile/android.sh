@@ -17,8 +17,12 @@ cross() {
     cmake -G Ninja -S "$source_dir" -B "$build_dir" -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON -DCMAKE_BUILD_TYPE=Release "$@"
     cmake --build "$build_dir"
 }
-if [ ! -f sdl-build/libSDL3.so ]; then
-    [ -d SDL ] || git clone -q --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL SDL
+[ -d SDL ] || git clone -q --depth 1 -b release-3.4.20 https://github.com/libsdl-org/SDL SDL
+pause=SDL/src/video/android/SDL_androidevents.c
+if [ ! -f sdl-build/libSDL3.so ] || grep -q 'if (Android_Paused) {' "$pause"; then
+    rm -rf sdl-build
+    # SDL 3.4.20 stops the game in the moment when the player leaves, and not one turn later as its comment says. In that turn the game saves.
+    sed -i 's/if (Android_Paused) {/if (paused) {/' "$pause"
     cross SDL sdl-build -DSDL_SHARED=ON -DSDL_STATIC=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DSDL_TEST_LIBRARY=OFF
 fi
 if [ ! -f NRI/_Bin/libNRI.a ]; then
@@ -39,6 +43,7 @@ if [ -n "$games" ]; then
     parts=-Pgames
 else words="$words<string name=\"app_id\">0</string>"; fi
 [ -z "$(find assets/game -name offers.toml)" ] || parts="$parts -Pbilling"
+[ -z "$(said reports)" ] || parts="$parts -Preports"
 echo "<resources>$words</resources>" >res/values/words.xml
 picture=@android:drawable/sym_def_app_icon
 if [ -n "$icon" ]; then

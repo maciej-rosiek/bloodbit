@@ -26,6 +26,7 @@ static int waiting_count;
 // The log says when the loudspeaker takes sound after a start or a sleep, for the test with fingers.
 static _Atomic bool unheard = true;
 static _Atomic bool slept;
+static enum { AWAKE, SAYS_AWAY, MAY_REST } rest;
 
 // SDL never queues the events of sleep: only a watcher sees them.
 static bool SDLCALL watch_sleep(void* nothing, SDL_Event* event) {
@@ -380,7 +381,17 @@ int32_t window_next(Happening* to) {
             return 1;
         }
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        // The game has its turn first: then SDL stops it until the player comes back.
+        if (rest == SAYS_AWAY) {
+            rest = MAY_REST;
+            return 0;
+        }
+        if (rest == MAY_REST) {
+            rest = AWAKE;
+            SDL_PumpEvents();
+        }
         if (atomic_exchange(&slept, false)) {
+            rest = SAYS_AWAY;
             pointer = 0;
             for (int i = 0; i < pane_count; i++) panes[i].finger = 0;
             memset(to, 0, sizeof(*to));
