@@ -1,0 +1,215 @@
+/// Take all coins, then reach the flag. A and D or the arrows run, Space jumps (hold it to jump higher), R starts again. Spikes take a heart, and three hearts are all there are.
+namespace platformer
+
+const TILE: f32 = 16.0
+const RUN: f32 = 105.0
+const HIGH: f32 = 54.0
+const HEARTS: u32 = 3
+const DEEP: u64 = 22
+
+enum State { Runs, Won, Lost }
+
+struct Round {
+    number: u32
+    hero: flat.Runner
+    safe: geo.Vec2
+    coins: Vec<geo.Vec2>
+    hearts: u32 = HEARTS
+    state: State = .Runs
+    time: f32 = 0.0
+    blinks: f32 = 0.0
+    waits: f32 = 0.0
+}
+
+struct Sounds { jump: bloodbit.Sound, coin: bloodbit.Sound, hurt: bloodbit.Sound, won: bloodbit.Sound, lost: bloodbit.Sound }
+
+struct Pictures { hero: pixel.Art, coin: pixel.Art, heart: pixel.Art, flag: pixel.Art, tiles: pixel.Art }
+
+struct Play {
+    screen: pixel.Screen
+    space: flat.Space
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    map: Vec<str>
+    spikes: Vec<geo.Vec2>
+    flag: geo.Vec2
+    all: u64
+    round: Round
+    left: bool = false
+    steps: f32 = 0.0
+    dust: pixel.Dust = pixel.Dust {}
+    art: Pictures
+    sounds: Sounds
+}
+
+fn feet(square: geo.Vec2) -> geo.Vec2 { geo.vec2(square.x, square.y + TILE * 0.5) }
+
+fn world() -> geo.Vec2 { geo.vec2(MAP[0].len().to_f32() * TILE, MAP.len.to_f32() * TILE) }
+
+/// Earth below the open air has grass, and a tall window sees more earth below the map.
+fn grown() -> Vec<str> {
+    let made: Vec<str> = []
+    for y in 0..MAP.len {
+        let line = std.bytes.of_str(MAP[y])
+        let above = std.bytes.of_str(MAP[if y == 0 { 0 } else { y - 1 }])
+        let row = ""
+        for x in 0..line.len() { row.push(if line[x] == '#' && above[x] != '#' && above[x] != '^' { "%" } else { MAP[y][x..x + 1] }) }
+        made.push(row)
+    }
+    let earth = ""
+    for _ in 0..MAP[0].len() { earth.push("#") }
+    for _ in 0..DEEP { made.push(earth.clone()) }
+    made
+}
+
+fn new_round(number: u32) -> Round {
+    let start = feet(pixel.places(MAP, "@", TILE)[0])
+    Round { number, hero: flat.Runner { at: start, size: geo.vec2(8.0, 14.0) }, safe: start, coins: pixel.places(MAP, "o", TILE) }
+}
+
+fn Play.on_spikes(me: Play) -> bool {
+    for spike in me.spikes {
+        let off = me.round.hero.at.sub(spike)
+        if std.f32.abs(off.x) < 9.0 && off.y > 2.0 && off.y < 10.0 { return true }
+    }
+    false
+}
+
+fn Play.far_from_spikes(me: Play) -> bool {
+    for spike in me.spikes { if spike.distance_to(me.round.hero.at) < 34.0 { return false } }
+    true
+}
+
+fn Play.hurt(mut me: Play, mut app: bloodbit.App) {
+    me.dust.burst(mut app.chance, me.round.hero.middle(), count: 24, speed: 120.0, colour: pixel.INK[4], size: 2.0)
+    me.screen.shake(4.0)
+    me.round.hearts -= 1
+    if me.round.hearts == 0 { me.round.state = .Lost; app.play(me.sounds.lost); return }
+    app.play(me.sounds.hurt)
+    me.round.hero.at = me.round.safe
+    me.round.hero.speed = geo.Vec2.ZERO
+    me.round.blinks = 1.2
+    me.round.waits = 0.4
+}
+
+fn Play.step(mut me: Play, mut app: bloodbit.App, wish: f32, seconds: f32) {
+    if me.round.state is .Lost { return }
+    me.round.hero.run(me.space, if me.round.state is .Won { 0.0 } else { wish }, seconds)
+    if me.round.state is .Won { return }
+    if me.round.hero.jumped { app.play(me.sounds.jump) }
+    if me.round.hero.jumped || me.round.hero.landed { me.dust.burst(mut app.chance, me.round.hero.at, count: 6, speed: 40.0, colour: pixel.INK[7], seconds: 0.3) }
+    if me.on_spikes() { me.hurt(mut app); return }
+    if me.round.hero.stands() && me.far_from_spikes() { me.round.safe = me.round.hero.at }
+    for i in 0..me.round.coins.len() {
+        if me.round.coins[i].distance_to(me.round.hero.middle()) > 12.0 { continue }
+        me.dust.burst(mut app.chance, me.round.coins[i], count: 14, speed: 80.0, colour: pixel.INK[6])
+        app.play(me.sounds.coin, pitch: 1.0 + (me.all - me.round.coins.len()).to_f32() * 0.06)
+        let _ = me.round.coins.swap_remove(i) ?? geo.Vec2.ZERO
+        break
+    }
+    if me.round.coins.len() > 0 || std.f32.abs(me.flag.x - me.round.hero.at.x) > 8.0 { return }
+    me.round.state = .Won
+    let _ = app.play(me.sounds.won)
+}
+
+fn Play.play(mut me: Play, mut app: bloodbit.App) {
+    let wish = if me.round.waits > 0.0 { 0.0 } else { app.input.way().x }
+    if app.input.did("jump") && me.round.state is .Runs { me.round.hero.jump(HIGH) }
+    if !app.input.does("jump") { me.round.hero.let_go() }
+    for _ in 0..me.beat.steps(app.seconds) { me.step(mut app, wish * RUN, me.beat.each) }
+    me.dust.turn(app.seconds)
+    if !(me.round.state is .Runs) { return }
+    if wish != 0.0 { me.left = wish < 0.0 }
+    me.steps += std.f32.abs(me.round.hero.speed.x) * app.seconds
+    me.round.time += app.seconds
+    me.round.blinks = std.f32.max(me.round.blinks - app.seconds, 0.0)
+    me.round.waits = std.f32.max(me.round.waits - app.seconds, 0.0)
+}
+
+fn Play.paint_land(mut me: Play) {
+    me.screen.clear(0x5fb4e0)
+    me.screen.fade(0x5fb4e0, 0xd8f0f0)
+    let look = me.screen.look
+    for i in 0..14 {
+        let x = i.to_f32() * 90.0 + look.x * 0.6
+        let high = 70.0 + (i * 13 % 7).to_f32() * 8.0
+        me.screen.shape([geo.vec2(x - 90.0, 260.0), geo.vec2(x - 20.0, 230.0 - high), geo.vec2(x + 20.0, 230.0 - high), geo.vec2(x + 90.0, 260.0)], if i % 2 == 0 { 0x9ccfc4 } else { 0x8bc4bb })
+    }
+    me.screen.art(me.art.flag, me.flag.add(geo.vec2(6.0, -2.5)), frame: if me.round.coins.len() == 0 { 1 } else { 0 })
+    me.screen.tiles(me.map, me.art.tiles, "#%-^")
+    me.screen.say("take all coins,\nthen go to the flag.\nspikes hurt!", geo.vec2(12.0, 62.0), colour: pixel.INK[7], shade: .Some(pixel.INK[1]))
+}
+
+fn Play.paint_words(mut me: Play) {
+    let middle = me.screen.width.to_f32() * 0.5
+    me.screen.over()
+    for i in 0..HEARTS { me.screen.art(me.art.heart, geo.vec2(12.0 + i.to_f32() * 12.0, 12.0), frame: if i < me.round.hearts { 0 } else { 1 }) }
+    me.screen.art(me.art.coin, geo.vec2(56.0, 12.0))
+    me.screen.say("${me.all - me.round.coins.len()}/${me.all}", geo.vec2(64.0, 9.0), shade: .Some(pixel.INK[1]))
+    let tenths = (me.round.time * 10.0).to_u32()
+    let words = "${tenths / 10}.${tenths % 10}"
+    let (title, below) = match me.round.state {
+        .Won => ("you win!", "all coins in $words seconds"),
+        .Lost => ("game over", "no hearts left"),
+        .Runs => ("", if me.round.coins.len() == 0 { "now go to the flag!" } else if me.flag.distance_to(me.round.hero.at) < 24.0 { "coins are missing!" } else { "" }),
+    }
+    if title == "" { me.screen.say(below, geo.vec2(middle, 30.0), middle: true, colour: pixel.INK[6], shade: .Some(pixel.INK[1])); return }
+    me.screen.rect(geo.vec2(middle - 82.0, 40.0), geo.vec2(164.0, 62.0), pixel.INK[1], 0.85)
+    me.screen.say(title, geo.vec2(middle, 56.0), size: 3, middle: true, colour: pixel.INK[6])
+    me.screen.say(below, geo.vec2(middle, 76.0), middle: true)
+    me.screen.say("press \"Again\"", geo.vec2(middle, 90.0), middle: true, colour: pixel.INK[12])
+}
+
+fn Play.paint(mut me: Play, seconds: f32) {
+    let hero = me.round.hero
+    let time = me.screen.time
+    me.screen.follow(hero.middle().add(geo.vec2(hero.speed.x * 0.3, -10.0)), seconds, geo.Vec2.ZERO, world())
+    me.paint_land()
+    for i in 0..me.round.coins.len() { me.screen.art(me.art.coin, me.round.coins[i].add(geo.vec2(0.0, geo.sin(time * 3.0 + i.to_f32()) * 1.5)), frame: (time * 7.0).to_u32() + i.to_u32()) }
+    let frame: u32 = if !hero.stands() { 3 } else if std.f32.abs(hero.speed.x) < 5.0 { 0 } else { 1 + (me.steps / 11.0).to_u32() % 2 }
+    if (me.round.blinks * 12.0).to_u32() % 2 == 0 { me.screen.art(me.art.hero, hero.middle(), frame: frame, flip: me.left) }
+    me.dust.paint(mut me.screen)
+    me.paint_words()
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Coin Hop" } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        app.hints(true, way: "Run")
+        app.action("jump", "Jump", keys: [.Space, .W, .Up], pad: [.South])
+        app.action("again", "Again", keys: [.R], pad: [.Start])
+        app.pause_menu()
+        let space = flat.Space {}
+        space.tiles(MAP, TILE, "#")
+        for place in pixel.places(MAP, "-", TILE) { space.add(flat.Shape.Box { size: geo.vec2(TILE, 3.0) }, place.sub(geo.vec2(0.0, 6.5)), one_way: true) }
+        for x in [-8.0f32, world().x + 8.0] { space.add(flat.Shape.Box { size: geo.vec2(TILE, 2000.0) }, geo.vec2(x, 0.0)) }
+        let round = new_round(0)
+        Play {
+            screen: pixel.screen(mut app, 320, 180), space, map: grown(), spikes: pixel.places(MAP, "^", TILE), flag: pixel.places(MAP, "F", TILE)[0], all: round.coins.len(), round
+            art: Pictures { hero: pixel.art(HERO), coin: pixel.art(COIN), heart: pixel.art(HEART), flag: pixel.art(FLAG), tiles: pixel.art(TILES) }
+            sounds: Sounds {
+                jump: app.sounds.make(pixel.blip(220.0, 520.0, 0.14)), coin: app.sounds.make(pixel.blip(900.0, 1800.0, 0.16, .Triangle, 0.5)), hurt: app.sounds.make(pixel.blip(400.0, 60.0, 0.35))
+                won: app.sounds.make(pixel.blip(400.0, 1600.0, 0.7, .Triangle, 0.5)), lost: app.sounds.make(pixel.blip(300.0, 40.0, 0.9))
+            }
+        }
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        if app.input.did("again") { me.round = new_round(me.round.number + 1) }
+        me.screen.fit(app, 180, 180)
+        me.play(mut app)
+        me.paint(app.seconds)
+        me.screen.show(mut app)
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let missing = me.round.coins.len().to_f32()
+        told.between("the hero stays in the land", me.round.hero.at.x, 0.0, world().x)
+        told.between("the hero stays above the ground", me.round.hero.at.y, -100.0, world().y)
+        told.falls("hearts in one round", me.round.hearts.to_f32(), me.round.number.to_f32())
+        told.falls("coins that are missing in one round", missing, me.round.number.to_f32())
+        told.goal(me.round.state is .Won, missing + std.f32.abs(me.flag.x - me.round.hero.at.x) / world().x, me.round.state is .Lost)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }

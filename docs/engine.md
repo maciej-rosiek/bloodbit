@@ -55,6 +55,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 - A feature is done when agents can find it: a line in [api.md](api.md) or a page of its own in `docs`, and in both cases a line in
   [tasks.md](tasks.md) in the words of somebody who wants to make a game ("inventory", "checkpoint"), because `tools/bit how` answers from there. `tools/check.sh` fails for a public name
   that nothing explains, for a call in the documents that is not in the code, for a link to a missing file, and for an example or a page that [tasks.md](tasks.md) does not name.
+- `recipes` has small whole games that `tools/new.sh NAME KIND` copies. A change of the API that makes a game shorter changes them too. They stay small: one of each kind, and a technique alone goes into `examples`.
 - It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and `README.md` gets its picture when a new example shows it.
 - **`examples/tarn` shows all that the engine can do.** When a feature is done (light, ray tracing, water, sound, physics, menus, anything that a game of blocks can use), add it to `tarn` in the same work,
   or put it into the list "Next for tarn" in `docs/roadmap.md` with the reason why not yet. It must fit the game and not only stand in it. When a system cannot do it, `tarn` falls back by itself and still

@@ -1,0 +1,8 @@
+- **What the player does, how one wins and loses**: a shooter in first person, "Hold the yard". 20 robots in three waves (`WAVES`) climb out of four hatches. All destroyed: won. Health 0: lost. The panel "Play again" begins a new round (`Play.begin`).
+- **2D or 3D, and for which systems**: 3D. Tried on Linux only.
+- **Where things are**: `game.blood` rules, gun and waves, `foes.blood` the robots (`KINDS`) and their shots, `yard.blood` walls, cover and hatches, `hud.blood` words, map and panel, `sounds.blood` sounds from numbers.
+- **Decisions and their reasons**:
+  - The gun aims from `Walk.at` along `Walk.turn()`, not with `app.ray()`: on a phone that goes through the finger and not through the aim mark.
+  - Robots go by one `ways.Flow` to the player, made again each 0.25 s. The purple ones stand and shoot when no wall is between, so cover counts.
+  - The button of the panel gets the keys in the first turn (`Play.show`), because `menu.focus` in `start` had no effect in the running game. So a test waits 0.1 s before it presses Enter.
+- **Next**: try it with fingers and as a web page; models for robots and gun; a mark that tells from where a wound came.

@@ -1,0 +1,230 @@
+/// Light all lamps. A lamp that is switched also switches its neighbours. Arrow keys and Space, a gamepad, the mouse or a finger. Escape opens the pause menu.
+namespace puzzle
+
+const LEVELS: str = "recipes/puzzle/levels.toml"
+const MENU: str = "menu"
+const WIDE: f32 = 6.0
+const GOLD: u32 = 0xffd166
+
+struct Play {
+    levels: bloodbit.Book<Level>
+    on: bloodbit.Material
+    off: bloodbit.Material
+    click: bloodbit.Sound
+    back: bloodbit.Sound
+    chime: bloodbit.Sound
+    board: Board = Board {}
+    lamps: Vec<bloodbit.Node> = []
+    frame: bloodbit.Node = bloodbit.Node.NONE
+    chosen: u64 = 0
+    pushed: bool = false
+    count: bloodbit.Control = bloodbit.Control {}
+    rest: bloodbit.Timer = bloodbit.Timer {}
+    choices: Vec<(bloodbit.Control, str)> = []
+}
+
+fn tone(pitch: f32, long: u64) -> Vec<f32> {
+    [bloodbit.sin(i.to_f32() * pitch * bloodbit.TAU / 48000.0) * std.f32.exp(i.to_f32() * -6.0 / long.to_f32()) * 0.25 for i in 0..long]
+}
+
+fn chord() -> Vec<f32> {
+    let (low, middle, high) = (tone(523.0, 48000), tone(659.0, 48000), tone(784.0, 48000))
+    [low[i] + middle[i] + high[i] for i in 0..low.len()]
+}
+
+fn moves(count: u64) -> str { if count == 1 { "1 move" } else { "$count moves" } }
+
+fn Play.place(me: Play, lamp: u64) -> geo.Vec3 {
+    let cell = WIDE / me.board.size.to_f32()
+    let middle = (me.board.size.to_f32() - 1.0) * 0.5
+    bloodbit.vec3(((lamp % me.board.size).to_f32() - middle) * cell, 0.0, ((lamp / me.board.size).to_f32() - middle) * cell)
+}
+
+fn Play.build(mut me: Play, mut app: bloodbit.App) {
+    let cell = WIDE / me.board.size.to_f32()
+    me.frame = app.scene.box(cell * 0.98, 0.14, cell * 0.98, colour: 0xffffff, unlit: true)
+    for lamp in 0..me.board.lit.len() {
+        let at = me.place(lamp)
+        app.scene.box(cell * 0.86, 0.3, cell * 0.86, at: at, colour: 0x3a4560, roughness: 0.6)
+        me.lamps.push(app.scene.sphere(cell * 0.32, at: at.add(.{ y: 0.2 }), material: me.off))
+    }
+    me.glow(mut app)
+}
+
+fn Play.glow(me: Play, mut app: bloodbit.App) {
+    for i in 0..me.lamps.len() { app.scene.set_material(me.lamps[i], if me.board.lit[i] { me.on } else { me.off }) }
+}
+
+fn Play.choose(mut me: Play, mut app: bloodbit.App, lamp: u64) {
+    me.chosen = lamp
+    app.scene.move_to(me.frame, me.place(lamp))
+}
+
+fn Play.changed(me: Play, mut app: bloodbit.App, lamp: u64) {
+    me.glow(mut app)
+    for one in me.board.cross(lamp) {
+        app.scene.size_to(me.lamps[one], 0.6)
+        app.scene.tween(me.lamps[one], .Size(bloodbit.ONE), seconds: 0.3, ease: .Back)
+    }
+    app.say(me.count, "Moves ${me.board.moves.len()}")
+}
+
+fn Play.switch(mut me: Play, mut app: bloodbit.App, lamp: u64) {
+    me.board.play(lamp)
+    me.changed(mut app, lamp)
+    app.play(me.click)
+    if !me.board.solved() { return }
+    app.hints(false)
+    app.scene.show(me.frame, false)
+    me.rest = app.timer(0.7)
+}
+
+/// The arrow keys and W, A, S, D that went down in this turn, also those that are up again: `input.way()` does not see so short a press.
+fn tapped(input: bloodbit.Input) -> geo.Vec2 {
+    let way = geo.Vec2.ZERO
+    if input.pressed(.A) || input.pressed(.Left) { way.x -= 1.0 }
+    if input.pressed(.D) || input.pressed(.Right) { way.x += 1.0 }
+    if input.pressed(.S) || input.pressed(.Down) { way.y -= 1.0 }
+    if input.pressed(.W) || input.pressed(.Up) { way.y += 1.0 }
+    way
+}
+
+fn Play.steer(mut me: Play, mut app: bloodbit.App) {
+    let (held, taps) = (app.input.way(), tapped(app.input))
+    let pushes = held.length() > 0.5
+    let way = if taps == geo.Vec2.ZERO { held } else { taps }
+    if taps != geo.Vec2.ZERO || pushes && !me.pushed {
+        let (row, column, last) = (me.chosen / me.board.size, me.chosen % me.board.size, me.board.size - 1)
+        if std.f32.abs(way.x) > std.f32.abs(way.y) {
+            if way.x > 0.0 && column < last { me.choose(mut app, me.chosen + 1) }
+            if way.x < 0.0 && column > 0 { me.choose(mut app, me.chosen - 1) }
+        } else {
+            if way.y > 0.0 && row > 0 { me.choose(mut app, me.chosen - me.board.size) }
+            if way.y < 0.0 && row < last { me.choose(mut app, me.chosen + me.board.size) }
+        }
+    }
+    me.pushed = pushes
+}
+
+/// The lamp below the mouse or the finger.
+fn Play.pointed(me: Play, mut app: bloodbit.App) -> Option<u64> {
+    let hit = app.pick()?
+    let cell = WIDE / me.board.size.to_f32()
+    for lamp in 0..me.lamps.len() {
+        let away = me.place(lamp).sub(hit.at)
+        if std.f32.abs(away.x) < cell * 0.5 && std.f32.abs(away.z) < cell * 0.5 { return .Some(lamp) }
+    }
+    .None
+}
+
+fn Play.choice(mut me: Play, mut app: bloodbit.App, panel: bloodbit.Control, words: str, level: str) {
+    let button = app.menu.button(panel, words)
+    app.menu.size(button, 260.0, 44.0)
+    if me.choices.len() == 0 { app.menu.focus(button) }
+    me.choices.push((button, level.clone()))
+}
+
+fn Play.open_menu(mut me: Play, mut app: bloodbit.App) {
+    app.hints(false)
+    for i in 0..25u64 {
+        let at = bloodbit.vec3((i % 5).to_f32() * 2.2 - 4.4, 0.2, (i / 5).to_f32() * 2.2 - 4.4)
+        app.scene.sphere(0.4, at: at, material: if i % 3 == 0 { me.on } else { me.off })
+    }
+    let panel = app.menu.panel(.Middle, 16.0, 24.0)
+    app.menu.letters(app.menu.label(panel, "Lamps"), 40, GOLD)
+    app.menu.text(panel, "Light all lamps. A lamp that you switch also switches its neighbours.", 260.0)
+    for i in 0..me.levels.all.len() {
+        let name = me.levels.names[i].clone()
+        let best = if app.best(name) is .Some(best) { "best $best" } else { "new" }
+        me.choice(mut app, panel, "${i + 1}  ${me.levels.all[i].title}: $best", name)
+    }
+}
+
+fn Play.open_level(mut me: Play, mut app: bloodbit.App, number: u64) {
+    let level = me.levels.all[number].clone()
+    me.board = Board.of(level)
+    me.build(mut app)
+    me.choose(mut app, me.board.lit.len() / 2)
+    let panel = app.menu.panel(.TopLeft)
+    app.menu.letters(app.menu.label(panel, "${number + 1}  ${level.title}"), 20, GOLD)
+    app.menu.text(panel, "Press a lamp: it switches with its neighbours. Light them all.", 230.0)
+    me.count = app.menu.label(panel, "Moves 0")
+    app.menu.label(panel, if app.best(app.level()) is .Some(best) { "Best $best, possible ${level.least}" } else { "Possible in ${level.least}" })
+    app.hints(true, way: "Choose", at: .Bottom)
+}
+
+fn Play.win(mut me: Play, mut app: bloodbit.App) {
+    let count = me.board.moves.len()
+    let name = app.level()
+    let record = app.score(name, count.to_i64(), true)
+    app.play(me.chime)
+    let side: bloodbit.Corner = if app.aspect() > 1.3 { .Right } else { .Bottom }
+    let panel = app.menu.panel(side, 24.0, 20.0)
+    app.menu.letters(app.menu.label(panel, "All lamps shine"), 26, GOLD)
+    app.menu.label(panel, if record { "${moves(count)}, a new best" } else { "${moves(count)}, best ${app.best(name) ?? count.to_i64()}" })
+    let names = me.levels.names.clone()
+    for i in 1..names.len() { if names[i - 1] == name { me.choice(mut app, panel, "Next level", names[i]) } }
+    me.choice(mut app, panel, "Play it again", name)
+    me.choice(mut app, panel, "All levels", MENU)
+    app.menu.open(panel, side)
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Lamps" } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        app.scene.background = 0x131826
+        app.scene.sky = .None
+        app.scene.ambient = 0x8a94b8
+        app.scene.bloom = .Some(.{ strength: 0.4 })
+        app.scene.sun(at: .{ x: -4.0, y: 9.0, z: 4.0 }, energy: 1.2, reach: 30.0)
+        app.scene.camera(fit: 0.95, at: .{ y: 9.5, z: 5.5 }, to: .{ z: 0.3 }, angle: 42.0)
+        app.scene.plane(80.0, 80.0, at: .{ y: -0.15 }, colour: 0x1f2740, roughness: 1.0)
+        app.menu.style(bloodbit.Style { box: 0x1a2136, button: 0x34405f, mark: GOLD, size: 17 })
+        app.action("switch", "Switch", keys: [.Space], pad: [.South])
+        app.action("undo", "Undo", keys: [.Z], pad: [.West])
+        app.action("again", "Start over", keys: [.R], pad: [.North])
+        app.pause_menu(title: "Lamps", again: "All levels")
+        app.go_to(MENU)
+        Play {
+            levels: app.content(LEVELS)
+            on: app.scene.material(colour: 0xffd166, emission: 0xffb020, emission_energy: 1.2, roughness: 0.4)
+            off: app.scene.material(colour: 0x10141f, roughness: 0.25)
+            click: app.sounds.make(tone(440.0, 6000)), back: app.sounds.make(tone(290.0, 6000)), chime: app.sounds.make(chord())
+        }
+    }
+
+    fn enter(mut me: Play, mut app: bloodbit.App, level: str) {
+        me = Play { board: Board {}, lamps: [], choices: [], frame: bloodbit.Node.NONE, count: bloodbit.Control {}, rest: bloodbit.Timer {}, chosen: 0, pushed: true, ..me }
+        for i in 0..me.levels.names.len() { if me.levels.names[i] == level { me.open_level(mut app, i); return } }
+        me.open_menu(mut app)
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        for (button, level) in me.choices { if app.clicked(button) { app.go_to(level); return } }
+        if app.rang(me.rest) { me.win(mut app) }
+        if me.lamps.len() == 0 || me.board.solved() { return }
+        me.steer(mut app)
+        if app.input.moved.length() > 0.0 || app.input.clicked(.Left) {
+            if me.pointed(mut app) is .Some(lamp) {
+                me.choose(mut app, lamp)
+                if app.input.clicked(.Left) { me.switch(mut app, lamp); return }
+            }
+        }
+        if app.input.did("undo") { if me.board.undo() is .Some(lamp) { me.changed(mut app, lamp); app.play(me.back) } }
+        if app.input.did("again") { app.go_to(app.level()); return }
+        if app.input.did("switch") { let lamp = me.chosen; me.switch(mut app, lamp) }
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        if me.board.size == 0 { return }
+        let first = me.board.clone()
+        while first.undo() is .Some(_) {}
+        for i in 0..me.levels.names.len() {
+            if me.levels.names[i] == app.level() { told.holds("undo leads back to the first board", first.lit == Board.of(me.levels.all[i]).lit, [me.board.moves.len().to_f32()]) }
+        }
+        told.goal(me.board.solved(), me.board.dark().to_f32())
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }

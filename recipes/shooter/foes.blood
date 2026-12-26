@@ -1,0 +1,128 @@
+/// The robots: they climb out of a hatch, walk round the cover to the player, and strike or shoot.
+namespace shooter
+
+const RISE: f32 = 1.2
+const REACH: f32 = 2.2
+const SIGHT: f32 = 18.0
+const BOLT_SPEED: f32 = 9.0
+
+struct Kind { hits: i32, speed: f32, wound: f32, points: i64, colour: u32, size: f32, shoots: bool = false }
+
+const KINDS: [Kind; 3] = [
+    Kind { hits: 3, speed: 2.4, wound: 12.0, points: 100, colour: 0x5c6f82, size: 1.0 }
+    Kind { hits: 2, speed: 4.2, wound: 8.0, points: 150, colour: 0xd98324, size: 0.8 }
+    Kind { hits: 4, speed: 1.9, wound: 10.0, points: 200, colour: 0x7a4bb0, size: 1.12, shoots: true }
+]
+
+@derive(Copy) struct Foe {
+    node: bloodbit.Node
+    legs: [bloodbit.Node; 2]
+    body: bump.Body = bump.Body.NONE
+    kind: u64
+    life: i32
+    at: geo.Vec3
+    age: f32 = 0.0
+    ready: f32 = 0.6
+    glow: f32 = 0.0
+}
+
+@derive(Copy) struct Bolt { node: bloodbit.Node, way: geo.Vec3, wound: f32, left: f32 = 4.0 }
+
+fn new_foe(mut scene: bloodbit.Scene, kind: u64, at: geo.Vec3) -> Foe {
+    let made = KINDS[kind]
+    let node = scene.group(at: at.with_y(-2.2))
+    scene.size_to(node, made.size)
+    let metal = scene.material(colour: made.colour, roughness: 0.45, metalness: 0.3)
+    scene.box(0.62, 0.7, 0.4, parent: node, at: .{ y: 1.1 }, material: metal)
+    scene.box(0.4, 0.34, 0.36, parent: node, at: .{ y: 1.66 }, material: metal)
+    scene.box(0.32, 0.09, 0.04, parent: node, at: .{ y: 1.68, z: -0.19 }, colour: 0xff3b2f, emission: 0xff3b2f, emission_energy: 3.0)
+    for side in [-1.0f32, 1.0] { scene.box(0.15, 0.15, 0.7, parent: node, at: .{ x: side * 0.4, y: 1.25, z: -0.25 }, colour: 0x2f343b, roughness: 0.5) }
+    let legs = [leg(mut scene, node, -0.17), leg(mut scene, node, 0.17)]
+    Foe { node, legs, kind, life: made.hits, at }
+}
+
+fn leg(mut scene: bloodbit.Scene, body: bloodbit.Node, x: f32) -> bloodbit.Node {
+    let hip = scene.group(parent: body, at: .{ x: x, y: 0.76 })
+    scene.box(0.19, 0.76, 0.22, parent: hip, at: .{ y: -0.38 }, colour: 0x2f343b, roughness: 0.5)
+    hip
+}
+
+fn Foe.middle(me: Foe) -> geo.Vec3 { me.at.add(.{ y: 0.95 * KINDS[me.kind].size }) }
+
+/// Rises, looks at the player, and swings its legs when it walks.
+fn Foe.pose(mut me: Foe, mut app: bloodbit.App, player: geo.Vec3, walks: bool) {
+    let up = bloodbit.clamp(me.age / RISE, 0.0, 1.0)
+    app.scene.move_to(me.node, me.at.with_y((up - 1.0) * 2.2))
+    let way = player.sub(me.at).with_y(0.0)
+    if way.length() > 0.1 { app.scene.set_turn(me.node, geo.Quat.looking(way, bloodbit.UP)) }
+    let swing = if walks { bloodbit.sin(me.age * KINDS[me.kind].speed * 3.2) * 0.6 } else { 0.0 }
+    app.scene.turn_to(me.legs[0], x: swing)
+    app.scene.turn_to(me.legs[1], x: -swing)
+    if me.glow > 0.0 {
+        me.glow -= app.seconds
+        app.scene.tint(me.node, bloodbit.WHITE, if me.glow > 0.0 { 4.0 } else { 1.0 })
+    }
+}
+
+fn Play.sees(me: Play, foe: Foe) -> bool {
+    let way = me.chest().sub(foe.middle())
+    way.length() < SIGHT && me.space.ray(foe.middle(), way, layers: YARD) is .None
+}
+
+fn Play.move_foes(mut me: Play, mut app: bloodbit.App) {
+    me.think -= app.seconds
+    if me.think <= 0.0 {
+        me.think = 0.25
+        if me.map.near(me.walker.at.with_y(0.0)) is .Some(goal) { me.flow = me.map.flow([goal]) }
+    }
+    let crowd = ways.Crowd.of([foe.at for foe in me.foes], 1.2)
+    let wounds = 0.0f32
+    for i in 0..me.foes.len() {
+        let foe = me.foes[i]
+        let kind = KINDS[foe.kind]
+        foe.age += app.seconds
+        foe.ready -= app.seconds
+        let away = me.walker.at.sub(foe.at)
+        let shoots = kind.shoots && foe.age > RISE && me.sees(foe)
+        let near = away.flat().length() < REACH - 0.5
+        let walks = foe.age > RISE && !near && !shoots
+        if foe.age > RISE {
+            if foe.body == bump.Body.NONE { foe.body = me.space.add(bump.Shape.Capsule { radius: 0.36 * kind.size, height: 1.9 * kind.size }, foe.middle(), layer: FOES) }
+            let wish = crowd.apart(foe.at).scale(1.5)
+            if away.flat().length() < REACH - 0.7 { wish = away.with_y(0.0).normalized().scale(-2.5) }
+            if walks { wish = wish.add(me.flow.way(me.map, foe.at).scale(kind.speed)) }
+            foe.at = me.map.walk(foe.at, wish.with_y(0.0).scale(app.seconds))
+            me.space.move_to(foe.body, foe.middle())
+        }
+        if foe.ready <= 0.0 && foe.age > RISE {
+            if shoots {
+                foe.ready = 1.8
+                let from_ = foe.middle().add(.{ y: 0.3 })
+                let node = app.scene.sphere(0.13, at: from_, colour: 0xff5a36, emission: 0xff5a36, emission_energy: 5.0, shadow: false)
+                me.bolts.push(Bolt { node, way: from_.direction_to(me.chest()).scale(BOLT_SPEED), wound: kind.wound })
+                app.play(me.sounds.bolt, bloodbit.Playback { from: foe.node, near: 8.0 })
+            } else if away.flat().length() < REACH && std.f32.abs(away.y) < 1.7 {
+                foe.ready = 1.0
+                wounds += kind.wound
+            }
+        }
+        foe.pose(mut app, me.walker.at, walks)
+        me.foes[i] = foe
+    }
+    if wounds > 0.0 { me.hurt(mut app, wounds) }
+}
+
+fn Play.move_bolts(mut me: Play, mut app: bloodbit.App) {
+    let wounds = 0.0f32
+    for bolt in mut me.bolts {
+        let at = app.scene.position(bolt.node)
+        let step = bolt.way.scale(app.seconds)
+        bolt.left -= app.seconds
+        if at.flat().distance_to(me.walker.at.flat()) < 0.45 && at.y > me.walker.at.y && at.y < me.walker.at.y + 1.9 { wounds += bolt.wound; bolt.left = 0.0 }
+        if me.space.ray(at, step, layers: YARD) is .Some(_) { bolt.left = 0.0 }
+        app.scene.move_to(bolt.node, at.add(step))
+        if bolt.left <= 0.0 { app.scene.remove(bolt.node) }
+    }
+    me.bolts.retain { bolt => bolt.left > 0.0 }
+    if wounds > 0.0 { me.hurt(mut app, wounds) }
+}

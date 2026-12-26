@@ -222,8 +222,8 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 ## Tests of the rules
 
 `bloodbit.trial<Coins>()` starts a game without a window and a graphics card, for `blood test`: ten minutes of a small game take about half a second. A `Trial` has
-the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.act("jump")` is an action, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
-[`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). For pictures, the state as text and the time of a frame use `tools/bit`, and
+the fields `game` and `app`. `trial.wait(1.0)` plays on, `trial.hold(.Right, 1.2)` and `trial.press(.Space)` are keys, `trial.hold_all([.Shift, .W], 1.0)` are several keys at once, `trial.act("jump")` is an action, also one of the mouse, `trial.click(x, y)` is the mouse, `trial.fingers()` gives the player a phone. See
+[`examples/coins/coins_tests.blood`](../examples/coins/coins_tests.blood). A function of a test that plays needs `{ std.sys.Host, std.tasks.Tasks }`, and the test provides `{ std.sys.Host, std.tasks.PoolTasks }`. For pictures, the state as text and the time of a frame use `tools/bit`, and
 `tools/bit GAME check` looks for flicker, jumps, broken menus, actions that no hint explains, missing words of a language, words and things that some people cannot see, and late frames.
 
 **Promises** are rules that hold after each turn. The game says them once, and `tools/bit`, tapes and `trial` ask for them after each turn:
@@ -236,7 +236,7 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 }
 ```
 
-- `rises` and `falls` compare with the turn before. The last number names the round: when it changes, the value may begin again.
+- `rises` and `falls` compare with the turn before. The last number names the round: when it changes, the value may begin again. It also may after `app.start_again()`.
 - `tools/bit` stops in the turn that breaks one: `broken promise in turn 64 (1.067 s): the ball stays between the walls: 7.5776386 is not in 0.0 to 7.5`. The game stands there, so `look`
   shows it, and the next call goes on. This also happens when changed code plays the old input again. Each rule is told once until the game starts again.
 - A `Trial` ends the test. With `trial.forgiving = true` it goes on, and `trial.promises.broken` has the rules that broke. To try a state, write it into the fields first: `trial.game.found = 11`.

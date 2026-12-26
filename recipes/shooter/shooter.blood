@@ -1,0 +1,239 @@
+/// A shooter in first person: robots climb out of the ground of a yard, and the player holds it for three waves.
+namespace shooter
+
+/// How many robots of each kind come in a wave.
+const WAVES: [[u64; 3]; 3] = [[4, 0, 0], [3, 2, 1], [4, 3, 3]]
+const ALL: u64 = 20
+const MAGAZINE: i32 = 12
+const RELOAD: f32 = 1.1
+const BEAT: f32 = 0.2
+const REST: f32 = 3.0
+const HEAL: f32 = 30.0
+const START: geo.Vec3 = geo.Vec3 { x: 0.0, y: 0.01, z: 8.0 }
+const GUN: geo.Vec3 = geo.Vec3 { x: 0.2, y: -0.22, z: -0.6 }
+const PAIN: str = "vec3 paint(vec2 at) { vec2 off = at - 0.5; return mix(picture(at), vec3(0.75, 0.03, 0.02), value(0) * smoothstep(0.08, 0.5, dot(off, off) * 1.6)); }"
+
+@derive(Copy, Eq, std.Show) enum Stage { Ready, Fight, Won, Lost }
+
+struct Play {
+    stage: Stage = .Ready
+    walk: bloodbit.Walk = bloodbit.Walk { fast: 1.0 }
+    walker: bump.Walker
+    space: bump.Space
+    map: ways.Map
+    flow: ways.Flow
+    hud: Hud
+    sounds: Sounds
+    gun: bloodbit.Node
+    flash: bloodbit.Node
+    sparks: bloodbit.Node
+    foes: Vec<Foe> = []
+    bolts: Vec<Bolt> = []
+    waiting: Vec<u64> = []
+    wave: u64 = 0
+    pause: f32 = 0.0
+    health: f32 = 100.0
+    score: i64 = 0
+    shots: i32 = MAGAZINE
+    reload: f32 = 0.0
+    beat: f32 = 0.0
+    kick: f32 = 0.0
+    pain: f32 = 0.0
+    mark: f32 = 0.0
+    think: f32 = 0.0
+    round: f32 = 0.0
+}
+
+fn Play.chest(me: Play) -> geo.Vec3 { me.walker.at.add(.{ y: 1.25 }) }
+
+fn Play.robots_left(me: Play) -> u64 {
+    if me.stage == .Ready { return ALL }
+    let left = me.foes.len() + me.waiting.len()
+    for wave in me.wave + 1..WAVES.len { for count in WAVES[wave] { left += count } }
+    left
+}
+
+fn Play.begin(mut me: Play, mut app: bloodbit.App) {
+    for foe in me.foes { me.space.remove(foe.body); app.scene.remove(foe.node) }
+    for bolt in me.bolts { app.scene.remove(bolt.node) }
+    me.foes.clear()
+    me.bolts.clear()
+    me.walker.at = START
+    me.walker.speed = bloodbit.ZERO
+    me.walk = bloodbit.Walk { fast: 1.0 }
+    me.stage = .Fight
+    me.health = 100.0
+    me.score = 0
+    me.shots = MAGAZINE
+    me.reload = 0.0
+    me.beat = 0.3
+    me.pain = 0.0
+    me.round += 1.0
+    me.call_wave(mut app, 0)
+    app.menu.show(me.hud.panel, false)
+    app.hints(true, way: "Walk")
+    app.catch_mouse(true)
+}
+
+fn Play.call_wave(mut me: Play, mut app: bloodbit.App, wave: u64) {
+    me.wave = wave
+    me.pause = REST
+    me.waiting = []
+    for kind in 0..KINDS.len { for _ in 0..WAVES[wave][kind] { me.waiting.push(kind) } }
+    app.chance.shuffle(mut me.waiting)
+}
+
+fn Play.finish(mut me: Play, mut app: bloodbit.App, won: bool) {
+    me.stage = if won { .Won } else { .Lost }
+    if won { me.score += me.health.to_i64() * 10 }
+    let record = app.score("best", me.score)
+    let best = if record && me.score > 0 { "A new record!" } else { "Best: ${app.best("best") ?? me.score}." }
+    me.hud.end(mut app, if won { "The yard is yours" } else { "The robots won" }, "${if won { "All robots are destroyed." } else { "${me.robots_left()} robots were left." }} Score ${me.score}. $best")
+    app.play(if won { me.sounds.won } else { me.sounds.lost })
+    app.hints(false)
+    app.catch_mouse(false)
+}
+
+fn Play.hurt(mut me: Play, mut app: bloodbit.App, wound: f32) {
+    if me.stage != .Fight { return }
+    me.health = std.f32.max(me.health - wound, 0.0)
+    me.pain = 1.0
+    app.scene.shake(app.scene.eye, 0.3)
+    app.rumble(0.5, 0.2, 0.15)
+    app.play(me.sounds.hurt)
+    if me.health <= 0.0 { me.finish(mut app, false) }
+}
+
+/// Lets the next robot out, from any hatch but the one nearest to the player.
+fn Play.call_robots(mut me: Play, mut app: bloodbit.App) {
+    me.pause -= app.seconds
+    if me.pause > 0.0 || !app.every(1.3) { return }
+    let kind = me.waiting.pop() ?? return
+    let places = [i for i in 0..HATCHES.len]
+    places.sort_by_key { i => (hatch(i).distance_to(me.walker.at) * 100.0).to_i64() }
+    let foe = new_foe(mut app.scene, kind, hatch(places[app.chance.within(1, 4).to_u64()]))
+    app.map_mark(me.hud.map, foe.node, 0xff5040, 4.0, true)
+    me.foes.push(foe)
+}
+
+fn Play.shoot(mut me: Play, mut app: bloodbit.App) {
+    me.beat = BEAT
+    me.shots -= 1
+    me.kick = 1.0
+    app.play(me.sounds.shot)
+    let way = me.walk.turn().apply(bloodbit.AHEAD).scale(60.0)
+    let hit = me.space.ray(me.walk.at, way, layers: YARD | FOES) ?? return
+    app.scene.move_to(me.sparks, hit.at)
+    app.scene.burst(me.sparks, 14)
+    for i in 0..me.foes.len() {
+        if me.foes[i].body != hit.body { continue }
+        let foe = me.foes[i]
+        let kind = KINDS[foe.kind]
+        foe.life -= if hit.at.y > 1.47 * kind.size { 2 } else { 1 }
+        foe.glow = 0.09
+        me.mark = 0.12
+        me.foes[i] = foe
+        app.play(me.sounds.hit)
+        if foe.life <= 0 { me.destroy(mut app, i) }
+        return
+    }
+}
+
+fn Play.destroy(mut me: Play, mut app: bloodbit.App, number: u64) {
+    let foe = me.foes.remove(number) ?? return
+    me.score += KINDS[foe.kind].points
+    me.space.remove(foe.body)
+    app.scene.move_to(me.sparks, foe.middle())
+    app.scene.burst(me.sparks, 90)
+    app.scene.remove(foe.node)
+    if me.foes.len() + me.waiting.len() > 0 { return }
+    if me.wave + 1 == WAVES.len { me.finish(mut app, true); return }
+    me.health = std.f32.min(me.health + HEAL, 100.0)
+    me.call_wave(mut app, me.wave + 1)
+}
+
+fn Play.use_gun(mut me: Play, mut app: bloodbit.App) {
+    me.beat -= app.seconds
+    if me.reload > 0.0 {
+        me.reload -= app.seconds
+        if me.reload <= 0.0 { me.shots = MAGAZINE }
+        return
+    }
+    if me.shots == 0 || me.shots < MAGAZINE && app.input.did("load") {
+        me.reload = RELOAD
+        app.play(me.sounds.load)
+        return
+    }
+    if me.beat <= 0.0 && app.input.does("shoot") { me.shoot(mut app) }
+}
+
+/// What fades by itself: the kick of the gun, its flash, the red rim after a wound.
+fn Play.fade(mut me: Play, mut app: bloodbit.App) {
+    me.kick = std.f32.max(me.kick - app.seconds * 7.0, 0.0)
+    me.pain = std.f32.max(me.pain - app.seconds * 2.0, 0.0)
+    me.mark -= app.seconds
+    let down = bloodbit.sin(bloodbit.clamp(me.reload / RELOAD, 0.0, 1.0) * bloodbit.PI)
+    app.scene.move_to(me.gun, GUN.add(.{ y: down * -0.16, z: me.kick * 0.07 }))
+    app.scene.turn_to(me.gun, x: me.kick * 0.12 - down * 0.7)
+    app.scene.show(me.flash, me.kick > 0.6)
+    app.scene.filters[0].values = [me.pain]
+    app.scene.filters[0].on = me.pain > 0.0
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Hold the yard" } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        app.action("shoot", "Shoot", mouse: [.Left], pad: [.RightShoulder])
+        app.action("load", "Load", keys: [.R], pad: [.West])
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.action("run", "Run", keys: [.Shift], pad: [.LeftStick])
+        app.hints(false)
+        app.pause_menu()
+        app.scene.sun(at: .{ x: -9.0, y: 13.0, z: 7.0 }, colour: 0xffe2b8, energy: 1.9, reach: 45.0)
+        app.scene.sky = .Some(.{ ground: 0x77705f, energy: 0.8 })
+        app.scene.bloom = .Some(.{})
+        app.scene.filters.push(.{ shader: PAIN, values: [0.0], on: false })
+        let eye = app.scene.camera(at: START.add(.{ y: 1.69 }), to: .{ y: 1.6 }, angle: 65.0, near: 0.05)
+        let gun = app.scene.group(parent: eye, at: GUN)
+        app.scene.box(0.055, 0.08, 0.42, parent: gun, colour: 0x30353d, roughness: 0.4, metalness: 0.5, shadow: false)
+        app.scene.box(0.045, 0.15, 0.07, parent: gun, at: .{ y: -0.1, z: 0.13 }, turn: .{ x: -0.3 }, colour: 0x5b4636, roughness: 0.8, shadow: false)
+        app.scene.box(0.012, 0.025, 0.02, parent: gun, at: .{ y: 0.05, z: -0.19 }, colour: 0xf2b134, shadow: false)
+        let flash = app.scene.sphere(0.045, parent: gun, at: .{ z: -0.26 }, colour: 0xffd27a, emission: 0xffb84a, emission_energy: 6.0, shadow: false)
+        app.scene.lamp(parent: flash, colour: 0xffc46b, energy: 5.0, reach: 7.0, shadow: false)
+        app.scene.show(flash, false)
+        let sparks = app.scene.particles(rate: 0.0, life: 0.5, speed: 4.0, angle: bloodbit.PI, pull: bloodbit.vec3(0.0, -9.0, 0.0), size: 0.05, size_end: 0.01, colour: 0xffc45a, energy: 3.0)
+        let space = bump.Space {}
+        let ground = build_yard(mut app.scene, mut space)
+        let map = ways.Map.of(space, geo.Aabb { at: bloodbit.vec3(-HALF, -0.5, -HALF), size: bloodbit.vec3(HALF * 2.0, 3.0, HALF * 2.0) }, radius: 0.4)
+        let flow = map.flow([START])
+        let hud = Hud.new(mut app, eye, ground)
+        Play { walker: bump.Walker { at: START, layers: YARD | FOES }, space, map, flow, hud, sounds: Sounds.new(mut app), gun, flash, sparks }
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        if me.stage == .Fight {
+            me.walk.speed = if app.input.does("run") { 6.5 } else { 4.2 }
+            me.walk.step(mut app, me.space, mut me.walker)
+            me.use_gun(mut app)
+            if me.stage == .Fight { me.call_robots(mut app) }
+            if me.stage == .Fight { me.move_foes(mut app) }
+            if me.stage == .Fight { me.move_bolts(mut app) }
+        } else if app.clicked(me.hud.go) { me.begin(mut app) }
+        me.fade(mut app)
+        me.show(mut app)
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let at = me.walker.at
+        told.between("the player stays between the walls", std.f32.max(std.f32.abs(at.x), std.f32.abs(at.z)), 0.0, HALF)
+        told.between("the player stays on the ground", at.y, -0.1, 5.0)
+        told.between("health", me.health, 0.0, 100.0)
+        told.rises("the score of one round", me.score.to_f32(), me.round)
+        told.falls("robots left in one round", me.robots_left().to_f32(), me.round)
+        told.goal(me.stage == .Won, me.robots_left().to_f32(), me.stage == .Lost)
+        for foe in me.foes { told.between("a robot stays between the walls", std.f32.max(std.f32.abs(foe.at.x), std.f32.abs(foe.at.z)), 0.0, HALF) }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }

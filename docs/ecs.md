@@ -1,5 +1,10 @@
 # Entities and systems (package `ecs`)
 
+For thousands of equal things use entities, not nodes: this page has the whole API, and `examples/swarm` is a game with them.
+Such a game is an `impl bloodbit.Crowd<Row.Part>` (`start`, `turn`, `draw`) and an `impl ecs.Rules<Row.Part>` (`each`, `whole`), and `main` calls
+`bloodbit.play_crowd<Row.Part, Game>()`. Nodes, lights and the camera stay in `app.scene`.
+`bloodbit.Herd<Row.Part, Game>` is the same game as a normal `bloodbit.Game` on one thread, for tools and for the web.
+
 ## How to use it
 
 ```blood

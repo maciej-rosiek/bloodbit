@@ -23,6 +23,24 @@ tools/bit add ~/Downloads/pack.zip --only barrel    # a file or a folder that yo
 Beside each file lies one with `.txt` at the end: title, author, licence, address, and what was changed. `assets/CREDITS.txt` holds all of them, and
 `tools/bit pack` puts it into the finished game. A warning comes when a licence is not known, or does not allow sale or changes.
 
+## In a game
+
+- `tools/bit search wooden barrel` finds assets online: a list with ids, licences and triangles, and one picture of the previews. `--kind material`, `--licence cc0`.
+- `tools/bit add polyhaven:Barrel_01` (your own game: `bloodbit/tools/bit add ...`) downloads, repairs and writes `assets/barrel-01.model`. It also takes
+  an https address, the page of an asset, `font:Pacifico`, and files that you have. For Kenney, itch.io and others a person downloads the file first.
+  It answers with the size in metres, the clips, the names of the limbs, the licence, what it changed, and a picture in `.cache/look`.
+  Look at it: a wrong front needs `--front`, a wrong size `--height`. `tools/bit add --help` shows all words, [formats](#formats) all kinds of files.
+- `tools/bit add dance.fbx --onto hero` gives the clips of one figure to another one, whatever its skeleton is.
+- `tools/bit add statue.obj --rig human` (or `animal`) makes a skeleton for a mesh that has none, and paints four poses.
+- `let fox = app.model("fox")` shows it. In `start` the model is whole. For that the engine runs `start` a second time when a game asks for models.
+- `app.scene.play(fox, "Run")` plays a clip and fades the old one out. `app.scene.play(fox, "Hit", once: true, then: "Run")` plays it one time,
+  `part: "chest"` moves only that limb and what it carries, and `app.scene.blend(fox, "Walk", "Run", 0.4)` keeps two clips in step.
+- `app.scene.stride(hero, speed, ground: true)` picks the clip for the speed of a character by itself, `plant` puts its feet on the ground, `gaze` turns its head and `reach` its hand: `examples/trek`.
+- `app.scene.find(fox, "Head")` gives a limb as a node: hide it, or attach a sword to it. A turn that `turn` gives to a limb counts over the clip.
+- `app.font("pacifico")` gives all words on the window the letters of `assets/pacifico.ttf`. A sky (`.hdr`) goes into `bloodbit.Sky { picture: app.texture("sky") }`.
+- `app.material("bricks", 20.0)` is a material with all its pictures, 20 times over the mesh. `app.texture("sign")` is a picture that `add` made.
+- Beside each asset lies a text file with author, licence and address. `add` writes them all into `assets/CREDITS.txt`, which goes into the finished game.
+
 ## Where assets come from
 
 The program talks to a platform only when it has an official interface for programs. For the others you download the file in a browser and give it to `add`.

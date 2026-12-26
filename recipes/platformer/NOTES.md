@@ -1,0 +1,6 @@
+- **What the player does, how one wins and loses**: a hero runs and jumps over platforms. All 10 coins and then the flag win. Spikes take one of three hearts and bring the hero back to the last safe place; without hearts the round is lost. R ("Again") starts a new round at any time.
+- **2D or 3D, and for which systems**: 2D with `pixel` and `flat`, for all.
+- **Where things are**: the map and the pictures are text in `game/map.blood`, the rules in `game/game.blood`. All that a new round resets is in `Round`.
+- **After a change of the map** run `bloodbit/tools/bit game game/win.txt` and `blood test game`: eight jumps at known places take all coins and win. The numbers are in `win.txt` and in `JUMPS` of `game/game_tests.blood`.
+- **Decisions and their reasons**: a jump is 54 pixels high, because a platform three squares up needs 48. Spikes are no bodies: a hero who touches them from the side is hurt too. A safe place is at least 34 pixels away from spikes, so that a held key does not cost the next heart at once.
+- **Next**: a second level, an enemy, music.

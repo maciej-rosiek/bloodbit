@@ -110,6 +110,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Shaders ready made with a finished game | | `tools/bit pack` |
 | Short games: 15 examples have 45 % fewer characters than the same ones in three.js | (none) | [docs/sizes.md](sizes.md) |
 | Two pages for the two kinds of work, a game and the engine, and an answer to "how do I make ..." with the part, its page and its example | (none) | [games.md](games.md), [engine.md](engine.md), `tools/bit how`, [tasks.md](tasks.md) |
+| Recipes: five small whole games to begin with, with tests and notes | (none) | `sh tools/new.sh ../my-game shooter`, [games.md](games.md#recipes) |
 | One command for agents: build, new code in an open game, steps, small pictures, the scene as text, tests with steps | (none) | `tools/bit` |
 | Tests of the rules without a window and a graphics card, about 1,000 times faster than the clock | (none) | `bloodbit.trial` |
 | What is slow, as text: each part of a frame, who costs it, slow frames, two runs compared, a profile by function | `stats.js`, `renderer.info` | `tools/bit GAME report`, `without`, `profile` |
@@ -168,8 +169,7 @@ What works is in the table above. Open:
   request, if RenderDoc is installed.
 - **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
 
-- **Recipes** ([#112](https://github.com/maciej-rosiek/bloodbit/issues/112)): small whole games to begin with, one for each common kind.
-- **Five fixed tasks** ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)): what a new agent can do, and what it costs, for each version.
+- **Five fixed tasks** ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)): the first run is in [newcomers.md](newcomers.md). Open: a run with agents that know nothing of the engine, one that begins with the recipes, and a sixth task that goes from a game into the engine and back.
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:

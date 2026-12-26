@@ -1,0 +1,82 @@
+namespace adventure
+
+fn visit(mut trial: bloodbit.Trial<Play>, at: geo.Vec3) needs { engine.Os } {
+    trial.game.walker.at = at
+    trial.wait(0.3)
+}
+
+test "three embers at the shrine win, and the button starts again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.hold(.W, 0.2)
+        for home in homes() { visit(mut trial, home.add(.{ y: -0.7 })) }
+        assert trial.game.count(.Carried) == 3
+        visit(mut trial, geo.vec3(0.0, 0.6, 1.5))
+        assert trial.game.phase == Phase.Won
+        trial.press(.Enter)
+        trial.wait(0.2)
+        assert trial.game.phase == Phase.Ready
+        assert trial.game.count(.Lies) == 3
+    }
+}
+
+test "the time counts from the first step, and loses at its end" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.wait(3.0)
+        assert trial.game.left == LIMIT
+        trial.hold(.D, 0.2)
+        trial.wait(LIMIT.to_f64())
+        assert trial.game.phase == Phase.Lost
+    }
+}
+
+test "the ranger climbs the stairs" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.game.walker.at = on(STAIRS.0, STAIRS.1 + 2.5)
+        trial.game.view.jump()
+        trial.hold(.W, 2.6)
+        assert trial.game.walker.at.y > 2.0
+        assert trial.game.count(.Carried) == 1
+    }
+}
+
+/// Runs to a place with the keys alone, and jumps at its beginning when it must.
+fn run_to(mut trial: bloodbit.Trial<Play>, x: f32, z: f32, jumps: bool = false) needs { engine.Os } {
+    trial.turn([window.Event.Key { key: bloodbit.Key.Shift.number(), pressed: true, echo: false, held: window.Held {} }])
+    if jumps { trial.press(.Space) }
+    for _ in 0..80 {
+        let at = trial.game.walker.at
+        if geo.vec2(x - at.x, z - at.z).length() < 0.45 { return }
+        trial.game.view.turn = std.f32.atan2(at.x - x, at.z - z)
+        trial.game.held = 1.0
+        trial.hold(.W, 0.1)
+    }
+}
+
+test "somebody who knows the way wins by walking and jumping, with time to spare" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        run_to(mut trial, STAIRS.0, STAIRS.1 + 3.0)
+        run_to(mut trial, STAIRS.0, STAIRS.1 - 3.4)
+        assert trial.game.count(.Carried) == 1
+        run_to(mut trial, 0.0, 3.0)
+        assert trial.game.count(.Brought) == 1
+        run_to(mut trial, HILL.0, HILL.1)
+        assert trial.game.count(.Carried) == 1
+        run_to(mut trial, 7.0, 0.0)
+        run_to(mut trial, 12.6, -10.5)
+        run_to(mut trial, 12.6, -12.2, true)
+        run_to(mut trial, 13.1, -12.9)
+        assert trial.game.walker.at.y > 0.8
+        run_to(mut trial, 15.0, -15.2, true)
+        run_to(mut trial, 15.5, -16.0)
+        assert trial.game.walker.at.y > 1.5
+        run_to(mut trial, 16.6, -18.2, true)
+        assert trial.game.count(.Carried) == 2
+        run_to(mut trial, 0.0, 1.8)
+        assert trial.game.left > 30.0
+        assert trial.game.phase == Phase.Won
+    }
+}

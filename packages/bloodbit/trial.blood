@@ -2,7 +2,7 @@
 namespace bloodbit
 
 /// A game under test. Its fields can be read and changed: `assert trial.game.found == 1`. Turns take 1/60 s, and the same seed gives the same chances.
-pub struct Trial<G> { pub game: G, pub app: App, window: Window, turns: u64 = 0
+pub struct Trial<G> { pub game: G, pub app: App, window: Window, seed: i32 = 1, turns: u64 = 0
     /// A broken promise ends the test, unless the test wants to look at it here.
     pub promises: Promises = Promises {}
     pub forgiving: bool = false
@@ -24,7 +24,7 @@ pub fn trial_in<G: Game>(place: Place, seed: i32) -> Trial<G> needs { engine.Os 
     app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
     app.menu.ui.resized()
     let game = begin_game<G>(mut app, wish)
-    Trial { game: move game, app: move app, window: wish }
+    Trial { game: move game, app: move app, window: wish, seed }
 }
 
 /// One turn with what the player does in it, as the window tells it.
@@ -63,6 +63,16 @@ pub fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { eng
     me.turns += 1
     let broken = me.promises.ask<G>(mut me.game, mut me.app, me.turns)
     if !me.forgiving { assert broken == "" }
+    if std.mem.take(mut me.app.pause.renewed) { me.start_again() }
+}
+
+/// What `app.start_again` does: a new game with the same saves.
+fn Trial.start_again<G: Game>(mut me: Trial<G>) needs { engine.Os } {
+    let saves = std.mem.replace(mut me.app.saves, Saves {})
+    let fresh = trial_in<G>(me.app.place, me.seed)
+    me.game = move fresh.game
+    me.app = move fresh.app
+    me.app.saves = move saves
 }
 
 /// Plays so many seconds in which the player does nothing new.
@@ -83,10 +93,23 @@ pub fn Trial.press<G: Game>(mut me: Trial<G>, key: Key) needs { engine.Os } { me
 /// From now on the player has a phone, with the stick and the buttons of the page. Then `.Stick` and `.Pad` of the seat 0 are the thumbs.
 pub fn Trial.fingers<G: Game>(mut me: Trial<G>) { me.app.hints.fingers = true; me.app.hints.stale = true; me.app.input.pads[0].here = true }
 
-/// The player does an action that has a key: `trial.act("jump")`.
+/// The player holds several keys at once, such as `trial.hold_all([.Shift, .W], 2.0)`.
+pub fn Trial.hold_all<G: Game>(mut me: Trial<G>, keys: [Key], seconds: f64) needs { engine.Os } {
+    me.turn([key_event(key, true) for key in keys])
+    me.wait(seconds - 1.0 / 60.0)
+    me.turn([key_event(key, false) for key in keys])
+}
+
+/// The player does an action that has a key or a button of the mouse: `trial.act("jump")`. A name that no `app.action` has ends the test.
 pub fn Trial.act<G: Game>(mut me: Trial<G>, name: str, seconds: f64 = 0.0166667) needs { engine.Os } {
-    let means = me.app.input.means.lookup_str(name) ?? return
-    if means.keys.len() > 0 { let key = means.keys[0]; me.hold(key, seconds) }
+    let means = (me.app.input.means.lookup_str(name) ?? { assert name == "an action of the game"; return }).clone()
+    if means.keys.len() > 0 { me.hold(means.keys[0], seconds); return }
+    if means.mouse.len() == 0 { return }
+    let button = means.mouse[0].number().to_u32()
+    let (x, y) = (me.app.input.mouse.x, me.app.input.mouse.y)
+    me.turn([.Button { button, pressed: true, twice: false, x, y, held: window.Held { buttons: 1u32 << (button - 1) } }])
+    me.wait(seconds - 1.0 / 60.0)
+    me.turn([.Button { button, pressed: false, twice: false, x, y, held: window.Held {} }])
 }
 
 /// The player clicks at a place, in points from the left upper corner.

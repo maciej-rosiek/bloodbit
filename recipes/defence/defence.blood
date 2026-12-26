@@ -1,0 +1,400 @@
+/// A tower defence: enemies walk along a path in waves, and the player pays for towers that stop them.
+namespace defence
+
+const TOP: i64 = 3
+const NEAR: f32 = 1.4
+const STEP: f32 = 0.22
+const FLIGHT: f32 = 14.0
+const NAMES: [str; 3] = ["first", "second", "third"]
+
+@derive(Copy, std.Eq) enum Stage { Calm, Fight, Won, Lost }
+
+@derive(Copy) struct Tower { kind: u64, level: i64 = 1, place: u64, paid: i64, wait: f32 = 0.0, node: bloodbit.Node, head: bloodbit.Node }
+@derive(Copy) struct Foe { number: u64, kind: u64, along: f32 = 0.0, life: f32, cold: f32 = 0.0, node: bloodbit.Node, sign: bloodbit.Control, bar: bloodbit.Control }
+@derive(Copy) struct Shot { target: u64, kind: u64, damage: f32, node: bloodbit.Node }
+@derive(Copy) struct Birth { wait: f32, kind: u64 }
+@derive(Copy) struct Sounds { shoot: bloodbit.Sound, hit: bloodbit.Sound, build: bloodbit.Sound, hurt: bloodbit.Sound, no: bloodbit.Sound }
+@derive(Copy) struct Board { state: bloodbit.Control, wave: bloodbit.Control, place: bloodbit.Control, end: bloodbit.Control, verdict: bloodbit.Control, again: bloodbit.Control }
+
+struct Play {
+    kinds: bloodbit.Book<Kind>
+    breeds: bloodbit.Book<Breed>
+    field: Field
+    money: i64
+    lives: i64
+    wave: u64 = 0
+    stage: Stage = Stage.Calm
+    rest: f32 = 0.0
+    births: Vec<Birth> = []
+    born: u64 = 0
+    towers: Vec<Tower> = []
+    foes: Vec<Foe> = []
+    shots: Vec<Shot> = []
+    chosen: u64 = 0
+    held: f32 = 0.0
+    tall: bool = false
+    ring: bloodbit.Node
+    reach: bloodbit.Node
+    sparks: bloodbit.Node
+    sounds: Sounds
+    board: Board
+}
+
+/// A tone that falls or rises from one pitch to the other and fades.
+fn tone(from_: f32, to: f32, seconds: f32, loud: f32) -> Vec<f32> {
+    let count = seconds * 44100.0
+    let turn: f32 = 0.0
+    let made: Vec<f32> = []
+    for i in 0..count.to_u64() {
+        let part = i.to_f32() / count
+        turn += bloodbit.TAU * bloodbit.mix(from_, to, part) / 44100.0
+        made.push(bloodbit.sin(turn) * (1.0 - part) * (1.0 - part) * loud)
+    }
+    made
+}
+
+fn lay_field(mut app: bloodbit.App, field: Field) {
+    app.scene.plane(90.0, 90.0, at: .{ y: -0.02 }, colour: 0x74a057, roughness: 1.0)
+    for i in 1..field.path.len() {
+        let (a, b) = (field.path[i - 1], field.path[i])
+        let way = b.sub(a).abs()
+        app.scene.box(way.x + 1.2, 0.04, way.y + 1.2, at: lying(a.lerp(b, 0.5)).add(.{ y: i.to_f32() * 0.002 }), colour: 0xd9b98a, roughness: 1.0)
+    }
+    for place in field.places { app.scene.cylinder(0.75, 0.12, at: lying(place).add(.{ y: 0.06 }), colour: 0xced4da, roughness: 0.9) }
+    if field.path.len() == 0 { return }
+    let gate = lying(field.path[field.path.len() - 1])
+    app.scene.box(1.2, 1.8, 2.2, at: gate.add(.{ x: -0.4, y: 0.9 }), colour: 0x868e96)
+    app.scene.box(0.2, 1.2, 1.2, at: gate.add(.{ x: 0.15, y: 0.6 }), colour: 0x5c3d1e)
+    let _ = app.scene.cone(1.3, 1.2, at: gate.add(.{ x: -0.4, y: 2.4 }), colour: 0xc92a2a)
+}
+
+fn lay_board(mut app: bloodbit.App) -> Board {
+    let panel = app.menu.panel(.TopLeft)
+    let state = app.menu.label(panel, "")
+    app.menu.letters(state, 22)
+    let wave = app.menu.text(panel, "", 275.0)
+    let place = app.menu.text(panel, "", 275.0)
+    let end = app.menu.panel(.Middle, 0.0, 28.0)
+    let verdict = app.menu.text(end, "", 300.0)
+    app.menu.letters(verdict, 24)
+    let again = app.menu.button(end, "Play again")
+    app.menu.show(end, false)
+    Board { state, wave, place, end, verdict, again }
+}
+
+/// The actions have the prices of the file in their words.
+fn Play.name_actions(me: Play, mut app: bloodbit.App) {
+    let keys = [bloodbit.Key.One, .Two, .Three]
+    let pads = [bloodbit.PadButton.West, .North, .East]
+    for i in 0..std.num.min(me.kinds.all.len(), NAMES.len()) {
+        app.action(NAMES[i], "${me.kinds.all[i].title} ${me.kinds.all[i].price}", keys: [keys[i]], pad: [pads[i]])
+    }
+    app.action("upgrade", "Upgrade", keys: [.E], pad: [.South])
+    app.action("sell", "Sell", keys: [.X], pad: [.LeftShoulder])
+    app.action("wave", "Next wave", keys: [.Space], pad: [.RightShoulder])
+}
+
+fn Play.tower_at(me: Play, place: u64) -> Option<u64> {
+    for i in 0..me.towers.len() { if me.towers[i].place == place { return .Some(i) } }
+    .None
+}
+
+fn Play.range(me: Play, tower: Tower) -> f32 { me.kinds.all[tower.kind].range + (tower.level - 1).to_f32() * 0.4 }
+
+fn Play.damage(me: Play, tower: Tower) -> f32 { me.kinds.all[tower.kind].damage * std.f32.pow(me.kinds.all[tower.kind].growth, (tower.level - 1).to_f32()) }
+
+fn Play.upgrade_price(me: Play, tower: Tower) -> i64 { me.kinds.all[tower.kind].price * tower.level }
+
+/// Takes the money, or says no.
+fn Play.pay(mut me: Play, mut app: bloodbit.App, price: i64) -> bool {
+    let enough = me.money >= price
+    if enough { me.money -= price }
+    app.play(if enough { me.sounds.build } else { me.sounds.no })
+    enough
+}
+
+fn Play.build(mut me: Play, mut app: bloodbit.App, kind: u64) {
+    if kind >= me.kinds.all.len() || me.tower_at(me.chosen) is .Some(_) { app.play(me.sounds.no); return }
+    let (price, colour) = (me.kinds.all[kind].price, me.kinds.all[kind].colour)
+    if !me.pay(mut app, price) { return }
+    let node = app.scene.group()
+    app.scene.move_to(node, lying(me.field.places[me.chosen]))
+    app.scene.cylinder(0.5, 0.9, parent: node, at: .{ y: 0.5 }, colour: 0xf1f3f5, roughness: 0.8)
+    let head = app.scene.group()
+    app.scene.attach(head, node)
+    app.scene.move_to(head, geo.vec3(0.0, 1.15, 0.0))
+    match kind {
+        0 => { app.scene.box(0.9, 0.16, 0.2, parent: head, colour: colour); app.scene.box(0.14, 0.2, 1.0, parent: head, at: .{ z: -0.1 }, colour: 0x5c3d1e) },
+        1 => { app.scene.sphere(0.42, parent: head, colour: colour); app.scene.cylinder(0.2, 0.9, parent: head, at: .{ z: -0.4 }, turn: .{ x: bloodbit.PI / 2.0 }, colour: 0x343a40) },
+        _ => { app.scene.cone(0.4, 1.0, parent: head, at: .{ y: 0.3 }, colour: colour, roughness: 0.2); app.scene.torus(0.45, 0.07, parent: head, colour: 0xd0ebff) },
+    }
+    me.towers.push(Tower { kind, place: me.chosen, paid: price, node, head })
+}
+
+fn Play.upgrade(mut me: Play, mut app: bloodbit.App) {
+    let i = me.tower_at(me.chosen) ?? { app.play(me.sounds.no); return }
+    let price = me.upgrade_price(me.towers[i])
+    if me.towers[i].level == TOP || !me.pay(mut app, price) { return }
+    me.towers[i].level += 1
+    me.towers[i].paid += price
+    app.scene.torus(0.52, 0.07, parent: me.towers[i].node, at: .{ y: 0.1 + me.towers[i].level.to_f32() * 0.2 }, colour: 0xfab005, metalness: 0.4, roughness: 0.3)
+    app.scene.size_to(me.towers[i].head, 1.0 + (me.towers[i].level - 1).to_f32() * 0.18)
+}
+
+fn Play.sell(mut me: Play, mut app: bloodbit.App) {
+    let i = me.tower_at(me.chosen) ?? { app.play(me.sounds.no); return }
+    let tower = me.towers.remove(i) ?? return
+    me.money += tower.paid * 7 / 10
+    app.scene.remove(tower.node)
+    let _ = app.play(me.sounds.build)
+}
+
+/// The keys go to the nearest place in their direction, the mouse and a finger to the place below them.
+fn Play.choose(mut me: Play, mut app: bloodbit.App) {
+    me.held = std.f32.max(me.held - app.seconds, 0.0)
+    let push = app.input.way()
+    if push.length() < 0.5 { me.held = 0.0 } else if me.held == 0.0 {
+        me.held = STEP
+        let way = geo.vec2(push.x, -push.y).normalized()
+        let old = me.field.places[me.chosen]
+        let best: f32 = 1000.0
+        for i in 0..me.field.places.len() {
+            let to = me.field.places[i].sub(old)
+            let ahead = to.dot(way)
+            let far = ahead + std.f32.abs(to.cross(way)) * 2.0
+            if ahead > 0.1 && far < best { best = far; me.chosen = i }
+        }
+    }
+    if !app.input.clicked(.Left) { return }
+    let ray = app.ray()
+    let ground = ray.from_.add(ray.way.scale(-ray.from_.y / std.f32.min(ray.way.y, -0.001)))
+    for i in 0..me.field.places.len() { if lying(me.field.places[i]).distance_to(ground) < NEAR { me.chosen = i } }
+}
+
+/// In a window held upright the field stands higher, because the buttons of a phone are below it.
+fn Play.fit(mut me: Play, mut app: bloodbit.App) {
+    if me.tall == (app.aspect() < 1.0) { return }
+    me.tall = !me.tall
+    app.scene.move_by(app.scene.eye, z: if me.tall { 4.0 } else { -4.0 })
+}
+
+fn Play.act(mut me: Play, mut app: bloodbit.App) {
+    me.choose(mut app)
+    for i in 0..NAMES.len() { if app.input.did(NAMES[i]) { me.build(mut app, i) } }
+    if app.input.did("upgrade") { me.upgrade(mut app) }
+    if app.input.did("sell") { me.sell(mut app) }
+    app.scene.move_to(me.ring, lying(me.field.places[me.chosen]).add(.{ y: 0.14 }))
+    let range = if me.tower_at(me.chosen) is .Some(i) { me.range(me.towers[i]) } else { 0.0 }
+    app.scene.show(me.reach, range > 0.0)
+    if range > 0.0 { app.scene.move_to(me.reach, lying(me.field.places[me.chosen]).add(.{ y: 0.05 })); app.scene.stretch_to(me.reach, geo.vec3(range, 1.0, range)) }
+}
+
+fn Play.call_wave(mut me: Play) {
+    let wait: f32 = 0.0
+    for group in me.field.wave[me.wave].groups {
+        let kind = me.breeds.names.index_of(group.enemy) ?? continue
+        for _ in 0..group.count { me.births.push(Birth { wait, kind }); wait = group.gap }
+    }
+    me.stage = .Fight
+}
+
+fn Play.bear(mut me: Play, mut app: bloodbit.App, kind: u64) {
+    let breed = me.breeds.all[kind].clone()
+    let node = app.scene.group()
+    app.scene.move_to(node, me.field.place(0.0) ?? geo.Vec3.ZERO)
+    let size = breed.size
+    let body = app.scene.sphere(size, parent: node, at: .{ y: size * 0.8 }, colour: breed.colour, roughness: 0.35)
+    app.scene.stretch_to(body, geo.vec3(0.9, 0.8, 1.15))
+    for side in [-1.0f32, 1.0] {
+        app.scene.sphere(size * 0.24, parent: node, at: .{ x: side * size * 0.4, y: size * 1.2, z: -size * 0.85 }, colour: 0xffffff)
+        app.scene.sphere(size * 0.12, parent: node, at: .{ x: side * size * 0.42, y: size * 1.27, z: -size * 1.05 }, colour: 0x101010)
+    }
+    let sign = app.sign(node, size * 2.0 + 0.3, 200.0)
+    let bar = app.menu.bar(sign, 1.0, 0x51cf66)
+    app.menu.size(bar, 18.0 + size * 40.0, 7.0)
+    app.menu.show(sign, false)
+    me.born += 1
+    me.foes.push(Foe { number: me.born, kind, life: breed.life, node, sign, bar })
+}
+
+fn Play.walk(mut me: Play, mut app: bloodbit.App) {
+    let gone: Vec<u64> = []
+    for i in 0..me.foes.len() {
+        let foe = me.foes[i]
+        let speed = me.breeds.all[foe.kind].speed * (if foe.cold > 0.0 { 0.5 } else { 1.0 })
+        me.foes[i].cold = std.f32.max(foe.cold - app.seconds, 0.0)
+        me.foes[i].along += speed * app.seconds
+        app.scene.tint(foe.node, if foe.cold > 0.0 { 0x9fd4ff } else { bloodbit.WHITE })
+        if me.field.place(me.foes[i].along) is .Some(at) {
+            app.scene.move_to(foe.node, at)
+            app.scene.look_at(foe.node, me.field.place(me.foes[i].along + 0.3) ?? at.add(.{ x: -1.0 }))
+            continue
+        }
+        gone.push(foe.number)
+        me.lives = std.num.max(me.lives - me.breeds.all[foe.kind].hurts, 0)
+        app.play(me.sounds.hurt)
+        app.scene.shake(app.scene.eye, 0.3)
+    }
+    for number in gone { me.take(mut app, number) }
+}
+
+fn Play.foe(me: Play, number: u64) -> Option<u64> {
+    for i in 0..me.foes.len() { if me.foes[i].number == number { return .Some(i) } }
+    .None
+}
+
+fn Play.take(mut me: Play, mut app: bloodbit.App, number: u64) {
+    let i = me.foe(number) ?? return
+    let foe = me.foes.remove(i) ?? return
+    app.scene.remove(foe.node)
+}
+
+/// Each tower shoots at the enemy in its reach that is nearest to the gate.
+fn Play.shoot(mut me: Play, mut app: bloodbit.App) {
+    for i in 0..me.towers.len() {
+        let tower = me.towers[i]
+        me.towers[i].wait = std.f32.max(tower.wait - app.seconds, 0.0)
+        let here = lying(me.field.places[tower.place])
+        let range = me.range(tower)
+        let best: Option<Foe> = .None
+        for foe in me.foes {
+            if app.scene.position(foe.node).distance_to(here) > range { continue }
+            if best is .Some(old) && old.along >= foe.along { continue }
+            best = .Some(foe)
+        }
+        let foe = best ?? continue
+        let at = app.scene.position(foe.node)
+        app.scene.look_at(tower.head, geo.vec3(at.x, 1.15, at.z))
+        if me.towers[i].wait > 0.0 { continue }
+        me.towers[i].wait = me.kinds.all[tower.kind].every
+        let node = app.scene.sphere(if me.kinds.all[tower.kind].splash > 0.0 { 0.2 } else { 0.12 }, at: here.add(.{ y: 1.2 }), colour: me.kinds.all[tower.kind].colour, emission: me.kinds.all[tower.kind].colour)
+        me.shots.push(Shot { target: foe.number, kind: tower.kind, damage: me.damage(tower), node })
+        app.play(me.sounds.shoot, bloodbit.Playback { volume: 0.35, pitch: 1.3 - tower.kind.to_f32() * 0.3 })
+    }
+}
+
+fn Play.fly(mut me: Play, mut app: bloodbit.App) {
+    let flying: Vec<Shot> = []
+    for shot in std.mem.take(mut me.shots) {
+        let i = me.foe(shot.target) ?? { app.scene.remove(shot.node); continue }
+        let goal = app.scene.position(me.foes[i].node).add(.{ y: 0.4 })
+        let way = goal.sub(app.scene.position(shot.node))
+        let step = FLIGHT * app.seconds
+        if way.length() > step { app.scene.move_by(shot.node, way.normalized().scale(step)); flying.push(shot); continue }
+        app.scene.remove(shot.node)
+        app.scene.move_to(me.sparks, goal)
+        let splash = me.kinds.all[shot.kind].splash
+        app.scene.burst(me.sparks, if splash > 0.0 { 40 } else { 6 })
+        for foe in me.foes.clone() {
+            if foe.number == shot.target || app.scene.position(foe.node).add(.{ y: 0.4 }).distance_to(goal) < splash { me.hit(mut app, foe.number, shot) }
+        }
+    }
+    me.shots = flying
+}
+
+fn Play.hit(mut me: Play, mut app: bloodbit.App, number: u64, shot: Shot) {
+    let i = me.foe(number) ?? return
+    me.foes[i].life -= shot.damage
+    me.foes[i].cold = std.f32.max(me.foes[i].cold, me.kinds.all[shot.kind].slow)
+    let breed = me.breeds.all[me.foes[i].kind].clone()
+    app.menu.show(me.foes[i].sign, true)
+    app.menu.set(me.foes[i].bar, me.foes[i].life / breed.life)
+    if me.foes[i].life > 0.0 { return }
+    me.money += breed.pays
+    app.play(me.sounds.hit, bloodbit.Playback { volume: 0.5 })
+    me.take(mut app, number)
+}
+
+/// The clock of the waves: a pause, then the enemies one after the other, until none is left.
+fn Play.march(mut me: Play, mut app: bloodbit.App) {
+    if me.stage == .Calm {
+        me.rest += app.seconds
+        if app.input.did("wave") || me.rest >= me.field.wave[me.wave].pause { me.call_wave() }
+        return
+    }
+    if me.births.len() > 0 {
+        me.births[0].wait -= app.seconds
+        if me.births[0].wait <= 0.0 { let birth = me.births.remove(0) ?? return; me.bear(mut app, birth.kind) }
+    } else if me.foes.len() == 0 && me.lives > 0 {
+        me.money += me.field.wave[me.wave].bonus
+        me.wave += 1
+        me.rest = 0.0
+        if me.wave == me.field.wave.len() { me.finish(mut app, .Won) } else { me.stage = .Calm }
+    }
+    if me.lives == 0 { me.finish(mut app, .Lost) }
+}
+
+fn Play.finish(mut me: Play, mut app: bloodbit.App, stage: Stage) {
+    me.stage = stage
+    app.menu.say(me.board.verdict, if stage == .Won { "You won! The castle stands, with ${me.lives} lives left." } else { "You lost. The enemies took the castle in wave ${me.wave + 1} of ${me.field.wave.len()}." })
+    app.menu.show(me.board.end, true)
+    app.menu.focus(me.board.again)
+    app.hints(false)
+}
+
+fn Play.tell(me: Play, mut app: bloodbit.App) {
+    app.menu.say(me.board.state, "Money ${me.money}   Lives ${me.lives}")
+    let count = me.field.wave.len()
+    app.menu.say(me.board.wave, if me.stage == .Calm {
+        let groups = ""
+        for group in me.field.wave[me.wave].groups {
+            let breed = me.breeds.get(group.enemy) ?? continue
+            groups = "$groups${if groups == "" { "" } else { ", " }}${group.count} ${breed.title}"
+        }
+        "Wave ${me.wave + 1} of $count in ${std.f32.ceil(me.field.wave[me.wave].pause - me.rest).to_i64()} s: $groups"
+    } else { "Wave ${std.num.min(me.wave + 1, count)} of $count: ${me.births.len() + me.foes.len()} enemies left" })
+    app.menu.say(me.board.place, if me.tower_at(me.chosen) is .Some(i) {
+        let tower = me.towers[i]
+        let more = if tower.level == TOP { "highest level" } else { "upgrade for ${me.upgrade_price(tower)}" }
+        "${me.kinds.all[tower.kind].title}, level ${tower.level}: $more, sell for ${tower.paid * 7 / 10}"
+    } else { "Stop the enemies before the castle: choose a round place and build a tower." })
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Towers", width: 1200, height: 800 } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        let field: Field = app.content(FIELD)
+        app.scene.camera(at: .{ y: 17.0, z: 12.0 }, to: .{ z: 0.6 }, angle: 48.0, fit: 1.2)
+        app.scene.sun(at: .{ x: 6.0, y: 12.0, z: 5.0 }, reach: 40.0)
+        lay_field(mut app, field)
+        let sounds = Sounds { shoot: app.sounds.make(tone(700.0, 300.0, 0.09, 0.3)), hit: app.sounds.make(tone(300.0, 90.0, 0.18, 0.5)), build: app.sounds.make(tone(300.0, 600.0, 0.2, 0.4)), hurt: app.sounds.make(tone(180.0, 60.0, 0.5, 0.7)), no: app.sounds.make(tone(140.0, 120.0, 0.15, 0.4)) }
+        let me = Play {
+            kinds: app.content(TOWERS), breeds: app.content(ENEMIES), money: field.money, lives: field.lives, field: move field
+            ring: app.scene.torus(0.85, 0.07, colour: 0xffe066, unlit: true, shadow: false)
+            reach: app.scene.cylinder(1.0, 0.02, colour: 0xffe066, alpha: 0.25, unlit: true, shadow: false)
+            sparks: app.scene.particles(rate: 0.0, life: 0.35, speed: 3.5, angle: bloodbit.PI, size: 0.16, size_end: 0.02, colour: 0xffd43b)
+            sounds, board: lay_board(mut app)
+        }
+        me.name_actions(mut app)
+        app.hints(true, way: "Choose", at: .Bottom)
+        app.pause_menu()
+        me
+    }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        if me.field.places.len() == 0 || me.field.wave.len() == 0 || me.kinds.all.len() == 0 { return }
+        if me.stage == .Won || me.stage == .Lost {
+            if app.menu.clicked(me.board.again) { app.start_again() }
+            return
+        }
+        if app.renew(TOWERS, mut me.kinds) { me.name_actions(mut app) }
+        let _ = app.renew(ENEMIES, mut me.breeds)
+        me.fit(mut app)
+        me.act(mut app)
+        me.march(mut app)
+        me.walk(mut app)
+        me.shoot(mut app)
+        me.fly(mut app)
+        me.tell(mut app)
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.holds("nobody owes money", me.money >= 0, [me.money.to_f32()])
+        told.between("lives", me.lives.to_f32(), 0.0, me.field.lives.to_f32())
+        told.holds("one tower on each place", me.towers.len() <= me.field.places.len(), [me.towers.len().to_f32()])
+        told.goal(me.stage == .Won, (me.field.wave.len() - me.wave).to_f32(), me.stage == .Lost)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }

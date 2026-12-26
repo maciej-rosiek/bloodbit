@@ -26,7 +26,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 
 ## For agents
 - [x] No example is longer than its three.js version ([sizes.md](sizes.md)). [ ] The public API fits in 5,000 tokens.
-- [ ] Five fixed tasks, done by a new agent: all solved, with the number of turns, tokens and minutes written down for each version.
+- [ ] Five fixed tasks, done by a new agent: all solved, with the number of turns, tokens and minutes written down for each version. First run: [newcomers.md](newcomers.md).
 
 ## Ready to rely on
 - [ ] Names of the public API are fixed, versions follow semantic versioning, and a list of changes exists.

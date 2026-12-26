@@ -1,5 +1,12 @@
 # Bodies, weight, casts and walkers (package `bump`)
 
+`app.pick()` and `scene.cast(ray)` find nodes. For things that stop each other use a `bump.Space`: this page has the whole API, and
+`examples/court` is a game with it. `scene.body(node, mut space)` makes a body from the triangles of a node, `space.ray` and `space.sweep` ask what
+is on the way, and `bump.Walker` is a character that climbs steps and slides along walls (`Walk.step` for first person).
+For paths and crowds that find their way use `ways`: [ways.md](ways.md).
+With `heavy: 20.0` a body falls, rests and pushes: call `space.step(app.seconds)` in each turn. `examples/tower` has joints and a motor.
+In two dimensions the same is a `flat.Space`: [pixel.md](pixel.md).
+
 ## How to use it
 
 ```blood

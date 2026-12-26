@@ -1,0 +1,105 @@
+/// The rules without a window: `blood test game`.
+namespace defence
+
+/// Money for all, so that a test says what it means.
+fn rich(mut trial: bloodbit.Trial<Play>) { trial.game.money = 5000 }
+
+test "the text files have no fault, and each way to the gate has a length" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        assert trial.app.faults == []
+        assert trial.game.kinds.all.len() == 3
+        assert trial.game.field.wave.len() == 8
+        assert trial.game.field.place(12.0) == .Some(geo.vec3(4.5, 0.0, -4.5))
+        assert trial.game.field.place(1000.0) == .None
+    }
+}
+
+test "a tower costs its price, stands alone on its place, grows and is sold for less" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        let money = trial.game.money
+        let price = trial.game.kinds.all[0].price
+        trial.act("first")
+        assert trial.game.money == money - price
+        trial.act("second")
+        assert trial.game.towers.len() == 1
+        trial.act("upgrade")
+        assert trial.game.towers[0].level == 2
+        assert trial.game.money == money - price * 2
+        trial.act("sell")
+        assert trial.game.towers.len() == 0
+        assert trial.game.money == money - price * 2 + price * 2 * 7 / 10
+    }
+}
+
+test "without money there is no tower" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.game.money = 49
+        trial.act("first")
+        assert trial.game.towers.len() == 0
+        assert trial.game.money == 49
+    }
+}
+
+test "the keys choose the next place" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.press(.Right)
+        assert trial.game.chosen == 1
+        trial.wait(0.1)
+        trial.press(.Down)
+        assert trial.game.field.places[trial.game.chosen].y == -3.0
+    }
+}
+
+test "a tower shoots by itself, and each enemy pays" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        rich(mut trial)
+        trial.act("first")
+        trial.act("upgrade")
+        trial.act("upgrade")
+        let money = trial.game.money
+        trial.act("wave")
+        trial.wait(20.0)
+        assert trial.game.wave == 1
+        assert trial.game.lives == trial.game.field.lives
+        assert trial.game.money == money + 6 * trial.game.breeds.all[0].pays + trial.game.field.wave[0].bonus
+    }
+}
+
+test "frost makes an enemy slow" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.act("third")
+        trial.act("wave")
+        trial.wait(3.0)
+        assert trial.game.foes[0].cold > 0.0
+        assert trial.game.foes[0].along < 3.0 * trial.game.breeds.all[0].speed
+    }
+}
+
+test "without towers the castle falls" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.wait(150.0)
+        assert trial.game.stage == .Lost
+        assert trial.game.lives == 0
+    }
+}
+
+test "after the last wave the game is won" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.game.wave = 7
+        trial.act("wave")
+        trial.wait(1.0)
+        trial.game.births = []
+        for i in 0..trial.game.foes.len() { trial.game.foes[i].life = 1.0; trial.game.foes[i].along = 3.0 }
+        trial.act("first")
+        trial.wait(12.0)
+        assert trial.game.stage == .Won
+    }
+}

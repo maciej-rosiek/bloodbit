@@ -24,7 +24,7 @@ brew install cmake ninja   # for web pages also: brew install lld rust node
 
 The setup gets the rest: Blood, the shader compiler, and MoltenVK, which gives a Mac Vulkan. More in [docs/platforms.md](docs/platforms.md).
 
-Your own game, with bloodbit as a Git submodule:
+Your own game, with bloodbit as a Git submodule. A third word such as `shooter` begins with [a small whole game](docs/games.md#recipes):
 
 ```sh
 sh tools/new.sh ../my-game

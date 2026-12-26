@@ -1,0 +1,82 @@
+/// The valley: its ground, the shrine, the stairs, the blocks to jump on, trees, and the bodies of all that.
+namespace adventure
+
+const RIM: f32 = 26.0
+const EMBERS: u64 = 3
+const STAIRS: (f32, f32) = (-15.0, -10.0)
+const BLOCKS: (f32, f32) = (14.0, -13.0)
+const HILL: (f32, f32) = (12.0, 13.0)
+const STEP: f32 = 0.3
+const STEPS: i32 = 7
+const TREES: i32 = 90
+
+/// 1 at a place, and 0 from `wide` metres away.
+fn near(x: f32, z: f32, place: (f32, f32), wide: f32) -> f32 {
+    let (dx, dz) = (x - place.0, z - place.1)
+    geo.smooth_step(wide, wide * 0.55, std.f32.sqrt(dx * dx + dz * dz))
+}
+
+fn ground(x: f32, z: f32) -> f32 {
+    let rough = (geo.Noise { seed: 7, wide: 11.0, layers: 3 }.flat(x, z) - 0.5) * 5.0
+    let flat = 1.0 - near(x, z, (0.0, 0.0), 8.0)
+    let level = 1.0 - std.f32.max(near(x, z, STAIRS, 9.0), near(x, z, BLOCKS, 9.0))
+    let far = std.f32.sqrt(x * x + z * z)
+    rough * flat * level + near(x, z, HILL, 11.0) * 2.6 + geo.smooth_step(RIM - 1.0, RIM + 7.0, far) * 14.0
+}
+
+fn on(x: f32, z: f32, up: f32 = 0.0) -> geo.Vec3 { geo.vec3(x, ground(x, z) + up, z) }
+
+fn homes() -> [geo.Vec3; 3] {
+    let top = STEPS.to_f32() * STEP
+    [geo.vec3(STAIRS.0, top + 0.9, STAIRS.1 - 3.6), geo.vec3(BLOCKS.0 + 2.6, 3.3, BLOCKS.1 - 5.2), on(HILL.0, HILL.1, 0.9)]
+}
+
+fn valley(mut scene: bloodbit.Scene, mut space: bump.Space) -> land.Land {
+    let hills = land.Land.new(mut scene, land.Field.new(121, 121, 0.7, ground), [land.Paint { colour: 0x5c8542 }, land.Paint { colour: 0x8d8272 }, land.Paint { colour: 0xb89f72 }, land.Paint { colour: 0x769349 }])
+    hills.cover(mut scene, { spot =>
+        let rock = geo.smooth_step(0.6, 0.9, spot.slope)
+        let path = near(spot.x, spot.z, (0.0, 0.0), 5.0) * (1.0 - rock)
+        let dry = geo.Noise { seed: 3, wide: 9.0, layers: 2 }.flat(spot.x, spot.z) * (1.0 - rock) * (1.0 - path)
+        [(1.0 - rock) * (1.0 - path) - dry, rock, path, dry]
+    })
+    let _ = hills.body(mut space)
+    buildings(mut scene, mut space)
+    trees(mut scene, mut space)
+    hills
+}
+
+fn buildings(mut scene: bloodbit.Scene, mut space: bump.Space) {
+    let stone = scene.material(roughness: 0.9)
+    let parts = [
+        scene.cylinder(2.6, 0.5, at: .{ y: 0.0 }, colour: 0xc9bfae, material: stone)
+        scene.cylinder(1.9, 0.5, at: .{ y: 0.25 }, colour: 0xd8cfbe, material: stone)
+        scene.box(4.0, 3.1, 4.0, at: .{ x: STAIRS.0, y: 0.55, z: STAIRS.1 - 3.6 }, colour: 0xb7a78e, material: stone)
+        scene.box(2.2, 2.0, 2.2, at: .{ x: BLOCKS.0 - 1.4, y: -0.05, z: BLOCKS.1 + 0.8 }, colour: 0xc2ab86, material: stone)
+        scene.box(2.2, 2.8, 2.2, at: .{ x: BLOCKS.0 + 1.0, y: 0.3, z: BLOCKS.1 - 2.2 }, colour: 0xb89d78, material: stone)
+        scene.box(2.6, 3.6, 2.6, at: .{ x: BLOCKS.0 + 2.6, y: 0.6, z: BLOCKS.1 - 5.2 }, colour: 0xad906c, material: stone)
+    ].to_vec()
+    for i in 0..STEPS - 1 {
+        let high = (i + 1).to_f32() * STEP
+        parts.push(scene.box(2.6, high + 1.0, 0.5, at: .{ x: STAIRS.0, y: (high - 1.0) * 0.5, z: STAIRS.1 + 1.15 - i.to_f32() * 0.5 }, colour: 0xc6b79d, material: stone))
+    }
+    for i in 0..5 {
+        let at = bloodbit.around(i.to_f32() * 1.2566, 3.2)
+        parts.push(scene.box(0.5, 1.6 + (i % 3).to_f32() * 0.5, 0.4, at: on(HILL.0 + at.x, HILL.1 + at.z, 0.6), turn: .{ y: i.to_f32(), z: 0.1 }, colour: 0x9a958c, material: stone))
+    }
+    for part in parts { scene.body(part, mut space) }
+}
+
+fn trees(mut scene: bloodbit.Scene, mut space: bump.Space) {
+    let leaves = scene.material(roughness: 1.0)
+    for i in 0..TREES {
+        let away = 11.0 + geo.chance_at(i, 0, 1, 5) * 14.0
+        let at = bloodbit.around(geo.chance_at(i, 0, 2, 5) * bloodbit.TAU, away)
+        let taken = std.f32.max(near(at.x, at.z, STAIRS, 13.0), std.f32.max(near(at.x, at.z, BLOCKS, 13.0), near(at.x, at.z, HILL, 12.0)))
+        if taken > 0.0 { continue }
+        let size = 0.8 + geo.chance_at(i, 0, 3, 5) * 0.7
+        let trunk = scene.cylinder(0.16 * size, 1.6 * size, at: on(at.x, at.z, 0.6 * size), colour: 0x6b4d36, material: leaves)
+        scene.cone(1.1 * size, 2.2 * size, at: on(at.x, at.z, 2.2 * size), colour: 0x3f7048, material: leaves)
+        scene.cone(0.8 * size, 1.8 * size, at: on(at.x, at.z, 3.2 * size), colour: 0x4c8052, material: leaves)
+        scene.body(trunk, mut space)
+    }
+}

@@ -1,0 +1,242 @@
+/// A ranger brings three embers to the shrine in the middle of a valley, before the time is over.
+/// W, A, S, D walk, Shift runs, Space jumps, dragging the mouse turns the view, Escape opens the menu.
+namespace adventure
+
+const LIMIT: f32 = 75.0
+const WALK: f32 = 2.4
+const RUN: f32 = 5.2
+const JUMP: f32 = 1.25
+const REACH: f32 = 1.1
+const SHRINE: f32 = 2.4
+const START: (f32, f32) = (0.0, 6.0)
+const HIDDEN: [str; 5] = ["Knife_Offhand", "1H_Crossbow", "2H_Crossbow", "Knife", "Throwable"]
+
+@derive(Copy, Eq, std.Show) enum Phase { Ready, Play, Won, Lost }
+@derive(Copy, Eq, std.Show) enum Place { Lies, Carried, Brought }
+@derive(Copy) struct Ember { node: bloodbit.Node, beam: bloodbit.Node, flame: bloodbit.Node, home: geo.Vec3, place: Place = Place.Lies }
+
+struct Play {
+    space: bump.Space
+    hills: land.Land
+    walker: bump.Walker
+    ranger: bloodbit.Node
+    embers: Vec<Ember>
+    view: bloodbit.Follow = bloodbit.Follow { distance: 6.0, lift: 0.38, above: .{ y: 1.1 } }
+    phase: Phase = Phase.Ready
+    left: f32 = LIMIT
+    round: f32 = 0.0
+    /// Seconds in which the camera stays where the player turned it.
+    held: f32 = 0.0
+    sounds: Sounds
+    words: bloodbit.Control
+    clock: bloodbit.Control
+    bar: bloodbit.Control
+    end: bloodbit.Control
+    verdict: bloodbit.Control
+    again: bloodbit.Control
+}
+
+fn Play.count(me: Play, place: Place) -> u64 {
+    let count: u64 = 0
+    for ember in me.embers { if ember.place == place { count += 1 } }
+    count
+}
+
+fn Play.begin(mut me: Play, mut app: bloodbit.App) {
+    me.phase = .Ready
+    me.left = LIMIT
+    me.round += 1.0
+    me.walker.at = on(START.0, START.1)
+    me.walker.speed = bloodbit.ZERO
+    app.scene.move_to(me.ranger, me.walker.at)
+    app.scene.turn_to(me.ranger, bloodbit.ZERO)
+    app.scene.play(me.ranger, "Idle")
+    for i in 0..me.embers.len() {
+        me.embers[i].place = .Lies
+        app.scene.move_to(me.embers[i].node, me.embers[i].home)
+        app.scene.show(me.embers[i].node, true)
+        app.scene.show(me.embers[i].beam, true)
+        app.scene.show(me.embers[i].flame, false)
+    }
+    me.view.turn = 0.0
+    me.view.jump()
+    me.view.update(mut app, me.walker.at)
+    app.menu.show(me.end, false)
+    app.hints(true, way: "Walk")
+    me.tell(mut app)
+}
+
+fn Play.tell(me: Play, mut app: bloodbit.App) {
+    let (brought, carried) = (me.count(.Brought), me.count(.Carried))
+    let task = if me.phase == Phase.Ready { "Bring 3 embers to the shrine. Drag to look" } else if brought == EMBERS { "All embers burn" } else if carried + brought == EMBERS { "Now back to the shrine!" } else if carried > 0 { "Bring it to the shrine, or find more" } else { "Bring 3 embers to the shrine" }
+    app.say(me.words, "$task\nShrine: $brought of $EMBERS   With you: $carried")
+}
+
+fn Play.finish(mut me: Play, mut app: bloodbit.App, phase: Phase) {
+    me.phase = phase
+    let won = phase == Phase.Won
+    let _ = app.play(if won { me.sounds.won } else { me.sounds.lost })
+    app.scene.play(me.ranger, if won { "Cheer" } else { "Death_A" }, once: !won)
+    let spent = (LIMIT - me.left).to_i64()
+    app.say(me.verdict, if won { "You won! It took $spent seconds." } else { "Time is over. ${me.count(.Brought)} of $EMBERS embers burn." })
+    app.hints(false)
+    app.menu.show(me.end, true)
+    app.menu.focus(me.again)
+}
+
+fn Play.look(mut me: Play, mut app: bloodbit.App) {
+    let stick = app.input.stick(.Right)
+    let hand = if app.input.button(.Left) { app.input.moved } else { geo.vec2(0.0, 0.0) }
+    let (across, up) = (-hand.x * 0.006 - stick.x * 2.5 * app.seconds, hand.y * 0.004 - stick.y * 1.5 * app.seconds)
+    me.held = if across != 0.0 || up != 0.0 { 1.5 } else { std.f32.max(me.held - app.seconds, 0.0) }
+    me.view.look(across, up)
+    me.view.behind = if me.held > 0.0 || app.input.way().y < 0.0 { 0.0 } else { 1.2 }
+    me.view.update(mut app, me.walker.at)
+    me.view.avoid(mut app, me.space)
+}
+
+fn Play.move_ranger(mut me: Play, mut app: bloodbit.App) {
+    let plays = me.phase == Phase.Play
+    let way = if plays { app.input.way() } else { geo.vec2(0.0, 0.0) }
+    let wish = bloodbit.turned(bloodbit.UP, me.view.turn).apply(bloodbit.vec3(way.x, 0.0, -way.y)).scale(if app.input.does("run") { RUN } else { WALK })
+    let stood = me.walker.stands()
+    if plays && stood && app.input.did("jump") { me.walker.jump(JUMP); let _ = app.play(me.sounds.jump, from: me.ranger) }
+    me.walker.walk(me.space, wish, std.f32.min(app.seconds, 0.05))
+    app.scene.move_to(me.ranger, me.walker.at)
+    if wish.length() > 0.0 { app.scene.set_turn(me.ranger, app.scene.turn(me.ranger).slerp(geo.Quat.looking(wish, bloodbit.UP), bloodbit.clamp(app.seconds * 10.0, 0.0, 1.0))) }
+    let stands = me.walker.stands()
+    if plays || me.phase == Phase.Ready { app.scene.stride(me.ranger, me.walker.speed, ground: stands) }
+    app.scene.plant(me.ranger, me.space)
+    app.scene.sway(me.ranger, "Rogue_Cape1", clear: [("chest", 0.2), ("hips", 0.22)])
+    if stands && !stood { let _ = app.play(me.sounds.land, from: me.ranger) }
+    if stands && app.scene.stepped(me.ranger) && wish.length() > 0.0 {
+        let soft = me.walker.at.y - ground(me.walker.at.x, me.walker.at.z) < 0.15
+        let _ = if soft { me.sounds.grass.play(mut app, from: me.ranger, volume: 0.8) } else { me.sounds.stone.play(mut app, from: me.ranger, volume: 0.8) }
+    }
+}
+
+fn Play.carry(mut me: Play, mut app: bloodbit.App) {
+    let middle = me.walker.at.add(.{ y: 0.7 })
+    let at_shrine = geo.vec2(me.walker.at.x, me.walker.at.z).length() < SHRINE
+    let slot = 0.0f32
+    for i in 0..me.embers.len() {
+        let ember = me.embers[i]
+        match ember.place {
+            .Lies => {
+                app.scene.move_to(ember.node, ember.home.add(.{ y: bloodbit.sin(app.time * 2.0 + i.to_f32()) * 0.12 }))
+                if ember.home.distance_to(middle) > REACH { continue }
+                me.embers[i].place = .Carried
+                app.scene.show(ember.beam, false)
+                let _ = app.play(me.sounds.take)
+                app.rumble(0.0, 0.5, 0.1)
+                me.tell(mut app)
+            }
+            .Carried => {
+                let turn = app.time * 2.0 + slot * bloodbit.TAU / 3.0
+                slot += 1.0
+                app.scene.move_to(ember.node, me.walker.at.add(bloodbit.around(turn, 0.55, 1.9)))
+                if !at_shrine { continue }
+                me.embers[i].place = .Brought
+                app.scene.show(ember.node, false)
+                app.scene.show(ember.flame, true)
+                let _ = app.play(me.sounds.bring)
+                me.tell(mut app)
+            }
+            .Brought => {}
+        }
+    }
+    if me.count(.Brought) == EMBERS { me.finish(mut app, .Won) }
+}
+
+fn Play.run_down(mut me: Play, mut app: bloodbit.App) {
+    let before = me.left
+    me.left = std.f32.max(me.left - app.seconds, 0.0)
+    if me.left < 10.0 && before.ceil() != me.left.ceil() { let _ = app.play(me.sounds.tick) }
+    if me.left == 0.0 { me.finish(mut app, .Lost) }
+}
+
+fn embers(mut app: bloodbit.App, mut space: bump.Space) -> Vec<Ember> {
+    let made: Vec<Ember> = []
+    let homes = homes()
+    for i in 0..EMBERS {
+        let node = app.scene.sphere(0.2, at: homes[i], colour: 0xffb347, emission: 0xff8a1f, emission_energy: 1.2, shadow: false)
+        app.scene.lamp(parent: node, colour: 0xffa04a, energy: 2.0, reach: 4.0, shadow: false)
+        let beam = app.scene.cylinder(0.14, 24.0, parent: node, at: .{ y: 12.3 }, colour: 0xffc36b, alpha: 0.5, unlit: true, shadow: false)
+        let bowl = bloodbit.around(i.to_f32() * bloodbit.TAU / 3.0, 1.2, 0.5)
+        let foot = app.scene.cylinder(0.12, 0.7, at: bowl.add(.{ y: 0.35 }), colour: 0x7c7468, roughness: 0.8)
+        let dish = app.scene.cylinder(0.3, 0.16, at: bowl.add(.{ y: 0.75 }), colour: 0x5b554c, roughness: 0.6)
+        for part in [foot, dish] { app.scene.body(part, mut space) }
+        let flame = app.scene.group(at: bowl.add(.{ y: 0.85 }))
+        app.scene.sphere(0.2, parent: flame, at: .{ y: 0.1 }, colour: 0xffb347, emission: 0xff8a1f, emission_energy: 1.2, shadow: false)
+        app.scene.particles(parent: flame, rate: 40.0, life: 0.7, speed: 1.4, angle: 0.25, size: 0.14, size_end: 0.02, colour: 0xffb347, colour_end: 0xff4a1f, add: true)
+        app.scene.lamp(parent: flame, at: .{ y: 0.5 }, colour: 0xffa04a, energy: 3.0, reach: 7.0, shadow: false)
+        made.push(Ember { node, beam, flame, home: homes[i] })
+    }
+    made
+}
+
+impl bloodbit.Game for Play {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Three Embers" } }
+
+    fn start(mut app: bloodbit.App) -> Play {
+        app.hints(true, way: "Walk")
+        app.action("run", "Run", keys: [.Shift], pad: [.RightShoulder, .LeftStick])
+        app.action("jump", "Jump", keys: [.Space], pad: [.South])
+        app.pause_menu(title: "Three Embers")
+        app.scene.camera(angle: 55.0)
+        app.scene.sun(at: .{ x: 5.0, y: 6.0, z: 4.0 }, colour: 0xffe2b8, energy: 1.7, reach: 90.0)
+        app.scene.sky = .Some(.{ ground: 0x6d7f63, energy: 1.0 })
+        let space = bump.Space {}
+        let hills = valley(mut app.scene, mut space)
+        let ranger = app.model("recipes/adventure/ranger.model")
+        for name in HIDDEN { if app.scene.find(ranger, name) is .Some(part) { app.scene.show(part, false) } }
+        let embers = embers(mut app, mut space)
+        let shrine = app.scene.group()
+        let panel = app.menu.panel(.TopLeft)
+        let (words, clock, bar) = (app.menu.label(panel, ""), app.menu.label(panel, ""), app.menu.bar(panel, 1.0, 0xffa94d))
+        let map = app.map(app.menu.panel(.TopRight, 16.0, 6.0), ranger, 110.0, metres: 50.0)
+        app.map_mark(map, shrine, 0xffffff, 5.0, true)
+        for ember in embers { app.map_mark(map, ember.node, 0xffa94d, 4.0, true) }
+        let end = app.menu.panel(.Bottom, 40.0)
+        let (verdict, again) = (app.menu.text(end, " ", 300.0), app.menu.button(end, "Play again"))
+        let me = Play {
+            space: move space, hills: move hills, walker: bump.Walker { height: 1.5, radius: 0.28 }, ranger, embers: move embers
+            sounds: Sounds.new(mut app), words, clock, bar, end, verdict, again
+        }
+        me.begin(mut app)
+        me
+    }
+
+    fn parts(mut me: Play, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.hills, mut app) }
+
+    fn turn(mut me: Play, mut app: bloodbit.App) {
+        if app.clicked(me.again) { me.begin(mut app) }
+        if me.phase == Phase.Ready && (app.input.way().length() > 0.0 || app.input.did("jump")) { me.phase = .Play; me.tell(mut app) }
+        me.move_ranger(mut app)
+        if me.phase == Phase.Play { me.carry(mut app) }
+        if me.phase == Phase.Play { me.run_down(mut app) }
+        let left = me.left.ceil().to_i64()
+        app.say(me.clock, "Time left: $left s")
+        app.menu.set(me.bar, me.left / LIMIT)
+        me.look(mut app)
+    }
+
+    fn promises(me: Play, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let at = me.walker.at
+        let missing: f32 = 0.0
+        for ember in me.embers {
+            missing += match ember.place {
+                .Lies => 60.0 + ember.home.distance_to(at),
+                .Carried => 10.0 + at.length(),
+                .Brought => 0.0
+            }
+        }
+        told.goal(me.phase == Phase.Won, missing)
+        told.between("the ranger stays in the valley", geo.vec2(at.x, at.z).length(), 0.0, RIM + 7.0)
+        told.holds("the ranger is not below the ground", at.y > ground(at.x, at.z) - 0.4, [at.y, ground(at.x, at.z)])
+        told.rises("embers at the shrine in one round", me.count(.Brought).to_f32(), me.round)
+        told.falls("time in one round", me.left, me.round)
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Play>() } }

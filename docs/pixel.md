@@ -6,7 +6,7 @@ character that runs and jumps. Each works without the other. They are optional, 
 Six examples: `examples/toys` (a box of toys, all joints), `examples/cave` (a platform game with light), `examples/pinball` (a fast ball, flippers),
 `examples/sneak` (seen from above: guards that see, hunt and go back), `examples/underbough` (a land to dig and build in, with nearly all of both packages),
 `examples/glow` (a cellar with soft light).
-Start one with `sh tools/run.sh cave`.
+Start one with `sh tools/run.sh cave`. A small whole game to begin with is the recipe [platformer](../recipes/platformer/platformer.blood).
 
 ## A new game
 
@@ -42,7 +42,7 @@ screen.fit(app, 180, 180)                                                 // or 
 screen.clear(pixel.INK[0])                                                // begins a picture; colours are 0xRRGGBB, INK has 16 that fit together
 screen.rect(at, size, colour, 0.5); screen.disc(at, 5.0, colour)          // also ring, line, dot; the last number is how much covers
 screen.shape(corners, colour); screen.rim(corners, colour)                // any shape, for example `space.outline(body)`
-screen.fade(top, bottom)                                                  // a sky, mixed as a pattern
+screen.fade(top, bottom)                                                  // a sky, mixed as a pattern. Call `clear` before it: only `clear` moves the picture to `look`
 
 let hero = pixel.art(text)                                                // lines of letters: 0-9 and a-f are INK, others are clear, `|` parts frames
 screen.art(hero, at, frame: 1, flip: true)                                // the middle is at `at`; also turn, size, alpha, paint (all in one colour)

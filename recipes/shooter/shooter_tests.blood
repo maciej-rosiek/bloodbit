@@ -1,0 +1,58 @@
+namespace shooter
+
+/// Looks at the nearest robot that no wall hides, and says whether there is one.
+fn aim(mut game: Play) -> bool {
+    let seen = [foe for foe in game.foes if foe.body != bump.Body.NONE && game.sees(foe)]
+    seen.sort_by_key { foe => (foe.at.distance_to(game.walker.at) * 100.0).to_i64() }
+    if seen.len() == 0 { return false }
+    let way = seen[0].middle().sub(game.walk.at)
+    game.walk.turn = std.f32.atan2(-way.x, -way.z)
+    game.walk.lift = std.f32.atan2(way.y, way.flat().length())
+    true
+}
+
+test "who shoots well wins, and more health is more points" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.wait(0.1)
+        trial.press(.Enter)
+        assert trial.game.stage == .Fight
+        for _ in 0..1500 {
+            if trial.game.stage != .Fight { break }
+            if aim(mut trial.game) { trial.click(400.0, 300.0) }
+            trial.wait(0.1)
+        }
+        assert trial.game.stage == .Won
+        assert trial.game.score == 4 * 100 + 3 * 100 + 2 * 150 + 200 + 4 * 100 + 3 * 150 + 3 * 200 + trial.game.health.to_i64() * 10
+    }
+}
+
+test "who does nothing loses, and can start again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.wait(0.1)
+        trial.press(.Enter)
+        trial.wait(60.0)
+        assert trial.game.stage == .Lost
+        assert trial.game.health == 0.0
+        trial.press(.Enter)
+        assert trial.game.stage == .Fight
+        assert trial.game.health == 100.0
+        assert trial.game.foes.len() == 0
+    }
+}
+
+test "a robot does not shoot through a wall, and the walls stop the player" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Play>()
+        trial.wait(0.1)
+        trial.press(.Enter)
+        let foe = new_foe(mut trial.app.scene, 2, bloodbit.vec3(6.0, 0.0, 2.0))
+        trial.game.walker.at = bloodbit.vec3(6.0, 0.0, 9.0)
+        assert !trial.game.sees(foe)
+        trial.game.walker.at = bloodbit.vec3(-3.0, 0.0, 9.0)
+        assert trial.game.sees(foe)
+        trial.hold(.S, 4.0)
+        assert trial.game.walker.at.z < HALF
+    }
+}
