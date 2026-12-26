@@ -26,6 +26,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 
 | Feature | Like in three.js | Where |
 | --- | --- | --- |
+| Camera framing on narrow screens and pinch zoom | Camera distance and orthographic size | `Lens.fit`, `Orbit.fit`, [lane](../examples/lane/lane.blood), [wheel](../examples/wheel/wheel.blood) |
 | Box, sphere, plane, quad, cylinder, cone, torus, capsule | `BoxGeometry` and others | `bloodbit.box` ... |
 | Own meshes | `BufferGeometry` | `bloodbit.mesh`, `Mesh.corner`, `Mesh.triangle` |
 | Physically based material with textures, normal maps, emission | `MeshStandardMaterial` | `Standard` |
@@ -258,6 +259,7 @@ Optional packages too, with the [contract for packages](packages.md).
 
 [`tarn`](../examples/tarn/tarn.blood) shows all that the engine can do ([the rule](../AGENTS.md#rules)). Each of these goes into it when the engine has it, or is only missing there:
 
+- **Camera framing** can fit a future overview of the island. Walking keeps the camera at eye level so it cannot back through walls.
 - **Many lights**: `scene.sampled_lights` for all lamps and for glowing ember and crystal, in place of the nearest 12 lamps without shadows.
 - **Ray tracing** and **light from walls** (5 and 4 below): caves that are dark by themselves, sun that comes in through a hole, lamps that colour the rock.
   Rays do not run the shader of its blocks yet (8 below).

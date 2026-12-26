@@ -106,6 +106,8 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   labels of `Light`: `colour`, `energy`, `shadow`, `reach`, `parent`. `scene.set_light` changes it.
 - Camera: `scene.camera(at: .., to: ..)`, labels of `Lens`: `angle`, `flat` (no perspective, so high), `near`, `far`; `scene.set_lens` changes it. `scene.eye` is the camera that counts.
   `app.orbit(target: .{ y: 0.8 }, distance: 5.0)` is a camera that the player turns round a place. `scene.seen(place, aspect)` is where a place is in the picture.
+- Narrow windows, such as a phone held upright: `scene.camera(at: .., to: .., fit: 1.5)` and `app.orbit(fit: 1.0)` go back when the window is narrower than `fit` (width divided by height), so that nothing is cut at the
+  sides. A flat camera shows more height. Without `fit` nothing changes. In a room, where walls are behind the camera, use a wider `angle` instead (`examples/chrome`).
 - Surroundings for metal, glass and soft light: `scene.surroundings = .Some(Surroundings { at: .. })` sees the scene from one place, and its `picture` can be a panorama (`app.texture("sky.hdr")`).
 - Fewer pixels for a slow card: `app.menu.ui.screen.sharpness = 0.5` and `app.menu.ui.screen.growth = .Gathered` (from many pictures), `.Learned` (NVIDIA DLSS, after `sh tools/dlss.sh`; without it the same as `.Gathered`), `.Sharpened` (from one, FSR 1) or `.Stretched`; see `docs/drawing.md`.
 - Whole picture: `scene.sky` (there is a blue one from the start; `.None` takes it away, then `scene.background` and `scene.ambient` count; `scene.ambient` also lies over the sky, so make it dark for a night), `scene.fog`, `scene.bloom`, `scene.occlusion`, `scene.exposure`, `scene.tone`, `scene.view` (depth, normals, motion, light).
@@ -164,7 +166,8 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
   `app.hints(true, way: "Walk", at: .Bottom)` says where the hints stand and what `input.way()` does, `app.hints(false)` hides them and the buttons of a phone while a menu is open.
   Without words (`""`) an action has no hint. `input.bind("jump", keys: [.J])` gives it other keys, for example from the settings.
 - Keys (`Key`): `input.held(.W)`, `input.pressed(.Space)`, `input.released(.Space)`, `input.axis(.A, .D)` is -1, 0 or 1.
-- Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`.
+- Mouse (`Button`): `input.mouse`, `input.moved`, `input.wheel`, `input.button(.Left)`, `input.clicked(.Left)`, `input.let_go(.Left)`. One finger is the left button, and two give `input.pinch`:
+  `distance *= std.f32.exp(-app.input.pinch)` goes near as they part. `app.orbit` does this by itself.
 - Gamepad (`PadButton` by its place, `Side`): `input.stick(.Right)`, `input.trigger(.Left)`, `input.pad_pressed(.Start)`, `input.pad_held`, `input.pad_released`,
   `input.pad_here()`. `app.rumble(0.5, 0.2, 0.1)` shakes it.
 - Phones: `app.action` puts its buttons there by itself and hides the names of the keys, and `app.hints(true, way: "Walk")` adds a stick; a game with a pause menu and no action has one by itself. `app.fingers()` tells a game that has other words about keys. By hand: `app.touch([(.South, "Jump")])` in `start` puts a stick and these buttons on the page or in a phone app. They act as the gamepad of the seat 0, and other fingers stay the mouse. None covers another one on any phone, up to 6 for the right thumb, and a finger that begins on them or close beside them never reaches the game below. So ask `app.fingers()` when an action aims with the mouse, and take the way of the stick (`examples/underbough`). `.Start` and `.Back` are small and above, for a pause or another view, and `.Left` and `.Right` lie under the left thumb. Call it again when the screen changes: `app.touch([], false)` takes all away for a menu.
@@ -177,10 +180,10 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 ## Menus
 
 - One line: `app.label("Score")` (at 16, 12), `app.button("Again", 16.0, 40.0)`, `app.say(label, "3")`, `app.clicked(button)`.
-- More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner`, in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
+- More: `app.menu` (`Menu`). `menu.panel(.TopRight)` at a `Corner` (`menu.anchor(panel, .Bottom)` moves it, for example when a phone turns; `menu.columns(grid, 1)` does the same for a grid), in it `menu.row`, `menu.column`, `menu.grid`, then `menu.label`, `menu.button`, `menu.check`,
   `menu.slider`, `menu.bar` (with a colour), `menu.field`, `menu.picture` (a file), `menu.image` (from `Pixels`; `menu.repaint` changes it). Ask with `menu.clicked`, `menu.changed`, `menu.value`, `menu.on`, `menu.words`, `menu.sent`.
 - Look: `menu.style(bloodbit.Style { box: 0x2f1d12, mark: 0xe9a13b, font: "assets/pirata.ttf" })` for all menus, or for one panel. More to all of this: [menus.md](menus.md).
-- More parts: `menu.list(panel, 300.0, 250.0)` scrolls, `menu.text(panel, words, 330.0)` breaks lines, `menu.drawing` and `menu.draw` show shapes (`Stroke`), `app.sign(node, 2.0)` is a column over a node.
+- More parts: `menu.list(panel, 300.0, 250.0)` scrolls, `menu.text(panel, words, 330.0)` breaks lines, earlier in a narrower window, `menu.drawing` and `menu.draw` show shapes (`Stroke`), `app.sign(node, 2.0)` is a column over a node.
 - Movement: `menu.open(panel, .Left)`, `menu.close(panel, .Left)`, `menu.tween(label, .Count(250.0), seconds: 0.6)`, also `.Fill`, `.Fade`, `.Slide`.
 - Abilities, effects that last, bags, loot and recipes as a text file: `rules.read(mut app, "laws")`, `laws.use_on(mut hero, mut wolf, "strike")`, `hero.why("speed")`: [rules.md](rules.md), `examples/duel`.
 - Sharp 2D: `drawn.board(mut app)` in `start`, then in each turn `board.on(layer, pace)`, `board.art(art, at)`, `board.disc`, `board.lamp`, `board.puppet` and `board.show(mut app)`: [drawn.md](drawn.md), `examples/stroll`.

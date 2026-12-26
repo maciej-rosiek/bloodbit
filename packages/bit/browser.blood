@@ -2,6 +2,7 @@
 namespace bit
 
 const BROWSER: str = r#"tools/bit browser dist/cube-web --picture dist/cube.png [--hands examples/cube/hands.txt] [--drag 300,0]
+tools/bit browser dist/lane-web --portrait --picture dist/lane-phone.png   a phone held upright; `--screen` shows its buttons
 tools/bit browser dist/coins-web --stick 1,-1 --frames 60 --screen dist/phone.png   a phone, with a finger on the stick of `app.touch`
 tools/bit browser dist/coins-web --twice                  loads the page a second time, with what the first one saved
 tools/bit browser dist/site --page cube/ --picture dist/cube.png
@@ -16,7 +17,7 @@ const A_SECOND: u64 = 1000000000
 /// How many files go out at the same time.
 const HANDS: u64 = 6
 
-struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", port: str = "0", twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false }
+struct Wish { place: str = "", page: str = "", picture: str = "", screen: str = "", hands: str = "", drag: str = "", stick: str = "", frames: str = "", port: str = "0", portrait: bool = false, twice: bool = false, software: bool = false, sound: bool = false, serve: bool = false }
 
 fn Wish.read(words: [str]) -> Wish fails { Trouble } {
     let wish = Wish {}
@@ -30,6 +31,7 @@ fn Wish.read(words: [str]) -> Wish fails { Trouble } {
             continue
         }
         match word {
+            "--portrait" => { wish.portrait = true; continue }
             "--twice" => { wish.twice = true; continue }
             "--software" => { wish.software = true; continue }
             "--sound" => { wish.sound = true; continue }
@@ -65,7 +67,9 @@ fn pair_of(text: str) -> (f64, f64) fails { Trouble } {
 /// What the game reads behind the address of its page.
 fn Wish.variables(wish: Wish) -> str {
     let all: Vec<(str, str)> = [("BLOODBIT_WINDOW", "1")]
-    if wish.stick == "" { all.push(("BLOODBIT_PICTURE", "page")) }
+    if wish.portrait { all.push(("BLOODBIT_PORTRAIT", "1")) }
+    if wish.portrait && wish.frames == "" && wish.picture == "" { all.push(("BLOODBIT_FRAMES", "60")) }
+    if wish.picture != "" || wish.stick == "" && !wish.portrait { all.push(("BLOODBIT_PICTURE", "page")) }
     if wish.hands != "" { all.push(("BLOODBIT_HANDS", wish.hands.clone())) }
     if wish.software { all.push(("BLOODBIT_SPARING", "1")) }
     if wish.frames != "" { all.push(("BLOODBIT_FRAMES", wish.frames.clone())) }
@@ -343,9 +347,9 @@ fn talk_to(mut child: std.sys.IoChild, wish: Wish, address: str, home: str, stop
     if !(head.view_of()[0..end].to_vec().into_str() ?? "").starts_with("HTTP/1.1 101") { fail Trouble { message: "the browser does not talk" } }
     talk.inbox = std.bytes.Bytes.from_vec(head.view_of()[end..head.len()].to_vec())
     for area in ["Runtime", "Log", "Page"] { let _ = talk.ask(socket, "$area.enable")? }
-    let (width, height) = if wish.stick == "" { (1280.0f64, 720.0f64) } else { (844.0f64, 390.0f64) }
-    let _ = talk.ask(socket, "Emulation.setDeviceMetricsOverride", "{\"width\":${width.to_u64()},\"height\":${height.to_u64()},\"deviceScaleFactor\":1,\"mobile\":${wish.stick != ""}}")?
-    if wish.stick != "" { let _ = talk.ask(socket, "Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")? }
+    let (width, height) = if wish.portrait { (390.0f64, 844.0f64) } else if wish.stick == "" { (1280.0f64, 720.0f64) } else { (844.0f64, 390.0f64) }
+    let _ = talk.ask(socket, "Emulation.setDeviceMetricsOverride", "{\"width\":${width.to_u64()},\"height\":${height.to_u64()},\"deviceScaleFactor\":1,\"mobile\":${wish.portrait || wish.stick != ""}}")?
+    if wish.portrait || wish.stick != "" { let _ = talk.ask(socket, "Emulation.setTouchEmulationEnabled", "{\"enabled\":true,\"maxTouchPoints\":5}")? }
     let from_ = std.sys.Clock.now()
     let _ = talk.ask(socket, "Page.navigate", "{\"url\":${in_json("$address?${wish.variables()}")}}")?
     if wish.drag != "" {

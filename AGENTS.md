@@ -56,7 +56,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `tools/bit web NAMES`: the web page of a game in `dist/NAME-web`, on each system. Needs `wasm-ld` and Rust. One at a time in a checkout.
   A folder `web` beside the code of the game goes there too: icons, a manifest, and `head.html` with the title and what else belongs into the head.
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
-  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
+  draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this.
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.
 - **`tools/bit api WORD`**: what a game can call, from the code, with fields and words. [`docs/api.md`](docs/api.md) is the same as a short page by topic: read it first.
@@ -160,6 +160,7 @@ Each program can run hidden, for tests and for pictures. Run `. tools/env.sh` fi
 | --- | --- |
 | `BLOODBIT_PICTURE=out.png` | draws without a window, with turns of 1/60 s, and keeps frame 60 |
 | `BLOODBIT_FRAMES=100` | stops after so many frames |
+| `BLOODBIT_PORTRAIT=1` | begins with the size of a phone held upright: 390 x 844 |
 | `BLOODBIT_SPARING=1` | draws only the last frames and those that a hand wants: much faster without a graphics card |
 | `BLOODBIT_HANDS=file` | plays the mouse, the keys and the gamepad of a file, see [`packages/host/script.blood`](packages/host/script.blood) |
 | `BLOODBIT_TAPE=file` | writes down the seed, the time and the input of each turn, also in a window, see `load` of `tools/bit` |

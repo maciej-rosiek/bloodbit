@@ -181,10 +181,17 @@ fn Scene.shaken(me: Scene, camera: Node, place: geo.Transform) -> geo.Transform 
 }
 
 /// How a camera of the scene sees.
-fn Scene.camera_at(me: Scene, node: Node) -> stage.Camera {
+fn Scene.camera_at(me: Scene, node: Node, whole: f32) -> stage.Camera {
     let lens = me.lens_of(node)
     let place = if me.alive(node) { me.shaken(node, me.stands(node)) } else { geo.Transform {} }
     let flat = lens.flat > 0.0
+    if lens.fit > 0.0 {
+        let scale = fit_scale(lens.fit, me.aspect_of(node, whole))
+        if flat { lens.flat *= scale } else if scale > 1.0 {
+            let back = lens.at.sub(lens.to).length() * (scale - 1.0)
+            place.origin = place.origin.add(place.basis.z.normalized().scale(back))
+        }
+    }
     stage.Camera { place, perspective: !flat, size: if flat { lens.flat } else { lens.angle }, near: lens.near, far: lens.far }
 }
 
@@ -195,17 +202,17 @@ fn between(a: stage.Camera, b: stage.Camera, part: f32) -> stage.Camera {
     stage.Camera { place: geo.placed(a.place.origin.lerp(b.place.origin, t), turn, geo.Vec3.ONE), size: a.size + (b.size - a.size) * t, ..b }
 }
 
-fn Scene.seen_through(me: Scene) -> stage.Camera {
+fn Scene.seen_through(me: Scene, aspect: f32 = 0.0) -> stage.Camera {
     if me.guest is .Some(camera) { return camera }
-    let now = me.camera_at(me.eye)
+    let now = me.camera_at(me.eye, if aspect > 0.0 { aspect } else { me.window_aspect })
     if me.change is .Some(old) { between(old.from_, now, old.spent / old.lasts) } else { now }
 }
 
 /// Which camera paints a point of the window, and its part of the window.
-fn Scene.camera_under(me: Scene, at: geo.Vec2) -> (stage.Camera, Area) {
-    let found = (me.seen_through(), me.area ?? Area {})
+fn Scene.camera_under(me: Scene, at: geo.Vec2, aspect: f32) -> (stage.Camera, Area) {
+    let found = (me.seen_through(aspect), me.area ?? Area {})
     if me.guest is .Some(_) { return found }
-    for show in me.shows { if show.on is .Split(area) | .Inset(area) { if at.x >= area.x && at.y >= area.y && at.x < area.x + area.width && at.y < area.y + area.height && me.shown(show.from_) { found = (me.camera_at(show.from_), area) } } }
+    for show in me.shows { if show.on is .Split(area) | .Inset(area) { if at.x >= area.x && at.y >= area.y && at.x < area.x + area.width && at.y < area.y + area.height && me.shown(show.from_) { found = (me.camera_at(show.from_, aspect), area) } } }
     found
 }
 
@@ -279,7 +286,7 @@ fn Scene.give_shows(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     let insets: Vec<stage.Side> = []
     for show in me.shows {
         if !me.shown(show.from_) { continue }
-        let side = stage.Side { key: show.key, name: me.name_beside(show.from_), camera: me.camera_at(show.from_), without: me.hidden_for(show, shown, to) }
+        let side = stage.Side { key: show.key, name: me.name_beside(show.from_), camera: me.camera_at(show.from_, me.window_aspect), without: me.hidden_for(show, shown, to) }
         match show.on {
             .Split(area) => { if !alone { side.area = stage_area(area); to.sides.push(move side) } }
             .Inset(area) => { if !alone { side.area = stage_area(area); insets.push(move side) } }

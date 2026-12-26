@@ -32,7 +32,7 @@ const LINES_IN_A_NOTCH = 3;
 const POINTERS = ["default", "pointer", "text", "move", "crosshair"];
 const SIDES = 2;
 const MOST_DENSITY = 2;
-const PIXELS_OF_A_PINCH = 24;
+const PINCH = 11;
 const AFTER_A_FINGER_MS = 800;
 const DEAD_SOUND_MS = 1000;
 const STILL_SOUND_MS = 300;
@@ -155,7 +155,7 @@ function makeGlass(waiting, canvas) {
     };
     addEventListener("pointerdown", onDown, { capture: true, passive: false });
     for (const kind of ["pointermove", "pointerup", "pointercancel"]) addEventListener(kind, onMore, { capture: true, passive: false });
-    addEventListener("blur", () => fingers.forEach((finger) => hold(finger, null)));
+    addEventListener("blur", () => { fingers.forEach((finger) => hold(finger, null)); fingers.clear(); });
 
     return (lines) => {
         if (!matchMedia("(pointer: coarse)").matches) return 0;
@@ -192,7 +192,7 @@ export function windowCalls({ memory, canvas }) {
     let typed = "";
     let pasted = "";
     let caught = false;
-    const notches = { across: 0, down: 0, pinch: 0 };
+    const notches = { across: 0, down: 0 };
     let rate = 0;
     let sound = null;
     let soundEnd = 0;
@@ -297,14 +297,13 @@ export function windowCalls({ memory, canvas }) {
         if (event.type === "pointermove") {
             if (fingers.size === 1 && before) {
                 const moved = { across: (event.clientX - before.clientX) * density(), down: (event.clientY - before.clientY) * density() };
-                waiting.push({ kind: MOTION, ...place(event), ...moved, buttons: 1 });
+                if (moved.across || moved.down) waiting.push({ kind: MOTION, ...place(event), ...moved, buttons: 1 });
             } else if (fingers.size === 2) {
-                notches.pinch += spread() - wide;
-                for (; notches.pinch >= PIXELS_OF_A_PINCH; notches.pinch -= PIXELS_OF_A_PINCH) turnWheel(WHEEL.up, event);
-                for (; notches.pinch <= -PIXELS_OF_A_PINCH; notches.pinch += PIXELS_OF_A_PINCH) turnWheel(WHEEL.down, event);
+                const ratio = Math.max(12, spread()) / Math.max(12, wide);
+                if (ratio !== 1) waiting.push({ kind: PINCH, x: Math.log(ratio) });
             }
         } else if (fingers.size === Number(down)) {
-            waiting.push({ kind: MOTION, ...place(event) }, { kind: BUTTON, button: 1, pressed: Number(down), clicks: 1, ...place(event), buttons: Number(down) });
+            waiting.push({ kind: BUTTON, button: 1, pressed: Number(down), clicks: 1, ...place(event), buttons: Number(down) });
         }
     };
 
@@ -324,12 +323,12 @@ export function windowCalls({ memory, canvas }) {
         if (caught && !document.pointerLockElement) canvas.requestPointerLock?.();
     });
     addEventListener("mousemove", (event) =>
-        waiting.push({ kind: MOTION, ...place(event), across: event.movementX * density(), down: event.movementY * density(), ...held(event) }),
+        !fingers.size && performance.now() - lifted >= AFTER_A_FINGER_MS && waiting.push({ kind: MOTION, ...place(event), across: event.movementX * density(), down: event.movementY * density(), ...held(event) }),
     );
     canvas.addEventListener("wheel", onWheel, { passive: false });
     canvas.addEventListener("contextmenu", (event) => event.preventDefault());
     addEventListener("paste", (event) => { pasted = event.clipboardData.getData("text"); });
-    addEventListener("blur", () => waiting.push({ kind: AWAY }));
+    addEventListener("blur", () => { fingers.clear(); waiting.push({ kind: AWAY }); });
     document.addEventListener("pointerlockchange", () => { if (caught && !document.pointerLockElement) waiting.push({ kind: AWAY }); });
     new ResizeObserver(fit).observe(canvas);
 
