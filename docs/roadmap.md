@@ -202,13 +202,12 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 ## Missing, by value for a small game
 
 - **Touch** for games that are no web page. On the web `app.touch` puts a stick and buttons on a phone; the places come from Blood (`glass.blood`), so another system only paints them and passes the fingers on. A true phone and true gamepads must still try it.
-- **More weight**: free convex shapes, vehicles, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
+- **More weight**: free convex shapes, cloth, and a step on many threads. Bodies, joints and motors work, see [`docs/bump.md`](bump.md).
 - **In two dimensions** ([#36](https://github.com/maciej-rosiek/bloodbit/issues/36)) ([pixel.md](pixel.md)), most of it found while `underbough` was made:
   - soft light, which has a first version (`screen.radiance`): a sun with a way (a narrow part of the sky), glass and smoke that let a part of the light through, a small light that hides nothing,
     many threads or the graphics card for large pictures, and lamps farther out than 32 pixels;
   - `underbough` with soft light: today its lamps and its sun add up without a limit, so it makes its lamps weaker by day, and the 1024 rays of its sun give steps in long shadows;
   - a step on many threads.
-- **Film scenes**: a short text that says who, where, when and which camera, with a way to skip it.
 - **Screen readers outside of the browser**: a window on Linux, Windows and macOS does not say its menus yet (AT-SPI, UI Automation, NSAccessibility).
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
 - **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
@@ -223,14 +222,24 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 
 ## Worlds that live
 
-For large role-playing games, colonies, cities and factories. The parts are optional packages, and the rules of a game stay in the game. The order counts: the first two change how the others work.
+For large role-playing games, colonies, cities and factories. The parts are optional packages, and the rules of a game stay in the game. The order counts: the first three change how the others work.
 
+- **A contract for packages** ([#69](https://github.com/maciej-rosiek/bloodbit/issues/69)): what an optional package may add, and where: work in a turn, steps and checks for `tools/bit`, effects over the picture, its part of a saved game. `story` and `land` move to it first.
 - **A world that remembers** ([#63](https://github.com/maciej-rosiek/bloodbit/issues/63)): lasting names, saves of only the differences, places that sleep, events, layers for packs. Before [#41](https://github.com/maciej-rosiek/bloodbit/issues/41), [#52](https://github.com/maciej-rosiek/bloodbit/issues/52) and [#56](https://github.com/maciej-rosiek/bloodbit/issues/56).
 - **Commands and a simulation beside the picture** ([#65](https://github.com/maciej-rosiek/bloodbit/issues/65)): ask for the price and the reason, do, undo; steps on other threads, up to 64 times as fast. It also helps [#43](https://github.com/maciej-rosiek/bloodbit/issues/43).
 - **People who live in it** ([#64](https://github.com/maciej-rosiek/bloodbit/issues/64)): states and plans as plain data (patrol, hear, chase, flee), and `why` tells the reason for what a character does; schedules, simple steps for far people, factions and witnesses.
 - **Build tools and maps of values** ([#66](https://github.com/maciej-rosiek/bloodbit/issues/66)): a preview at the mouse, snap, rows and areas; noise or land value painted on the ground.
 - **Networks of ways** ([#67](https://github.com/maciej-rosiek/bloodbit/issues/67)): roads and rails as free curves with junctions, bridges, routes and traffic.
 - **Goods, stores and deliveries** ([#68](https://github.com/maciej-rosiek/bloodbit/issues/68)): reservations, carriers, the reason why a workplace stands still; charts and large tables for the player.
+
+## Action, films, vehicles, armies
+
+Optional packages too, after the contract for packages ([#69](https://github.com/maciej-rosiek/bloodbit/issues/69)).
+
+- **Action** ([#70](https://github.com/maciej-rosiek/bloodbit/issues/70)): blows with their times, hit zones, combos, dodge, lock on, weapons that shoot; climb, hang on a ledge, swim, take cover.
+- **Film scenes** ([#71](https://github.com/maciej-rosiek/bloodbit/issues/71)): a short text that says who, where, when and which camera, with a way to skip it.
+- **Vehicles** ([#72](https://github.com/maciej-rosiek/bloodbit/issues/72)): wheels with springs and grip, motors and gears as numbers, simple aeroplanes and boats, drivers of the computer.
+- **Armies** ([#73](https://github.com/maciej-rosiek/bloodbit/issues/73)): selection, orders, formations, and fog over land that nobody sees.
 
 ## Useful for fewer games
 
