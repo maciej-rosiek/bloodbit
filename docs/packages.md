@@ -7,7 +7,7 @@ an optional package. Everything is built from source, so that a person and an ag
     tools/bit package new fireflies                           # packages/fireflies from the template: a part, a filter, a test
     tools/bit package add https://example.org/some.git v1.2.0 # the package of somebody else, at a tag or a commit
 
-`add` takes no branch, because a branch moves. It keeps the address, the commit and the licence in `ORIGIN.txt`, and refuses a package without a licence. The code of others runs with all rights of your
+`add` takes no branch, because a branch moves. It keeps the address, the commit and the licence in `ORIGIN.txt`, and refuses a package without a licence, with C code or with finished programs. A finished game gets the licence of each such package as `LICENSE-NAME.txt`. The code of others runs with all rights of your
 game: read it before you build it.
 
 ## In a game
@@ -38,7 +38,7 @@ A package gives a struct with the trait `bloodbit.Part`. Only `about` must be th
 | A command without a game | a file `command.blood` with a `main`: `tools/bit story tale`. The word of a game becomes its folder |
 | Kinds of entries for content files | a struct with `@derive(bloodbit.Content)`, see [content.md](content.md) |
 | A change of the whole picture | a filter: `app.scene.filters.push(.{ shader: LOOK, values: [1.5] })` in `start` |
-| Its public names | `tools/bit api` and `tools/bit code` read them from the source, as those of the engine |
+| Its public names | `tools/bit api` and `tools/bit code` read them from the source, as those of the engine, also for the packages in the folder of your own game |
 
 ## Filters
 
@@ -55,7 +55,7 @@ vec3 paint(vec2 at) { return mix(picture(at), vec3(0.1), value(0) * step(50.0, m
 - Push it in `start`, also when it begins with `on: false`: then its shader is ready. A filter that is off costs nothing.
 - A shader with a mistake changes nothing in the picture; `tools/bit` tells the line.
 
-`packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/land` and `packages/talk` are parts too.
+`packages/ink` is a small one to copy, [comic](../examples/comic/comic.blood) uses it. `packages/tube` is the picture of an old television, in [arcade](../examples/arcade/arcade.blood). A filter of a game alone, without a package, is in `tarn`: waves under water. `packages/land` and `packages/talk` are parts too.
 
 ## Known packages
 

@@ -134,7 +134,7 @@ fn Workshop.add_package(me: Workshop, address: str, revision: str, inside: str) 
 
 fn Workshop.take_package(me: Workshop, copy: str, address: str, revision: str, inside: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
     if address.starts_with("-") || revision.starts_with("-") || inside.contains("..") { fail Trouble { message: "`$address $revision $inside` is no address, revision and folder" } }
-    let _ = git(["clone", "--quiet", "--no-checkout", "--", address.clone(), copy.clone()])?
+    let _ = git(["clone", "--quiet", "--no-checkout", "--config", "core.symlinks=false", "--", address.clone(), copy.clone()])?
     let commit = git(["-C", copy.clone(), "rev-parse", "--verify", "$revision^{commit}"])?
     if !commit.starts_with(revision) && git(["-C", copy.clone(), "tag", "--list", revision.clone()])? == "" { fail Trouble { message: "`$revision` is no commit and no tag. A branch moves: take the commit $commit" } }
     let _ = git(["-C", copy.clone(), "checkout", "--quiet", commit.clone()])?
@@ -144,10 +144,58 @@ fn Workshop.take_package(me: Workshop, copy: str, address: str, revision: str, i
     let licence = ""
     for file in LICENCES { for place in [from_.clone(), copy.clone()] { if licence == "" { licence = std.sys.Fs.read_text("$place/$file") ?? "" } } }
     if licence == "" { fail Trouble { message: "$address has no licence, so nobody may use it: ask its author for a file LICENSE" } }
+    if (between(about, "symbols: [", "]") ?? "").trim() != "" { fail Trouble { message: "$address calls C code of its own. A package has only Blood, shaders and data" } }
+    if foreign_in(from_)? is .Some(file) { fail Trouble { message: "$address has $file: a package has only Blood, shaders and data, no C code and no finished programs" } }
     let folder = me.room_for(name)?
     copy_all(from_, folder)?
     let first = licence.trim().lines()[0].trim()
     std.sys.Fs.write_atomic("$folder/LICENSE", std.bytes.of_str(licence))?
     std.sys.Fs.write_atomic("$folder/$ORIGIN", std.bytes.of_str("from: $address\ncommit: $commit\nlicence: $first\n"))?
     "packages/$name is there, at the commit $commit. Its licence: $first\nA game takes it with `Dep { name: \"$name\" }` in its package.blood"
+}
+
+/// Endings of finished programs and of code that Blood does not check.
+const FOREIGN: [str; 13] = [".so", ".dll", ".dylib", ".a", ".lib", ".o", ".obj", ".exe", ".wasm", ".c", ".cpp", ".h", ".m"]
+
+fn is_foreign(file: str) -> bool { for ending in FOREIGN { if lower(file).ends_with(ending) { return true } }; false }
+
+fn foreign_in(folder: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in names_in(folder, "")? {
+        if name.starts_with(".") { continue }
+        if is_folder("$folder/$name") { if foreign_in("$folder/$name")? is .Some(inner) { return .Some("$name/$inner") } } else if is_foreign(name) { return .Some(name.clone()) }
+    }
+    .None
+}
+
+test "a package of somebody else brings no programs and no C code" {
+    assert is_foreign("fast.C") && is_foreign("lib.so") && !is_foreign("glow.blood") && !is_foreign("LICENSE") && !is_foreign("glow.glsl")
+}
+
+/// The names behind `deps:` in a `package.blood`.
+fn deps_of(text: str) -> Vec<str> {
+    let found: Vec<str> = []
+    let start = text.find(" deps: [") ?? return found
+    let parts = text[start..text.find_from("]", start) ?? text.len()].clone().split("Dep {")
+    for i in 1..parts.len() { if between(parts[i], "name: \"", "\"") is .Some(name) { found.push(name) } }
+    found
+}
+
+test "a package.blood names what it needs" {
+    assert deps_of("Package { name: \"game\", deps: [Dep { name: \"geo\" }, Dep { name: \"ink\", allow_ffi: true }] }") == ["geo", "ink"]
+    assert deps_of("Package { name: \"game\" }") == []
+}
+
+/// The licences of the packages of others that a game takes, also through other packages, go into the finished game.
+fn Workshop.copy_licences(me: Workshop, game: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = [game.clone()]
+    let at: u64 = 0
+    while at < names.len() {
+        for member in me.members {
+            let text = std.sys.Fs.read_text("${me.root}/$member/package.blood") ?? continue
+            if between(text, "name: \"", "\"") != .Some(names[at].clone()) { continue }
+            for dep in deps_of(text) { if !names.contains(dep) { names.push(dep.clone()) } }
+            if std.sys.Fs.exists("${me.root}/$member/$ORIGIN")? { let _ = std.sys.Fs.copy_file("${me.root}/$member/LICENSE", "$to/LICENSE-${names[at]}.txt")? }
+        }
+        at += 1
+    }
 }

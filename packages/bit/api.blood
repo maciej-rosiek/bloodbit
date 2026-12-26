@@ -1,7 +1,7 @@
 /// `tools/bit api`: what a game can call, straight from the code, so it is never old.
 namespace bit
 
-const PACKAGES: [str; 9] = ["bloodbit", "ecs", "bump", "voxel", "geo", "flat", "pixel", "retro", "stage"]
+const PACKAGES: [str; 19] = ["bloodbit", "ecs", "bump", "voxel", "geo", "flat", "pixel", "retro", "stage", "land", "story", "talk", "build", "drawn", "ways", "rules", "tube", "ink", "records"]
 const CALLS: [(str, str); 5] = [("scene", "Scene"), ("input", "Input"), ("sounds", "Sounds"), ("menu", "Menu"), ("app", "App")]
 
 /// One public thing: the `///` lines above it, its first line, and the lines inside.
@@ -68,13 +68,26 @@ fn things_of(package: str, file: str, text: str) -> Vec<Thing> {
     found
 }
 
-fn things_in(package: str) -> Vec<Thing> needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+fn things_in(folder: str) -> Vec<Thing> needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
     let all: Vec<Thing> = []
-    for file in names_in("packages/$package", ".blood")? {
-        if file == "package.blood" || file.ends_with("_tests.blood") { continue }
-        for one in things_of(package, file, text_of("packages/$package/$file")?) { all.push(one.clone()) }
+    let package = folder[(folder.rfind("/") ?? return all) + 1..folder.len()].clone()
+    for file in names_in(folder, ".blood")? {
+        if file == "package.blood" || file.ends_with("_tests.blood") || file.ends_with("_bench.blood") { continue }
+        for one in things_of(package, file, text_of("$folder/$file")?) { all.push(one.clone()) }
     }
     all
+}
+
+/// The packages of the engine, and those of the game in whose folder somebody asks.
+fn folders_here() -> Vec<str> needs { std.sys.Fs, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    let folders = ["packages/$name" for name in PACKAGES]
+    let here = std.sys.Env.var("BLOODBIT_HERE") ?? return folders
+    if !std.sys.Fs.exists("$here/workspace.blood")? { return folders }
+    let work = Workshop { root: here }
+    work.read()?
+    if work.members.contains("packages/bloodbit") { return folders }
+    for member in work.members { if !member.starts_with("bloodbit/") { folders.push("${work.root}/$member") } }
+    folders
 }
 
 fn Thing.last_name(me: Thing) -> str { let parts = me.name.split("."); parts[parts.len() - 1].clone() }
@@ -158,8 +171,8 @@ fn api(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } fail
     if words.len() == 1 && words[0] == "--check" { return api_check()? }
     let lines: Vec<str> = []
     let last = ""
-    for package in PACKAGES {
-        for one in things_in(package)? {
+    for folder in folders_here()? {
+        for one in things_in(folder)? {
             if words.len() == 0 {
                 if one.file != last { lines.push("${one.file}:"); last = one.file.clone() }
                 let end = lines.len() - 1
@@ -214,7 +227,7 @@ fn faults_of(things: [Thing], documents: [(str, str)], examples: [str]) -> Vec<s
 
 fn api_check() -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
     let things: Vec<Thing> = []
-    for package in PACKAGES { if package != "geo" { for one in things_in(package)? { things.push(one.clone()) } } }
+    for package in PACKAGES { if package != "geo" { for one in things_in("packages/$package")? { things.push(one.clone()) } } }
     let documents: Vec<(str, str)> = [("AGENTS.md", text_of("AGENTS.md")?), ("README.md", text_of("README.md")?)]
     for file in names_in("docs", ".md")? { documents.push(("docs/$file", text_of("docs/$file")?)) }
     let examples: Vec<str> = []

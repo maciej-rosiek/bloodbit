@@ -144,6 +144,7 @@ function Start-Bit([string[]]$words) {
         try { blood build bit.main --release -o $bit | Write-Host; Stop-OnFailure "building the command" } finally { Pop-Location }
     }
     $inside = $words.Count -gt 0 -and $words[0] -in "api", "sizes", "together", "site"
+    $env:BLOODBIT_HERE = (Get-Location).Path
     if ($inside) { Push-Location $root }
     try { & $bit @words } finally { if ($inside) { Pop-Location } }
 }

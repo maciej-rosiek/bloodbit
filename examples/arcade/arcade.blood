@@ -1,0 +1,87 @@
+/// A ball breaks a wall. Left and right move the bat, Space throws the ball, T turns the old television off and on, which is the package `tube`.
+namespace arcade
+
+const COLOURS: [u32; 5] = [0xff5d5d, 0xffa94d, 0xffe066, 0x69db7c, 0x4dabf7]
+const WIDE: f32 = 7.6
+const BAT: f32 = 1.1
+const TOP: f32 = 7.4
+
+@derive(Copy) struct Block { node: bloodbit.Node, at: geo.Vec3 }
+
+struct Arcade { tube: tube.Tube = tube.Tube {}, bat: bloodbit.Node, ball: bloodbit.Node, way: geo.Vec3 = geo.Vec3.ZERO, blocks: Vec<Block> = [], points: i64 = 0, score: bloodbit.Control }
+
+fn Arcade.build(mut me: Arcade, mut app: bloodbit.App) {
+    for row in 0..5u64 { for column in 0..10u64 {
+        let at = geo.vec3(column.to_f32() * 1.5 - 6.75, 6.3 - row.to_f32() * 0.62, 0.0)
+        me.blocks.push(Block { node: app.scene.box(1.36, 0.48, 0.6, at: at, colour: COLOURS[row], emission: COLOURS[row], emission_energy: 0.25), at })
+    } }
+}
+
+/// -1 to the left, 1 to the right.
+fn side_of(way: f32) -> f32 { if way < 0.0 { -1.0 } else { 1.0 } }
+
+/// The ball comes back from a block at the side where it is nearer to the rim.
+fn Arcade.hit(mut me: Arcade, mut app: bloodbit.App, at: geo.Vec3) {
+    for i in 0..me.blocks.len() {
+        let off = at.sub(me.blocks[i].at)
+        let (x, y) = (0.86 - std.f32.abs(off.x), 0.42 - std.f32.abs(off.y))
+        if x < 0.0 || y < 0.0 { continue }
+        if x < y { me.way.x = std.f32.abs(me.way.x) * side_of(off.x) } else { me.way.y = std.f32.abs(me.way.y) * side_of(off.y) }
+        app.scene.remove(me.blocks[i].node)
+        me.blocks = [one for one in me.blocks if one.node != me.blocks[i].node]
+        me.points += 10
+        app.scene.shake(app.scene.eye, 0.12)
+        return
+    }
+}
+
+impl bloodbit.Game for Arcade {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Arcade", width: 960, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Arcade {
+        app.hints(true, way: "Move")
+        app.action("throw", "Throw", keys: [.Space], pad: [.South])
+        app.action("tube", "Television", keys: [.T], pad: [.North])
+        app.scene.sky = .None
+        app.scene.background = 0x0b0d1c
+        app.scene.ambient = 0x8088b0
+        app.scene.bloom = .Some(.{ threshold: 0.8, strength: 0.5 })
+        app.scene.camera(at: .{ y: 3.6, z: 17.6 }, to: .{ y: 3.4 }, angle: 42.0)
+        app.scene.sun(at: .{ x: 3.0, y: 6.0, z: 9.0 }, energy: 1.6)
+        app.scene.plane(40.0, 40.0, at: .{ z: -0.8 }, turn: .{ x: 1.5708 }, colour: 0x1b2145)
+        for side in [-1.0f32, 1.0] { app.scene.box(0.3, 9.0, 0.7, at: .{ x: side * (WIDE + 0.35), y: 3.4 }, colour: 0x8d96c8) }
+        app.scene.box(WIDE * 2.0 + 1.0, 0.3, 0.7, at: .{ y: TOP + 0.35 }, colour: 0x8d96c8)
+        let me = Arcade {
+            bat: app.scene.capsule(0.2, BAT * 2.0, turn: .{ z: 1.5708 }, colour: 0xf1f3f5)
+            ball: app.scene.sphere(0.22, at: .{ y: 0.45 }, colour: 0xffffff, emission: 0xffffff), score: app.menu.label(app.menu.panel(.Top), "0")
+        }
+        me.build(mut app)
+        me
+    }
+
+    fn turn(mut me: Arcade, mut app: bloodbit.App) {
+        let to = bloodbit.clamp(app.scene.position(me.bat).x + app.input.way().x * 11.0 * app.seconds, BAT - WIDE, WIDE - BAT)
+        app.scene.move_to(me.bat, x: to)
+        if app.input.did("tube") { me.tube.on = !me.tube.on }
+        if me.way == geo.Vec3.ZERO {
+            app.scene.move_to(me.ball, .{ x: to, y: 0.45 })
+            if app.input.did("throw") { me.way = geo.vec3(0.45, 0.9, 0.0) }
+            return
+        }
+        let at = app.scene.position(me.ball).add(me.way.scale(8.5 * app.seconds))
+        if std.f32.abs(at.x) > WIDE - 0.05 { me.way.x = std.f32.abs(me.way.x) * -side_of(at.x) }
+        if at.y > TOP { me.way.y = -std.f32.abs(me.way.y) }
+        if me.way.y < 0.0 && std.f32.abs(at.y) < 0.42 && std.f32.abs(at.x - to) < BAT + 0.25 { me.way = geo.vec3((at.x - to) / BAT * 0.8, 0.8, 0.0).normalized() }
+        me.hit(mut app, at)
+        app.scene.move_to(me.ball, at)
+        if at.y < -1.5 { me.way = geo.Vec3.ZERO; me.points = std.num.max(me.points - 20, 0) }
+        if me.blocks.is_empty() { me.way = geo.Vec3.ZERO; me.build(mut app) }
+        app.menu.say(me.score, "${me.points}")
+    }
+
+    fn parts(mut me: Arcade, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.tube, mut app) }
+
+    fn promises(me: Arcade, app: bloodbit.App, mut told: bloodbit.Promises) { told.between("the ball stays between the walls", app.scene.position(me.ball).x, -WIDE - 0.3, WIDE + 0.3) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Arcade>() } }

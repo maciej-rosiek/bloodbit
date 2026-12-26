@@ -1,0 +1,65 @@
+/// The picture of an old television. In a game: a field `tube: tube.Tube`, and in `fn parts` the line `call.part(mut me.tube, mut app)`.
+namespace tube
+
+/// The numbers can change at any time. 0 takes a part away.
+@derive(std.Show, papers.Kept) pub struct Tube {
+    pub on: bool = true
+    /// How far the glass bends at its corners.
+    pub bend: f32 = 0.12
+    /// How dark the gaps between the lines are, and how many lines there are from top to bottom.
+    pub lines: f32 = 0.35
+    pub count: f32 = 240.0
+    /// How much the dots of red, green and blue are seen.
+    pub dots: f32 = 0.18
+    pub noise: f32 = 0.03
+    pub rim: f32 = 0.35
+    place: u64 = 0
+}
+
+const LOOK: str = "vec3 paint(vec2 at) {
+    float bend = value(0), lines = value(1), count = value(2), dots = value(3), noise = value(4), rim = value(5);
+    vec2 way = at * 2.0 - 1.0;
+    way *= 1.0 + way.yx * way.yx * bend;
+    vec2 seen = way * 0.5 + 0.5;
+    vec2 pixel = 1.0 / size;
+    // The three rays do not meet at the sides.
+    vec2 apart = vec2(pixel.x * (0.4 + length(way) * 0.8) * sign(bend), 0.0);
+    vec3 colour = vec3(picture(seen - apart).r, picture(seen).g, picture(seen + apart).b);
+    vec3 glow = picture(seen + pixel * vec2(3.0, 0.0)) + picture(seen - pixel * vec2(3.0, 0.0)) + picture(seen + pixel * vec2(0.0, 3.0)) + picture(seen - pixel * vec2(0.0, 3.0));
+    colour = mix(colour, glow * 0.25, 0.25) * (1.0 + lines * 0.45 + dots * 0.5);
+    // A line is brightest in its middle. Bright lines are wider. A window with too few pixels shows no lines.
+    float room = clamp(size.y / count - 1.0, 0.0, 1.0);
+    float bright = max(colour.r, max(colour.g, colour.b));
+    colour *= 1.0 - lines * room * (1.0 - 0.5 * bright) * (0.5 + 0.5 * cos(seen.y * count * 6.2831853));
+    vec2 place = at * size;
+    vec3 stripe = vec3(equal(ivec3(int(place.x) % 3), ivec3(0, 1, 2)));
+    colour *= 1.0 - dots + dots * stripe * 2.0;
+    colour += (fract(sin(dot(floor(place * 0.5), vec2(12.9898, 78.233)) + fract(seconds) * 91.0) * 43758.5453) - 0.5) * noise;
+    vec2 edge = smoothstep(vec2(1.0), vec2(1.0) - pixel * 3.0, abs(way));
+    return colour * edge.x * edge.y * (1.0 - rim * dot(way, way) * 0.5);
+}
+"
+
+impl bloodbit.Part for Tube {
+    fn about() -> bloodbit.About { bloodbit.About { name: "tube", fits: "0.1", asks: "lines" } }
+
+    fn start(mut me: Tube, mut app: bloodbit.App) {
+        me.place = app.scene.filters.len()
+        app.scene.filters.push(.{ shader: LOOK })
+        me.give(mut app.scene)
+    }
+
+    fn after(mut me: Tube, mut app: bloodbit.App) { me.give(mut app.scene) }
+
+    fn answer(mut me: Tube, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() != 1 || words[0] != "lines" { return .None }
+        let high = app.menu.ui.screen.size.y / me.count
+        .Some("${std.f32.round(high * 10.0) / 10.0} pixels for each line${if high < 2.0 { ": too few, so the lines are pale. A smaller `count` helps" } else { "" }}")
+    }
+}
+
+fn Tube.give(me: Tube, mut scene: bloodbit.Scene) {
+    if me.place >= scene.filters.len() { return }
+    scene.filters[me.place].on = me.on
+    scene.filters[me.place].values = [me.bend, me.lines, me.count, me.dots, me.noise, me.rim]
+}
