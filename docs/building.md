@@ -73,7 +73,7 @@ glass = 0xff5a3c
 `tools/bit add level.blend` (or a `.glb` with lights) keeps lamps, suns, spots, cameras and custom properties. They come with the model, in each copy of it:
 
 - a lamp shines at once. `scene.set_light(scene.find(level, "Bulb") ?? level, ..)` changes it, and `scene.show` switches it off;
-- `scene.eye = scene.find(level, "View") ?? scene.eye` looks through a camera. A game without a camera takes the first one that a model brings;
+- `scene.eye = scene.find(level, "View") ?? scene.eye` looks through a camera;
 - an empty is a place: `scene.world_position(scene.find(level, "Start") ?? level)`. Its custom properties are facts: `scene.fact(node, "team")`, and `scene.with_fact(level, "team")` gives all nodes with one.
 
 Models that you added before this need `tools/bit add` again. Area lights become no lamps, and lamps of `.fbx` files are still left out. `--rig` drops all of them.

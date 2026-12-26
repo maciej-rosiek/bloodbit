@@ -2,7 +2,7 @@
 
 `examples/coins` has all of this in few lines: three languages, larger words, subtitles, and a menu for them.
 
-![The coin game in German with very large words and a subtitle](pictures/people.png)
+![The coin game in German with very large words and a subtitle](people.png)
 
 ## Words in a file
 
