@@ -19,7 +19,7 @@ A game engine for 3D and 2D, made for agents and written in [Blood](https://bloo
 
 ## What it has
 
-| | |
+| Part | What is there |
 | --- | --- |
 | **Light** | [ray tracing and path tracing](https://anything-that-has-blood.github.io/bloodbit/rays/) with global illumination, reflections and glass, on cards with and without ray queries; [hundreds of lights](https://anything-that-has-blood.github.io/bloodbit/relight/), cascaded shadows, HDR sky, [2D global illumination](https://anything-that-has-blood.github.io/bloodbit/glow/) |
 | **Picture** | Vulkan and WebGPU, PBR materials, [your own shaders](https://anything-that-has-blood.github.io/bloodbit/shore/), [bloom, fog, ambient occlusion](https://anything-that-has-blood.github.io/bloodbit/mist/), [depth of field](https://anything-that-has-blood.github.io/bloodbit/studio/), motion blur, SMAA, [upscaling with FSR 1, or DLSS as an add-on on Linux](docs/drawing.md#fewer-pixels), GPU particles, decals |
