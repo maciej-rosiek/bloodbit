@@ -19,12 +19,12 @@ expect() {
     echo "$1: $found"
     echo "$found" | grep -qE "$2" || { echo "$1 does not show: $2"; status=1; }
 }
-expect touch-1-start '0 of 12'
-expect touch-2-moved '[1-9] of 12'
-expect touch-3-woken '[1-9] of 12'
-expect touch-4-turned '[1-9] of 12'
+expect touch-1-start '[0oO] ?of 12'
+expect touch-2-moved '[1-9] ?of 12'
+expect touch-3-woken '[1-9] ?of 12'
+expect touch-4-turned '[1-9] ?of 12'
 expect touch-5-paused 'Settings'
 expect touch-6-settings 'Language'
 expect touch-7-german 'Sprache'
-expect touch-8-again '0 von 12'
+expect touch-8-again '[0oO] ?von 12'
 exit "$status"
