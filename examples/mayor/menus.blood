@@ -1,0 +1,157 @@
+/// The menus: money, people and the date, what the city wants, the tools, a small map and the news.
+namespace mayor
+
+const PAPER: u32 = 0x12222e
+const GOLD: u32 = 0xffd27a
+const WANTS: [(str, u32); 3] = [("house", 0x52b848), ("store", 0x3f8be0), ("factory", 0xe0b32c)]
+
+@derive(Copy, Eq) enum Form { Tall, Wide, Stands, Lies }
+
+struct Menus {
+    head: bloodbit.Control
+    money: bloodbit.Control
+    people: bloodbit.Control
+    date: bloodbit.Control
+    slow: bloodbit.Control
+    hour: bloodbit.Control
+    dirt: bloodbit.Control
+    wants: Vec<bloodbit.Control>
+    chart: bloodbit.Control
+    map: bloodbit.Control
+    side: bloodbit.Control
+    grid: bloodbit.Control
+    tools: Vec<bloodbit.Control>
+    icons: Vec<str>
+    names: Vec<str>
+    news: bloodbit.Control
+    news_box: bloodbit.Control
+    about: bloodbit.Control
+    about_words: bloodbit.Control
+    about_box: bloodbit.Control
+    told: f32 = 9.0
+    stale: bool = true
+    form: Option<Form> = .None
+    mapped: f32 = 9.0
+}
+
+/// A phone has buttons for all of this in the panels, so its actions have no words there.
+fn name_actions(mut app: bloodbit.App, bare: bool) {
+    app.action("tool", if bare { "" } else { "Next tool" }, keys: [.Tab], pad: [.North])
+    app.action("speed", if bare { "" } else { "Speed" }, keys: [.Space], pad: [.LeftShoulder])
+    app.action("light", if bare { "" } else { "Hour" }, keys: [.L], pad: [.West])
+    app.action("smoke", if bare { "" } else { "Smoke" }, keys: [.M], pad: [.RightShoulder])
+}
+
+fn new_menus(mut app: bloodbit.App, tools: [Tool]) -> Menus {
+    app.menu.style(bloodbit.Style { words: 0xe8f0f4, box: PAPER, clear: 0.14, button: 0x24404f, mark: GOLD, size: 15, corner: 7, rim: 1, rim_colour: 0x4d7486 })
+    for name in ["look", "street", "house", "store", "factory", "zap", "park", "school", "shield", "hospital", "stadium", "clear", "coins", "users", "date", "play", "pause", "fast", "sun", "moon", "fog"] { app.menu.icon(name, "$FOLDER/$name.svg") }
+    name_actions(mut app, app.fingers())
+    app.hints(true, way: "Move", at: .BottomRight)
+    app.pause_menu()
+    let head = app.menu.panel(.TopLeft, 12.0, 12.0)
+    let title = app.menu.label(head, "Riverton")
+    app.menu.letters(title, 21, GOLD)
+    let money = app.menu.label(head, "")
+    let people = app.menu.label(head, "")
+    let date = app.menu.label(head, "")
+    let line = app.menu.row(head)
+    let (slow, hour, dirt) = (app.menu.button(line, "[play]"), app.menu.button(line, "[sun]"), app.menu.button(line, "[fog]"))
+    app.menu.hint(slow, "Pause, slow or fast (Space)")
+    app.menu.hint(hour, "Morning, evening or night (L)")
+    app.menu.hint(dirt, "Where the smoke goes (M)")
+    let chart = app.menu.panel(.TopRight, 12.0, 10.0)
+    let map = app.menu.image(chart, bloodbit.Pixels { width: 64, height: 64, bytes: Vec.filled(TILES * 4, 255), single: true }, 168.0, 168.0)
+    let wants: Vec<bloodbit.Control> = []
+    for (icon, colour) in WANTS {
+        let row = app.menu.row(chart)
+        app.menu.label(row, "[$icon]")
+        let bar = app.menu.bar(row, 0.0, colour)
+        app.menu.size(bar, 136.0, 10.0)
+        wants.push(bar)
+    }
+    let side = app.menu.panel(.Left, 12.0, 8.0)
+    let grid = app.menu.grid(side, 1)
+    let (buttons, icons, names): (Vec<bloodbit.Control>, Vec<str>, Vec<str>) = ([], [], [])
+    for tool in tools {
+        let price = match tool.work { .Do(.Build(shape)) => "  ${SHAPES[shape].price}", _ => "" }
+        let button = app.menu.button(grid, "")
+        app.menu.hint(button, "${tool.words}$price. ${tool.about} (${if buttons.len() < 9 { "${buttons.len() + 1}" } else { "Tab" }})")
+        buttons.push(button)
+        icons.push(tool.icon.clone())
+        names.push(tool.words.clone())
+    }
+    let news_box = app.menu.panel(.Top, 12.0, 9.0)
+    let news = app.menu.label(news_box, " ")
+    let about_box = app.menu.panel(.Right, 12.0, 12.0)
+    let about = app.menu.label(about_box, "")
+    app.menu.letters(about, 19, GOLD)
+    let about_words = app.menu.label(about_box, "")
+    app.menu.show(about_box, false)
+    Menus { head, money, people, date, slow, hour, dirt, wants: move wants, chart, map, side, grid, tools: move buttons, icons: move icons, names: move names, news, news_box, about, about_words, about_box }
+}
+
+fn Menus.mark(me: Menus, mut app: bloodbit.App, tool: u64) { for i in 0..me.tools.len() { app.menu.letters(me.tools[i], 15, if i == tool { GOLD } else { 0xe8f0f4 }) } }
+
+fn Menus.tell(mut me: Menus, mut app: bloodbit.App, words: str) {
+    app.menu.say(me.news, words)
+    app.menu.show(me.news_box, true)
+    me.told = 0.0
+}
+
+/// A phone gets the tools as small pictures: under the head when it stands, beside it when it lies.
+fn Menus.fit(mut me: Menus, mut app: bloodbit.App) {
+    let size = app.size()
+    let form = if size.y < 640.0 { Form.Lies } else if size.x < 760.0 { Form.Stands } else if size.y < 880.0 { Form.Wide } else { Form.Tall }
+    if me.form == .Some(form) { return }
+    me.form = .Some(form)
+    let small = form == .Stands || form == .Lies
+    for i in 0..me.tools.len() {
+        app.menu.say(me.tools[i], if small { "[${me.icons[i]}]" } else { "[${me.icons[i]}]  ${me.names[i]}" })
+        app.menu.size(me.tools[i], if small { 44.0 } else { 0.0 }, if small { 44.0 } else { 0.0 })
+    }
+    app.menu.columns(me.grid, match form { .Tall => 1, .Wide => 2, .Stands => 6, .Lies => if app.fingers() { 6 } else { 3 } })
+    app.menu.anchor(me.side, match form { .Stands => .Top, .Lies => if app.fingers() { .Bottom } else { .Right }, _ => .Left }, if form == .Stands { 196.0 } else { 12.0 })
+    app.menu.anchor(me.news_box, if form == .Lies { .Bottom } else { .Top }, match form { .Stands => 316.0, .Lies => 134.0, _ => 12.0 })
+    app.menu.show(me.chart, !small)
+    app.menu.show(me.date, form != .Lies)
+    name_actions(mut app, small)
+}
+
+fn colour_of(town: Town, x: i32, z: i32) -> u32 {
+    let (tile, at) = (town.at(x, z), slot(x, z))
+    let plain: u32 = match tile.zone { .Homes => 0x2f7a35, .Shops => 0x2c5ea8, .Works => 0xa8861f, .None => if town.wet[at] { 0x2b5b78 } else if town.steep[at] { 0x55683f } else { 0x46603a } }
+    match tile.use_ { .Street => 0xb9c0c4, .Free => plain, .Lot => if tile.zone == .None { 0xe8e4da } else { bloodbit.blend(plain, 0xffffff, 0.3) } }
+}
+
+fn Menus.paint_map(mut me: Menus, mut app: bloodbit.App, town: Town) {
+    let bytes: Vec<u8> = []
+    for z in 0..SIDE { for x in 0..SIDE { let c = colour_of(town, x, z); bytes.push((c >> 16).to_u8()); bytes.push((c >> 8 & 255).to_u8()); bytes.push((c & 255).to_u8()); bytes.push(255) } }
+    app.menu.repaint(me.map, bloodbit.Pixels { width: 64, height: 64, bytes: move bytes, single: true })
+}
+
+fn Menus.turn(mut me: Menus, mut app: bloodbit.App, town: Town, chosen: u64, pace: u32, light: Daylight) {
+    me.fit(mut app)
+    me.told += app.seconds
+    if me.told > 8.0 { app.menu.show(me.news_box, false) }
+    app.menu.say(me.hour, "[${if light.night > 0.5 { "moon" } else { "sun" }}] ${light.hour.to_i32()}:00")
+    me.mapped += app.seconds
+    if !me.stale { return }
+    me.stale = false
+    app.menu.say(me.money, "[coins] ${town.money}   ${if town.income < 0 { "" } else { "+" }}${town.income} a month")
+    app.menu.say(me.people, "[users] ${town.people} people   [zap] ${town.used} of ${town.power}")
+    app.menu.say(me.date, "[date] ${NAMES[(town.months % 12).to_u64()]} ${2026 + town.months / 12}")
+    app.menu.say(me.slow, match pace { 0 => "[pause]", 1 => "[play]", _ => "[fast]" })
+    for (bar, want) in [(me.wants[0], town.demand.homes), (me.wants[1], town.demand.shops), (me.wants[2], town.demand.works)] { app.menu.set(bar, std.f32.max(want, 0.0)) }
+    me.paint_map(mut app, town)
+    me.describe(mut app, town, chosen)
+}
+
+fn Menus.describe(me: Menus, mut app: bloodbit.App, town: Town, chosen: u64) {
+    if town.building(chosen) is .Some(one) {
+        let kind = SHAPES[one.shape]
+        app.menu.say(me.about, kind.words)
+        let holds = match kind.zone { .Homes => "${kind.holds} people live here", .None => "${kind.upkeep} a month", _ => "${kind.holds} people work here" }
+        app.menu.say(me.about_words, "$holds\n${if one.lit { "Has power" } else { "No power" }}\nThe land pleases ${(town.appeal(one.x, one.z) * 100.0).to_i32()} of 100\nSmoke ${town.dirt.at(middle(one.x), middle(one.z)).to_i32()}")
+        app.menu.show(me.about_box, true)
+    } else { app.menu.show(me.about_box, false) }
+}

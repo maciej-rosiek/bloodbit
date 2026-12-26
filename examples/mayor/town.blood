@@ -1,0 +1,399 @@
+/// The rules of the city, without a picture: streets, zones, what grows there, power, money.
+namespace mayor
+
+const SIDE: i32 = 64
+const CELL: f32 = 16.0
+const TILES: u64 = 4096
+
+@derive(Copy, Eq, std.Show) enum Zone { None, Homes, Shops, Works }
+@derive(Copy, Eq, std.Show) enum Use { Free, Street, Lot }
+
+@derive(Copy) struct Tile { zone: Zone = Zone.None, use_: Use = Use.Free, building: u64 = 0, lit: bool = false }
+
+/// A shape of a building. `level` says how much the place must please before it comes, and `holds` how many live or work there.
+/// `file` is its model, `size` and `tone` change its size and how bright it is, and with `twins` two of them stand side by side.
+struct Shape { file: str, words: str, zone: Zone = Zone.None, level: i32 = 1, wide: i32 = 1, holds: i32 = 0, price: i32 = 0, upkeep: i32 = 0, pleases: f32 = 0.0, dirt: f32 = 0.0, reach: f32 = 0.0, size: f32 = 1.0, tone: f32 = 1.0, twins: bool = false }
+
+const PARK: u64 = 0
+const SCHOOL: u64 = 1
+const POLICE: u64 = 2
+const HOSPITAL: u64 = 3
+const PLANT: u64 = 4
+const STADIUM: u64 = 5
+
+const SHAPES: [Shape; 61] = [
+    Shape { file: "plaza", words: "Fountain square", price: 150, upkeep: 4, pleases: 16.0, reach: 110.0 }
+    Shape { file: "school", words: "School", wide: 4, price: 2400, upkeep: 60, pleases: 26.0, reach: 300.0 }
+    Shape { file: "police", words: "Police station", wide: 3, price: 1800, upkeep: 55, pleases: 20.0, reach: 280.0 }
+    Shape { file: "clinic", words: "Hospital", wide: 3, price: 3500, upkeep: 90, pleases: 26.0, reach: 360.0 }
+    Shape { file: "plant", words: "Power station", wide: 4, price: 6000, upkeep: 140, dirt: 70.0, reach: 230.0 }
+    Shape { file: "stadium", words: "Stadium", wide: 4, price: 12000, upkeep: 180, pleases: 42.0, reach: 440.0 }
+    Shape { file: "suburbian", words: "Porch house", zone: Zone.Homes, holds: 6 }
+    Shape { file: "simple", words: "Family house", zone: Zone.Homes, holds: 5 }
+    Shape { file: "stylish", words: "Gable house", zone: Zone.Homes, holds: 6 }
+    Shape { file: "cabin", words: "Brick house", zone: Zone.Homes, holds: 5 }
+    Shape { file: "storey", words: "House with a balcony", zone: Zone.Homes, holds: 6 }
+    Shape { file: "english", words: "Bungalow", zone: Zone.Homes, holds: 4 }
+    Shape { file: "starter", words: "House with a drive", zone: Zone.Homes, holds: 5 }
+    Shape { file: "bungalow", words: "Garden house", zone: Zone.Homes, holds: 4 }
+    Shape { file: "mans", words: "Old town house", zone: Zone.Homes, holds: 9, tone: 1.45 }
+    Shape { file: "nivelles", words: "Town house", zone: Zone.Homes, holds: 8, tone: 1.45 }
+    Shape { file: "fumay", words: "Brick row", zone: Zone.Homes, holds: 12, twins: true, tone: 1.45 }
+    Shape { file: "troyes", words: "Red roof row", zone: Zone.Homes, holds: 12, twins: true, tone: 1.45 }
+    Shape { file: "feluy", words: "Village row", zone: Zone.Homes, holds: 11, twins: true, tone: 1.45 }
+    Shape { file: "gable", words: "Gable row", zone: Zone.Homes, holds: 14, twins: true, tone: 1.45 }
+    Shape { file: "dijon", words: "Stone row", zone: Zone.Homes, holds: 13, twins: true, tone: 1.45 }
+    Shape { file: "contempo", words: "Garden flats", zone: Zone.Homes, level: 2, wide: 2, holds: 95, tone: 1.2 }
+    Shape { file: "midrise", words: "Mill lofts", zone: Zone.Homes, level: 2, wide: 2, holds: 120, tone: 1.25 }
+    Shape { file: "brick", words: "Brick flats", zone: Zone.Homes, level: 2, wide: 2, holds: 150, tone: 1.25 }
+    Shape { file: "jade", words: "Jade house", zone: Zone.Homes, level: 2, wide: 2, holds: 130 }
+    Shape { file: "terrace", words: "Court flats", zone: Zone.Homes, level: 2, wide: 3, holds: 260, tone: 1.2 }
+    Shape { file: "condo", words: "Canal flats", zone: Zone.Homes, level: 2, wide: 3, holds: 230, tone: 1.2 }
+    Shape { file: "balcony", words: "Balcony flats", zone: Zone.Homes, level: 2, wide: 3, holds: 240, tone: 1.1 }
+    Shape { file: "hirise", words: "Park View", zone: Zone.Homes, level: 3, wide: 3, holds: 1150, tone: 1.15 }
+    Shape { file: "newyork", words: "Hudson Tower", zone: Zone.Homes, level: 3, wide: 3, holds: 1050, tone: 1.3 }
+    Shape { file: "miami", words: "Harbour Point", zone: Zone.Homes, level: 3, wide: 3, holds: 980 }
+    Shape { file: "chicago", words: "Lake Tower", zone: Zone.Homes, level: 3, wide: 3, holds: 960, tone: 1.2 }
+    Shape { file: "condotower", words: "River Heights", zone: Zone.Homes, level: 3, wide: 3, holds: 1100, tone: 1.3 }
+    Shape { file: "angers", words: "Department store", zone: Zone.Shops, holds: 16, tone: 1.45 }
+    Shape { file: "cork", words: "Bakery", zone: Zone.Shops, holds: 9, tone: 1.45 }
+    Shape { file: "guingamp", words: "Book shop", zone: Zone.Shops, holds: 8, tone: 1.45 }
+    Shape { file: "conwy", words: "Pharmacy", zone: Zone.Shops, holds: 9, tone: 1.45 }
+    Shape { file: "corner", words: "Corner shop", zone: Zone.Shops, holds: 8, tone: 1.45 }
+    Shape { file: "york", words: "Tea room", zone: Zone.Shops, holds: 10, tone: 1.45 }
+    Shape { file: "officea", words: "Insurance office", zone: Zone.Shops, level: 2, wide: 2, holds: 70, tone: 1.15 }
+    Shape { file: "officec", words: "Dark glass office", zone: Zone.Shops, level: 2, wide: 2, holds: 75, tone: 1.25 }
+    Shape { file: "officed", words: "Law office", zone: Zone.Shops, level: 2, wide: 2, holds: 60, tone: 1.2 }
+    Shape { file: "officee", words: "Post office", zone: Zone.Shops, level: 2, wide: 2, holds: 60, tone: 1.2 }
+    Shape { file: "setback", words: "Setback tower", zone: Zone.Shops, level: 2, wide: 2, holds: 120, tone: 1.3 }
+    Shape { file: "bayard", words: "White front", zone: Zone.Shops, level: 2, wide: 2, holds: 110 }
+    Shape { file: "officef", words: "Trade centre", zone: Zone.Shops, level: 2, wide: 3, holds: 120, tone: 1.2 }
+    Shape { file: "officeb", words: "City office", zone: Zone.Shops, level: 2, wide: 3, holds: 110, tone: 1.2 }
+    Shape { file: "slab", words: "Arch tower", zone: Zone.Shops, level: 3, wide: 3, holds: 760 }
+    Shape { file: "whitehall", words: "Grand Hotel", zone: Zone.Shops, level: 3, wide: 3, holds: 420 }
+    Shape { file: "peak", words: "Crown towers", zone: Zone.Shops, level: 3, wide: 4, holds: 1080 }
+    Shape { file: "exchange", words: "Old bank tower", zone: Zone.Shops, level: 3, wide: 4, holds: 980 }
+    Shape { file: "tanks", words: "Gas holder", zone: Zone.Works, holds: 10, size: 0.85, dirt: 7.0, reach: 70.0 }
+    Shape { file: "silos", words: "Oil tank", zone: Zone.Works, holds: 8, size: 0.76, dirt: 8.0, reach: 70.0 }
+    Shape { file: "depot", words: "Workshop", zone: Zone.Works, holds: 16, size: 0.6, dirt: 5.0, reach: 60.0 }
+    Shape { file: "depot", words: "Shed roof mill", zone: Zone.Works, level: 2, wide: 2, holds: 75, dirt: 14.0, reach: 100.0 }
+    Shape { file: "warehouse", words: "Warehouse", zone: Zone.Works, level: 2, wide: 2, holds: 60, dirt: 12.0, reach: 100.0 }
+    Shape { file: "cement", words: "Cement works", zone: Zone.Works, level: 2, wide: 2, holds: 90, dirt: 30.0, reach: 150.0 }
+    Shape { file: "tube", words: "Lamp factory", zone: Zone.Works, level: 3, wide: 3, holds: 280, dirt: 34.0, reach: 170.0 }
+    Shape { file: "soda", words: "Soda factory", zone: Zone.Works, level: 3, wide: 3, holds: 300, dirt: 38.0, reach: 170.0 }
+    Shape { file: "hall", words: "Freight hall", zone: Zone.Works, level: 3, wide: 3, holds: 190, dirt: 24.0, reach: 150.0 }
+    Shape { file: "works", words: "Machine works", zone: Zone.Works, level: 3, wide: 3, holds: 320, dirt: 42.0, reach: 180.0 }
+]
+
+const STREET_PRICE: i32 = 12
+const ZONE_PRICE: i32 = 20
+const CLEAR_PRICE: i32 = 5
+/// One power station gives light to so many people and jobs.
+const PLANT_POWER: i32 = 32000
+
+@derive(Copy) struct Building { number: u64, shape: u64, x: i32, z: i32, facing: i32 = 0, lit: bool = true }
+
+/// What the player does with the tiles from one corner to the other.
+@derive(Copy, Eq) enum Act { Street, Zone(Zone), Build(u64), Clear }
+
+/// What an act costs, where it works, and why not. `tiles` says for each tile whether it fits.
+struct Offer { price: i32 = 0, why: str = "", tiles: Vec<(i32, i32, bool)> = [] }
+
+/// How much the city wants more of each zone, from -1 to 1.
+@derive(Copy) struct Demand { homes: f32 = 0.0, shops: f32 = 0.0, works: f32 = 0.0 }
+
+struct Town {
+    tiles: Vec<Tile>
+    /// True where water or a hill is: only a street crosses water.
+    wet: Vec<bool>
+    steep: Vec<bool>
+    buildings: Vec<Building> = []
+    last: u64 = 0
+    money: i32 = 60000
+    income: i32 = 0
+    people: i32 = 0
+    shop_jobs: i32 = 0
+    work_jobs: i32 = 0
+    used: i32 = 0
+    power: i32 = 0
+    months: i32 = 0
+    demand: Demand = Demand {}
+    /// How many tiles wait for power before anything grows there.
+    unlit: i32 = 0
+    pleasant: spread.Grid
+    dirt: spread.Grid
+    chance: geo.Chance
+    /// Grows with each act of the player.
+    changes: u64 = 0
+    /// How many buildings of each shape stand.
+    standing: Vec<i32>
+    /// What the picture must renew: tiles whose use changed, buildings that came and went.
+    changed: Vec<(i32, i32)> = []
+    came: Vec<Building> = []
+    gone: Vec<u64> = []
+}
+
+const WAYS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)]
+
+fn inside(x: i32, z: i32) -> bool { x >= 0 && z >= 0 && x < SIDE && z < SIDE }
+fn slot(x: i32, z: i32) -> u64 { (z * SIDE + x).to_u64() }
+/// The middle of a tile, in metres.
+fn middle(x: i32) -> f32 { (x.to_f32() + 0.5 - SIDE.to_f32() * 0.5) * CELL }
+fn tile_of(metres: f32) -> i32 { std.f32.floor(metres / CELL).to_i32() + SIDE / 2 }
+
+fn Town.new(height: |f32, f32| -> f32, seed: i32 = 4) -> Town {
+    let (wet, steep): (Vec<bool>, Vec<bool>) = ([], [])
+    for z in 0..SIDE { for x in 0..SIDE {
+        let (low, high) = (0.0f32, 0.0f32)
+        for (i, k) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0), (0.0, 0.0)] {
+            let here = height(middle(x) + i * CELL * 0.5, middle(z) + k * CELL * 0.5)
+            low = std.f32.min(low, here)
+            high = std.f32.max(high, here)
+        }
+        wet.push(low < -0.3)
+        steep.push(high > 0.3)
+    } }
+    Town { tiles: Vec.filled(TILES, Tile {}), wet: move wet, steep: move steep, pleasant: spread.Grid.new(64, 64, CELL), dirt: spread.Grid.new(64, 64, CELL), chance: geo.Chance.new(seed), standing: Vec.filled(SHAPES.len(), 0) }
+}
+
+fn Town.at(me: Town, x: i32, z: i32) -> Tile { if inside(x, z) { me.tiles[slot(x, z)] } else { Tile {} } }
+fn Town.street(me: Town, x: i32, z: i32) -> bool { me.at(x, z).use_ == .Street }
+
+/// Which neighbours are streets: 1 is south (+z), 2 east, 4 north, 8 west.
+fn Town.arms(me: Town, x: i32, z: i32) -> i32 {
+    let all = 0i32
+    for i in 0..4u64 { if me.street(x + WAYS[i].0, z + WAYS[i].1) { all += 1 << i.to_i32() } }
+    all
+}
+
+fn Town.building(me: Town, number: u64) -> Option<Building> { for one in me.buildings { if one.number == number { return .Some(one) } }; .None }
+
+/// How good a tile is for somebody who wants to live or sell there, from 0 to 1.
+fn Town.appeal(me: Town, x: i32, z: i32) -> f32 {
+    let (here, there) = (middle(x), middle(z))
+    geo.clamp(0.3 + me.pleasant.at(here, there) * 0.01 - me.dirt.at(here, there) * 0.012, 0.0, 1.0)
+}
+
+/// The tiles of a drag: a street goes first along the longer way and then round the corner.
+fn tiles_of(act: Act, from_: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let all: Vec<(i32, i32)> = []
+    let (x, z) = to
+    match act {
+        .Street => {
+            let along = std.i32.abs(x - from_.0) >= std.i32.abs(z - from_.1)
+            let corner = if along { (x, from_.1) } else { (from_.0, z) }
+            for (a, b) in [(from_, corner), (corner, to)] {
+                for i in std.num.min(a.0, b.0)..std.num.max(a.0, b.0) + 1 { for k in std.num.min(a.1, b.1)..std.num.max(a.1, b.1) + 1 { if !all.contains((i, k)) { all.push((i, k)) } } }
+            }
+        }
+        .Build(shape) => { for k in 0..SHAPES[shape].wide { for i in 0..SHAPES[shape].wide { all.push((x + i - (SHAPES[shape].wide - 1) / 2, z + k - (SHAPES[shape].wide - 1) / 2)) } } }
+        _ => { for k in std.num.min(from_.1, z)..std.num.max(from_.1, z) + 1 { for i in std.num.min(from_.0, x)..std.num.max(from_.0, x) + 1 { all.push((i, k)) } } }
+    }
+    all
+}
+
+fn Town.offer(me: Town, act: Act, from_: (i32, i32), to: (i32, i32)) -> Offer {
+    let offer = Offer {}
+    let whole = act is .Build(_)
+    for (x, z) in tiles_of(act, from_, to) {
+        if !inside(x, z) { if whole { offer.why = "Outside of the city" }; continue }
+        let (here, i) = (me.tiles[slot(x, z)], slot(x, z))
+        let (why, price): (str, i32) = match act {
+            .Street => if me.steep[i] { ("Too steep", 0) } else if here.use_ == .Lot { ("A building stands there", 0) } else if here.use_ == .Street { ("", 0) } else { ("", if me.wet[i] { STREET_PRICE * 8 } else { STREET_PRICE }) }
+            .Zone(zone) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free { ("Not free", 0) } else { ("", if here.zone == zone { 0 } else { ZONE_PRICE }) }
+            .Build(_) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free { ("Not free", 0) } else { ("", 0) }
+            .Clear => if here.use_ == .Free && here.zone == .None { ("Nothing to clear", 0) } else { ("", CLEAR_PRICE) }
+        }
+        let fits = why == ""
+        offer.price += price
+        offer.tiles.push((x, z, fits))
+        if !fits && (whole || offer.why == "") { offer.why = why }
+    }
+    if act is .Build(shape) { offer.price = SHAPES[shape].price }
+    if !whole && offer.tiles.any({ (one: (i32, i32, bool)) -> bool => one.2 }) { offer.why = "" }
+    if offer.why == "" && offer.price > me.money { offer.why = "Not enough money" }
+    offer
+}
+
+/// Does what the offer says. Gives false when it cannot be.
+fn Town.act(mut me: Town, act: Act, from_: (i32, i32), to: (i32, i32)) -> bool {
+    let offer = me.offer(act, from_, to)
+    if offer.why != "" || offer.tiles.len() == 0 { return false }
+    me.money -= offer.price
+    me.changes += 1
+    match act {
+        .Build(shape) => { let _ = me.raise(shape, offer.tiles[0].0, offer.tiles[0].1) }
+        _ => {
+            for (x, z, fits) in offer.tiles {
+                if !fits { continue }
+                let i = slot(x, z)
+                match act {
+                    .Street => { me.tiles[i] = Tile { use_: Use.Street, lit: me.tiles[i].lit }; me.changed.push((x, z)) }
+                    .Zone(zone) => { me.tiles[i].zone = zone; me.changed.push((x, z)) }
+                    _ => { if me.tiles[i].use_ == .Lot { me.pull_down(me.tiles[i].building, true) }; me.tiles[i] = Tile {}; me.changed.push((x, z)) }
+                }
+            }
+        }
+    }
+    me.count()
+    true
+}
+
+/// The side with the most streets, if there is one.
+fn Town.front(me: Town, x: i32, z: i32, wide: i32) -> Option<i32> {
+    let (best, most) = (0i32, 0i32)
+    for i in 0..4i32 {
+        let streets = 0i32
+        for k in 0..wide {
+            let (a, b) = match i { 0 => (x + k, z + wide), 1 => (x + wide, z + k), 2 => (x + k, z - 1), _ => (x - 1, z + k) }
+            if me.street(a, b) { streets += 1 }
+        }
+        if streets > most { best = i; most = streets }
+    }
+    if most > 0 { .Some(best) } else { .None }
+}
+
+fn Town.raise(mut me: Town, shape: u64, x: i32, z: i32) -> u64 {
+    me.last += 1
+    me.standing[shape] += 1
+    let kind = SHAPES[shape]
+    let new = Building { number: me.last, shape, x, z, facing: me.front(x, z, kind.wide) ?? 0 }
+    for k in z..z + kind.wide { for i in x..x + kind.wide {
+        let old = me.tiles[slot(i, k)]
+        if old.use_ == .Lot { me.pull_down(old.building, false) }
+        me.tiles[slot(i, k)] = Tile { zone: kind.zone, use_: Use.Lot, building: me.last, lit: old.lit }
+        me.changed.push((i, k))
+    } }
+    let at = (kind.wide.to_f32() - 1.0) * 0.5 * CELL
+    let pleases = if kind.zone == .Shops && kind.level > 1 { 9.0 * kind.level.to_f32() } else { kind.pleases }
+    let reach = if kind.reach > 0.0 { kind.reach } else { 150.0 }
+    if pleases > 0.0 { me.pleasant.put(me.last, .{ x: middle(x) + at, z: middle(z) + at, strength: pleases, reach }) }
+    if kind.dirt > 0.0 { me.dirt.put(me.last, .{ x: middle(x) + at, z: middle(z) + at, strength: kind.dirt, reach }) }
+    me.buildings.push(new)
+    me.came.push(new)
+    me.last
+}
+
+fn Town.pull_down(mut me: Town, number: u64, clears: bool) {
+    let at = 0u64
+    while at < me.buildings.len() && me.buildings[at].number != number { at += 1 }
+    if at == me.buildings.len() { return }
+    let old = me.buildings.swap_remove(at) ?? return
+    me.standing[old.shape] -= 1
+    let kind = SHAPES[old.shape]
+    for k in old.z..old.z + kind.wide { for i in old.x..old.x + kind.wide { me.tiles[slot(i, k)] = Tile { zone: if clears { Zone.None } else { kind.zone }, lit: me.tiles[slot(i, k)].lit }; me.changed.push((i, k)) } }
+    let _ = me.pleasant.take(number)
+    let _ = me.dirt.take(number)
+    me.gone.push(number)
+}
+
+/// Power goes from the stations over all tiles that somebody built on or zoned, and stops at free land. The nearest get it first, until the stations have no more.
+fn Town.light(mut me: Town) {
+    let open: Vec<(i32, i32)> = []
+    me.power = 0
+    for i in 0..TILES { me.tiles[i].lit = false }
+    for one in me.buildings { if one.shape == PLANT { me.power += PLANT_POWER; me.tiles[slot(one.x, one.z)].lit = true; open.push((one.x, one.z)) } }
+    let left = me.power.to_f32()
+    let share: Vec<f32> = Vec.filled(me.last + 1, 0.0)
+    for one in me.buildings { let kind = SHAPES[one.shape]; share[one.number] = kind.holds.to_f32() / (kind.wide * kind.wide).to_f32() }
+    let at = 0u64
+    while at < open.len() {
+        let (x, z) = open[at]
+        at += 1
+        let here = me.tiles[slot(x, z)]
+        left -= share[here.building]
+        if left < 0.0 { break }
+        for (i, k) in WAYS {
+            if !inside(x + i, z + k) { continue }
+            let next = slot(x + i, z + k)
+            if me.tiles[next].lit || me.tiles[next].use_ == .Free && me.tiles[next].zone == .None { continue }
+            me.tiles[next].lit = true
+            open.push((x + i, z + k))
+        }
+    }
+    for i in 0..me.buildings.len() { me.buildings[i].lit = me.tiles[slot(me.buildings[i].x, me.buildings[i].z)].lit }
+}
+
+fn Town.count(mut me: Town) {
+    let (homes, shops, works, upkeep, streets) = (0i32, 0i32, 0i32, 0i32, 0i32)
+    for one in me.buildings {
+        let kind = SHAPES[one.shape]
+        upkeep += kind.upkeep
+        match kind.zone { .Homes => { homes += kind.holds }, .Shops => { shops += kind.holds }, .Works => { works += kind.holds }, .None => {} }
+    }
+    for tile in me.tiles { if tile.use_ == .Street { streets += 1 } }
+    me.people = homes
+    me.shop_jobs = shops
+    me.work_jobs = works
+    me.used = homes + shops + works
+    me.light()
+    me.unlit = [tile for tile in me.tiles if tile.zone != .None && !tile.lit].len().to_i32()
+    let (people, jobs) = (homes.to_f32(), (shops + works).to_f32())
+    me.demand = Demand {
+        homes: geo.clamp((jobs * 1.8 + 1500.0 - people) / (200.0 + people * 0.15), -1.0, 1.0)
+        shops: geo.clamp((people * 0.35 + 60.0 - shops.to_f32()) / (40.0 + people * 0.06), -1.0, 1.0)
+        works: geo.clamp((people * 0.23 + 200.0 - works.to_f32()) / (40.0 + people * 0.05), -1.0, 1.0)
+    }
+    me.income = (people * 0.09 + jobs * 0.09).to_i32() - upkeep - streets / 3
+}
+
+fn Town.wanted(me: Town, zone: Zone) -> f32 { match zone { .Homes => me.demand.homes, .Shops => me.demand.shops, .Works => me.demand.works, .None => 0.0 } }
+
+/// One month: money comes and goes, and where people want to be something grows, but not a whole quarter at once.
+fn Town.month(mut me: Town) {
+    me.months += 1
+    me.count()
+    me.money += me.income
+    for zone in [Zone.Homes, .Shops, .Works] {
+        let wanted = me.wanted(zone)
+        if wanted <= 0.0 { continue }
+        let left = 1 + (wanted * 4.0).to_i32()
+        let most = me.held(zone) + 200 + me.people / 50
+        for _ in 0..500u32 {
+            if left == 0 || me.held(zone) > most { break }
+            let (x, z) = (me.chance.within(0, SIDE), me.chance.within(0, SIDE))
+            if me.tiles[slot(x, z)].zone == zone && me.grow(zone, x, z) { left -= 1 }
+        }
+    }
+    me.count()
+}
+
+fn Town.held(me: Town, zone: Zone) -> i32 { let all = 0i32; for i in 0..SHAPES.len() { if SHAPES[i].zone == zone { all += me.standing[i] * SHAPES[i].holds } }; all }
+
+fn Town.level_for(me: Town, zone: Zone, x: i32, z: i32) -> i32 {
+    let (appeal, size) = (me.appeal(x, z), me.people)
+    if zone == .Works { return if size > 2500 { 3 } else if size > 250 { 2 } else { 1 } }
+    if appeal > 0.62 && size > 1500 { 3 } else if appeal > 0.42 && size > 250 { 2 } else { 1 }
+}
+
+/// Something grows over this tile: of all shapes that have room, the one that stands least often.
+fn Town.grow(mut me: Town, zone: Zone, x: i32, z: i32) -> bool {
+    let level = me.level_for(zone, x, z)
+    while level > 0 {
+        let (best, corner, fewest): (Option<u64>, (i32, i32), f32) = (.None, (0, 0), 1000000.0)
+        for shape in 0..SHAPES.len() {
+            let kind = SHAPES[shape]
+            if kind.zone != zone || kind.level != level { continue }
+            let often = me.standing[shape].to_f32() + me.chance.single()
+            if often >= fewest { continue }
+            for k in 0..kind.wide * kind.wide {
+                let (a, b) = (x - k % kind.wide, z - k / kind.wide)
+                if me.room(zone, a, b, kind) { best = .Some(shape); corner = (a, b); fewest = often; break }
+            }
+        }
+        if best is .Some(shape) { let _ = me.raise(shape, corner.0, corner.1); return true }
+        level -= 1
+    }
+    false
+}
+
+/// Is there place for a building at a street, with power, over nothing or over lower buildings?
+fn Town.room(me: Town, zone: Zone, x: i32, z: i32, kind: Shape) -> bool {
+    if !inside(x, z) || !inside(x + kind.wide - 1, z + kind.wide - 1) { return false }
+    for k in z..z + kind.wide { for i in x..x + kind.wide {
+        let tile = me.tiles[slot(i, k)]
+        if tile.zone != zone || !tile.lit { return false }
+        if tile.use_ == .Lot && me.building(tile.building) is .Some(old) && SHAPES[old.shape].level >= kind.level { return false }
+    } }
+    me.front(x, z, kind.wide) is .Some(_)
+}

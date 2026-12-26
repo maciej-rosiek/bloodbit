@@ -1,0 +1,124 @@
+/// Cars and buses that keep to the right, stop behind others and give way where streets cross.
+namespace mayor
+
+const MOST_CARS: u64 = 220
+const LANE: f32 = 2.2
+
+@derive(Copy) struct Car { node: bloodbit.Node, x: i32, z: i32, from_: u64, to: u64, part: f32 = 0.0, speed: f32 = 0.0, waits: f32 = 0.0, quick: f32 = 11.0 }
+
+struct Traffic {
+    cars: Vec<Car> = []
+    first: Vec<bloodbit.Node>
+    beams: bloodbit.Material
+    chance: geo.Chance
+    /// How far the last car is on each lane of each tile, and which axes are in use where streets cross.
+    tails: Vec<f32>
+    axes: Vec<u8>
+}
+
+const BEAM: str = "uniform float night;
+void fragment() {
+    vec2 p = UV * 2.0 - 1.0;
+    float ahead = clamp(1.0 - UV.y, 0.0, 1.0);
+    float cone = smoothstep(0.35 + ahead * 0.6, 0.0, abs(p.x)) * (1.0 - ahead) * smoothstep(0.0, 0.25, ahead);
+    ALBEDO = vec3(0.0);
+    EMISSION = vec3(1.0, 0.86, 0.62) * cone * night * 1.1;
+}"
+const REAR: str = "uniform float night;
+void fragment() { ALBEDO = vec3(0.12, 0.0, 0.0); EMISSION = vec3(1.0, 0.03, 0.01) * night * 3.0; }"
+
+fn new_traffic(mut app: bloodbit.App) -> Traffic {
+    let beams = app.scene.shader(painted("blend_add, depth_draw_never", BEAM))
+    let first: Vec<bloodbit.Node> = []
+    for (name, long, high) in [("car1", 4.6f32, 0.7f32), ("car2", 4.2, 0.8), ("car3", 4.3, 0.8), ("car4", 3.9, 0.8), ("car5", 4.4, 0.8), ("bus", 10.8, 1.0)] {
+        let all = app.scene.group()
+        app.scene.attach(app.model("$FOLDER/$name.model", turn: .{ y: geo.PI * 0.5 }), all)
+        app.scene.cast_shadow(app.scene.plane(5.0, 11.0, parent: all, at: .{ y: 0.12, z: -long * 0.5 - 5.0 }, material: beams), false)
+        app.scene.show(all, false)
+        first.push(all)
+    }
+    Traffic { first: move first, beams, chance: geo.Chance.new(21), tails: Vec.filled(TILES * 4, 9.0), axes: Vec.filled(TILES, 0) }
+}
+
+fn side_of(way: (i32, i32)) -> (f32, f32) { (-way.1.to_f32() * LANE, way.0.to_f32() * LANE) }
+
+/// Where a car is on its way over a tile, and where it looks.
+fn on_tile(car: Car) -> (geo.Vec3, f32) {
+    let (a, b) = (WAYS[car.from_], WAYS[car.to])
+    let (sa, sb) = (side_of(a), side_of(b))
+    let (x, z) = (middle(car.x), middle(car.z))
+    let begin = geo.vec3(x - a.0.to_f32() * 8.0 + sa.0, 0.0, z - a.1.to_f32() * 8.0 + sa.1)
+    let end = geo.vec3(x + b.0.to_f32() * 8.0 + sb.0, 0.0, z + b.1.to_f32() * 8.0 + sb.1)
+    if car.from_ == car.to { return (begin.lerp(end, car.part), std.f32.atan2(-a.0.to_f32(), -a.1.to_f32())) }
+    let bend = if (car.from_ + 2) % 4 == car.to { geo.vec3(x + a.0.to_f32() * 4.0, 0.0, z + a.1.to_f32() * 4.0) } else { geo.vec3(x + sa.0 + sb.0, 0.0, z + sa.1 + sb.1) }
+    let (one, two) = (begin.lerp(bend, car.part), bend.lerp(end, car.part))
+    let way = two.sub(one)
+    (one.lerp(two, car.part), std.f32.atan2(-way.x, -way.z))
+}
+
+fn Traffic.next(mut me: Traffic, town: Town, x: i32, z: i32, from_: u64) -> u64 {
+    let ways: Vec<u64> = []
+    for i in 0..4u64 { if i != (from_ + 2) % 4 && town.street(x + WAYS[i].0, z + WAYS[i].1) { ways.push(i); if i == from_ { ways.push(i); ways.push(i) } } }
+    if ways.len() == 0 { (from_ + 2) % 4 } else { ways[me.chance.within(0, ways.len().to_i32()).to_u64()] }
+}
+
+fn lane(x: i32, z: i32, from_: u64) -> u64 { slot(x, z) * 4 + from_ }
+
+fn Traffic.come(mut me: Traffic, mut app: bloodbit.App, town: Town) {
+    for _ in 0..40 {
+        let (x, z, from_) = (me.chance.within(0, SIDE), me.chance.within(0, SIDE), me.chance.within(0, 4).to_u64())
+        if !town.street(x, z) || !town.street(x - WAYS[from_].0, z - WAYS[from_].1) || me.tails[lane(x, z, from_)] < 9.0 { continue }
+        let kind = me.chance.within(0, 26)
+        let node = app.scene.another(me.first[if kind == 0 { 5 } else { (kind % 5).to_u64() }])
+        app.scene.show(node, true)
+        me.cars.push(Car { node, x, z, from_, to: me.next(town, x, z, from_), quick: 9.0 + me.chance.single() * 4.0 })
+        me.tails[lane(x, z, from_)] = 0.0
+        return
+    }
+}
+
+fn Traffic.turn(mut me: Traffic, mut app: bloodbit.App, town: Town, night: f32) {
+    let seconds = std.f32.min(app.seconds, 0.05)
+    if seconds <= 0.0 { return }
+    let want = std.num.min((town.people / 45).to_u64(), MOST_CARS)
+    for _ in 0..4 { if me.cars.len() < want { me.come(mut app, town) } }
+    for one in me.cars { me.tails[lane(one.x, one.z, one.from_)] = 9.0; me.axes[slot(one.x, one.z)] = 0 }
+    for one in me.cars {
+        let at = lane(one.x, one.z, one.from_)
+        me.tails[at] = std.f32.min(me.tails[at], one.part)
+        me.axes[slot(one.x, one.z)] = me.axes[slot(one.x, one.z)] | (if one.from_ % 2 == 0 { 1u8 } else { 2 })
+    }
+    let i = 0u64
+    while i < me.cars.len() {
+        let car = me.cars[i]
+        if !town.street(car.x, car.z) || i >= want + 6 { app.scene.remove(car.node); me.tails[lane(car.x, car.z, car.from_)] = 9.0; me.axes[slot(car.x, car.z)] = 0; let _ = me.cars.swap_remove(i) ?? return; continue }
+        let (x, z) = (car.x + WAYS[car.to].0, car.z + WAYS[car.to].1)
+        if car.part > 0.45 && !town.street(x, z) { car.to = me.next(town, car.x, car.z, car.from_) }
+        let (x, z) = (car.x + WAYS[car.to].0, car.z + WAYS[car.to].1)
+        let crossed = town.arms(x, z).to_u64().popcount() > 2 && me.axes[slot(x, z)] & (if car.to % 2 == 0 { 2u8 } else { 1 }) != 0 && car.waits < 2.0
+        let full = me.tails[lane(x, z, car.to)] < 0.42
+        let stops = (full || crossed) && car.part > 0.55
+        car.speed = geo.clamp(car.speed + (if stops { -26.0 } else { 6.0 }) * seconds, 0.0, car.quick)
+        car.waits = if stops { car.waits + seconds } else { 0.0 }
+        let long = if car.from_ == car.to { 16.0f32 } else if (car.from_ + 1) % 4 == car.to { 15.0 } else { 10.0 }
+        car.part += car.speed * (if car.from_ == car.to { 1.0f32 } else { 0.7 }) * seconds / long
+        if stops { car.part = std.f32.min(car.part, 0.9) }
+        if car.part >= 1.0 {
+            car.part -= 1.0
+            me.tails[lane(car.x, car.z, car.from_)] = 9.0
+            me.axes[slot(car.x, car.z)] = 0
+            car.x = x
+            car.z = z
+            car.from_ = car.to
+            car.to = me.next(town, x, z, car.from_)
+            me.tails[lane(x, z, car.from_)] = car.part
+            me.axes[slot(x, z)] = me.axes[slot(x, z)] | (if car.from_ % 2 == 0 { 1u8 } else { 2 })
+        }
+        let (at, turn) = on_tile(car)
+        app.scene.move_to(car.node, at)
+        app.scene.turn_to(car.node, y: turn)
+        me.cars[i] = car
+        i += 1
+    }
+    app.scene.give(me.beams, "night", [night])
+}

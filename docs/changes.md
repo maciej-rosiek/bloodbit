@@ -10,6 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
+- [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models.
+- `Scene.material_of(node)` and `Scene.numbers_of(material, "colour")` tell what a shape of a model looks like, so that a shader of the game can take its place.
 - [Forgotten Temple](../examples/temple/temple.blood) shows a walking robot, automatic aim and returning guardians in scanned scenery.
 - `tools/bit GAME store` makes the pictures that the App Store and Google Play ask for, and [shipping.md](shipping.md#privacy-and-age) has the answers about privacy and age.
 - Phones stay cooler: at most 60 frames in a second there, fewer pixels when the phone is hot, and 15 frames for a picture that stands still.

@@ -1,0 +1,88 @@
+namespace mayor
+
+fn city() -> Town { let town = Town.new(height); town.begin(); town }
+fn empty() -> Town { let town = Town.new(height); town.money = 100000; town }
+
+test "the first city has light everywhere, earns money and has room for more" {
+    let town = city()
+    assert town.people > 10000 && town.income > 0 && town.used < town.power
+    for one in town.buildings { assert one.lit }
+    assert town.money == 60000
+}
+
+test "each building stands on its own tiles, and every home, shop and work beside a street" {
+    let town = city()
+    for _ in 0..12 { town.month() }
+    let tiles = 0i32
+    for one in town.buildings {
+        let wide = SHAPES[one.shape].wide
+        tiles += wide * wide
+        for k in 0..wide { for i in 0..wide { assert town.at(one.x + i, one.z + k).building == one.number } }
+        if SHAPES[one.shape].zone != .None { assert town.front(one.x, one.z, wide) is .Some(_) }
+    }
+    assert [tile for tile in town.tiles if tile.use_ == .Lot].len().to_i32() == tiles
+}
+
+test "homes come where a street, a zone and power are, and not without power" {
+    let town = empty()
+    assert town.act(.Street, (30, 50), (36, 50)) && town.act(.Zone(.Homes), (30, 51), (36, 52))
+    for _ in 0..6 { town.month() }
+    assert town.people == 0
+    assert town.act(.Build(PLANT), (32, 54), (32, 54))
+    for _ in 0..6 { town.month() }
+    assert town.people > 0
+}
+
+test "a street goes round a corner, crosses the river for more money, and stops at a building" {
+    let town = empty()
+    let dry = town.offer(.Street, (30, 50), (33, 54))
+    assert dry.tiles.len() == 8 && dry.why == "" && dry.price == 8 * STREET_PRICE
+    let bridge = town.offer(.Street, (36, 50), (52, 50))
+    assert bridge.why == "" && bridge.price > 17 * STREET_PRICE
+    assert town.act(.Build(PARK), (30, 50), (30, 50))
+    assert !town.act(.Street, (30, 50), (30, 50))
+}
+
+test "what costs more than the city has is not built" {
+    let town = empty()
+    town.money = 100
+    assert !town.act(.Build(SCHOOL), (30, 50), (30, 50)) && town.money == 100 && town.buildings.len() == 0
+}
+
+test "a square makes the land better, and works make it worse" {
+    let town = empty()
+    let before = town.appeal(30, 50)
+    assert town.act(.Build(PARK), (31, 50), (31, 50)) && town.appeal(30, 50) > before
+    assert town.act(.Build(PLANT), (34, 50), (34, 50)) && town.appeal(30, 50) < before
+}
+
+test "clearing gives the tiles back" {
+    let town = empty()
+    assert town.act(.Build(PLANT), (32, 50), (32, 50)) && town.act(.Clear, (32, 50), (32, 50))
+    assert town.buildings.len() == 0 && town.at(33, 51).use_ == .Free && town.power == 0
+}
+
+test "a drag in the window builds a street, and the picture follows the city" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Mayor>()
+        trial.wait(0.2)
+        let (streets, money) = ([tile for tile in trial.game.town.tiles if tile.use_ == .Street].len(), trial.game.town.money)
+        trial.press(.Two)
+        trial.drag([(700.0, 640.0), (600.0, 600.0)])
+        trial.wait(0.1)
+        assert [tile for tile in trial.game.town.tiles if tile.use_ == .Street].len() > streets && trial.game.town.money < money
+        trial.wait(9.0)
+        assert trial.game.town.months == 2 && trial.game.traffic.cars.len() > 100
+        assert trial.game.view.houses.len() == trial.game.town.buildings.len()
+    }
+}
+
+test "cars stay on streets and keep apart" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Mayor>()
+        trial.wait(20.0)
+        for one in trial.game.traffic.cars { assert trial.game.town.street(one.x, one.z) }
+        let moving = [one for one in trial.game.traffic.cars if one.speed > 1.0].len()
+        assert moving * 3 > 2 * trial.game.traffic.cars.len()
+    }
+}

@@ -1,0 +1,82 @@
+/// The look of all buildings: their own pictures, smooth glass, and by night light in some of the windows.
+namespace mayor
+
+const WALLS: str = "uniform sampler2D picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 tone : source_color;
+uniform float gain;
+uniform float night;
+uniform float glass;
+varying vec3 world;
+void vertex() { world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz; }
+void fragment() {
+    vec4 paint = texture(picture, UV);
+    vec3 colour = min(paint.rgb * tone.rgb * gain, vec3(0.9)) * COLOR.rgb;
+    vec3 up = normalize(mat3(INV_VIEW_MATRIX) * NORMAL);
+    float upright = smoothstep(0.45, 0.2, abs(up.y));
+    float bright = dot(colour, vec3(0.3, 0.6, 0.1));
+    float around = dot(texture(picture, UV, 4.5).rgb * tone.rgb * gain, vec3(0.3, 0.6, 0.1));
+    float hole = smoothstep(0.82, 0.42, bright / max(around, 0.02)) * smoothstep(0.012, 0.03, around);
+    float cool = smoothstep(1.04, 1.25, colour.b / max(colour.r, 0.004)) * smoothstep(0.28, 0.14, bright) * smoothstep(0.004, 0.012, bright);
+    float pane = upright * max(hole, cool * 0.55) * smoothstep(glass * 1.6, glass, bright) * mix(1.0, 0.4, smoothstep(0.12, 0.5, max(fwidth(world.x) + fwidth(world.z), fwidth(world.y)) / 3.3));
+    vec2 side = normalize(vec2(-up.z, up.x) + vec2(0.00001, 0.0));
+    vec2 room = vec2(dot(world.xz, side) / 3.4, world.y / 3.3);
+    vec2 cell = floor(room);
+    float w = max(fwidth(room.x), fwidth(room.y));
+    float turn = grit(floor(up.xz * 3.0 + 7.5));
+    float whole = step(0.84, grit(vec2(cell.y, turn * 71.0)));
+    float lit = step(0.62, grit(cell + turn * 37.0)) * 0.8 + whole * 0.4;
+    lit = mix(lit, 0.42, smoothstep(0.5, 1.4, w));
+    lit *= smoothstep(0.5, 0.8, COLOR.b);
+    vec3 warm = mix(vec3(1.0, 0.52, 0.18), vec3(1.0, 0.82, 0.56), grit(cell * 1.7 + 5.0));
+    float street = exp(-max(world.y, 0.0) * 0.13) * 0.55;
+    ALBEDO = colour * clouds(world.xz) * mix(0.82, 1.0, smoothstep(0.0, 5.0, world.y));
+    EMISSION = warm * pane * lit * night * (0.55 + 2.4 * bright) + colour * vec3(1.0, 0.64, 0.32) * street * night;
+    ROUGHNESS = mix(0.86, 0.12, pane);
+    SPECULAR = mix(0.4, 0.9, pane);
+}"
+
+/// Leaves with a clean rim that move in the wind and take the light of the street lamps.
+const LEAVES: str = "uniform sampler2D picture : source_color, filter_linear_mipmap, repeat_enable;
+uniform vec4 tone : source_color;
+uniform float gain;
+uniform float night;
+uniform float glass;
+varying vec3 world;
+void vertex() {
+    vec3 root = MODEL_MATRIX[3].xyz;
+    float high = max((MODEL_MATRIX * vec4(VERTEX, 0.0)).y, 0.0);
+    VERTEX.x += sin(TIME * 1.4 + root.x * 0.35 + root.z * 0.2) * high * high * 0.0016;
+    world = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+}
+void fragment() {
+    vec4 paint = texture(picture, UV);
+    if (paint.a < glass || !FRONT_FACING) discard;
+    vec3 root = MODEL_MATRIX[3].xyz;
+    NORMAL = normalize((VIEW_MATRIX * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+    vec3 colour = min(paint.rgb, vec3(0.45)) * tone.rgb * gain * mix(vec3(0.86, 1.0, 0.72), vec3(1.12, 1.04, 0.8), grit(floor(root.xz)));
+    ALBEDO = colour * clouds(world.xz);
+    EMISSION = colour * vec3(1.0, 0.64, 0.32) * exp(-max(world.y, 0.0) * 0.16) * 0.35 * night;
+    ROUGHNESS = 0.95;
+    SPECULAR = 0.1;
+}"
+
+/// Every shape in a model gets the look of the city, with the picture that it came with.
+fn dress(mut scene: bloodbit.Scene, node: bloodbit.Node, mut looks: Vec<(bloodbit.Material, bloodbit.Material)>, text: str, glass: f32, gain: f32) {
+    let old = scene.material_of(node)
+    if old != bloodbit.Material.NONE {
+        let known: Option<bloodbit.Material> = .None
+        for (from_, to) in looks { if from_ == old { known = .Some(to) } }
+        if known is .None {
+            let new = scene.shader(painted("cull_disabled", text))
+            scene.give_texture(new, "picture", scene.picture_of(old, "picture"))
+            scene.give(new, "tone", scene.numbers_of(old, "colour"))
+            scene.give(new, "gain", [gain])
+            scene.give(new, "night", [0.0])
+            scene.give(new, "glass", [glass])
+            looks.push((old, new))
+            known = .Some(new)
+        }
+        if known is .Some(new) { scene.set_material(node, new) }
+    }
+    for child in scene.children(node) { dress(mut scene, child, mut looks, text, glass, gain) }
+}

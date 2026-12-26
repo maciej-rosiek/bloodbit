@@ -114,3 +114,22 @@ freely, subject to the following restrictions:
 The two robots and their textures from the [Godot TPS demo](https://github.com/godotengine/tps-demo)
 are copyright 2018 Juan Linietsky and Fernando Miguel Calabró, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 Bloodbit converts the models, scales them and selects clips. See the example's CREDITS.txt for individual credits.
+
+## Mayor
+
+The buildings, cars and trees come from [Sketchfab](https://sketchfab.com), most under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The pictures of the ground from [Poly Haven](https://polyhaven.com)
+and [ambientCG](https://ambientcg.com) and the sounds of [Kenney](https://kenney.nl) are CC0 1.0. The music is "Bossa Antigua" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0.
+Bloodbit converts and scales the models. See the example's CREDITS.txt for each author and address.
+The icons are from [Lucide](https://lucide.dev) 0.544.0, Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022:
+
+```
+ISC License
+
+Permission to use, copy, modify, and/or distribute this software for any purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR
+IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+```

@@ -4,6 +4,7 @@ The groups of [all examples](https://anything-that-has-blood.github.io/bloodbit/
 
 ## Games
 
+- **[mayor](https://anything-that-has-blood.github.io/bloodbit/mayor/)**: a city to build with streets, zones, power and schools; towers grow, cars drive, and at night there is light in the windows ([code](../examples/mayor/mayor.blood))
 - **[coins](https://anything-that-has-blood.github.io/bloodbit/coins/)**: a small game with keys, labels and an own shader ([code](../examples/coins/coins.blood))
 - **[cave](https://anything-that-has-blood.github.io/bloodbit/cave/)**: a platform game of pixels, with light ([code](../examples/cave/cave.blood))
 - **[pinball](https://anything-that-has-blood.github.io/bloodbit/pinball/)**: a fast ball, bumpers and flippers ([code](../examples/pinball/pinball.blood))

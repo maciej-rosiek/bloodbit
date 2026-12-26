@@ -73,6 +73,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
 - Tree: `scene.attach(node, parent)`, `scene.parent`, `scene.children`, `scene.holds`, `scene.alive`, `scene.name(node, "door")`.
 - Look: `scene.show(node, false)`, `scene.shown`, `scene.paint(node, 0xff0000)` (its colour), `scene.tint(node, 0xffffff, 2.0)` (times the colour, also of all below it), `scene.cast_shadow(node, false)`, `scene.set_material`, `scene.set_geometry`, `scene.reshape` (new triangles for a
   geometry), `scene.change` (new values for a material).
+  `scene.material_of(node)` is the material that a shape has now, `scene.picture_of(material, "picture")` its picture and `scene.numbers_of(material, "colour")` its colour: give them to a shader of your own to dress models from anywhere (`examples/mayor/walls.blood`).
 - Filters of the whole picture with a shader of your own: `scene.filters.push(.{ shader: "vec3 paint(vec2 at) { return picture(at).bgr; }", values: [1.0] })`, see [packages](packages.md#filters).
 - Shaders: `scene.shader(text)` is a material from a shader in the language of Godot. `scene.give(material, "speed", [2.0])` and
   `scene.give_texture(material, "picture", texture)` set its values. `scene.texture(Pixels { .. })` is a `Texture` from numbers, and `scene.repaint(texture, bytes)` gives it others, also in every frame.
