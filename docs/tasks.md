@@ -133,4 +133,6 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Web, phone, Windows, macOS** (browser, android, ios, platform, export, build, port): `tools/bit web`, `tools/bit pack`, `tools/bit NAME phone` for an Android phone, its emulator or the iPhone simulator, see [platforms.md](platforms.md)
 - **Release** (steam, itch, testflight, app store, google play, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)
 - **Name, icon and version of an app** (app id, bundle, package name, app icon, build number, sign, aab, apk): `bloodbit.Window { id, icon, version }`, see [shipping.md](shipping.md#name-id-icon-and-version)
+- **Screenshots for the stores** (store page, feature graphic, app store pictures, play store): `tools/bit GAME store`, see [shipping.md](shipping.md#pictures-for-the-stores)
+- **Privacy policy, data safety, age rating** (GDPR, data collection, children, privacy label): what the engine keeps and sends, see [shipping.md](shipping.md#privacy-and-age)
 - **Another program talks to the game** (server, script, api, messages, remote, embed, iframe): `app.messages`, `app.post`, see [messages.md](messages.md), [errands](../examples/errands/errands.blood)

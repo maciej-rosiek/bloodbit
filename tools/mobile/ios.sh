@@ -46,6 +46,20 @@ cp -R "$root/MoltenVK/MoltenVK/dynamic/MoltenVK.xcframework/$slice/MoltenVK.fram
 cp -R "$out/assets/game" "$app/"
 cp MoltenVK/LICENSE "$app/game/LICENSE-moltenvk.txt"
 cp "$bloodbit/tools/mobile/PrivacyInfo.xcprivacy" "$app/"
+# A report after a crash has the tape of the player, so both kinds of data stand in the paper for Apple.
+if [ -n "$(said reports)" ]; then
+    at=0
+    for kind in CrashData GameplayContent; do
+        collected() { /usr/libexec/PlistBuddy -c "Add :NSPrivacyCollectedDataTypes:$at$1" "$app/PrivacyInfo.xcprivacy"; }
+        collected " dict"
+        collected ":NSPrivacyCollectedDataType string NSPrivacyCollectedDataType$kind"
+        collected ":NSPrivacyCollectedDataTypeLinked bool false"
+        collected ":NSPrivacyCollectedDataTypeTracking bool false"
+        collected ":NSPrivacyCollectedDataTypePurposes array"
+        collected ":NSPrivacyCollectedDataTypePurposes: string NSPrivacyCollectedDataTypePurposeAppFunctionality"
+        at=$((at + 1))
+    done
+fi
 # Without a launch screen iOS shows the game small, between black bars. The store wants to know the devices, and on an iPad all four directions.
 info() { /usr/libexec/PlistBuddy -c "Add :$1" "$app/Info.plist"; }
 info "CFBundleDisplayName string $title"

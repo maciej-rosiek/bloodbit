@@ -160,6 +160,41 @@ fn window() -> bloodbit.Window { bloodbit.Window { title: "Coins", id: "com.exam
 
 `tools/bit pack` leaves what the app says of itself in `dist/coins-android/app.txt`.
 
+## Pictures for the stores
+
+`tools/bit coins turns 60 hold Right 1 store` plays to a moment and makes all pictures of it in `dist/coins-store`: `apple/` for the iPhone and the iPad, `google/` for phones, tablets, phones that fold, and the icon. They have the sizes that both stores ask for, the notch, the buttons for the thumbs, and no clear pixel.
+
+- `store as jump` gives the pictures a name; without one it is the turn. Google wants at least 2 moments, 3 of phones that fold and 4 of tablets, and Apple 1: `tools/bit coins turns 60 store as start hold Right 2 store as run`.
+- `store tall` and `store wide` choose how the phone is held. Without a word it is as the window is.
+- `language de` before it makes them for another language.
+- `google/banner` is the wide picture at the head of the page (1024 x 500). It shows the game with its menus; most games want a painted one there.
+- The pictures of the iPhone Duo have no notch, because Apple names no numbers for it. Apple asks for them from April 2027 on.
+
+## Privacy and age
+
+Both stores ask what an app knows of its player, and both want the address of a page with a privacy policy, also when the answer is "nothing". What the engine does:
+
+| Part | What leaves the phone | Say to Google (Data safety) | Say to Apple (App Privacy) |
+| --- | --- | --- | --- |
+| Saves, settings, `app.count`, `app.remind`, `app.rumble` | Nothing. A backup of the system can hold the saves. | Nothing | Nothing |
+| `reports` in `Window` | After a crash, and only when the player says "Send": version, system, graphics card, size of the window, saves, all keys and touches of that session, also what was typed. No name and no number of the phone. Your server sees the IP address. | Collected, optional: "Crash logs" and "Other actions"; "Other user-generated content" when players type | "Crash Data" and "Gameplay Content", not linked to the player, no tracking |
+| Achievements, scores and saves at Play Games, Game Center and iCloud | They go to Google or Apple for the account of the player. You see the lists of the best. | Google has [its own answers](https://developer.android.com/games/pgs/data-collection) for its library | What Apple alone collects is not yours to name |
+| Things for money | Google or Apple sells. The game keeps what the player has on the phone. | See the [answers of Google](https://support.google.com/googleplay/android-developer/answer/10787469) for its library | Nothing, as long as you send no sale to a server |
+| `app.share`, `app.open_page`, `app.ask_review` | What the player sends or opens | Nothing: the player does it | Nothing |
+
+- There are no advertisements, no statistics for you and no number that follows a player. A library or a server that **you** add changes the answers.
+- **Encrypted on the way:** yes, because phones refuse `http://`. **Can a player ask you to delete it?** That is a promise of yours: name an address in the policy.
+- `pack` writes the paper for Apple into the app (`PrivacyInfo.xcprivacy`): it collects nothing, or with `reports` the two kinds above.
+- **The rights on Android:** vibration, notifications (asked only at the first `app.remind`) and the start of the phone, for reminders; the network only with `reports`. The libraries of Google for money and Play Games bring their own.
+
+**The age** comes from a list of questions, and nearly all are about your game: violence, fear, words, drugs, gambling. For the engine the answers are:
+
+- No browser in the app: `app.open_page` opens the one of the phone. No chat, no content of other players, no advertisements, no place of the player.
+- "Purchases in the app": yes with `assets/offers.toml`. A thing for money with a content by chance is a loot box, and both stores ask for it.
+- Google asks who the game is for. With children among them its rules for families apply: do not use `reports` there without a lawyer, because a report has what was typed.
+
+This is what the code does, not advice of a lawyer. The forms change; read them when you fill them in.
+
 ## Google Play
 
 You need an account of the [Play Console](https://play.google.com/console), once 25 dollars, and the tools of [Android](platforms.md#phones).
@@ -183,7 +218,7 @@ For the iPhone and the App Store. You need Xcode 26 or newer, which Apple asks f
 4. `tools/bit ship coins testflight` shows the ID, the version and what Apple would refuse.
 5. `APPLE_KEY=... APPLE_ISSUER=... tools/bit ship coins testflight now` sends it. After some minutes it stands in TestFlight.
 
-The app says that it collects nothing (`tools/mobile/PrivacyInfo.xcprivacy`). A game that sends reports or statistics must say more. Apple takes no app without an [icon](#name-id-icon-and-version), so `now` stops without one.
+What the app says of its player stands in [Privacy and age](#privacy-and-age). A game that sends more of its own must add it to `tools/mobile/PrivacyInfo.xcprivacy`. Apple takes no app without an [icon](#name-id-icon-and-version), so `now` stops without one.
 
 ## Not tried
 

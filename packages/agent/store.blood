@@ -1,0 +1,95 @@
+/// `store`: the pictures that the shops for apps ask for, from one moment of the game.
+namespace agent
+
+/// Where a picture goes, its short and its long side in pixels, how many pixels a point has, and the free edge of the screen in points: at its ends when it stands, at its sides and below when it lies.
+struct Shelf { name: str, short: f32, long: f32, dense: f32, ends: f32 = 0.0, side: f32 = 0.0, below: f32 = 0.0 }
+
+/// Apple: App Store Connect, "Screenshot specifications". Google: Play Console, "Add preview assets". Both make the pictures for smaller screens from these.
+fn shelves() -> [Shelf; 9] {
+    [
+        Shelf { name: "apple/iphone", short: 1320.0, long: 2868.0, dense: 3.0, ends: 62.0, side: 62.0, below: 21.0 },
+        Shelf { name: "apple/iphone-duo-open", short: 2007.0, long: 2853.0, dense: 3.0 },
+        Shelf { name: "apple/iphone-duo-closed", short: 1398.0, long: 2034.0, dense: 3.0 },
+        Shelf { name: "apple/ipad", short: 2064.0, long: 2752.0, dense: 2.0, ends: 24.0, below: 20.0 },
+        Shelf { name: "google/phone", short: 1080.0, long: 1920.0, dense: 2.625 },
+        Shelf { name: "google/tablet-7", short: 1080.0, long: 1920.0, dense: 1.8 },
+        Shelf { name: "google/tablet-10", short: 1440.0, long: 2560.0, dense: 1.8 },
+        Shelf { name: "google/fold-open", short: 1656.0, long: 2208.0, dense: 2.5 },
+        Shelf { name: "google/fold-square", short: 2048.0, long: 2048.0, dense: 2.5 },
+    ]
+}
+
+/// The wide picture at the head of the page on Google Play, and the icon there.
+const BANNER: (f32, f32) = (1024.0, 500.0)
+const ICON: u64 = 512
+/// Google takes no picture with more bytes than this.
+const MOST_BYTES: u64 = 8 * 1024 * 1024
+
+fn Shelf.shape(me: Shelf, lies: bool) -> engine.Shape {
+    let edge = if lies { geo.vec2(me.side, me.below) } else { geo.vec2(0.0, me.ends) }
+    engine.Shape { size: if lies { geo.vec2(me.long, me.short) } else { geo.vec2(me.short, me.long) }, dense: me.dense, edge: edge.scale(me.dense), touched: true }
+}
+
+/// The shops refuse a picture that is clear anywhere, and a file for a picture without clear pixels has no place for them.
+fn Sheet.filled(move me: Sheet) -> Sheet {
+    let at: u64 = 3
+    while at < me.bytes.len() { me.bytes[at] = 255; at += 4 }
+    me
+}
+
+/// The game in another window, after enough turns for its menus and shaders.
+fn Run.seen_as<G: bloodbit.Game>(mut me: Run<G>, shape: engine.Shape, lines: host.Lines, watch: Watch) -> Sheet needs { Machine } fails { gpu.Error } {
+    me.resize(shape)
+    for _ in 0..3u32 { me.still_turn(lines, watch)? }
+    me.warm(lines, watch)?
+    me.stale = true
+    me.see(watch)?.filled()
+}
+
+/// Puts a picture into the folder for the shops, and gives its bytes.
+fn Run.put_up<G>(mut me: Run<G>, sheet: Sheet, path: str) -> u64 needs { engine.Os } fails { Trouble } {
+    std.sys.Fs.make_dir_all(path[0..path.rfind("/") ?? 0]) ?? {}
+    let picture = me.play.app.menu.ui.image_create_from_data(sheet.width.to_i32(), sheet.height.to_i32(), false, engine.RGBA8, sheet.bytes)
+    let bad = me.play.app.menu.ui.image_save_png(picture, path) != 0
+    me.play.app.menu.ui.godot_object_dispose(picture)
+    if bad { fail Trouble { message: "cannot write $path" } }
+    (std.sys.Fs.read(path) ?? []).len()
+}
+
+/// `store [wide|tall] [as NAME]`
+fn Run.store<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error, Trouble } {
+    let own = me.shape()
+    let (start, length, guest) = (me.turn(), me.tape.length, me.play.app.scene.guest)
+    let lies = if words.takes("wide") { true } else if words.takes("tall") { false } else { own.size.x > own.size.y }
+    let name = if words.takes("as") { words.word("a name")? } else { "$start" }
+    let root = std.sys.Env.var(ROOT) ?? "."
+    let game = std.sys.Env.var(GAME) ?? "."
+    let parts = game.split("/")
+    let folder = "dist/${parts[parts.len() - 1]}-store"
+    let shapes: Vec<(str, engine.Shape)> = [(one.name.clone(), one.shape(lies)) for one in shelves()]
+    shapes.push(("google/banner", engine.Shape { size: geo.vec2(BANNER.0, BANNER.1) }))
+    let heavy: Vec<str> = []
+    for (shelf, shape) in shapes {
+        let sheet = me.seen_as(shape, lines, watch)?
+        let path = "$folder/$shelf-$name.png"
+        if me.put_up(sheet, "$root/$path")? > MOST_BYTES && shelf.starts_with("google") { heavy.push(path.clone()) }
+        me.say("picture $path ${sheet.width}x${sheet.height}")
+    }
+    me.resize(own)
+    me.start(lines)?
+    me.turns(start, lines, watch)?
+    me.play.app.scene.guest = guest
+    me.tape.length = length
+    me.put_up_icon("$root/$folder", root, "$root/$game")?
+    if heavy.len() > 0 { fail Trouble { message: "Google takes 8 MB at most: ${std.text.join(heavy, ", ")}" } }
+}
+
+/// The icon of the game in the size of Google Play. Apple takes it out of the app.
+fn Run.put_up_icon<G: bloodbit.Game>(mut me: Run<G>, folder: str, root: str, game: str) needs { Machine } fails { Trouble } {
+    let wish = G.window().icon
+    let path = ""
+    for one in ["$root/$wish", "$root/assets/icon.png", "$game/icon.png"] { if path == "" && one != "$root/" && (std.sys.Fs.exists(one) ?? false) { path = one.clone() } }
+    let sheet = me.sheet_in(path) ?? { me.say("no icon: `Window.icon` names a square picture, or it is assets/icon.png, or icon.png beside the game"); return }
+    let _ = me.put_up(sheet.fit(ICON), "$folder/google/icon.png")?
+    me.say("picture google/icon.png from $path")
+}
