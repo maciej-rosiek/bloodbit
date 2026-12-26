@@ -78,6 +78,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Sound: Ogg Vorbis and WAV, from a node or everywhere, groups with volume and effects, sounds made from numbers | `Audio`, `PositionalAudio`, `AudioListener` | `App.sound`, `App.play`, `Sounds` |
 | Fewer triangles for large meshes that are small in the picture | `LOD` | by itself |
 | Many copies: the card draws only those in the picture and in each shadow, each as fine as it must be | (none) | by itself, [docs/drawing.md](drawing.md) |
+| Things that rest cost nothing: only nodes that changed are looked at and sent to the card. 100,000 boxes take 0.07 ms of the processor, and rays find their way through them in 0.003 ms | `matrixAutoUpdate = false` by hand | by itself, [dominoes](../examples/dominoes/dominoes.blood), [docs/drawing.md](drawing.md) |
 | What stands behind something is not drawn | (none) | by itself, [docs/drawing.md](drawing.md) |
 | Fewer pixels, made as large as the window: from one picture (FSR 1), from many, or by a network (DLSS, Linux with an RTX card, a developer adds it) | FSR 2, DLSS | `app.menu.ui.screen.sharpness`, `.growth`, `wheel`, [docs/drawing.md](drawing.md) |
 | Meshes with millions of triangles: each part is as fine as its place in the picture needs | (none) | by itself, `rocks`, [docs/drawing.md](drawing.md) |
@@ -253,9 +254,8 @@ Optional packages too, with the [contract for packages](packages.md).
 
 ## An open world the size of a large city
 
-What stops a game such as Grand Theft Auto VI when all other lists here are done. The first three stop it today, so they come first. The limits were measured in December 2026; the numbers are in the issues.
+What stops a game such as Grand Theft Auto VI when all other lists here are done. The first two stop it today, so they come first. The limits were measured in December 2026; the numbers are in the issues.
 
-- **Things that rest cost nothing** ([#88](https://github.com/maciej-rosiek/bloodbit/issues/88)): the processor goes through all nodes in each frame, 25 ms for 100,000 boxes that never move.
 - **Work of a game on all threads** ([#78](https://github.com/maciej-rosiek/bloodbit/issues/78)): one thread does all jobs of a game today.
 - **More content than memory** ([#89](https://github.com/maciej-rosiek/bloodbit/issues/89)): packed files, clips and sounds in parts, and a limit for memory that holds.
 - **Many people near and far** ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)): 500 figures cost 16 ms, nearly all of it on the processor. Also hair, and bodies that keep their balance.

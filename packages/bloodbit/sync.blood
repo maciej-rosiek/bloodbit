@@ -4,7 +4,13 @@ namespace bloodbit
 /// All nodes with one geometry and one material are one thing of the stage. Clear ones stand alone, so that the far ones are drawn first.
 @derive(Copy, Eq, Hash, std.Show) struct Kin { geometry: u32, material: u32, shadow: bool, alone: u32 }
 
-struct Batch { kin: Kin, thing: u32, alive: bool = true, numbers: Vec<f32> = [], room: geo.Aabb = geo.Aabb {} }
+struct Batch { kin: Kin, thing: u32, alive: bool = true, rim: bool = false, clear: bool = false, nodes: Vec<u32> = [], news: Vec<u32> = [], mixed: bool = false, waits: bool = false, room: geo.Aabb = geo.Aabb {} }
+
+/// Which copy of which batch shows a node.
+@derive(Copy) struct Seat { batch: u32 = NONE, row: u32 = 0 }
+
+/// What the stage has of a node: its shape, its outline, and whether it is among `Shown.lights` and `Shown.strung`.
+@derive(Copy) struct Seats { shape: Seat = Seat {}, rim: Seat = Seat {}, lit: bool = false, strung: bool = false }
 
 struct Shown {
     /// What the stage has for each geometry, material and texture of the scene, with its age. An odd age is that of a free place.
@@ -34,6 +40,22 @@ struct Shown {
     bone_numbers: Vec<f32> = []
     /// Mirrors and portals once more for each other camera of the window: the thing, its material and its picture.
     glasses: Vec<(u32, u32, u32)> = []
+    /// Nothing is known of the nodes, so all of them are looked at.
+    unknown: bool = true
+    places: Vec<Seats> = []
+    lights: Vec<u32> = []
+    /// The nodes that bones move.
+    strung: Vec<u32> = []
+    /// The batches with copies that changed.
+    busy: Vec<u32> = []
+    /// The nodes whose batch is gone.
+    lost: Vec<u32> = []
+    changed_skins: std.Set<u32> = std.Set.new()
+    /// The numbers of one copy, to use the memory again.
+    row: Vec<f32> = []
+    /// How many nodes the last picture looked at, and which changes began it.
+    looked_at: u64 = 0
+    began: Vec<u32> = []
 }
 
 @derive(Copy, std.Show) struct GivenSkin { made: u32, version: u32, age: u32 }
@@ -44,12 +66,12 @@ const NONE: u32 = 4294967295
 /// The nodes that show this geometry or this material get new things on the stage.
 fn Shown.drop_batches(mut me: Shown, geometry: Option<u32>, material: Option<u32>, mut to: stage.Stage) {
     for i in 0..me.batches.len() {
-        let batch = me.batches[i]
-        if !batch.alive || batch.kin.geometry != (geometry ?? NONE) && batch.kin.material != (material ?? NONE) { continue }
-        to.drop(batch.thing)
-        let _ = me.known.remove(batch.kin)
+        let kin = me.batches[i].kin
+        if !me.batches[i].alive || kin.geometry != (geometry ?? NONE) && kin.material != (material ?? NONE) { continue }
+        to.drop(me.batches[i].thing)
+        let _ = me.known.remove(kin)
         me.batches[i].alive = false
-        me.batches[i].numbers = []
+        for node in std.mem.take(mut me.batches[i].nodes) { me.sit(node, me.batches[i].rim, Seat {}); me.lost.push(node) }
         me.free_batches.push(i)
     }
 }
@@ -102,6 +124,7 @@ fn Scene.give_bones(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let made = to.picture(stage.Picture { width: 768, height: whole.to_u32(), pixels: .Rgba32, layers: [move bytes] })
         shown.bones = .Some(made)
         shown.bone_rows = whole
+        for rim in shown.rims { if rim.bones { to.set_picture(rim.made, "bones", .Some(made)) } }
         for i in 0..std.num.min(me.skins.len(), shown.materials.len()) { if me.skins[i].bones && shown.materials[i].age % 2 == 0 { to.set_picture(shown.materials[i].made, "bones", .Some(made)) } }
     } else if shown.bones is .Some(old) { to.repaint(old, 0, move bytes) }
     shown.bone_numbers = move numbers
@@ -146,7 +169,7 @@ fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         if age % 2 == 1 { continue }
         to.change_mesh(made, me.lend(i.to_u64()))
         if shown.puffs.lookup(i) is .Some(puff) { to.change_mesh(puff, puffed(me.geometries[i.to_u64()])) }
-        for k in 0..shown.batches.len() { if shown.batches[k].kin.geometry == i { shown.batches[k].numbers = [] } }
+        for k in 0..shown.batches.len() { if shown.batches[k].alive && shown.batches[k].kin.geometry == i { shown.batches[k].mixed = true; shown.note(k.to_u32()) } }
     }
 }
 
@@ -175,6 +198,7 @@ fn Scene.give_materials(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         for (name, texture) in skin.pictures { to.set_picture(made, name, if me.texture_places.has(texture.index, texture.age) { .Some(shown.pictures[texture.index.to_u64()].0) } else { .None }) }
         if skin.bones { to.set_picture(made, "bones", shown.bones) }
         shown.materials[i] = GivenSkin { made, version: skin.version, age }
+        shown.changed_skins.insert(i.to_u32())
     }
     for (skin, forms) in std.mem.take(mut me.slow_skins) {
         let one = stage.Coming.Look { look: to.materials[shown.materials[skin.to_u64()].made.to_u64()].look, forms }
@@ -191,48 +215,214 @@ fn Scene.first_bone(me: Scene, one: Entry) -> geo.Vec4 {
     geo.Vec4.ZERO
 }
 
-struct Found { numbers: Vec<Vec<f32>> = [], lamps: Vec<stage.Lamp> = [], sun: Option<stage.Sun> = Option.None }
+/// The batch goes to the stage with this picture.
+fn Shown.note(mut me: Shown, batch: u32) {
+    if me.batches[batch.to_u64()].waits { return }
+    me.batches[batch.to_u64()].waits = true
+    me.busy.push(batch)
+}
 
-fn Scene.gather(me: Scene, i: u64, above: geo.Transform, outline: Option<Outline>, mut shown: Shown, mut found: Found, mut to: stage.Stage) {
+fn Shown.seat(me: Shown, node: u32, rim: bool) -> Seat { if rim { me.places[node.to_u64()].rim } else { me.places[node.to_u64()].shape } }
+fn Shown.sit(mut me: Shown, node: u32, rim: bool, seat: Seat) { if rim { me.places[node.to_u64()].rim = seat } else { me.places[node.to_u64()].shape = seat } }
+
+/// The node is no copy any more. The last copy of the batch takes its row, so that no row is empty.
+fn Shown.leave(mut me: Shown, node: u32, rim: bool, mut to: stage.Stage) {
+    let seat = me.seat(node, rim)
+    if seat.batch == NONE { return }
+    let (batch, row) = (seat.batch.to_u64(), seat.row.to_u64())
+    let thing = me.batches[batch].thing.to_u64()
+    let last = me.batches[batch].nodes.len() - 1
+    if row < last {
+        for k in 0..stage.INSTANCE { to.things[thing].instances[row * stage.INSTANCE + k] = to.things[thing].instances[last * stage.INSTANCE + k] }
+        let heir = me.batches[batch].nodes[last]
+        me.batches[batch].nodes[row] = heir
+        me.sit(heir, rim, seat)
+        me.batches[batch].news.push(seat.row)
+    }
+    me.batches[batch].nodes.truncate(last)
+    to.things[thing].instances.truncate(last * stage.INSTANCE)
+    me.batches[batch].mixed = true
+    me.note(seat.batch)
+    me.sit(node, rim, Seat {})
+}
+
+/// The numbers in `row` are the copy of the node in this batch.
+fn Shown.show_copy(mut me: Shown, node: u32, rim: bool, batch: u32, mut to: stage.Stage) {
+    let seat = me.seat(node, rim)
+    let at = batch.to_u64()
+    let thing = me.batches[at].thing.to_u64()
+    if seat.batch == batch {
+        let first = seat.row.to_u64() * stage.INSTANCE
+        let same = true
+        for k in 0..stage.INSTANCE { if to.things[thing].instances[first + k] != me.row[k] { same = false; to.things[thing].instances[first + k] = me.row[k] } }
+        if !same { me.batches[at].news.push(seat.row); me.note(batch) }
+        return
+    }
+    me.leave(node, rim, mut to)
+    let row = me.batches[at].nodes.len().to_u32()
+    for number in me.row { to.things[thing].instances.push(number) }
+    me.batches[at].nodes.push(node)
+    me.batches[at].news.push(row)
+    me.batches[at].mixed = true
+    me.note(batch)
+    me.sit(node, rim, Seat { batch, row })
+}
+
+/// Nothing shows the node and what it carries.
+fn Scene.vacate(me: Scene, i: u64, mut shown: Shown, mut to: stage.Stage) {
+    shown.looked_at += 1
+    shown.leave(i.to_u32(), false, mut to)
+    shown.leave(i.to_u32(), true, mut to)
+    for child in me.entries[i].children { me.vacate(child.index.to_u64(), mut shown, mut to) }
+}
+
+/// Writes the numbers of a copy into `row`. Bones have the last word over the corners of a skin, so these count from the whole model.
+fn Scene.write_copy(me: Scene, one: Entry, place: geo.Transform, mut shown: Shown) {
+    shown.row.clear()
+    stage.push_instance(mut shown.row, if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }, one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one))
+}
+
+/// Shows a node and all that it carries as they are now. `above` is the place of its parent, and `outline` what it has from there.
+fn Scene.gather(me: Scene, i: u64, above: geo.Transform, outline: Option<Outline>, mut shown: Shown, mut to: stage.Stage) {
     let one = me.entries[i]
-    if !one.shown { return }
+    if !one.shown { me.vacate(i, mut shown, mut to); return }
+    shown.looked_at += 1
+    let node = i.to_u32()
     let place = above.mul(geo.placed(one.at, one.turn, one.stretch))
     let line = if one.outline is .Some(_) { one.outline } else { outline }
+    let (seen, rimmed) = (false, false)
     match one.what {
         .Mesh { geometry, material } => {
-            if !me.geometry_places.has(geometry.index, geometry.age) || !me.skin_places.has(material.index, material.age) { return me.gather_children(i, place, line, mut shown, mut found, mut to) }
-            let skin = shown.materials[material.index.to_u64()].made
-            let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
-            let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear || me.apart.contains(i.to_u32()) { i.to_u32() + 1 } else { 0 } }
-            let at = shown.known.lookup(kin) ?? {
-                let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()].0, material: skin, shadow: one.shadow })
-                let made = shown.free_batches.pop() ?? shown.batches.len()
-                put_at(mut shown.batches, made.to_u32(), Batch { kin, thing })
-                let _ = shown.known.put(kin, made)
-                made
-            }
-            while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
-            let clothed = one.strings is .Some(_)
-            let row: Vec<f32> = []
-            stage.push_instance(mut row, if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }, one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one))
-            if line is .Some(how) && !clear {
-                let rim = me.rim_batch(geometry.index, material, how, clothed, if me.apart.contains(i.to_u32()) { i.to_u32() + 1 } else { 0 }, mut shown, mut to)
-                while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
-                for number in row { found.numbers[rim].push(number) }
-            }
-            for number in row { found.numbers[at].push(number) }
-        }
-        .Light(light) => {
-            let way = place.basis.z.neg().normalized()
-            if light.kind == .Directional && found.sun is .None {
-                found.sun = .Some(stage.Sun { way: way.neg(), colour: geo.hex(light.colour), energy: light.energy, shadow: light.shadow, reach: light.reach, steps: light.steps })
-            } else {
-                found.lamps.push(stage.Lamp { kind: match light.kind { .Directional => .Way, .Point => .Point, .Spot => .Spot }, at: place.origin, way, colour: geo.hex(light.colour), energy: light.energy, reach: light.reach, cone: light.angle, soft: light.soft, shadow: light.shadow })
+            if me.geometry_places.has(geometry.index, geometry.age) && me.skin_places.has(material.index, material.age) {
+                seen = true
+                let skin = shown.materials[material.index.to_u64()].made
+                let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
+                let alone = if me.apart.contains(node) { node + 1 } else { 0 }
+                let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear { node + 1 } else { alone } }
+                let at = shown.known.lookup(kin) ?? {
+                    let thing = to.thing(stage.Thing { mesh: shown.meshes[geometry.index.to_u64()].0, material: skin, shadow: one.shadow })
+                    let made = shown.free_batches.pop() ?? shown.batches.len()
+                    put_at(mut shown.batches, made.to_u32(), Batch { kin, thing, clear })
+                    let _ = shown.known.put(kin, made)
+                    made
+                }
+                me.write_copy(one, place, mut shown)
+                if line is .Some(how) && !clear {
+                    rimmed = true
+                    let rim = me.rim_batch(geometry.index, material, how, one.strings is .Some(_), alone, mut shown, mut to)
+                    shown.show_copy(node, true, rim.to_u32(), mut to)
+                }
+                shown.show_copy(node, false, at.to_u32(), mut to)
+                if one.strings is .Some(_) && !shown.places[i].strung { shown.places[i].strung = true; shown.strung.push(node) }
             }
         }
+        .Light(_) => if !shown.places[i].lit { shown.places[i].lit = true; shown.lights.push(node); shown.lights.sort() }
         _ => {}
     }
-    me.gather_children(i, place, line, mut shown, mut found, mut to)
+    if !seen { shown.leave(node, false, mut to) }
+    if !rimmed { shown.leave(node, true, mut to) }
+    for child in one.children { me.gather(child.index.to_u64(), place, line, mut shown, mut to) }
+}
+
+/// What carries a node: whether a change of it is known already, whether it is seen, and the outline that it gives.
+fn Scene.carried(me: Scene, i: u64) -> (bool, bool, Option<Outline>) {
+    let seen = true
+    let line: Option<Outline> = .None
+    let at = me.entries[i].parent
+    while me.alive(at) {
+        let one = me.entries[at.index.to_u64()]
+        if one.touched { return (true, seen, line) }
+        if !one.shown { seen = false }
+        if line is .None { line = one.outline }
+        at = one.parent
+    }
+    (false, seen, line)
+}
+
+/// Shows what changed since the last picture, or all when nobody knows what that is.
+fn Scene.give_nodes(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    shown.looked_at = 0
+    while shown.places.len() < me.entries.len() { shown.places.push(Seats {}) }
+    if me.unknown || shown.unknown {
+        for i in 0..shown.batches.len() {
+            shown.batches[i].nodes.clear()
+            shown.batches[i].news.clear()
+            if !shown.batches[i].alive { continue }
+            to.things[shown.batches[i].thing.to_u64()].instances.clear()
+            shown.batches[i].mixed = true
+            shown.note(i.to_u32())
+        }
+        shown.places = Vec.filled(me.entries.len(), Seats {})
+        shown.lights.clear()
+        shown.strung.clear()
+        shown.lost.clear()
+        for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, .None, mut shown, mut to) } }
+        me.unknown = false
+        shown.unknown = false
+    } else {
+        if shown.changed_skins.len() > 0 {
+            for batch in shown.batches {
+                if !batch.alive || batch.rim || !shown.changed_skins.contains(batch.kin.material) { continue }
+                let clear = to.looks[to.materials[shown.materials[batch.kin.material.to_u64()].made.to_u64()].look.to_u64()].blend != .Solid
+                if clear != batch.clear || me.skins[batch.kin.material.to_u64()].bones { for node in batch.nodes { shown.lost.push(node) } }
+            }
+        }
+        for node in std.mem.take(mut shown.lost) { me.touch(node.to_u64()) }
+        for node in me.touched {
+            let i = node.to_u64()
+            if !me.entries[i].alive { shown.leave(node, false, mut to); shown.leave(node, true, mut to); continue }
+            let (known, seen, line) = me.carried(i)
+            if known { continue }
+            let above = if me.alive(me.entries[i].parent) { me.world(me.entries[i].parent) } else { geo.Transform.IDENTITY }
+            if seen { me.gather(i, above, line, mut shown, mut to) } else { me.vacate(i, mut shown, mut to) }
+        }
+    }
+    shown.changed_skins.clear()
+    for node in me.touched { me.entries[node.to_u64()].touched = false }
+    std.mem.swap(mut shown.began, mut me.touched)
+    me.touched.clear()
+    me.follow_strings(mut shown, mut to)
+}
+
+/// The bones of a figure can lie elsewhere in the picture of all bones, though nobody touched it.
+fn Scene.follow_strings(me: Scene, mut shown: Shown, mut to: stage.Stage) {
+    let kept: Vec<u32> = []
+    for node in std.mem.take(mut shown.strung) {
+        let i = node.to_u64()
+        if !me.entries[i].alive || me.entries[i].strings is .None || shown.places[i].shape.batch == NONE { shown.places[i].strung = false; continue }
+        kept.push(node)
+        me.write_copy(me.entries[i], geo.Transform.IDENTITY, mut shown)
+        let place = shown.places[i]
+        shown.show_copy(node, false, place.shape.batch, mut to)
+        if place.rim.batch != NONE { shown.show_copy(node, true, place.rim.batch, mut to) }
+    }
+    shown.strung = move kept
+}
+
+/// How many nodes the last picture looked at, and the nodes whose change was the reason. For tools.
+pub fn App.changes(app: App) -> (u64, Vec<u32>) { (app.shown.looked_at, app.shown.began.clone()) }
+
+struct Found { lamps: Vec<stage.Lamp> = [], sun: Option<stage.Sun> = Option.None }
+
+fn Scene.find_lights(me: Scene, mut shown: Shown) -> Found {
+    let found = Found {}
+    let kept: Vec<u32> = []
+    for node in std.mem.take(mut shown.lights) {
+        let one = me.entries[node.to_u64()]
+        let light = if one.what is .Light(light) && one.alive { light } else { shown.places[node.to_u64()].lit = false; continue }
+        kept.push(node)
+        let name = Node { index: node, age: one.age }
+        if !me.shown(name) { continue }
+        let place = me.world(name)
+        let way = place.basis.z.neg().normalized()
+        if light.kind == .Directional && found.sun is .None {
+            found.sun = .Some(stage.Sun { way: way.neg(), colour: geo.hex(light.colour), energy: light.energy, shadow: light.shadow, reach: light.reach, steps: light.steps })
+        } else {
+            found.lamps.push(stage.Lamp { kind: match light.kind { .Directional => .Way, .Point => .Point, .Spot => .Spot }, at: place.origin, way, colour: geo.hex(light.colour), energy: light.energy, reach: light.reach, cone: light.angle, soft: light.soft, shadow: light.shadow })
+        }
+    }
+    shown.lights = move kept
+    found
 }
 
 /// The thing of the stage that shows a node, on the last picture.
@@ -249,8 +439,6 @@ pub fn Scene.thing_of(me: Scene, shown: Shown, index: u32) -> Option<u32> {
         _ => .None,
     }
 }
-
-fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, outline: Option<Outline>, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, outline, mut shown, mut found, mut to) } }
 
 fn Scene.give_sketch(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     if me.sketch.empty() { if shown.sketch is .Some(old) { to.show(old.0, false) }; return }
@@ -315,24 +503,25 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.give_sketch(mut shown, mut to)
     if me.ray_tracing { me.give_corners(shown, mut to) }
     to.clock = me.time
-    let found = Found {}
-    for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, .None, mut shown, mut found, mut to) } }
-    while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
+    me.give_nodes(mut shown, mut to)
+    let found = me.find_lights(mut shown)
+    for at in std.mem.take(mut shown.busy) {
+        let i = at.to_u64()
+        shown.batches[i].waits = false
+        let news = std.mem.take(mut shown.batches[i].news)
+        let mixed = std.mem.replace(mut shown.batches[i].mixed, false)
+        if !shown.batches[i].alive || shown.batches[i].nodes.is_empty() { continue }
+        to.copies_changed(shown.batches[i].thing, news, mixed)
+        shown.batches[i].room = to.room(shown.batches[i].thing)
+    }
     let lowest = shown.low
     let highest = shown.high
-    for i in 0..shown.batches.len() {
-        if !shown.batches[i].alive { continue }
-        let thing = shown.batches[i].thing
-        let numbers = std.mem.take(mut found.numbers[i])
-        to.show(thing, numbers.len() > 0)
-        if numbers.len() == 0 { continue }
-        if numbers != shown.batches[i].numbers {
-            to.set_instances(thing, numbers.clone())
-            shown.batches[i].numbers = move numbers
-            shown.batches[i].room = to.room(thing)
-        }
-        lowest = std.f32.min(lowest, shown.batches[i].room.at.y)
-        highest = std.f32.max(highest, shown.batches[i].room.end().y)
+    for batch in shown.batches {
+        if !batch.alive { continue }
+        to.show(batch.thing, batch.nodes.len() > 0)
+        if batch.nodes.is_empty() { continue }
+        lowest = std.f32.min(lowest, batch.room.at.y)
+        highest = std.f32.max(highest, batch.room.end().y)
     }
     if lowest <= highest {
         to.lowest = lowest - 0.1

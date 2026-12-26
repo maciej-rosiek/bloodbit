@@ -1,0 +1,161 @@
+namespace bloodbit
+
+/// What a stage draws, in an order that does not depend on when a node came.
+fn pictured(scene: Scene, shown: Shown, to: stage.Stage) -> Vec<str> {
+    let all = ["from ${to.lowest} to ${to.highest}", "sun ${to.sun.energy} ${to.sun.way}"]
+    for lamp in to.lamps { all.push("lamp ${lamp.at} ${lamp.energy} ${lamp.reach}") }
+    for batch in shown.batches {
+        if !batch.alive || batch.nodes.is_empty() { continue }
+        let thing = to.things[batch.thing.to_u64()]
+        let look = if batch.rim { "rim ${shown.rims[(batch.kin.material - RIMS).to_u64()].how}" } else { "${batch.kin.material}" }
+        let room = to.room(batch.thing)
+        all.push("batch ${batch.kin.geometry} $look ${batch.kin.shadow} ${batch.kin.alone} ${room.at} ${room.size} ${batch.room.at} ${thing.shown} ${thing.instances.len() / stage.INSTANCE == batch.nodes.len()}")
+        for i in 0..batch.nodes.len() { all.push("copy ${batch.kin.geometry} $look ${batch.kin.shadow} ${batch.nodes[i]} ${numbers_of(thing, i)}") }
+    }
+    all.sort()
+    all
+}
+
+fn numbers_of(thing: stage.Thing, copy: u64) -> str {
+    let text = ""
+    for k in 0..stage.INSTANCE { text = "$text ${thing.instances[copy * stage.INSTANCE + k]}" }
+    text
+}
+
+/// Copies that a card holds twice, and brings up to date as the renderer does.
+struct Card { halves: Vec<(u32, Vec<f32>)> = [] }
+
+fn Card.takes(mut card: Card, thing: stage.Thing, half: u64) -> bool {
+    while card.halves.len() <= half { card.halves.push((0, [])) }
+    let (before, numbers) = card.halves[half].clone()
+    numbers.truncate(thing.instances.len())
+    while numbers.len() < thing.instances.len() { numbers.push(0.0f32) }
+    if thing.changed_after(before) is .Some(copies) {
+        for one in copies { for k in 0..stage.INSTANCE { let at = one.to_u64() * stage.INSTANCE + k; numbers[at] = thing.instances[at] } }
+    } else { numbers = thing.instances.clone() }
+    let same = numbers == thing.instances
+    card.halves[half] = (thing.version, move numbers)
+    same
+}
+
+/// What a line meets, asked of each node.
+fn Scene.cast_at_all(mut me: Scene, line: geo.Ray) -> Option<Hit> {
+    let best: Option<Hit> = Option.None
+    for i in 0..me.entries.len() { best = me.nearer(i.to_u32(), line, best) }
+    best
+}
+
+/// The last bit of a distance depends on what the line met before.
+fn alike(one: Option<Hit>, other: Option<Hit>) -> bool {
+    if one is .Some(a) && other is .Some(b) { a.node == b.node && std.f32.abs(a.distance - b.distance) < 0.0001 } else { one is .None && other is .None }
+}
+
+struct Yard { scene: Scene = Scene {}, nodes: Vec<Node> = [], materials: Vec<Material> = [], geometries: Vec<Geometry> = [], model: Model, chance: geo.Chance }
+
+fn Yard.any(mut me: Yard) -> Node { if me.nodes.is_empty() { Node.NONE } else { me.nodes[me.chance.below(me.nodes.len().to_i32()).to_u64()] } }
+fn Yard.spot(mut me: Yard) -> geo.Vec3 { vec3(me.chance.single() * 9.0, me.chance.single() * 9.0, me.chance.single() * 9.0) }
+
+fn Yard.add_one(mut me: Yard) {
+    let parent = if me.chance.below(2) == 0 { me.any() } else { Node.NONE }
+    let at = me.spot()
+    let made = match me.chance.below(7) {
+        0 => me.scene.group(at: at, parent: parent)
+        1 => me.scene.lamp(.{ at, parent })
+        2 => { let one = me.scene.model(me.model); me.scene.move_to(one, at); let _ = me.scene.attach(one, parent); one }
+        3 => me.scene.box(1.0, 1.0, 1.0, at: at, parent: parent, clear: true, alpha: 0.5)
+        4 => me.scene.mesh(me.geometries[me.chance.below(3).to_u64()], at: at, parent: parent, material: me.materials[me.chance.below(3).to_u64()])
+        _ => me.scene.box(1.0 + me.chance.single(), 1.0, 1.0, at: at, parent: parent)
+    }
+    me.nodes.push(made)
+}
+
+/// One change by chance. Each call that changes what a node shows belongs into this list.
+fn Yard.change(mut me: Yard) {
+    let node = me.any()
+    let which = me.chance.below(22)
+    if which < 4 || !me.scene.alive(node) { me.add_one(); return }
+    let (spot, yes, third) = (me.spot(), me.chance.below(3) > 0, me.chance.below(3).to_u64())
+    match which {
+        4 | 5 | 6 => me.scene.move_to(node, spot)
+        7 => me.scene.turn_to(node, spot)
+        8 => me.scene.stretch_to(node, spot.add(geo.Vec3.ONE))
+        9 | 10 => me.scene.show(node, yes)
+        11 => me.scene.paint(node, 0x336699)
+        12 => me.scene.tint(node, 0xff8800, 1.5)
+        13 => { let _ = me.scene.attach(node, me.any()) }
+        14 | 15 => { me.scene.remove(node); me.nodes = [one for one in me.nodes if me.scene.alive(one)] }
+        16 => me.scene.set_material(node, me.materials[third])
+        17 => me.scene.set_geometry(node, me.geometries[third])
+        18 => if yes { me.scene.outline(node) } else { me.scene.no_outline(node) }
+        19 => me.scene.cast_shadow(node, yes)
+        20 => me.nodes.push(me.scene.another(node, at: spot))
+        _ => me.change_all(third, yes, node)
+    }
+}
+
+/// Changes of what many nodes share.
+fn Yard.change_all(mut me: Yard, third: u64, yes: bool, node: Node) {
+    match me.chance.below(5) {
+        0 => me.scene.change(me.materials[third], .{ clear: yes, alpha: 0.5 })
+        1 => me.scene.reshape(me.geometries[third], sphere(1.0 + me.chance.single()))
+        2 => { me.scene.free_material(me.materials[third]); me.materials[third] = me.scene.material(colour: 0x112233) }
+        3 => { me.scene.free_geometry(me.geometries[third]); me.geometries[third] = me.scene.geometry(box(2.0, 1.0, 1.0)) }
+        _ => if me.scene.clips(node).len() > 0 { me.scene.play(node, "Fall") }
+    }
+}
+
+test "after thousands of changes the stage has the same as one that begins with all nodes" {
+    let hits: u32 = 0
+    for seed in 1i32..13 {
+        let scene = Scene {}
+        let _ = scene.sun()
+        let model = scene.keep_model(an_arm())
+        let materials: Vec<Material> = [scene.material(), scene.material(colour: 0xff0000), scene.material(roughness: 0.1)]
+        let geometries: Vec<Geometry> = [scene.geometry(box(1.0, 1.0, 1.0)), scene.geometry(sphere(1.0)), scene.geometry(box(3.0, 1.0, 1.0))]
+        let yard = Yard { scene: move scene, model, materials, geometries, chance: geo.Chance.new(seed) }
+        for _ in 0..60 { yard.add_one() }
+        let (shown, to) = (Shown {}, stage.Stage {})
+        let cards: Vec<Card> = []
+        for turn in 0..60u64 {
+            for _ in 0..yard.chance.below(9) { yard.change() }
+            yard.scene.advance(0.02)
+            yard.scene.set_stage(mut shown, mut to)
+            while cards.len() < to.things.len() { cards.push(Card {}) }
+            for i in 0..to.things.len() { if to.things[i].shown && (turn + i) % 5 != 0 { assert cards[i].takes(to.things[i], turn % 2) } }
+            for _ in 0..4 {
+                let line = geo.Ray { from_: yard.spot(), way: yard.spot().sub(vec3(4.5, 4.4, 4.6)).normalized() }
+                let hit = yard.scene.cast_at_all(line)
+                if hit is .Some(_) { hits += 1 }
+                assert alike(yard.scene.cast(line), hit)
+            }
+            let room = geo.Aabb { at: yard.spot(), size: geo.Vec3.ONE }
+            let floors: Vec<u64> = [one.geometry for one in yard.scene.grounds(room)]
+            if turn % 4 == 0 { yard.scene.near = Near {}; assert floors == [one.geometry for one in yard.scene.grounds(room)] }
+            let (fresh, other) = (Shown {}, stage.Stage {})
+            yard.scene.set_stage(mut fresh, mut other)
+            assert pictured(yard.scene, shown, to) == pictured(yard.scene, fresh, other)
+        }
+    }
+    assert hits > 500
+}
+
+test "a picture looks only at nodes that changed and at what they carry" {
+    let scene = Scene { sky: .None }
+    let house = scene.group()
+    let _ = scene.box(1.0, 1.0, 1.0, parent: house)
+    let _ = scene.box(1.0, 1.0, 1.0, parent: house, at: .{ x: 2.0 })
+    let far: Vec<Node> = []
+    for i in 0..1000 { far.push(scene.box(1.0, 1.0, 1.0, at: .{ x: i.to_f32() * 2.0, z: 9.0 })) }
+    let (shown, to) = (Shown {}, stage.Stage {})
+    scene.set_stage(mut shown, mut to)
+    assert shown.looked_at == 1003
+    let version = to.things[0].version
+    scene.set_stage(mut shown, mut to)
+    assert shown.looked_at == 0 && to.things[0].version == version
+    scene.move_to(house, vec3(0.0, 1.0, 0.0))
+    scene.set_stage(mut shown, mut to)
+    assert shown.looked_at == 3 && to.things[0].changed_after(version) == .Some([0, 1])
+    scene.remove(far[500])
+    scene.set_stage(mut shown, mut to)
+    assert shown.looked_at == 0 && to.things[0].instances.len() == 1001 * stage.INSTANCE
+}

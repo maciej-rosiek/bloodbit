@@ -81,6 +81,10 @@ pub const Texture.NONE: Texture = Texture { index: 0xFFFF_FFFF, age: 0 }
     waits: bool = false
     pace: f32 = 1.0
     outline: Option<Outline> = Option.None
+    /// It stands in `Scene.touched`.
+    @papers.Kept(how: "not") touched: bool = false
+    /// It stands in `Near.strayed`.
+    @papers.Kept(how: "not") strayed: bool = false
 }
 
 /// The places of a list whose things come and go. A place in use has an even age.
@@ -150,10 +154,15 @@ pub struct Scene {
     /// The first place belongs to nobody. It takes what a game does to a node that is gone.
     entries: Vec<Entry> = [Entry {}]
     free: Vec<u32> = []
+    /// The nodes that something changed since the last picture. All others look as they did, with what they carry.
+    touched: Vec<u32> = []
+    /// Nobody noted what changed, so the next picture looks at all nodes.
+    unknown: bool = true
     geometries: Vec<stage.Mesh> = []
     geometry_places: Places = Places {}
     /// The triangles of the geometries that a line came near to.
     sorted: Vec<bump.Tree> = []
+    near: Near = Near {}
     /// The geometries that got another shape since the last frame.
     reshaped: Vec<u32> = []
     /// Those that go to the card in small parts.
@@ -259,14 +268,24 @@ fn Scene.mine(mut me: Scene, node: Node, work: str) -> u64 {
     NOBODY
 }
 
+/// The next picture looks at this node again, and at all that it carries. Whoever writes into an entry what a picture shows must call it.
+fn Scene.touch(mut me: Scene, index: u64) {
+    if me.near.known && !me.entries[index].strayed { me.entries[index].strayed = true; me.near.strayed.push(index.to_u32()) }
+    if me.entries[index].touched { return }
+    me.entries[index].touched = true
+    me.touched.push(index.to_u32())
+}
+
 fn Scene.make(mut me: Scene, what: What) -> Node {
     if me.free.len() > 0 {
         let index = me.free.pop() ?? 0
         let age = me.entries[index.to_u64()].age + 1
         me.entries[index.to_u64()] = Entry { age, alive: true, what }
+        me.touch(index.to_u64())
         return Node { index, age }
     }
     me.entries.push(Entry { age: 1, alive: true, what })
+    me.touch(me.entries.len() - 1)
     Node { index: (me.entries.len() - 1).to_u32(), age: 1 }
 }
 
@@ -377,6 +396,7 @@ fn Scene.detach(mut me: Scene, node: Node) {
     let parent = me.entries[me.row(node)].parent
     if me.alive(parent) { me.entries[parent.index.to_u64()].children.retain({ (one: Node) -> bool => one != node }) }
     me.entries[node.index.to_u64()].parent = Node.NONE
+    me.touch(node.index.to_u64())
 }
 
 pub fn Scene.holds(me: Scene, above: Node, node: Node) -> bool {
@@ -396,6 +416,7 @@ pub fn Scene.attach(mut me: Scene, node: Node, parent: Node) -> bool {
     if !me.alive(parent) { return true }
     me.entries[parent.index.to_u64()].children.push(node)
     me.entries[node.index.to_u64()].parent = parent
+    me.touch(node.index.to_u64())
     true
 }
 
@@ -410,6 +431,7 @@ fn Scene.forget(mut me: Scene, node: Node) {
     let at = me.row(node)
     for child in std.mem.take(mut me.entries[at].children) { me.forget(child) }
     me.entries[at].alive = false
+    me.touch(at)
     if me.entries[at].what is .Particles(cloud) { me.free_material(me.clouds[cloud.to_u64()].material); me.clouds[cloud.to_u64()].alive = false; me.clouds[cloud.to_u64()].numbers = []; me.clouds[cloud.to_u64()].later = [] }
     if std.mem.replace(mut me.entries[at].own, Option.None) is .Some(own) { me.give_back(own.0, own.1) }
     if std.mem.replace(mut me.entries[at].puppet, Option.None) is .Some(puppet) { me.puppets[puppet.to_u64()] = Puppet { node: Node.NONE, model: me.puppets[puppet.to_u64()].model, limbs: [] }; me.free_puppets.push(puppet) }
@@ -424,7 +446,7 @@ pub fn Scene.position(me: Scene, node: Node) -> geo.Vec3 { me.entries[me.row(nod
 pub fn Scene.turn(me: Scene, node: Node) -> geo.Quat { me.entries[me.row(node)].turn }
 pub fn Scene.size(me: Scene, node: Node) -> geo.Vec3 { me.entries[me.row(node)].stretch }
 
-pub fn Scene.move_to(mut me: Scene, node: Node, place: geo.Vec3) { if me.counts(node, place, "move_to") { me.entries[me.mine(node, "move_to")].at = place } }
+pub fn Scene.move_to(mut me: Scene, node: Node, place: geo.Vec3) { if me.counts(node, place, "move_to") { let at = me.mine(node, "move_to"); me.entries[at].at = place; me.touch(at) } }
 pub fn Scene.move_by(mut me: Scene, node: Node, way: geo.Vec3) { me.move_to(node, me.position(node).add(way)) }
 /// Round x, y and z in radians; y comes first, then x, then z: `turn_to(node, y: 1.5)`.
 pub fn Scene.turn_to(mut me: Scene, node: Node, turn: geo.Vec3) { me.set_turn(node, geo.Quat.from_euler(turn)) }
@@ -433,10 +455,10 @@ pub fn Scene.turn_by(mut me: Scene, node: Node, way: geo.Vec3) {
     let angle = way.length()
     if angle > 0.0 { me.set_turn(node, geo.Quat.turned(way.scale(1.0 / angle), angle).mul(me.turn(node)).normalized()) }
 }
-pub fn Scene.set_turn(mut me: Scene, node: Node, turn: geo.Quat) { if me.counts(node, geo.vec3(turn.x, turn.y, turn.z + turn.w), "set_turn") { me.entries[me.mine(node, "set_turn")].turn = turn } }
+pub fn Scene.set_turn(mut me: Scene, node: Node, turn: geo.Quat) { if me.counts(node, geo.vec3(turn.x, turn.y, turn.z + turn.w), "set_turn") { let at = me.mine(node, "set_turn"); me.entries[at].turn = turn; me.touch(at) } }
 pub fn Scene.size_to(mut me: Scene, node: Node, size: f32) { me.stretch_to(node, geo.vec3(size, size, size)) }
 /// Another size for each way.
-pub fn Scene.stretch_to(mut me: Scene, node: Node, size: geo.Vec3) { if me.counts(node, size, "stretch_to") { me.entries[me.mine(node, "stretch_to")].stretch = size } }
+pub fn Scene.stretch_to(mut me: Scene, node: Node, size: geo.Vec3) { if me.counts(node, size, "stretch_to") { let at = me.mine(node, "stretch_to"); me.entries[at].stretch = size; me.touch(at) } }
 
 /// Turns the node so that its -z looks at a place of the world.
 pub fn Scene.look_at(mut me: Scene, node: Node, target: geo.Vec3) {
@@ -462,30 +484,31 @@ pub fn Scene.world_turn(me: Scene, node: Node) -> geo.Quat {
 }
 
 /// Hides or shows the node and all that it carries.
-pub fn Scene.show(mut me: Scene, node: Node, shown: bool) { me.entries[me.mine(node, "show")].shown = shown }
+pub fn Scene.show(mut me: Scene, node: Node, shown: bool) { let at = me.mine(node, "show"); me.entries[at].shown = shown; me.touch(at) }
 pub fn Scene.shown(me: Scene, node: Node) -> bool {
     let one = me.entries[me.row(node)]
     one.shown && (!me.alive(one.parent) || me.shown(one.parent))
 }
 
-pub fn Scene.cast_shadow(mut me: Scene, node: Node, yes: bool) { me.entries[me.mine(node, "cast_shadow")].shadow = yes }
+pub fn Scene.cast_shadow(mut me: Scene, node: Node, yes: bool) { let at = me.mine(node, "cast_shadow"); me.entries[at].shadow = yes; me.touch(at) }
 
 /// The colour of this node only, over that of its material.
-pub fn Scene.paint(mut me: Scene, node: Node, colour: u32, alpha: f32 = 1.0) { me.entries[me.mine(node, "paint")].colour = geo.hex(colour).with_a(alpha) }
+pub fn Scene.paint(mut me: Scene, node: Node, colour: u32, alpha: f32 = 1.0) { let at = me.mine(node, "paint"); me.entries[at].colour = geo.hex(colour).with_a(alpha); me.touch(at) }
 /// One more colour over it, for a sign that comes and goes; `WHITE` takes it away. An energy above 1 makes the node brighter. A model or a group gives it to all shapes in it.
 pub fn Scene.tint(mut me: Scene, node: Node, colour: u32, energy: f32 = 1.0) {
     let i = me.mine(node, "tint")
     me.entries[i].tint = brighter(colour, energy)
+    me.touch(i)
     if me.entries[i].what is .Mesh { .. } { return }
     for child in me.entries[i].children.clone() { me.tint(child, colour, energy) }
 }
 
 pub fn Scene.set_material(mut me: Scene, node: Node, material: Material) {
-    if me.entries[me.mine(node, "set_material")].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material } }
+    if me.entries[me.mine(node, "set_material")].what is .Mesh { geometry, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.touch(node.index.to_u64()) }
 }
 
 pub fn Scene.set_geometry(mut me: Scene, node: Node, geometry: Geometry) {
-    if me.entries[me.mine(node, "set_geometry")].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.entries[node.index.to_u64()].measure = geo.Vec3.ONE }
+    if me.entries[me.mine(node, "set_geometry")].what is .Mesh { material, .. } { me.entries[node.index.to_u64()].what = .Mesh { geometry, material }; me.entries[node.index.to_u64()].measure = geo.Vec3.ONE; me.touch(node.index.to_u64()) }
 }
 
 pub fn Scene.set_light(mut me: Scene, node: Node, light: Light) { if me.entries[me.mine(node, "set_light")].what is .Light(old) { me.entries[node.index.to_u64()].what = .Light(Light { kind: old.kind, ..light }) } }

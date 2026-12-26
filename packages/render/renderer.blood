@@ -43,6 +43,8 @@ struct Program {
     changed: u64 = 0
     instance_count: u32 = 0
     version: u32 = 0
+    /// The version that the other half has; 0 is none.
+    other: u32 = 0
     room: geo.Aabb = geo.Aabb {}
 }
 
@@ -313,6 +315,9 @@ fn shape_of(picture: stage.Picture) -> gpu.TextureShape {
     }
 }
 
+/// Rows with so few others between them go to the card together, and a thing sends at most so many parts.
+const NEAR_ROWS: u64 = 16
+const MOST_PARTS: u64 = 64
 /// So many layers of a picture are made ready beside each other.
 const LAYERS_AT_ONCE: u64 = 8
 
@@ -529,15 +534,31 @@ fn Renderer.sync_rows(mut me: Renderer, scene: stage.Stage, moving: bool) -> Opt
             now = Held { first: me.rows.shelf.take(room) ?? return .Some(room), room_for: room }
         } else if moving {
             now.second_half = !now.second_half
-            now.changed = if now.instance_count.to_u64() == count { me.pictures_drawn } else { 0 }
+            now.changed = if now.instance_count.to_u64() == count && thing.mixed <= now.version { me.pictures_drawn } else { 0 }
+            let last = now.version
+            now.version = now.other
+            now.other = last
         }
-        me.device.write_floats(me.rows.buffer, me.row_of(now) * stage.INSTANCE * 4, thing.instances)
+        me.write_rows(me.row_of(now), thing, now.version)
         now.instance_count = count.to_u32()
         now.version = thing.version
         now.room = scene.room(i.to_u32())
         me.held[i] = .Some(now)
     }
     .None
+}
+
+/// Brings the copies of a thing to rows that have them as they were with the version `before`; 0 is nothing.
+fn Renderer.write_rows(mut me: Renderer, first: u64, thing: stage.Thing, before: u32) needs { gpu.Native, std.Unsafe } {
+    let copies = thing.changed_after(before) ?? { me.device.write_floats(me.rows.buffer, first * stage.INSTANCE * 4, thing.instances); return }
+    let parts: Vec<(u64, u64)> = []
+    for one in copies {
+        let copy = one.to_u64()
+        let last = parts.len()
+        if last > 0 && copy <= parts[last - 1].1 + NEAR_ROWS { parts[last - 1].1 = copy } else { parts.push((copy, copy)) }
+    }
+    if parts.len() > MOST_PARTS { parts = [(parts[0].0, parts[parts.len() - 1].1)] }
+    for (from_, to) in parts { me.device.write_floats(me.rows.buffer, (first + from_) * stage.INSTANCE * 4, thing.instances[from_ * stage.INSTANCE..(to + 1) * stage.INSTANCE]) }
 }
 
 fn push_matrix(mut to: Vec<f32>, m: geo.Matrix) {

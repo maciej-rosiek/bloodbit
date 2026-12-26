@@ -155,6 +155,7 @@ Only the fields of such a last struct have labels. A plain value has none, also 
   from Tiled and LDtk. Lamps, cameras and facts of a model from Blender: `scene.find`, `scene.fact(node, "team")`, `scene.with_fact`. See [building.md](building.md).
 - Marks: `scene.decal(at: ..)` throws a picture on solid things, `scene.words("Hello", at: ..)` is text in the scene (`scene.set_words`), `scene.lines(lines)` keeps
   `Lines`. Lines, rings and areas that lie on hills and keep their width on the window: `plans.Marks` ([build tools](plans.md)). `scene.sketch` holds lines for one turn only: `app.scene.sketch.arrow(from, to)`, `ball`, `box`, `axes`, `path`. Use it to see what your code thinks.
+- A node that nobody changes costs nothing, so 100,000 of them are fine; `tools/bit GAME report` names those that change ([how](drawing.md#now-things-that-rest-cost-nothing)).
 - Rays: `scene.cast(ray)` finds the first node.
 - Mistakes: `scene.trouble("no road to the town")` writes it once on the error output, also when each frame says it.
 

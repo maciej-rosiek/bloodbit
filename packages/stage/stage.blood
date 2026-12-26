@@ -16,7 +16,21 @@ pub struct Thing {
     pub alive: bool = true
     /// The room that the copies take, when it is not the room of the mesh at their places.
     pub room: Option<geo.Aabb> = Option.None
+    /// The version with which some copies came, went or changed their places in the list.
+    pub mixed: u32 = 0
+    /// Who has the copies of the version `whole` or a later one needs only those in `edits`: a version, and a copy that changed with it.
+    pub whole: u32 = 1
+    pub edits: Vec<(u32, u32)> = []
+    /// The room of each `TOGETHER` copies and of all, for this version of the thing and of its mesh.
+    rooms: Vec<geo.Aabb> = []
+    known_room: geo.Aabb = geo.Aabb {}
+    room_version: u32 = 0
+    room_mesh: u32 = 0
 }
+
+const TOGETHER: u64 = 64
+/// For so many versions the thing knows what changed. The card has the copies twice, so it is two versions behind.
+const REMEMBERED: u32 = 4
 
 /// The middle and the half length of a box along one row of a place.
 fn span(n: [f32], at: u64, middle: geo.Vec3, half: geo.Vec3) -> (f32, f32) {
@@ -28,12 +42,17 @@ pub fn Stage.room(me: Stage, thing: u32) -> geo.Aabb {
     let one = me.things[thing.to_u64()]
     if one.room is .Some(room) { return room }
     let mesh = me.meshes[one.mesh.to_u64()]
+    if one.room_version == one.version && one.room_mesh == mesh.version { return one.known_room }
+    room_between(one.instances, mesh, 0, one.instances.len() / INSTANCE)
+}
+
+/// The room of the copies from `first` to before `end`.
+fn room_between(n: [f32], mesh: Mesh, first: u64, end: u64) -> geo.Aabb {
     let middle = mesh.low.add(mesh.high).scale(0.5)
     let half = mesh.high.sub(mesh.low).scale(0.5)
     let low = geo.Vec3.INF
     let high = geo.Vec3.LOWEST
-    let n = one.instances
-    for i in 0..n.len() / INSTANCE {
+    for i in first..end {
         let at = i * INSTANCE
         let x = span(n, at, middle, half)
         let y = span(n, at + 4, middle, half)
@@ -385,6 +404,7 @@ pub fn Stage.thing(mut me: Stage, move thing: Thing) -> u32 {
         let free = me.free_things.pop() ?? 0
         let old = me.things[free.to_u64()]
         thing.version = old.version + 1
+        thing.whole = thing.version
         me.things[free.to_u64()] = move thing
         return free
     }
@@ -446,13 +466,78 @@ pub fn Stage.set_instances(mut me: Stage, thing: u32, move instances: Vec<f32>) 
     let at = thing.to_u64()
     if me.things[at].instances.len() == 0 && instances.len() == 0 { return }
     me.things[at].instances = move instances
+    me.all_copies_changed(thing)
+}
+
+/// Something else than single copies changed.
+fn Stage.all_copies_changed(mut me: Stage, thing: u32) {
+    let at = thing.to_u64()
     me.things[at].version += 1
+    me.things[at].whole = me.things[at].version
+    me.things[at].edits.clear()
+}
+
+/// The copies that changed after the version `before`, each once and in their order, or nothing when all must be taken.
+pub fn Thing.changed_after(thing: Thing, before: u32) -> Option<Vec<u32>> {
+    if before < thing.whole { return .None }
+    let count = thing.instances.len() / INSTANCE
+    let found: Vec<u32> = []
+    for (version, copy) in thing.edits { if version > before && copy.to_u64() < count { found.push(copy) } }
+    found.sort()
+    found.dedup()
+    .Some(found)
+}
+
+/// The numbers of these copies are others now, and the renderer brings only them to the card. `mixed`: copies came, went or changed their places in the list.
+pub fn Stage.copies_changed(mut me: Stage, thing: u32, copies: [u32], mixed: bool) {
+    let at = thing.to_u64()
+    let count = me.things[at].instances.len() / INSTANCE
+    me.all_or_some(thing, copies, count)
+    let version = me.things[at].version
+    if mixed { me.things[at].mixed = version }
+    let mesh = me.meshes[me.things[at].mesh.to_u64()].version
+    let chunks = (count + TOGETHER - 1) / TOGETHER
+    let known = me.things[at].room_mesh == mesh && me.things[at].whole != version
+    let stale: Vec<bool> = Vec.filled(chunks, !known)
+    if known {
+        for one in copies { if one.to_u64() < count { stale[one.to_u64() / TOGETHER] = true } }
+        if mixed && chunks > 0 { stale[chunks - 1] = true }
+        for i in me.things[at].rooms.len()..chunks { stale[i] = true }
+    }
+    let rooms = std.mem.take(mut me.things[at].rooms)
+    rooms.truncate(chunks)
+    let (low, high) = (geo.Vec3.INF, geo.Vec3.LOWEST)
+    for i in 0..chunks {
+        if stale[i] {
+            let room = room_between(me.things[at].instances, me.meshes[me.things[at].mesh.to_u64()], i * TOGETHER, std.num.min((i + 1) * TOGETHER, count))
+            if i < rooms.len() { rooms[i] = room } else { rooms.push(room) }
+        }
+        low = low.min(rooms[i].at)
+        high = high.max(rooms[i].end())
+    }
+    me.things[at].rooms = move rooms
+    me.things[at].known_room = geo.Aabb { at: low, size: high.sub(low) }
+    me.things[at].room_version = version
+    me.things[at].room_mesh = mesh
+}
+
+fn Stage.all_or_some(mut me: Stage, thing: u32, copies: [u32], count: u64) {
+    let at = thing.to_u64()
+    if copies.len() * 2 >= count { me.all_copies_changed(thing); return }
+    me.things[at].version += 1
+    let version = me.things[at].version
+    if version > REMEMBERED && me.things[at].whole < version - REMEMBERED {
+        let oldest = version - REMEMBERED
+        me.things[at].whole = oldest
+        me.things[at].edits.retain({ (one: (u32, u32)) -> bool => one.0 > oldest })
+    }
+    for one in copies { if one.to_u64() < count { me.things[at].edits.push((version, one)) } }
 }
 
 /// Like `set_instances`, and gives the old numbers back, so that their memory is used again.
 pub fn Stage.trade_instances(mut me: Stage, thing: u32, mut instances: Vec<f32>) {
     std.mem.swap(mut me.things[thing.to_u64()].instances, mut instances)
-    me.things[thing.to_u64()].version += 1
+    me.all_copies_changed(thing)
 }
 
 pub fn Stage.set_room(mut me: Stage, thing: u32, room: Option<geo.Aabb>) { me.things[thing.to_u64()].room = room }

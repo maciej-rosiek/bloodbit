@@ -1,0 +1,73 @@
+/// Where the shapes of the scene are, so that a ray or a particle looks at few of them.
+namespace bloodbit
+
+/// It is made at the first question. After that it takes only what changed, and only when somebody asks.
+struct Near {
+    known: bool = false
+    tree: bump.Tree = bump.Tree {}
+    /// For each node its leaf in the tree, `NONE`, or `STRUNG`.
+    leaves: Vec<u32> = []
+    /// Shapes on bones stand where their figure is, so they are not in the tree.
+    strung: Vec<u32> = []
+    strayed: Vec<u32> = []
+    reshaped: Vec<u32> = []
+}
+
+const STRUNG: u32 = 4294967294
+/// A shape that moves less than this, in metres, keeps its box.
+const SLACK: f32 = 0.1
+
+fn Scene.settle(mut me: Scene) {
+    while me.near.leaves.len() < me.entries.len() { me.near.leaves.push(NONE) }
+    if me.near.known {
+        if me.near.reshaped.len() > 0 {
+            for i in 0..me.entries.len() { if me.entries[i].what is .Mesh { geometry, .. } && me.near.reshaped.contains(geometry.index) { me.settle_one(i) } }
+        }
+        for node in std.mem.take(mut me.near.strayed) { me.entries[node.to_u64()].strayed = false; me.settle_all(node.to_u64()) }
+    } else {
+        me.near = Near { known: true, leaves: Vec.filled(me.entries.len(), NONE) }
+        let nodes: Vec<u32> = []
+        let boxes: Vec<(geo.Vec3, geo.Vec3)> = []
+        for i in 0..me.entries.len() {
+            me.entries[i].strayed = false
+            if me.entries[i].strings is .None && me.solid(i) is .Some(geometry) {
+                let room = me.loose_room(i, geometry)
+                nodes.push(i.to_u32())
+                boxes.push((room.at, room.end()))
+            } else { me.settle_one(i) }
+        }
+        me.near.tree = bump.Tree.of(boxes)
+        let leaves = me.near.tree.rename(nodes)
+        for k in 0..nodes.len() { me.near.leaves[nodes[k].to_u64()] = leaves[k] }
+    }
+    me.near.reshaped.clear()
+    let kept: Vec<u32> = []
+    for node in std.mem.take(mut me.near.strung) { if me.near.leaves[node.to_u64()] == STRUNG { kept.push(node) } }
+    me.near.strung = move kept
+}
+
+fn Scene.settle_all(mut me: Scene, i: u64) {
+    me.settle_one(i)
+    for child in me.entries[i].children.clone() { me.settle_all(child.index.to_u64()) }
+}
+
+/// The geometry of a node that shows one.
+fn Scene.solid(me: Scene, i: u64) -> Option<Geometry> {
+    let one = me.entries[i]
+    if one.what is .Mesh { geometry, .. } && one.alive && me.geometry_places.has(geometry.index, geometry.age) && !me.geometries[geometry.index.to_u64()].empty() { .Some(geometry) } else { .None }
+}
+
+fn Scene.loose_room(me: Scene, i: u64, geometry: Geometry) -> geo.Aabb { me.geometries[geometry.index.to_u64()].room().moved(me.shape_place(Node { index: i.to_u32(), age: me.entries[i].age })).grow(SLACK) }
+
+fn Scene.settle_one(mut me: Scene, i: u64) {
+    let leaf = me.near.leaves[i]
+    let shape = me.solid(i)
+    if shape is .Some(geometry) && me.entries[i].strings is .None {
+        let room = me.loose_room(i, geometry)
+        if leaf < STRUNG { me.near.tree.move_(leaf, room.at, room.end(), SLACK) } else { me.near.leaves[i] = me.near.tree.add(room.at, room.end(), i.to_u32()) }
+        return
+    }
+    if leaf < STRUNG { me.near.tree.remove(leaf) }
+    me.near.leaves[i] = if shape is .Some(_) { STRUNG } else { NONE }
+    if me.near.leaves[i] == STRUNG && leaf != STRUNG { me.near.strung.push(i.to_u32()) }
+}

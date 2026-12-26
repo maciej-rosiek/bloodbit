@@ -21,24 +21,35 @@ pub fn Scene.seen(me: Scene, place: geo.Vec3, aspect: f32) -> geo.Vec3 {
 /// The nearest triangle that the line meets, of all meshes that are shown.
 pub fn Scene.cast(mut me: Scene, ray: geo.Ray) -> Option<Hit> {
     let line = geo.Ray { from_: ray.from_, way: ray.way.normalized() }
+    me.settle()
     let best: Option<Hit> = Option.None
-    for i in 0..me.entries.len() {
-        if !me.entries[i].alive { continue }
-        let geometry = if me.entries[i].what is .Mesh { geometry, .. } { geometry } else { continue }
-        if !me.geometry_places.has(geometry.index, geometry.age) { continue }
-        let node = Node { index: i.to_u32(), age: me.entries[i].age }
-        if !me.shown(node) || me.trails_of(node) { continue }
-        let place = me.shape_place(node)
-        if place.basis.determinant() == 0.0 { continue }
-        let near = if best is .Some(hit) { hit.distance } else { std.f32.INFINITY }
-        let at = geometry.index.to_u64()
-        let met = if me.entries[i].strings is .Some(_) { meets_room(me.geometries[at], line.seen_from(place), near) } else { me.meets_mesh(at, line.seen_from(place), near) }
-        if met is .Some(met) {
-            let normal = place.basis.inverse().transposed().apply(met.normal).normalized()
-            best = .Some(Hit { node, at: line.at(met.distance), normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, distance: met.distance })
-        }
-    }
+    for node in me.near.strung.clone() { best = me.nearer(node, line, best) }
+    let tree = std.mem.replace(mut me.near.tree, bump.Tree {})
+    let longest = tree.reach_from(line.from_)
+    tree.along(line.from_, line.way.scale(longest), geo.Vec3.ZERO, { node, share =>
+        best = me.nearer(node, line, best)
+        if best is .Some(hit) { std.f32.min(share, hit.distance / longest * 1.0001 + 0.0001) } else { share }
+    })
+    me.near.tree = move tree
     best
+}
+
+/// The hit on this node, when it is nearer than the best one. Of two at the same distance the first node counts.
+fn Scene.nearer(mut me: Scene, i: u32, line: geo.Ray, best: Option<Hit>) -> Option<Hit> {
+    let one = me.entries[i.to_u64()]
+    if !one.alive { return best }
+    let geometry = if one.what is .Mesh { geometry, .. } { geometry } else { return best }
+    if !me.geometry_places.has(geometry.index, geometry.age) { return best }
+    let node = Node { index: i, age: one.age }
+    if !me.shown(node) || me.trails_of(node) { return best }
+    let place = me.shape_place(node)
+    if place.basis.determinant() == 0.0 { return best }
+    let strung = one.strings is .Some(_)
+    let near = if best is .Some(hit) { if i < hit.node.index { std.f32.from_bits(std.f32.to_bits(hit.distance) + 1) } else { hit.distance } } else { std.f32.INFINITY }
+    let at = geometry.index.to_u64()
+    let met = (if strung { meets_room(me.geometries[at], line.seen_from(place), near) } else { me.meets_mesh(at, line.seen_from(place), near) }) ?? return best
+    let normal = place.basis.inverse().transposed().apply(met.normal).normalized()
+    .Some(Hit { node, at: line.at(met.distance), normal: if normal.dot(line.way) > 0.0 { normal.neg() } else { normal }, distance: met.distance })
 }
 
 @derive(Copy, std.Show) struct Met { distance: f32, normal: geo.Vec3 }
@@ -46,7 +57,7 @@ pub fn Scene.cast(mut me: Scene, ray: geo.Ray) -> Option<Hit> {
 /// The triangles of a skin are only on the graphics card where the bones want them, so the line meets the box round them.
 fn meets_room(mesh: stage.Mesh, ray: geo.Ray, before: f32) -> Option<Met> {
     if mesh.empty() { return .None }
-    let distance = ray.meets_box(geo.Aabb { at: mesh.low, size: mesh.high.sub(mesh.low) }) ?? return .None
+    let distance = ray.meets_box(mesh.room()) ?? return .None
     if distance > before { .None } else { .Some(Met { distance, normal: ray.way.neg() }) }
 }
 
@@ -56,7 +67,7 @@ const MANY_TRIANGLES: u64 = 64
 fn Scene.meets_mesh(mut me: Scene, geometry: u64, ray: geo.Ray, before: f32) -> Option<Met> {
     let count = me.geometries[geometry].full().to_u64() / 3
     if count == 0 { return .None }
-    let room = ray.meets_box(geo.Aabb { at: me.geometries[geometry].low, size: me.geometries[geometry].high.sub(me.geometries[geometry].low) }) ?? return .None
+    let room = ray.meets_box(me.geometries[geometry].room()) ?? return .None
     if room > before { return .None }
     if count < MANY_TRIANGLES {
         let met: Option<Met> = Option.None
@@ -86,7 +97,10 @@ fn Scene.sort(mut me: Scene, geometry: u64) {
     me.sorted[geometry] = bump.Tree.of(boxes)
 }
 
-fn Scene.unsort(mut me: Scene, geometry: u32) { if geometry.to_u64() < me.sorted.len() { me.sorted[geometry.to_u64()] = bump.Tree {} } }
+fn Scene.unsort(mut me: Scene, geometry: u32) {
+    if me.near.known && !me.near.reshaped.contains(geometry) { me.near.reshaped.push(geometry) }
+    if geometry.to_u64() < me.sorted.len() { me.sorted[geometry.to_u64()] = bump.Tree {} }
+}
 
 fn meets_corner(mesh: stage.Mesh, i: u64, ray: geo.Ray, before: f32) -> Option<Met> {
     let a = mesh.place(mesh.indices[i * 3])

@@ -28,7 +28,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   `tools/bit coins hold Right 1 check menus`. Each fault has the steps that show it. `resize 390 844` gives the window another size.
   A fault that is wanted gets a line in `check.txt` beside the game: the part and a name, such as `flicker water`. The test of the check is a game full of
   faults: `tools/bit faulty checks/faulty/test.txt`.
-- When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, and why some
+- When something is slow: `tools/bit GAME report` tells what each part of a frame costs, which names have the triangles and pixels, which nodes changed, and why some
   frames were slow. `without` switches parts off and measures that, `profile` names the functions. Before a change `report as old`, after it
   `report against old`: that tells only differences larger than chance. For true numbers `tools/bit GAME fast report`. Read the lines with
   "careful": the shared computer is often busy. `expect report.draws < 20` is a limit in a test, see `examples/coins/limits.txt`.
@@ -75,6 +75,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - Triangles go clockwise when you look at their front.
 - Nodes with the same shape and the same look are drawn together, also when their colours, places and sizes differ. `scene.box(...)` in a loop is enough.
   The card then draws only the copies that are in the picture, so 50,000 trees are fine (`examples/forest`, `docs/drawing.md`).
+  A node that nobody changes costs the processor nothing: do not call `move_to`, `show` or `paint` in each turn for a thing that stands still (`examples/dominoes`).
 - Memory: what `scene.box`, `scene.add` and the like made goes with its node. What you made with `scene.geometry`, `scene.material` or `scene.texture` stays until
   `scene.free_geometry`, `scene.free_material` or `scene.free_texture`. An old name of a freed thing does nothing. `scene.reshape` changes a shape in place.
 - One frame has up to 64 lights beside the sun, and 24 shadow pictures for them: a point light needs 6, a spot needs 1. The

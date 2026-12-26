@@ -10,7 +10,7 @@ every copy, for the camera and for each shadow picture:
 1. Is it in the picture, or does its shadow fall into the picture?
 2. How fine must it be there? Each copy gets its own level of its mesh.
 
-It writes lists, and each list is one draw whose length the card knows alone. The processor sends nothing for things that stay where they are, but it still goes through all nodes of the scene in each frame ([#88](https://github.com/maciej-rosiek/bloodbit/issues/88)).
+It writes lists, and each list is one draw whose length the card knows alone. The processor does nothing for things that stay where they are (see below).
 The order of the copies stays the same, so the same frame always gives the same picture.
 
 | Scene | | Triangles | Sun shadow | Solid | The sieve itself |
@@ -30,6 +30,26 @@ It works by itself, on Vulkan and in a browser. It needs nothing that MoltenVK d
 
 `app.menu.ui.screen.sieve = false` turns it off, to compare. The number of triangles in `tools/bit GAME report` comes back from the card two frames
 later. A browser does not give it back, so there the number is only that of the things drawn whole.
+
+## Now: things that rest cost nothing
+
+A call such as `move_to`, `turn_to`, `show`, `paint` or `attach` puts its node on a list. The next picture looks only at the nodes on that list and at what they
+carry. A copy that changed sends its own row to the card, and not all copies of its shape. A copy that goes away gives its row to the last one.
+
+| 100,000 boxes, a release build | before | now: the processor | now: the whole frame |
+| --- | --- | --- | --- |
+| nothing moves | 25.5 ms | 0.07 ms | 0.43 ms |
+| one box moves | 25.5 ms | 0.08 ms | 0.41 ms |
+| a group of 500 boxes goes away and a new one comes, in each frame | | 0.41 ms | 0.43 ms |
+| a ray through the scene (`scene.cast`, `app.pick`) | 7.2 ms | 0.003 ms | |
+
+- `tools/bit GAME report` has a line for it: `nodes      649 of 100003 are looked at in a frame, the others rest; these changed: stones[] 100 %`.
+  `expect report.looked_at < 700` is a limit for a test.
+- A call counts as a change also when the value is the same as before. So do not call `move_to` in each turn for a thing that stands still.
+- Rays, `app.pick()` and particles that meet the scene ask a tree of boxes. The first question makes the tree, which takes about 50 ms for 100,000 nodes, so ask once in `start` when a game is that
+  large. Later the tree takes only what changed.
+- Figures with bones that play a clip are looked at in each frame ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)).
+- `examples/dominoes` has 100,000 stones, of which about 650 move.
 
 ## Now: what stands behind something
 

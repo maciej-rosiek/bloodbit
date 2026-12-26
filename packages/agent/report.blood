@@ -41,6 +41,7 @@ fn Run.report<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Li
     }
     me.say(summary(whole))
     me.who(lines, watch)?
+    me.say("nodes      ${rounded(whole.mean("looked at"), 0)} of ${rounded(whole.mean("nodes"), 0)} are looked at in a frame, the others rest${reasons(me.play.app.scene, me.names(), whole.changed)}")
     let start = whole.start
     for line in whole.slow({ turn => "${rounded(me.tape.seconds(start + turn), 2)} s" }) { me.say(line) }
     for line in first_times(first, whole, { turn => "${rounded(me.tape.seconds(start + turn), 2)} s" }) { me.say(line) }
@@ -117,6 +118,9 @@ fn Run.note_frame<G: bloodbit.Game>(me: Run<G>, mut to: Measured, turn: u64, spe
     to.put("draws", turn, renderer.drawn_calls.to_f64())
     to.put("triangles", turn, renderer.drawn_triangles.to_f64())
     to.put("nodes", turn, nodes.to_f64())
+    let (looked_at, reasons) = me.play.app.changes()
+    to.put("looked at", turn, looked_at.to_f64())
+    for one in reasons { let _ = to.changed.put(one, (to.changed.lookup(one) ?? 0) + 1) }
     to.put("shaders", turn, renderer.ready_looks().to_f64())
     to.put("card memory", turn, renderer.device.filled.to_f64() / MEGABYTE)
     to.put("memory", turn, (std.perf.rss_bytes() ?? 0).to_f64() / MEGABYTE)
@@ -186,6 +190,23 @@ fn Run.who<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) ne
     }
     if all > 0.0 { me.say("triangles  ${shares(triangles, all)}") }
     if covered > 0.0 { me.say("pixels     ${shares(pixels, covered)}; the nodes cover each pixel ${rounded(covered / (sight.width * sight.height).to_f64(), 1)} times") }
+}
+
+/// Which names changed, so that a picture looked at them. `changed` counts for each node.
+fn reasons(scene: bloodbit.Scene, names: Names, changed: std.Map<u32, u64>) -> str {
+    let counts: std.Map<str, f64> = std.Map.new()
+    let all = 0.0f64
+    for (node, count) in changed.entries() {
+        let name = names.name(node)
+        let there = node.to_u64() < scene.entries.len() && scene.entries[node.to_u64()].alive
+        let kind = if !there { "removed nodes" } else if name.contains("[") { "${name.split("[")[0]}[]" } else if name.ends_with("$node") { "${name.replace("$node", "")}[]" } else { name }
+        let before = counts.lookup(kind) ?? 0.0
+        let _ = counts.put(kind, before + count.to_f64())
+        all += count.to_f64()
+    }
+    let rows: Vec<(str, f64)> = []
+    for (name, count) in counts.entries() { rows.push((name.clone(), count)) }
+    if all > 0.0 { "; these changed: ${shares(rows, all)}" } else { "" }
 }
 
 fn Run.costs<G: bloodbit.Game>(mut me: Run<G>, lines: host.Lines, watch: Watch) -> (Vec<Cost>, Sight) needs { Machine } fails { gpu.Error } {
