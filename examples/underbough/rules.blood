@@ -14,7 +14,7 @@ fn Underbough.depth(me: Underbough) -> f32 {
 fn Underbough.change(mut me: Underbough, mut app: bloodbit.App, cell: geo.Vec2i, what: u8) {
     let old = me.kept.land.at(cell.x, cell.y)
     me.kept.land.set(cell.x, cell.y, what)
-    if solid(what) { me.kept.land.pour(cell.x, cell.y, 0) }
+    if solid(what) { me.water.pour(cell.x, cell.y, 0.0) } else { me.water.wake(cell.x, cell.y) }
     me.ground.touch(cell.x, cell.y)
     if old == TRUNK && what == AIR { me.fell(mut app, cell) }
     let above = cell.sub(geo.vec2i(0, 1))
@@ -36,7 +36,7 @@ fn Underbough.shatter(mut me: Underbough, mut app: bloodbit.App, cell: geo.Vec2i
 
 /// Sand without a floor becomes a body with weight, until it lies again.
 fn Underbough.loosen(mut me: Underbough, mut app: bloodbit.App, cell: geo.Vec2i) {
-    let body = me.ground.space.add(box_of(11.0, 11.5), middle(cell.x, cell.y), heavy: 9.0, layer: LOOSE, meets: WALLS | LOOSE, upright: true, grip: 0.9)
+    let body = me.ground.space.add(box_of(11.0, 11.5), middle(cell.x, cell.y), heavy: 9.0, layer: LOOSE, meets: WALLS | LOOSE, upright: true, grip: 0.9, floats: 0.5)
     me.loose.sand.push(Sand { body })
     me.change(mut app, cell, AIR)
 }
@@ -65,7 +65,7 @@ fn Underbough.near(me: Underbough, what: u8, reach: i32) -> Option<geo.Vec2i> {
 }
 
 fn Underbough.act(mut me: Underbough, mut app: bloodbit.App) {
-    if app.input.did("jump") { if me.climbs { me.climbs = false; me.hero.throw(geo.vec2(me.hero.speed.x, -170.0)) } else { me.hero.jump(HIGH) } }
+    if app.input.did("jump") { me.hero.jump(if me.hero.climbs { HIGH * 0.66 } else { HIGH }) }
     if !app.input.does("jump") { me.hero.let_go() }
     let down = app.input.way().y < -0.5
     if down { me.hero.drop() }
@@ -134,7 +134,7 @@ fn Underbough.build(mut me: Underbough, mut app: bloodbit.App) {
         if !app.input.did("build") { return }
         let _ = me.kept.bag.take(BLASTCAP, 1)
         let way = me.aim.sub(me.hero.middle()).limit_length(ARM).scale(3.4)
-        me.loose.caps.push(Cap { body: me.ground.space.add(flat.Shape.Ball { radius: 4.0 }, me.hero.middle(), heavy: 1.0, layer: SMALL, meets: WALLS | LOOSE, bounce: 0.4, speed: way, drag: 0.2) })
+        me.loose.caps.push(Cap { body: me.ground.space.add(flat.Shape.Ball { radius: 4.0 }, me.hero.middle(), heavy: 1.0, layer: SMALL, meets: WALLS | LOOSE, bounce: 0.4, speed: way, drag: 0.2, floats: 0.6) })
         return
     }
     if me.aim.distance_to(me.hero.middle()) > ARM { return }
@@ -194,23 +194,20 @@ fn Underbough.move_hero(mut me: Underbough, mut app: bloodbit.App, seconds: f32)
     let way = app.input.way()
     let at = me.hero.middle()
     let cell = square(at)
-    let swims = me.kept.land.under(at)
-    let here = me.kept.land.at(cell.x, cell.y)
-    if here != VINE || me.hero.stands() && way.y <= 0.0 { me.climbs = false } else if std.f32.abs(way.y) > 0.5 && me.hero.speed.y > -100.0 { me.climbs = true }
-    me.hero.gravity = if me.climbs { 0.0 } else if swims { 200.0 } else { 700.0 }
-    me.hero.fall = if swims { 60.0 } else { 320.0 }
-    if me.climbs { me.hero.throw(geo.vec2(me.hero.speed.x * 0.6, -way.y * 60.0)) } else if swims && app.input.does("jump") { me.hero.throw(geo.vec2(me.hero.speed.x, geo.move_toward(me.hero.speed.y, -90.0, 700.0 * seconds))) }
+    me.hero.climb(me.kept.land.at(cell.x, cell.y) == VINE, way.y)
+    me.hero.swim(me.water, if app.input.does("jump") { 1.0 } else if way.y < -0.5 { -1.0 } else { 0.0 })
+    let swims = me.hero.swims
     let fell = me.hero.speed.y
-    me.hero.run(me.ground.space, way.x * (if swims { RUN * 0.6 } else if me.climbs { RUN * 0.5 } else { RUN }), seconds)
+    me.hero.run(me.ground.space, way.x * RUN, seconds)
     me.hero.lean(mut me.ground.space, 3.0, seconds)
     if me.hero.jumped { app.play(me.sounds.hop, volume: 0.6) }
     if way.x != 0.0 { me.left = way.x < 0.0 }
     me.strides += std.f32.abs(me.hero.speed.x) * seconds
     let foot = square(me.hero.at.sub(geo.vec2(0.0, 2.0)))
     if fell > 60.0 && me.kept.land.at(foot.x, foot.y) == SPRINGCAP { me.hero.throw(geo.vec2(me.hero.speed.x, -330.0)); app.play(me.sounds.hop, pitch: 0.6); me.dust.burst(mut app.chance, me.hero.at, count: 10, colour: 0xe56b8f) }
-    if !swims && me.kept.land.under(me.hero.at) && fell > 120.0 { app.play(me.sounds.splash); me.dust.burst(mut app.chance, me.hero.at, count: 12, speed: 80.0, colour: 0x7fd1e8, way: geo.vec2(0.0, -60.0)) }
+    if !swims && me.water.under(me.hero.at) && fell > 120.0 { app.play(me.sounds.splash); me.dust.burst(mut app.chance, me.hero.at, count: 12, speed: 80.0, colour: 0x7fd1e8, way: geo.vec2(0.0, -60.0)) }
     let head = me.hero.at.sub(geo.vec2(0.0, me.hero.size.y - 3.0))
-    me.breath = geo.clamp(me.breath + (if me.kept.land.under(head) { -seconds / 12.0 } else { seconds }), 0.0, 1.0)
+    me.breath = geo.clamp(me.breath + (if me.water.under(head) { -seconds / 12.0 } else { seconds }), 0.0, 1.0)
     if me.breath <= 0.0 { let at = me.hero.at; me.wound(mut app, 1, at) }
 }
 
@@ -226,9 +223,10 @@ fn Underbough.step(mut me: Underbough, mut app: bloodbit.App, seconds: f32) {
     me.move_hero(mut app, seconds)
     me.move_loose(mut app, seconds)
     me.move_beasts(mut app, seconds)
+    me.water.carry(mut me.ground.space, seconds)
     me.ground.space.step(seconds)
     let here = square(me.hero.at)
-    if me.count % 4 == 0 { me.kept.land.flow(geo.vec2i(std.num.max(here.x - 40, 2), std.num.max(here.y - 26, 0)), geo.vec2i(std.num.min(here.x + 40, WIDE - 2), std.num.min(here.y + 26, DEEP - 3)), me.count / 4) }
+    if me.count % 2 == 0 { let land = me.kept.land; me.water.flow(seconds * 2.0, { x, y => land.stops(x, y) }) }
     if me.count % 30 == 0 { me.live(mut app, here) }
     me.air.corner = me.screen.look.sub(geo.vec2(20.0, 20.0))
     me.air.size = geo.vec2(me.screen.width.to_f32() + 40.0, me.screen.height.to_f32() + 40.0)
@@ -242,7 +240,7 @@ fn Underbough.live(mut me: Underbough, mut app: bloodbit.App, here: geo.Vec2i) {
         match me.kept.land.at(x, y) {
             22 => if app.chance.single() < 0.3 { me.change(mut app, geo.vec2i(x, y), BUSH) }
             28 => if app.chance.single() < 0.3 && (x - here.x).abs() > 1 { me.kept.land.tree(x, y, mut app.chance) }
-            1 => if me.kept.land.at(x, y - 1) == AIR && y <= me.kept.land.top(x) + 1 && me.kept.land.wet(x, y - 1) == 0 { me.change(mut app, geo.vec2i(x, y), MOSS) }
+            1 => if me.kept.land.at(x, y - 1) == AIR && y <= me.kept.land.top(x) + 1 && me.water.share(x, y - 1) == 0.0 { me.change(mut app, geo.vec2i(x, y), MOSS) }
             2 => if solid(me.kept.land.at(x, y - 1)) { me.change(mut app, geo.vec2i(x, y), LOAM) }
             _ => {}
         }
@@ -255,7 +253,6 @@ fn Underbough.move_loose(mut me: Underbough, mut app: bloodbit.App, seconds: f32
     for i in 0..me.loose.drops.len() {
         me.loose.drops[i].age += seconds
         let one = me.loose.drops[i].body
-        lift(mut me.ground.space, me.kept.land, one, 0.3, seconds)
         let off = hero.sub(me.ground.space.at(one))
         if me.loose.drops[i].age < 0.35 || off.length() > 34.0 { continue }
         me.ground.space.set_speed(one, off.normalized().scale(150.0), 0.0)
@@ -270,7 +267,6 @@ fn Underbough.move_loose(mut me: Underbough, mut app: bloodbit.App, seconds: f32
     me.loose.drops.retain { one => one.what != AIR }
     me.rest_sand(mut app, seconds)
     me.rest_logs(mut app, seconds)
-    for i in 0..me.loose.wagons.len() { lift(mut me.ground.space, me.kept.land, me.loose.wagons[i].car, 8.4, seconds) }
     let bangs: Vec<geo.Vec2> = []
     for i in 0..me.loose.caps.len() { me.loose.caps[i].left -= seconds; if me.loose.caps[i].left <= 0.0 { bangs.push(me.ground.space.at(me.loose.caps[i].body)); me.ground.space.remove(me.loose.caps[i].body) } }
     me.loose.caps.retain { one => one.left > 0.0 }
@@ -300,7 +296,6 @@ fn Underbough.rest_logs(mut me: Underbough, mut app: bloodbit.App, seconds: f32)
     for i in 0..me.loose.logs.len() {
         me.loose.logs[i].age += seconds
         let one = me.loose.logs[i].body
-        lift(mut me.ground.space, me.kept.land, one, me.loose.logs[i].long.to_f32() * 4.0, seconds)
         if me.loose.logs[i].age < 3.2 { continue }
         let long = me.loose.logs[i].long
         for k in 0..long {
@@ -344,7 +339,7 @@ fn Underbough.spawn(mut me: Underbough, mut app: bloodbit.App, here: geo.Vec2i) 
     let x = here.x + side * (me.screen.width / 24 + 2 + app.chance.below(10))
     let y = here.y + app.chance.within(-12, 13)
     while y < DEEP && !me.kept.land.stops(x, y + 1) { y += 1 }
-    if !inside(x, y) || me.kept.land.stops(x, y) || me.kept.land.wet(x, y) > 0 { return }
+    if !inside(x, y) || me.kept.land.stops(x, y) || me.water.share(x, y) > 0.0 { return }
     let deep = y - me.kept.land.top(x)
     let at = middle(x, y)
     for lamp in me.lamps { if lamp.distance_to(at) < 90.0 { return } }

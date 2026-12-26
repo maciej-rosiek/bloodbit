@@ -4,14 +4,13 @@ namespace underbough
 /// Wick on a flat floor of slate with much air above, far from all beasts.
 fn clear(mut me: Underbough) {
     let home = me.kept.land.home
-    for y in home.y - 24..home.y + 8 { for x in home.x - 30..home.x + 30 { me.kept.land.set(x, y, if y > home.y { SLATE } else { AIR }); me.kept.land.pour(x, y, 0); me.ground.touch(x, y) } }
+    for y in home.y - 24..home.y + 8 { for x in home.x - 30..home.x + 30 { me.kept.land.set(x, y, if y > home.y { SLATE } else { AIR }); me.water.pour(x, y, 0.0); me.ground.touch(x, y) } }
     me.beasts.clear()
     me.ground.settle(me.kept.land)
     me.hero.at = feet(home)
     me.hero.speed = geo.Vec2.ZERO
 }
 
-fn water_of(land: Land) -> u64 { let sum: u64 = 0; for much in land.water { sum += much.to_u64() }; sum }
 
 /// One turn in which the mouse is on a square and a button is down.
 fn uses(mut trial: bloodbit.Trial<Underbough>, cell: geo.Vec2i, seconds: f64, button: u32) needs { engine.Os } {
@@ -35,12 +34,24 @@ test "the same seed gives the same land, with three pods and a hearth" {
     for seed in 1u32..9 { let land = grow(seed); assert [what for what in land.cells if what == POD].len() == 3 && land.at(land.home.x, land.home.y) == HEARTH }
 }
 
-test "water falls and spreads, and none of it is lost" {
-    let land = grow(5)
-    let before = water_of(land)
-    for beat in 0u32..200 { land.flow(geo.vec2i(2, 0), geo.vec2i(WIDE - 2, DEEP - 3), beat) }
-    assert water_of(land) == before
-    for x in 2..WIDE - 2 { for y in 0..DEEP - 3 { if land.stops(x, y) { assert land.wet(x, y) == 0 } } }
+test "a pit beside the pond fills up, and the pond becomes lower" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Underbough>()
+        clear(mut trial.game)
+        let home = trial.game.kept.land.home
+        for x in home.x + 8..home.x + 16 { for y in home.y + 1..home.y + 4 { trial.game.change(mut trial.app, geo.vec2i(x, y), AIR); trial.game.water.pour(x, y, 1.0) } }
+        for x in home.x + 18..home.x + 22 { for y in home.y + 1..home.y + 4 { trial.game.change(mut trial.app, geo.vec2i(x, y), AIR) } }
+        trial.wait(4.0)
+        assert trial.game.water.share(home.x + 20, home.y + 3) == 0.0 && trial.game.water.share(home.x + 10, home.y + 1) > 0.5
+        for x in home.x + 16..home.x + 18 { trial.game.change(mut trial.app, geo.vec2i(x, home.y + 3), AIR) }
+        trial.wait(14.0)
+        assert trial.game.water.share(home.x + 20, home.y + 3) > 0.95 && trial.game.water.share(home.x + 10, home.y + 1) < 0.2
+        let (one, other) = (trial.game.water.depth(middle(home.x + 10, home.y + 3)), trial.game.water.depth(middle(home.x + 20, home.y + 3)))
+        assert std.f32.abs(one - other) < 2.0
+        trial.game.save(mut trial.app)
+        let kept = trial.app.saved<Kept>("land") ?? new_kept(1)
+        assert kept.land.wet(home.x + 20, home.y + 3) == FULL
+    }
 }
 
 test "the bag makes things only from what it has, and some only at a bench" {

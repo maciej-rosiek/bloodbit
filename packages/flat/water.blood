@@ -1,0 +1,193 @@
+/// Water in the squares of a map: it falls, comes to one level, rises again in a shaft that is joined to it, and carries what floats.
+namespace flat
+
+/// What a full square holds. Below others it holds a little more, and this pressure lets water rise.
+const FULL: i32 = 65536
+const PRESSURE: i32 = 2048
+/// Less than this lies still and does not spread.
+const FILM: i32 = 3072
+const FLOW: i32 = 16
+
+pub struct Water {
+    pub across: i32 = 0
+    pub down: i32 = 0
+    /// How wide a square is.
+    pub size: f32 = 16.0
+    much: Vec<i32> = []
+    /// What goes to the right and down from each square in one turn.
+    right: Vec<i32> = []
+    below: Vec<i32> = []
+    /// The parts of the map where something moves. The others cost nothing.
+    awake: Vec<bool> = []
+    beat: u32 = 0
+    pace: f32 = 0.0
+}
+
+impl std.Show for Water { fn show(water: Water, mut s: str) { s.push("${water.across} x ${water.down} squares") } }
+
+/// A map without water yet.
+pub fn water(across: i32, down: i32, size: f32) -> Water {
+    let count = (across * down).to_u64()
+    let parts = ((across + FLOW - 1) / FLOW * ((down + FLOW - 1) / FLOW)).to_u64()
+    Water { across, down, size, much: Vec.filled(count, 0i32), right: Vec.filled(count, 0i32), below: Vec.filled(count, 0i32), awake: Vec.filled(parts, false) }
+}
+
+/// Water from numbers, row after row, as `Water.numbers` gives them. `full` is the number of a full square.
+pub fn water_of(numbers: [u8], across: i32, size: f32, full: u8 = 8) -> Water {
+    let wide = more_of(across, 1)
+    let me = water(wide, numbers.len().to_i32() / wide, size)
+    for i in 0..me.much.len() {
+        let much = numbers[i].to_i32() * FULL / full.to_i32()
+        let above = if i >= wide.to_u64() { me.much[i - wide.to_u64()] } else { 0 }
+        me.much[i] = if much >= FULL && above >= FULL { above + PRESSURE } else if much >= FULL && above > 0 { much + above * PRESSURE / FULL } else { much }
+    }
+    for i in 0..me.awake.len() { me.awake[i] = true }
+    me
+}
+
+/// How much each square holds, to save it: 0 to `full`.
+pub fn Water.numbers(me: Water, full: u8 = 8) -> Vec<u8> { [less_of((one * full.to_i32() + FULL / 2) / FULL, full.to_i32()).to_u8() for one in me.much] }
+
+fn Water.index(me: Water, x: i32, y: i32) -> u64 { (y * me.across + x).to_u64() }
+fn Water.holds(me: Water, x: i32, y: i32) -> i32 { if x >= 0 && y >= 0 && x < me.across && y < me.down { me.much[me.index(x, y)] } else { 0 } }
+
+/// How full a square is, from 0 to 1.
+pub fn Water.share(me: Water, x: i32, y: i32) -> f32 { less(me.holds(x, y).to_f32() / FULL.to_f32(), 1.0) }
+
+/// Fills a square, or takes the water out of it.
+pub fn Water.pour(mut me: Water, x: i32, y: i32, share: f32) {
+    if x < 0 || y < 0 || x >= me.across || y >= me.down { return }
+    let at = me.index(x, y)
+    me.much[at] = (geo.clamp(share, 0.0, 1.0) * FULL.to_f32()).to_i32()
+    me.wake(x, y)
+}
+
+/// Tells the water that a wall came or went here.
+pub fn Water.wake(mut me: Water, x: i32, y: i32) {
+    let wide = (me.across + FLOW - 1) / FLOW
+    for j in more_of(y - 1, 0) / FLOW..=less_of(y + 1, me.down - 1) / FLOW { for i in more_of(x - 1, 0) / FLOW..=less_of(x + 1, me.across - 1) / FLOW { me.awake[(j * wide + i).to_u64()] = true } }
+}
+
+/// What the lower one of two squares holds when both have so much together.
+fn lower_of(sum: i32) -> i32 { if sum <= FULL { sum } else if sum < 2 * FULL + PRESSURE { FULL + (sum - FULL) * PRESSURE / (FULL + PRESSURE) } else { (sum + PRESSURE) / 2 } }
+
+/// One turn of the water; 30 in a second look right. `stops` says where a wall is. None is made and none is lost.
+pub fn Water.flow(mut me: Water, seconds: f32, stops: |i32, i32| -> bool) {
+    if seconds <= 0.0 || me.across == 0 { return }
+    me.pace = 1.0 / seconds
+    me.beat += 1
+    let awake = me.awake.clone()
+    let wide = (me.across + FLOW - 1) / FLOW
+    for i in 0..awake.len() { me.awake[i] = false }
+    for row in 0..me.down {
+        let y = me.down - 1 - row
+        for step in 0..wide {
+            let part = if me.beat % 2 == 0 { step } else { wide - 1 - step }
+            if !awake[(y / FLOW * wide + part).to_u64()] { continue }
+            let (first, end) = (part * FLOW, less_of(part * FLOW + FLOW, me.across))
+            for k in first..end {
+                let x = if me.beat % 2 == 0 { k } else { first + end - 1 - k }
+                if me.holds(x, y) == 0 && me.holds(x + 1, y) == 0 && me.holds(x, y + 1) <= FULL && me.right[me.index(x, y)] == 0 && me.below[me.index(x, y)] == 0 { continue }
+                let wall = stops(x, y)
+                me.fall(x, y, !wall && y + 1 < me.down && !stops(x, y + 1))
+                let open = !wall && x + 1 < me.across && !stops(x + 1, y)
+                me.level(x, y, open, open && y + 1 < me.down && !stops(x, y + 1), open && y + 1 < me.down && !stops(x + 1, y + 1))
+            }
+        }
+    }
+}
+
+/// Between a square and the one below: down by its weight, or up by the pressure.
+fn Water.fall(mut me: Water, x: i32, y: i32, open: bool) {
+    let at = me.index(x, y)
+    if !open { me.below[at] = 0; return }
+    let under = at + me.across.to_u64()
+    let moved = lower_of(me.much[at] + me.much[under]) - me.much[under]
+    me.below[at] = moved
+    if moved == 0 { return }
+    me.much[at] -= moved
+    me.much[under] += moved
+    me.wake(x, y)
+    me.wake(x, y + 1)
+}
+
+/// Between a square and the one to its right. The stream keeps some of its speed: with more it would surge, with less a lake would need minutes to come to one level.
+fn Water.level(mut me: Water, x: i32, y: i32, open: bool, drops: bool, drops_there: bool) {
+    let at = me.index(x, y)
+    if !open { me.right[at] = 0; return }
+    let (here, there) = (me.much[at], me.much[at + 1])
+    let was = me.right[at]
+    let run = was * 3 / 4 + (here - there) / 4
+    if run > 0 && here < FILM && there < FILM { run = if drops_there && !drops { here } else { 0 } }
+    if run < 0 && here < FILM && there < FILM { run = if drops && !drops_there { -there } else { 0 } }
+    run = if run > 0 { less_of(run, (here + 1) / 2) } else { more_of(run, -(there + 1) / 2) }
+    me.right[at] = run
+    if run == 0 && was == 0 { return }
+    me.much[at] = here - run
+    me.much[at + 1] = there + run
+    me.wake(x, y)
+    me.wake(x + 1, y)
+}
+
+fn Water.square(me: Water, at: geo.Vec2) -> (i32, i32) { (geo.floor_whole(at.x / me.size), geo.floor_whole(at.y / me.size)) }
+
+/// How far a place is below the surface. Less than 0 is above it, and minus infinity where no water is.
+pub fn Water.depth(me: Water, at: geo.Vec2) -> f32 {
+    let (x, y) = me.square(at)
+    if me.holds(x, y) == 0 { y += 1; if me.holds(x, y) == 0 { return std.f32.NEG_INFINITY } }
+    while me.holds(x, y - 1) >= FILM { y -= 1 }
+    at.y - (y.to_f32() + 1.0 - me.share(x, y)) * me.size
+}
+
+pub fn Water.under(me: Water, at: geo.Vec2) -> bool { me.depth(at) > 0.0 }
+
+/// How fast the water goes here, in units a second.
+pub fn Water.current(me: Water, at: geo.Vec2) -> geo.Vec2 {
+    let (x, y) = me.square(at)
+    let much = me.holds(x, y)
+    if much < FILM { return geo.Vec2.ZERO }
+    let here = me.index(x, y)
+    let side = me.right[here] + (if x > 0 { me.right[here - 1] } else { 0 })
+    let down = me.below[here] + (if y > 0 { me.below[here - me.across.to_u64()] } else { 0 })
+    geo.vec2(side.to_f32(), down.to_f32()).scale(0.5 / much.to_f32() * me.size * me.pace)
+}
+
+/// Lifts all bodies that are in the water, turns them until they float well, and takes them along. Each says with `floats` how strongly. Before `Space.step`.
+pub fn Water.carry(me: Water, mut space: Space, seconds: f32) {
+    if me.across == 0 { return }
+    let wide = (me.across + FLOW - 1) / FLOW
+    for i in 1..more_of(space.movers.len().to_i32(), 1).to_u64() {
+        let mover = space.movers[i]
+        if mover.light == 0.0 { continue }
+        let held = space.held[mover.held.to_u64()]
+        let lift = held.kept.floats
+        if lift <= 0.0 { continue }
+        if mover.asleep {
+            let (x, y) = me.square(mover.middle)
+            if x < 0 || y < 0 || x >= me.across || y >= me.down || !me.awake[(y / FLOW * wide + x / FLOW).to_u64()] { continue }
+            space.wake(i)
+        }
+        let count = held.core.count
+        let reach = more(held.core.round, mover.thin * 0.5)
+        let part = 1.0 / count.to_f32()
+        let motion = mover.motion
+        let wet: f32 = 0.0
+        let rise = geo.Vec2.ZERO
+        for k in 0..count {
+            let place = held.core.points[k].lerp(mover.middle, if count > 2 { 0.5 } else { 0.0 })
+            let share = geo.clamp(0.5 + me.depth(place) / (reach * 2.0), 0.0, 1.0)
+            if share == 0.0 { continue }
+            wet += share * part
+            let arm = place.sub(mover.middle)
+            let drag = me.current(place).sub(mover.motion.speed.add(spun(mover.motion.spin, arm))).scale(1.0 - std.f32.exp(-2.5 * share * seconds))
+            let up = space.gravity.scale(-held.kept.falls * lift * share * part)
+            rise = rise.add(up)
+            motion.speed = motion.speed.add(drag.scale(part))
+            motion.spin += mover.ease / mover.light * arm.cross(up.scale(seconds).add(drag.scale(part)))
+        }
+        if wet == 0.0 { continue }
+        motion.spin *= std.f32.exp(-2.0 * wet * seconds)
+        space.movers[i].motion = motion
+        space.movers[i].lift = rise
+    }
+}

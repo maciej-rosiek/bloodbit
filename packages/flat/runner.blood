@@ -20,6 +20,9 @@ namespace flat
     /// A jump counts this long after the edge, and this long before the feet are down.
     pub late: f32 = 0.09
     pub early: f32 = 0.1
+    /// The speed of its strokes in water, and on a ladder.
+    pub stroke: f32 = 90.0
+    pub ladder: f32 = 60.0
     pub layers: u32 = ALL
     /// Its own body in the space, which does not stop it.
     pub but: Body = Body.NONE
@@ -31,6 +34,13 @@ namespace flat
     /// True in the turn in which it begins to jump, and in which it lands.
     pub jumped: bool = false
     pub landed: bool = false
+    /// Its middle is under water, or it holds on to a ladder.
+    pub swims: bool = false
+    pub climbs: bool = false
+    stream: geo.Vec2 = geo.Vec2.ZERO
+    /// The surface is near enough to jump out of the water.
+    leaps: bool = false
+    up: f32 = 0.0
     /// It jumps, and nobody let the button go yet.
     rises: bool = false
     wished: f32 = 1e9
@@ -53,7 +63,22 @@ pub fn Runner.let_go(mut me: Runner) { if me.rises && me.speed.y < 0.0 { me.spee
 pub fn Runner.drop(mut me: Runner) { me.dropping = 0.15 }
 
 /// Throws the runner, for example from a spring or a hit.
-pub fn Runner.throw(mut me: Runner, speed: geo.Vec2) { me.speed = speed; me.rises = false; me.ground = Body.NONE; me.away = 1e9 }
+pub fn Runner.throw(mut me: Runner, speed: geo.Vec2) { me.speed = speed; me.rises = false; me.climbs = false; me.ground = Body.NONE; me.away = 1e9 }
+
+/// Looks for water, in each turn before `run`. `up` is what the player wants there: 1 to the surface, -1 to the bottom.
+pub fn Runner.swim(mut me: Runner, water: Water, up: f32) {
+    let deep = water.depth(me.middle())
+    me.swims = deep > 0.0 && !me.climbs
+    me.leaps = me.swims && deep < me.size.y * 0.5
+    me.stream = if me.swims { water.current(me.middle()) } else { geo.Vec2.ZERO }
+    if me.swims { me.up = up }
+}
+
+/// A ladder, a vine or a rope, in each turn before `run`: `here` says whether one is at its middle. It takes hold when `up` is not 0, and lets go at the end, on the ground and with a jump.
+pub fn Runner.climb(mut me: Runner, here: bool, up: f32) {
+    if !here || me.stands() && up <= 0.0 { me.climbs = false } else if std.f32.abs(up) > 0.5 && me.speed.y > -100.0 { me.climbs = true; me.swims = false }
+    if me.climbs { me.up = up; me.ground = Body.NONE }
+}
 
 /// One time step. `wish` is the speed that the player wants, less than 0 to the left. Call `Space.carry` for moving floors before it and `Space.step` after it.
 pub fn Runner.run(mut me: Runner, space: Space, wish: f32, seconds: f32) {
@@ -66,12 +91,17 @@ pub fn Runner.run(mut me: Runner, space: Space, wish: f32, seconds: f32) {
     let place = me.middle()
     if me.stands() { place = me.go(space, place, space.speed_at(me.ground, me.at).scale(seconds)).0 }
     place = me.pushed_out(space, place)
-    me.speed.x = geo.move_toward(me.speed.x, wish, (if me.stands() { me.hurry } else { me.drift }) * seconds)
+    if me.climbs || me.leaps { me.away = 0.0 }
+    if me.swims && me.up > 0.0 { me.ground = Body.NONE }
+    let goal = if me.swims { wish * 0.6 + me.stream.x } else if me.climbs { wish * 0.5 } else { wish }
+    me.speed.x = geo.move_toward(me.speed.x, goal, (if me.stands() { me.hurry } else { me.drift }) * seconds)
     if me.wished <= me.early && me.away <= me.late {
         me.speed.y = -std.f32.sqrt(2.0 * me.gravity * me.high)
         me.wished = 1e9
         me.away = 1e9
         me.ground = Body.NONE
+        me.climbs = false
+        me.leaps = false
         me.jumped = true
         me.rises = true
     }
@@ -90,13 +120,21 @@ pub fn Runner.run(mut me: Runner, space: Space, wish: f32, seconds: f32) {
             if std.f32.abs(over.x - raised.x) > SKIN && met is .Some(_) { place = down } else { me.wall = geo.sign(way); me.speed.x = 0.0 }
         }
     } else {
-        me.speed.y = less(me.speed.y + me.gravity * seconds, me.fall)
+        me.sink(seconds)
         let (there, met) = me.go(space, place, geo.vec2(way, 0.0))
         place = there
         if met is .Some(hit) && !me.easy(hit.normal) { me.wall = geo.sign(way); me.speed.x = 0.0 }
     }
     me.settle(space, mut place, stood, seconds)
     me.at = geo.vec2(place.x, place.y + me.size.y * 0.5)
+}
+
+/// The speed up and down without ground below the feet.
+fn Runner.sink(mut me: Runner, seconds: f32) {
+    if me.climbs { me.speed.y = -me.up * me.ladder; return }
+    if !me.swims || me.jumped { me.speed.y = less(me.speed.y + me.gravity * seconds, me.fall); return }
+    let goal = if me.up == 0.0 { me.fall * 0.19 } else { -me.up * me.stroke }
+    me.speed.y = geo.move_toward(me.speed.y, goal + me.stream.y, (if me.up == 0.0 && me.speed.y < goal { me.gravity * 0.28 } else { me.gravity }) * seconds)
 }
 
 /// Lets its weight count: it presses on what it stands on, and pushes what stands in its way. Between `run` and `Space.step`.

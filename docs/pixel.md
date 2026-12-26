@@ -157,6 +157,24 @@ for one in land.bodies(low, high) { screen.wall(space.outline(one)) }     // tho
 `examples/underbough` stands on one. Its hills are soft because a step of moss gets the number of a slope, and a pit that somebody digs stays square.
 The word `yard` in its menu opens a small land with all things in it, a full bag, and T for a fast day.
 
+## Water
+
+```blood
+let water = flat.water(320, 112, 12.0)                                    // squares like those of the map; flat.water_of(numbers, 320, 12.0) from a saved map, 8 is full
+water.pour(x, y, 1.0)                                                     // fills a square, 0.0 empties it
+water.wake(x, y)                                                          // a wall came or went here
+water.flow(1.0 / 30.0, { x, y => map.number(x, y) != 0 })                 // 30 times a second; the closure says where the walls are
+water.carry(mut space, seconds)                                           // before `space.step`: lifts and turns all bodies in it, and takes them along
+water.share(x, y); water.depth(at); water.under(at); water.current(at)    // to paint it, and to ask
+water.numbers()                                                           // to save it
+```
+
+- It falls, comes to one level, and rises again in a shaft that is joined to it. None is made and none is lost, only a film thinner than a twentieth of a square lies still: do not paint that.
+- `floats` of a body says how strongly it is lifted: 1.5 at first, less than 1 sinks, 0 ignores the water.
+- Parts at rest cost nothing: a map of 320 x 112 takes 0.2 ms for a turn when half of it moves, and 0.002 ms when it lies still.
+
+`examples/underbough` has all of it: break the wall of the basin in the `yard`.
+
 ## Pictures from files
 
 ```blood
@@ -176,6 +194,14 @@ if !app.input.does("jump") { hero.let_go() }                              // a s
 hero.run(space, wish, seconds)                                            // `wish` in pixels a second
 hero.lean(mut space, 40.0, seconds)                                       // presses on bridges and pushes crates, before `space.step`
 hero.stands(); hero.landed; hero.wall; hero.ground; hero.drop(); hero.throw(speed)
+```
+
+In each turn before `run`, when the game has them:
+
+```blood
+hero.climb(map_has_a_ladder_at(hero.middle()), app.input.way().y)         // takes hold with up or down, lets go at the end, on the ground and with a jump
+hero.swim(water, if app.input.does("jump") { 1.0 } else { 0.0 })          // 1 up, -1 down; `jump` leaps out near the surface
+hero.climbs; hero.swims                                                   // also Runner { stroke: 90.0, ladder: 60.0 }, how fast it does so
 ```
 
 It climbs small steps, runs up slopes with an even speed, goes along with lifts and belts, and jumps through platforms with `one_way`.

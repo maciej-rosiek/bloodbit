@@ -1,0 +1,136 @@
+namespace flat
+
+fn wall_in(lines: [str], x: i32, y: i32) -> bool { x < 0 || y < 0 || y >= lines.len().to_i32() || x >= lines[0].len().to_i32() || lines[y.to_u64()][x.to_u64()..x.to_u64() + 1] == "#" }
+
+/// `w` is full of water.
+fn pond(lines: [str]) -> Water {
+    let me = water(lines[0].len().to_i32(), lines.len().to_i32(), 16.0)
+    for y in 0..me.down { for x in 0..me.across { if lines[y.to_u64()][x.to_u64()..x.to_u64() + 1] == "w" { me.pour(x, y, 1.0) } } }
+    me
+}
+
+fn run_on(mut me: Water, lines: [str], turns: i32) { for _ in 0..turns { me.flow(1.0 / 30.0, { x, y => wall_in(lines, x, y) }) } }
+fn all_of(me: Water) -> i32 { let sum: i32 = 0; for one in me.much { sum += one }; sum }
+fn rests(me: Water) -> bool { !me.awake.contains(true) }
+
+test "water in joined shafts comes to one level, rests, and none is lost" {
+    let lines = [
+        "############"
+        "#ww#.......#"
+        "#ww#.......#"
+        "#ww#.#####.#"
+        "#ww#.#...#.#"
+        "#ww#.#...#.#"
+        "#ww........#"
+        "############"
+    ]
+    let me = pond(lines)
+    let before = all_of(me)
+    run_on(mut me, lines, 900)
+    assert all_of(me) == before
+    let levels: Vec<f32> = [me.depth(v(24.0, 104.0)), me.depth(v(72.0, 104.0)), me.depth(v(168.0, 104.0))]
+    for one in levels { assert near_by(one, levels[0], 1.0) && near_by(one, 12.5, 0.5) }
+    run_on(mut me, lines, 900)
+    assert rests(me) && me.current(v(72.0, 104.0)) == geo.Vec2.ZERO
+}
+
+test "a wide lake that breaks out runs down, and sleeps at last" {
+    let lines: Vec<str> = []
+    for y in 0..30 { let line = ""; for x in 0..60 { line.push(if x == 0 || x == 59 || y == 29 || y == 14 && x < 30 { "#" } else if y > 8 && y < 14 && x < 25 { "w" } else { "." }) }; lines.push(line) }
+    let me = pond(lines)
+    let before = all_of(me)
+    run_on(mut me, lines, 20)
+    assert me.current(v(400.0, 216.0)).x > 20.0
+    run_on(mut me, lines, 2500)
+    assert all_of(me) == before && rests(me)
+    let (low, high) = (1e9f32, 0.0f32)
+    for x in 1..59 { let deep = me.depth(v(x.to_f32() * 16.0 + 8.0, 460.0)); low = less(low, deep); high = more(high, deep) }
+    assert high - low < 1.0 && low > 10.0
+}
+
+test "saved water is the same water" {
+    let lines = ["#....#", "#wwww#", "#wwww#", "#wwww#", "######"]
+    let me = pond(lines)
+    run_on(mut me, lines, 400)
+    let other = water_of(me.numbers(), me.across, 16.0)
+    assert other.numbers() == me.numbers()
+    run_on(mut other, lines, 400)
+    assert near_by(other.depth(v(40.0, 60.0)), me.depth(v(40.0, 60.0)), 1.0)
+}
+
+fn lake() -> (Space, Water) {
+    let space = Space {}
+    space.add(.Box { size: v(400.0, 20.0) }, v(160.0, 170.0))
+    let numbers: Vec<u8> = Vec.filled(200, 0u8)
+    for i in 80u64..200 { numbers[i] = 8 }
+    let me = water_of(numbers, 20, 16.0)
+    for _ in 0..3 { me.flow(1.0 / 30.0, { _x, _y => false }) }
+    (space, me)
+}
+
+test "light bodies float and rest, a stone sinks, and a log lies down" {
+    let (space, me) = lake()
+    let ball = space.add(.Ball { radius: 5.0 }, v(60.0, 140.0), heavy: 2.0)
+    let stone = space.add(.Ball { radius: 5.0 }, v(120.0, 40.0), heavy: 2.0, floats: 0.6)
+    let log = space.add(.Box { size: v(8.0, 48.0) }, v(220.0, 60.0), heavy: 10.0, spin: 0.2)
+    for _ in 0..1200 { me.carry(mut space, TICK); space.step(TICK) }
+    assert near_by(space.at(ball).y, 64.0, 5.0) && near_by(space.at(log).y, 65.0, 5.0) && space.at(stone).y > 150.0
+    assert std.f32.abs(geo.sin(space.turn(log))) > 0.95
+    assert space.asleep(ball) && space.asleep(log)
+    for y in 4i32..10 { for x in 0i32..20 { me.pour(x, y, 0.0) } }
+    for _ in 0..200 { me.carry(mut space, TICK); space.step(TICK) }
+    assert space.at(ball).y > 150.0
+}
+
+test "a stream takes a body along" {
+    let space = Space {}
+    space.add(.Box { size: v(2000.0, 20.0) }, v(500.0, 170.0))
+    let me = water(60, 10, 16.0)
+    let ball = space.add(.Ball { radius: 4.0 }, v(100.0, 140.0), heavy: 1.0, grip: 0.0)
+    for turn in 0..300 {
+        for y in 7i32..10 { me.pour(0, y, 1.0); me.pour(59, y, 0.0) }
+        if turn % 2 == 0 { me.flow(1.0 / 30.0, { _x, y => y > 9 }) }
+        me.carry(mut space, TICK)
+        space.step(TICK)
+    }
+    assert space.at(ball).x > 150.0
+}
+
+fn swim_on(mut hero: Runner, space: Space, me: Water, up: f32, seconds: f32) { for _ in 0..(seconds * 60.0 + 0.5).to_i32() { hero.swim(me, up); hero.run(space, 0.0, TICK) } }
+fn on_ladder(at: geo.Vec2) -> bool { std.f32.abs(at.x) < 6.0 && at.y > -80.0 }
+
+test "a runner swims up, dives, and leaps out" {
+    let (space, me) = lake()
+    let hero = Runner { at: v(100.0, 30.0), size: v(9.0, 13.0), gravity: 700.0 }
+    swim_on(mut hero, space, me, 0.0, 0.6)
+    assert hero.swims && hero.speed.y < 140.0
+    swim_on(mut hero, space, me, 0.0, 3.0)
+    assert hero.stands() && near_by(hero.at.y, 160.0, 0.5)
+    swim_on(mut hero, space, me, 1.0, 3.0)
+    assert near_by(hero.middle().y, 63.0, 8.0)
+    swim_on(mut hero, space, me, -1.0, 1.0)
+    assert hero.at.y > 120.0
+    swim_on(mut hero, space, me, 1.0, 2.0)
+    while !hero.swims || me.depth(hero.middle()) > 5.0 { swim_on(mut hero, space, me, 1.0, 0.02) }
+    hero.jump(31.0)
+    let highest: f32 = 1e9
+    for _ in 0..40 { hero.swim(me, 0.0); hero.run(space, 0.0, TICK); highest = less(highest, hero.at.y) }
+    assert highest < 45.0
+}
+
+test "a runner climbs a ladder, stays there, and jumps off" {
+    let space = flat_ground()
+    let hero = Runner { at: v(0.0, 0.0), size: v(9.0, 13.0), gravity: 700.0 }
+    for _ in 0..5 { hero.climb(on_ladder(hero.middle()), 0.0); hero.run(space, 0.0, TICK) }
+    assert hero.stands() && !hero.climbs
+    for _ in 0..60 { hero.climb(on_ladder(hero.middle()), 1.0); hero.run(space, 0.0, TICK) }
+    assert hero.climbs && near_by(hero.at.y, -60.0, 2.0)
+    for _ in 0..60 { hero.climb(on_ladder(hero.middle()), 0.0); hero.run(space, 0.0, TICK) }
+    assert hero.climbs && near_by(hero.at.y, -60.0, 2.0)
+    hero.jump(20.0)
+    let highest: f32 = 0.0
+    for _ in 0..60 { hero.climb(on_ladder(hero.middle()), 0.0); hero.run(space, 88.0, TICK); highest = less(highest, hero.at.y) }
+    assert !hero.climbs && highest < -75.0
+    for _ in 0..60 { hero.climb(on_ladder(hero.middle()), 0.0); hero.run(space, 0.0, TICK) }
+    assert hero.stands()
+}
