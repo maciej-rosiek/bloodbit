@@ -22,15 +22,24 @@ jobs:
           xcrun simctl boot "$device"
           xcrun simctl bootstatus "$device" -b
           mkdir -p dist/phones
+          ended=
           for game in cube coins; do
             tools/bit pack "$game" ios-sim
             xcrun simctl install "$device" "dist/$game-ios-sim/build/$game.app"
             pid=$(xcrun simctl launch --stdout="$PWD/dist/phones/$game.txt" --stderr="$PWD/dist/phones/$game.txt" "$device" "org.bloodbit.$game" | awk '{print $NF}')
             sleep 12
-            if ! kill -0 "$pid" || grep "bloodbit exited" "dist/phones/$game.txt"; then cat "dist/phones/$game.txt"; exit 1; fi
+            if ! kill -0 "$pid" || grep "bloodbit exited" "dist/phones/$game.txt"; then
+              ended="$ended $game"
+              tail -60 "dist/phones/$game.txt"
+              xcrun simctl spawn "$device" log show --last 3m --style compact --predicate "process == \"$game\"" >"dist/phones/$game-system.txt" || true
+              grep -iE 'assert|exception|metal|fault' "dist/phones/$game-system.txt" | tail -40 || true
+              cp ~/Library/Logs/DiagnosticReports/"$game"*.ips dist/phones/ || true
+              continue
+            fi
             xcrun simctl io "$device" screenshot "dist/phones/$game.png"
             xcrun simctl terminate "$device" "org.bloodbit.$game"
           done
+          test -z "$ended"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:

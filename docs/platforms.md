@@ -97,4 +97,4 @@ xcrun simctl install booted dist/cube-ios-sim/build/cube.app
 xcrun simctl launch booted org.bloodbit.cube
 ```
 
-The `phones` workflow boots a simulator and takes pictures. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there, and it shows everything in the shadow of the sun. For an iPhone build, `tools/bit pack cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.
+The `phones` workflow boots a simulator and takes pictures. The card of the simulator is an old one: it cannot change the size of a vertex while it draws and takes no draws from a buffer, so both are switched off there. MoltenVK also stops there when it uses the argument buffers of Metal, so `mobile.c` switches them off. The card shows everything in the shadow of the sun. For an iPhone build, `tools/bit pack cube ios` expects `PROFILE`, `SIGN` and `ENTITLEMENTS` for the bundle ID. Device signing, store distribution, safe areas and thermal limits remain unverified.

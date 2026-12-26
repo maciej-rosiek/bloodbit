@@ -19,6 +19,10 @@ int main(int argc, char **argv) {
     if (!home) return 1;
     setenv("XDG_DATA_HOME", home, 1);
     SDL_free(home);
+#if TARGET_OS_SIMULATOR
+    // The card of the simulator stops the game when MoltenVK writes a set of bindings into a Metal argument buffer.
+    setenv("MVK_CONFIG_USE_METAL_ARGUMENT_BUFFERS", "0", 1);
+#endif
 #endif
     setenv("BLOODBIT_RESOURCES", ".", 1);
     int status = bloodbit_game(argc, argv, environ);
