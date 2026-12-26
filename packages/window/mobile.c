@@ -18,15 +18,22 @@ static char last_words[512];
 static int spoken[2];
 
 // Android throws away what a program writes, so it goes to the log of the system. SDL_Log writes to both.
+// It reads without a FILE: the end of a program flushes all of them, and would wait for ever for one that this thread holds.
 static void *pass_words(void *nothing) {
     (void)nothing;
-    FILE *from = fdopen(spoken[0], "r");
     char line[sizeof(last_words)];
-    while (from && fgets(line, sizeof(line), from)) {
-        line[strcspn(line, "\n")] = 0;
-        if (!line[0]) continue;
-        __android_log_write(ANDROID_LOG_INFO, "bloodbit", line);
-        memcpy(last_words, line, sizeof(line));
+    size_t length = 0;
+    char part[512];
+    for (ssize_t count; (count = read(spoken[0], part, sizeof(part))) > 0;) {
+        for (ssize_t i = 0; i < count; i++) {
+            bool ends = part[i] == '\n';
+            if (!ends) line[length++] = part[i];
+            if (!length || (!ends && length < sizeof(line) - 1)) continue;
+            line[length] = 0;
+            length = 0;
+            __android_log_write(ANDROID_LOG_INFO, "bloodbit", line);
+            memcpy(last_words, line, sizeof(line));
+        }
     }
     return NULL;
 }

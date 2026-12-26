@@ -131,7 +131,7 @@ The answer is a picture (`dist/phones/coins.png`), the memory, the heat (0 to 6;
 - What a game writes stands in the log of Android under the name `bloodbit`: `adb logcat -s bloodbit`.
 - To see a notch on the emulator: `adb shell cmd overlay enable com.android.internal.display.cutout.emulation.tall`. Its keyboard comes only after `adb shell settings put secure show_ime_with_hard_keyboard 1`.
 - The back button of the phone is Escape for the game, so it opens the pause menu.
-- A phone without Vulkan 1.2 gets the words "This phone cannot run the game", and Google Play does not offer the game there.
+- A phone without Vulkan 1.2 gets the words "This phone cannot run the game", and Google Play does not offer the game there. Tried on an emulator without Vulkan.
 - The image `google_apis` translates ARM64. Its times say nothing about a phone, because the processor paints. SwiftShader gave a black picture here, Lavapipe a right one.
 
 **Tried on the emulator** with Android 15: cube and coins draw, a swipe collects a coin, the pause menu opens and keeps away from the notch, also after the phone turns, the keyboard writes into the field of `paint`, the count stays after Home and back, and a setting stays after a full stop. **Nobody has tried it on a true phone yet**, so its speed, heat and sound are not known.
@@ -160,4 +160,4 @@ The `phones` workflow does this with cube and coins. The card of the simulator i
 3. On [the page of Apple](https://developer.apple.com/account/resources): register the iPhone and the ID `org.bloodbit.coins`, make a profile of the kind "iOS App Development", and download it.
 4. `PROFILE=~/coins.mobileprovision SIGN="Apple Development: ..." PHONE="my iPhone" tools/bit coins phone ios`
 
-What the app may do comes from the profile; `ENTITLEMENTS=file` says something else. `SIGN=-` alone tries the build without an account; no phone takes that app. The CI does this for `coins`. **Not tried:** a certificate of Apple, a profile of Apple, and a true iPhone, so also its speed, memory and heat. Safe areas are open ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)).
+What the app may do comes from the profile; `ENTITLEMENTS=file` says something else. `SIGN=-` alone tries the build without an account; no phone takes that app. The CI does this for `coins`. **Not tried:** a certificate of Apple, a profile of Apple, and a true iPhone, so also its speed, memory and heat.
