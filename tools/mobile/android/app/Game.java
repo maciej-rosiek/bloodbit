@@ -8,7 +8,7 @@ import org.libsdl.app.SDLActivity;
 public final class Game extends SDLActivity {
     static volatile boolean inFront;
 
-    @Override protected void onResume() { super.onResume(); inFront = true; }
+    @Override protected void onResume() { super.onResume(); inFront = true; Shop.back(); }
     @Override protected void onPause() { inFront = false; super.onPause(); }
 
     private void unpack(String path) throws IOException {
@@ -45,5 +45,6 @@ public final class Game extends SDLActivity {
         }
         super.onCreate(state);
         takeVariables();
+        Shop.start(this);
     }
 }

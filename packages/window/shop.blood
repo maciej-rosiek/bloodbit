@@ -5,8 +5,8 @@ namespace window
 pub enum Deed { Award(str), Count(str, f64), Score { board: str, points: i32, low: bool } }
 
 /// `Folder` is a stand-in for tests: what the game tells lies in the file `deeds.txt` of a folder, and the cloud is the folder beside it.
-/// `Apple` is Game Center and iCloud on an iPhone.
-pub enum Shop { None, Folder(str), Steam, Apple }
+/// `Apple` is Game Center and iCloud on an iPhone, `Google` is Play Games on Android.
+pub enum Shop { None, Folder(str), Steam, Apple, Google }
 
 /// What the shop says about something that the player buys. A sale with an `id` comes again until `Shop.settle` answers it.
 pub enum Sale { Bought { name: str, id: str }, Restored(str), Failed { name: str, why: str }, Waits(str) }
@@ -20,6 +20,7 @@ pub fn open_shop(folder: str, library: str) -> (Shop, str) needs { Sdl } {
     let found = Sdl.shop_open(std.bytes.of_str(library))
     if found == 1 { return (Shop.Steam, "") }
     if found == 2 { return (Shop.Apple, "") }
+    if found == 3 { return (Shop.Google, "") }
     if found == 0 { return (Shop.None, "") }
     let text: [u8; 1024] = [0; 1024]
     let length = Sdl.shop_trouble(mut text)
@@ -28,12 +29,12 @@ pub fn open_shop(folder: str, library: str) -> (Shop, str) needs { Sdl } {
 
 pub fn Shop.there(shop: Shop) -> bool { !(shop is .None) }
 
-pub fn Shop.name(shop: Shop) -> str { match shop { .None => "", .Folder(_) => "a folder", .Steam => "Steam", .Apple => "Apple" } }
+pub fn Shop.name(shop: Shop) -> str { match shop { .None => "", .Folder(_) => "a folder", .Steam => "Steam", .Apple => "Apple", .Google => "Google" } }
 
 /// Once a frame.
-pub fn Shop.turn(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple { Sdl.shop_turn() } }
+pub fn Shop.turn(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple || shop is .Google { Sdl.shop_turn() } }
 
-pub fn Shop.close(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple { Sdl.shop_close() } }
+pub fn Shop.close(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple || shop is .Google { Sdl.shop_close() } }
 
 /// False when the shop does not know the name, or cannot take it now.
 pub fn Shop.tell(shop: Shop, deed: Deed) -> bool needs { std.sys.Fs, Sdl } {
@@ -46,7 +47,7 @@ pub fn Shop.tell(shop: Shop, deed: Deed) -> bool needs { std.sys.Fs, Sdl } {
             std.sys.Fs.write_atomic("$folder/deeds.txt", std.bytes.of_str("$old$line\n")) ?? { return false }
             true
         }
-        .Steam | .Apple => match deed {
+        .Steam | .Apple | .Google => match deed {
             .Award(name) => Sdl.shop_award(std.bytes.of_str(name)) != 0
             .Count(name, value) => Sdl.shop_count(std.bytes.of_str(name), value) != 0
             .Score { board, points, low } => Sdl.shop_score(std.bytes.of_str(board), points, if low { 1 } else { 0 }) != 0
@@ -63,7 +64,7 @@ pub fn Shop.keep(shop: Shop, name: str, bytes: [u8]) -> bool needs { std.sys.Fs,
             std.sys.Fs.write_atomic("$folder/cloud/$name", bytes) ?? { return false }
             true
         }
-        .Steam | .Apple => Sdl.shop_keep(std.bytes.of_str(name), bytes) != 0
+        .Steam | .Apple | .Google => Sdl.shop_keep(std.bytes.of_str(name), bytes) != 0
     }
 }
 
@@ -72,7 +73,7 @@ pub fn Shop.kept(shop: Shop, name: str) -> Vec<u8> needs { std.sys.Fs, Sdl } {
     match shop {
         .None => []
         .Folder(folder) => std.sys.Fs.read("$folder/cloud/$name") ?? []
-        .Steam | .Apple => {
+        .Steam | .Apple | .Google => {
             let word = std.bytes.of_str(name)
             let small: [u8; 1] = [0]
             let size = Sdl.shop_kept(word, mut small)
@@ -88,15 +89,18 @@ fn lines_in(path: str) -> Vec<str> needs { std.sys.Fs } { [line.clone() for line
 
 fn put_line(path: str, line: str) -> bool needs { std.sys.Fs } { std.sys.Fs.write_atomic(path, std.bytes.of_str("${std.sys.Fs.read_text(path) ?? ""}$line\n")) ?? { return false }; true }
 
-/// Before the first sale: what the game wants to sell. In the folder for tests `offers.txt` has a name and a price in each line. Only Apple sells here; Steam does not yet.
-pub fn Shop.sell(shop: Shop, names: [str]) needs { Sdl } { if shop is .Apple { Sdl.shop_sell(std.bytes.of_str(std.text.join(names.to_vec(), "\n"))) } }
+/// Before the first sale: what the game wants to sell. In the folder for tests `offers.txt` has a name and a price in each line. `true` stands beside what the player can buy many times. Steam does not sell here yet.
+pub fn Shop.sell(shop: Shop, offers: [(str, bool)]) needs { Sdl } {
+    let lines = [if again && shop is .Google { "$name again" } else { name.clone() } for (name, again) in offers]
+    if shop is .Apple || shop is .Google { Sdl.shop_sell(std.bytes.of_str(std.text.join(lines, "\n"))) }
+}
 
 /// The price as the player reads it, empty as long as the shop does not know it.
 pub fn Shop.price(shop: Shop, name: str) -> str needs { std.sys.Fs, Sdl } {
     match shop {
         .None | .Steam => ""
         .Folder(folder) => { for line in lines_in("$folder/offers.txt") { if line.starts_with("$name ") { return line[name.len() + 1..line.len()].clone() } }; "" }
-        .Apple => {
+        .Apple | .Google => {
             let text: [u8; 128] = [0; 128]
             let length = Sdl.shop_price(std.bytes.of_str(name), mut text)
             text_of(text, length)
@@ -109,16 +113,16 @@ pub fn Shop.buy(shop: Shop, name: str) -> bool needs { std.sys.Fs, Sdl } {
     match shop {
         .None | .Steam => false
         .Folder(folder) => shop.price(name) != "" && put_line("$folder/bought.txt", "$name ${lines_in("$folder/bought.txt").len() + 1}")
-        .Apple => Sdl.shop_buy(std.bytes.of_str(name)) != 0
+        .Apple | .Google => Sdl.shop_buy(std.bytes.of_str(name)) != 0
     }
 }
 
-/// Asks for all that this player bought before. The answers of Apple come later, in `Shop.sales`.
+/// Asks for all that this player bought before. The answers of Apple and Google come later, in `Shop.sales`.
 pub fn Shop.restore(shop: Shop) -> Vec<Sale> needs { std.sys.Fs, Sdl } {
     match shop {
         .None | .Steam => []
         .Folder(folder) => [Sale.Restored(line.split(" ")[0].clone()) for line in lines_in("$folder/bought.txt")]
-        .Apple => { Sdl.shop_restore(); [] }
+        .Apple | .Google => { Sdl.shop_restore(); [] }
     }
 }
 
@@ -135,7 +139,7 @@ pub fn Shop.sales(shop: Shop) -> Vec<Sale> needs { std.sys.Fs, Sdl } {
             }
             found
         }
-        .Apple => {
+        .Apple | .Google => {
             let found: Vec<Sale> = []
             while true {
                 let text: [u8; 1024] = [0; 1024]
@@ -148,7 +152,7 @@ pub fn Shop.sales(shop: Shop) -> Vec<Sale> needs { std.sys.Fs, Sdl } {
     }
 }
 
-/// A line of `apple.m`: what happened, the name, and the number of the sale or the reason.
+/// A line of `apple.m` or `Billing.java`: what happened, the name, and the number of the sale or the reason.
 fn sale_in(line: str) -> Option<Sale> {
     let words = line.split(" ")
     if words.len() < 2 { return .None }
@@ -166,5 +170,5 @@ fn sale_in(line: str) -> Option<Sale> {
 /// The game has what the player bought, and the shop can forget the sale.
 pub fn Shop.settle(shop: Shop, id: str) needs { std.sys.Fs, Sdl } {
     if shop is .Folder(folder) { let _ = put_line("$folder/settled.txt", id) }
-    if shop is .Apple { Sdl.shop_settle(std.bytes.of_str(id)) }
+    if shop is .Apple || shop is .Google { Sdl.shop_settle(std.bytes.of_str(id)) }
 }

@@ -6,7 +6,7 @@ From the finished folder to the shop, and what comes back from the players. `exa
 | --- | --- |
 | A finished game | `tools/bit pack coins`, on Windows `tools\bloodbit.ps1 bit pack coins`, for browsers `tools/bit web coins` |
 | Achievements, statistics, best scores | `app.awards("awards")`, `app.award("first")`, `app.count("coins")`, `app.score("round", 43232, true)` |
-| Things for money, on the iPhone | `app.offers("offers")`, `app.buy("golden_hat")`, `app.owns("golden_hat")` |
+| Things for money, on phones | `app.offers("offers")`, `app.buy("golden_hat")`, `app.owns("golden_hat")` |
 | Saves on each computer of a player | nothing to do: `app.save` and `app.save_game` go to the cloud of the shop |
 | Reports after a crash | `bloodbit.Window { version: "1.0", reports: "https://..." }` |
 | Signed programs | `SIGN=...` for `pack` |
@@ -65,9 +65,25 @@ On an iPhone the same calls reach the shop of Apple, and the game stays as it is
 
 **Tried:** the simulator with these rights and without an account. **Not tried:** a player who is signed in, and two devices.
 
+## Play Games
+
+On Android the same calls reach Google, and the game stays as it is. `app.shop()` is then `Google`.
+
+1. In the Play Console, Play Games Services, Setup and management: connect the game, with the package name and the certificate of Google Play (and that of `.tools/android/debug.jks` for tests), and add yourself under Testers.
+2. Make the achievements and the leaderboards there. A leaderboard says there whether less is better. In "Edit properties" switch on Saved Games; it can take a day until it works.
+3. On the page of the achievements, "Get resources" gives a file for Android. Put it beside the game as `examples/coins/games-ids.xml`, or as `assets/games-ids.xml` in a repository of its own. Its names must be `achievement_` or `leaderboard_` and the name in the game: `achievement_all_coins`. The log says which one is missing.
+
+- Only a game with this file has the library of Google in it.
+- A player whom Google does not know plays on. What they did goes there when they sign in, and all achievements go there again at the next start.
+- Google shows a new achievement too, below that of the game.
+- `app.count` stays in the game and gives its achievements.
+- On a new phone the first start waits up to 2 seconds for the saves of the old one. Google takes three megabytes for each save.
+
+**Tried:** the emulator without Play Games: the game starts and goes on. **Not tried:** a true player and two phones; there was no account.
+
 ## Things for money
 
-Only the App Store sells for a game now. `examples/bazaar` sells a golden hat. `assets/offers.toml` names what there is, with the product IDs of App Store Connect in `[ ]`:
+The App Store and Google Play sell for a game. `examples/bazaar` sells a golden hat. `assets/offers.toml` names what there is, with the product IDs of App Store Connect and the Play Console in `[ ]`:
 
 ```toml
 [golden_hat]
@@ -89,9 +105,11 @@ again = true
 
 **On the iPhone:** make each thing in App Store Connect under In-App Purchases, "Consumable" for `again` and "Non-Consumable" for all others. The ID of the game needs no further right. Apple wants a signed contract for paid apps before it tells any price.
 
+**On Android:** make each thing in the Play Console under Monetise with Play, Products, One-time products, and activate it. Google needs a payments profile and a first bundle in a test track with the library in it. The packer puts the library into a game with an `offers.toml`, so keep this name. Under Setup, License testing, name the accounts that pay nothing. Google gives the money back after three days when the game never took the sale, and what a player has comes back at each start by itself.
+
 **For tests** `BLOODBIT_SHOP=folder` sells what stands in `folder/offers.txt`, one in a line: `golden_hat 2,99 €`. `bought.txt` and `settled.txt` have the sales, and those that the game took.
 
-**Not here:** subscriptions, money back (the game keeps the thing), and a server that checks the sale. **Tried:** the whole way with the folder, and in the simulator the App Store answers that it does not sell the hat. **Not tried:** the sandbox of Apple and a true purchase; there was no account.
+**Not here:** subscriptions, money back (the game keeps the thing), and a server that checks the sale. **Tried:** the whole way with the folder, and in the simulator the App Store answers that it does not sell the hat, and on an emulator without Google Play the hat has no price. **Not tried:** the sandbox of Apple, the test accounts of Google and a true purchase; there was no account.
 
 ## Reports after a crash
 

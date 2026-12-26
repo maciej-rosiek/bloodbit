@@ -28,6 +28,8 @@ version=$(said version)
 version=${version:-1.0}
 icon=$(said icon)
 for one in "assets/icon.png" "examples/$name/icon.png"; do if [ -z "$icon" ] && [ -f "$one" ]; then icon=$one; fi; done
+games=
+for one in "$PWD/assets/games-ids.xml" "$PWD/examples/$name/games-ids.xml"; do [ -n "$games" ] || [ ! -f "$one" ] || games=$one; done
 # Both stores refuse a number that they have seen, so it is the minute of the build.
 build=${BUILD:-$(($(date +%s) / 60))}
 echo "$id" | grep -qE '^[a-zA-Z][a-zA-Z0-9_-]*(\.[a-zA-Z][a-zA-Z0-9_-]*)+$' || { echo "The id of the game in bloodbit.Window is \`$id\`. It is like com.example.coins" >&2; exit 1; }

@@ -29,10 +29,17 @@ cd "$out"
 abi=lib/arm64-v8a
 mkdir -p "$abi"
 cp "$root/sdl-build/libSDL3.so" "$abi/"
-"$bin/aarch64-linux-android28-clang" -shared -fPIC -O2 -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$abi/libmain.so" obj/*.o "$bloodbit/packages/gpu/nri.c" "$bloodbit/packages/window/sdl.c" "$bloodbit/packages/window/shop.c" "$bloodbit/packages/window/mobile.c" "$bloodbit/packages/window/android.c" -I"$root/SDL/include" -I"$root/NRI/Include" "$abi/libSDL3.so" "$root/NRI/_Bin/libNRI.a" "$root"/nri-build/libNRI*.a -lc++_static -lc++abi -landroid -llog -lm -ldl
+"$bin/aarch64-linux-android28-clang" -shared -fPIC -O2 -Wl,--no-undefined -Wl,-z,max-page-size=16384 -o "$abi/libmain.so" obj/*.o "$bloodbit/packages/gpu/nri.c" "$bloodbit/packages/window/sdl.c" "$bloodbit/packages/window/mobile.c" "$bloodbit/packages/window/android.c" -I"$root/SDL/include" -I"$root/NRI/Include" "$abi/libSDL3.so" "$root/NRI/_Bin/libNRI.a" "$root"/nri-build/libNRI*.a -lc++_static -lc++abi -landroid -llog -lm -ldl
 mkdir -p res/values
 xml() { printf '%s' "$1" | sed "s/&/\&amp;/g; s/</\&lt;/g; s/[\"'\\\\@?]/\\\\&/g"; }
-echo "<resources><string name=\"app_name\">$(xml "$title")</string></resources>" >res/values/words.xml
+words="<string name=\"app_name\">$(xml "$title")</string>"
+parts=
+if [ -n "$games" ]; then
+    cp "$games" res/values/games.xml
+    parts=-Pgames
+else words="$words<string name=\"app_id\">0</string>"; fi
+[ -z "$(find assets/game -name offers.toml)" ] || parts="$parts -Pbilling"
+echo "<resources>$words</resources>" >res/values/words.xml
 picture=@android:drawable/sym_def_app_icon
 if [ -n "$icon" ]; then
     "$bloodbit/tools/bit" icon "$icon" android "$out/res"
@@ -42,6 +49,6 @@ key=$root/debug.jks
 [ -f "$key" ] || keytool -genkeypair -keystore "$key" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -validity 10000 -dname CN=AndroidDebug
 # With SIGN the bundle for Google Play, otherwise an app that `adb` installs.
 if [ -n "${SIGN:-}" ]; then task=bundleRelease made=bundle/release/game-release.aab file=$name.aab; else task=assembleDebug made=apk/debug/game-debug.apk file=$name.apk; fi
-"$root/gradle-$gradle/bin/gradle" -q -p "$bloodbit/tools/mobile/android" --project-cache-dir "$root/cache/$name" "$task" -Pout="$out" -Psdl="$root/SDL" -Pndk="$ndk" -Pid="$id" -Pversion="$version" -Pbuild="$build" -Picon="$picture" -PdebugStore="$key" ${store:+-Pstore="$store"}
+"$root/gradle-$gradle/bin/gradle" -q -p "$bloodbit/tools/mobile/android" --project-cache-dir "$root/cache/$name" "$task" -Pout="$out" -Psdl="$root/SDL" -Pndk="$ndk" -Pid="$id" -Pversion="$version" -Pbuild="$build" -Picon="$picture" -PdebugStore="$key" ${store:+-Pstore="$store"} $parts
 cp "gradle/outputs/$made" "$file"
 echo "$out/$file"
