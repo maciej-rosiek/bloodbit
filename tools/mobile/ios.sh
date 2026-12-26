@@ -74,6 +74,7 @@ info "DTXcodeBuild string $(xcodebuild -version | awk '/^Build/ { print $3 }')"
 info "DTCompiler string com.apple.compilers.llvm.clang.1_0"
 info "BuildMachineOSBuild string $(sw_vers -buildVersion)"
 rights=${ENTITLEMENTS:-}
+cloud=com.apple.developer.ubiquity-kvstore-identifier
 if [ "$SIGN" != - ] || [ -n "${PROFILE:-}" ]; then
     cp "$PROFILE" "$app/embedded.mobileprovision"
     security cms -D -i "$PROFILE" >"$out/profile.plist"
@@ -83,8 +84,14 @@ if [ "$SIGN" != - ] || [ -n "${PROFILE:-}" ]; then
         plutil -extract Entitlements xml1 -o "$rights" "$out/profile.plist"
         whole=$(/usr/libexec/PlistBuddy -c "Print :application-identifier" "$rights")
         case "$whole" in *'*') /usr/libexec/PlistBuddy -c "Set :application-identifier ${whole%%.*}.org.bloodbit.$name" "$rights" ;; esac
+        store=$(/usr/libexec/PlistBuddy -c "Print :$cloud" "$rights" 2>/dev/null) || store=
+        case "$store" in *'*') /usr/libexec/PlistBuddy -c "Set :$cloud ${store%%.*}.org.bloodbit.$name" "$rights" ;; esac
     fi
 fi
+# What the app may use of Game Center and iCloud, for packages/window/apple.m.
+info "BloodbitShop array"
+[ -z "$rights" ] || ! /usr/libexec/PlistBuddy -c "Print :com.apple.developer.game-center" "$rights" >/dev/null 2>&1 || info "BloodbitShop: string games"
+[ -z "$rights" ] || ! /usr/libexec/PlistBuddy -c "Print :$cloud" "$rights" >/dev/null 2>&1 || info "BloodbitShop: string cloud"
 codesign --force --sign "$SIGN" "$app/Frameworks/MoltenVK.framework"
 codesign --force --sign "$SIGN" ${rights:+--entitlements "$rights"} "$app"
 codesign --verify --strict "$app"

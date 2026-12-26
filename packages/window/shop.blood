@@ -5,7 +5,8 @@ namespace window
 pub enum Deed { Award(str), Count(str, f64), Score { board: str, points: i32, low: bool } }
 
 /// `Folder` is a stand-in for tests: what the game tells lies in the file `deeds.txt` of a folder, and the cloud is the folder beside it.
-pub enum Shop { None, Folder(str), Steam }
+/// `Apple` is Game Center and iCloud on an iPhone.
+pub enum Shop { None, Folder(str), Steam, Apple }
 
 /// The file of the shop beside the program. The developer of the game takes it from the Steamworks SDK.
 pub fn steam_library() -> str { match std.os.target() { .Windows => "steam_api64.dll", .MacOs => "libsteam_api.dylib", _ => "libsteam_api.so" } }
@@ -15,6 +16,7 @@ pub fn open_shop(folder: str, library: str) -> (Shop, str) needs { Sdl } {
     if folder != "" { return (Shop.Folder(folder.clone()), "") }
     let found = Sdl.shop_open(std.bytes.of_str(library))
     if found == 1 { return (Shop.Steam, "") }
+    if found == 2 { return (Shop.Apple, "") }
     if found == 0 { return (Shop.None, "") }
     let text: [u8; 1024] = [0; 1024]
     let length = Sdl.shop_trouble(mut text)
@@ -23,12 +25,12 @@ pub fn open_shop(folder: str, library: str) -> (Shop, str) needs { Sdl } {
 
 pub fn Shop.there(shop: Shop) -> bool { !(shop is .None) }
 
-pub fn Shop.name(shop: Shop) -> str { match shop { .None => "", .Folder(_) => "a folder", .Steam => "Steam" } }
+pub fn Shop.name(shop: Shop) -> str { match shop { .None => "", .Folder(_) => "a folder", .Steam => "Steam", .Apple => "Apple" } }
 
 /// Once a frame.
-pub fn Shop.turn(shop: Shop) needs { Sdl } { if shop is .Steam { Sdl.shop_turn() } }
+pub fn Shop.turn(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple { Sdl.shop_turn() } }
 
-pub fn Shop.close(shop: Shop) needs { Sdl } { if shop is .Steam { Sdl.shop_close() } }
+pub fn Shop.close(shop: Shop) needs { Sdl } { if shop is .Steam || shop is .Apple { Sdl.shop_close() } }
 
 /// False when the shop does not know the name, or cannot take it now.
 pub fn Shop.tell(shop: Shop, deed: Deed) -> bool needs { std.sys.Fs, Sdl } {
@@ -41,7 +43,7 @@ pub fn Shop.tell(shop: Shop, deed: Deed) -> bool needs { std.sys.Fs, Sdl } {
             std.sys.Fs.write_atomic("$folder/deeds.txt", std.bytes.of_str("$old$line\n")) ?? { return false }
             true
         }
-        .Steam => match deed {
+        .Steam | .Apple => match deed {
             .Award(name) => Sdl.shop_award(std.bytes.of_str(name)) != 0
             .Count(name, value) => Sdl.shop_count(std.bytes.of_str(name), value) != 0
             .Score { board, points, low } => Sdl.shop_score(std.bytes.of_str(board), points, if low { 1 } else { 0 }) != 0
@@ -58,7 +60,7 @@ pub fn Shop.keep(shop: Shop, name: str, bytes: [u8]) -> bool needs { std.sys.Fs,
             std.sys.Fs.write_atomic("$folder/cloud/$name", bytes) ?? { return false }
             true
         }
-        .Steam => Sdl.shop_keep(std.bytes.of_str(name), bytes) != 0
+        .Steam | .Apple => Sdl.shop_keep(std.bytes.of_str(name), bytes) != 0
     }
 }
 
@@ -67,7 +69,7 @@ pub fn Shop.kept(shop: Shop, name: str) -> Vec<u8> needs { std.sys.Fs, Sdl } {
     match shop {
         .None => []
         .Folder(folder) => std.sys.Fs.read("$folder/cloud/$name") ?? []
-        .Steam => {
+        .Steam | .Apple => {
             let word = std.bytes.of_str(name)
             let small: [u8; 1] = [0]
             let size = Sdl.shop_kept(word, mut small)

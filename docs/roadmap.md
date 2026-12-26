@@ -239,7 +239,7 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Phones** ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)): [apps](platforms.md#phones) for Android ([#90](https://github.com/maciej-rosiek/bloodbit/issues/90)) and the iPhone ([#91](https://github.com/maciej-rosiek/bloodbit/issues/91)) come first. `cube` and `coins` run on the Android emulator and in the iPhone simulator, there with one command (`tools/bit coins phone`). Next: safe areas, the keyboard and words that are large enough on a dense screen ([#93](https://github.com/maciej-rosiek/bloodbit/issues/93)), then true phones. Also open: heat and battery ([#94](https://github.com/maciej-rosiek/bloodbit/issues/94)), reports after a crash ([#95](https://github.com/maciej-rosiek/bloodbit/issues/95)), name and icon ([#96](https://github.com/maciej-rosiek/bloodbit/issues/96)), vibration and sharing ([#97](https://github.com/maciej-rosiek/bloodbit/issues/97)).
 - **The web page on a phone**: true phones, limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there.
 - **HDR screens** ([#74](https://github.com/maciej-rosiek/bloodbit/issues/74)): a picture with more than 8 bits and menus that stay readable. It waits for a person with such a screen.
-- **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
+- **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam and Apple have ([docs/shipping.md](shipping.md)).
 
 In optional packages, when a game needs it:
 

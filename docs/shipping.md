@@ -46,6 +46,23 @@ The repository has no file of Steam. Get the [Steamworks SDK](https://partner.st
 **The cloud:** each write of the saves counts. When the game starts and the cloud has a higher number, its saves are taken, and those of the computer stay beside them as `.before`. The game gives its saves to the cloud each 10 seconds
 at most, and at its end. When somebody played on two computers without a network, the one with more writes wins.
 
+**A phone** falls asleep and may never wake, so the saves also go up when the player leaves the game. A game that slept while somebody played on another device does not write over the newer saves; its next start takes them.
+
+## Game Center and iCloud
+
+On an iPhone the same calls reach the shop of Apple, and the game stays as it is. `app.shop()` is then `Apple`.
+
+1. On [the page of Apple](https://developer.apple.com/account/resources) switch on Game Center and iCloud (key-value storage) for the ID of the game, and make its profile again. `tools/bit pack NAME ios` reads there what the app may use. Without these rights the game keeps all itself and asks the player nothing.
+2. In App Store Connect make the achievements and the leaderboards, with the names of `awards.toml` and of `app.score` as their IDs. A leaderboard says there whether less is better.
+
+- The game shows a new achievement itself, also when the player has no Game Center. What Game Center could not take waits, and all achievements go there again at the next start.
+- Game Center has no statistics: `app.count` stays in the game and gives its achievements.
+- iCloud takes one megabyte for a game. Larger saves stay on the phone, and the log says so.
+- On a new phone the first start waits up to 2 seconds for the saves of the old one.
+- `BLOODBIT_SHOP=folder` is the stand-in for tests here too.
+
+**Tried:** the simulator with these rights and without an account. **Not tried:** a player who is signed in, and two devices.
+
 ## Reports after a crash
 
 With `reports` in `Window`, a normal run writes a tape beside the saves: what computer it is, the saves at the start, and what the player does in each turn. A good end removes it. When it is still there at the next start, the game asks
