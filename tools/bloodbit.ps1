@@ -1,6 +1,7 @@
 # The commands of bloodbit on Windows, in PowerShell:
 #   tools\bloodbit.ps1 setup            once: gets Blood and glslang when they are missing, and the ready C libraries NRI (graphics) and SDL (window, input, loudspeaker)
 #   tools\bloodbit.ps1 setup blood      gets only Blood and glslang, which is enough for `bit add` and the like: no C++ compiler
+#   tools\bloodbit.ps1 new ..\my-game  makes a new game; a word behind it such as shooter begins with a recipe
 #   tools\bloodbit.ps1 build cube       builds an example to dist
 #   tools\bloodbit.ps1 run cube         builds it and opens it
 #   tools\bloodbit.ps1 bit pack cube    makes a finished game in dist\cube-windows that starts on a computer without tools
@@ -13,7 +14,7 @@
 # (CMake 3.30 too when the C libraries have to be built here, see tools/ready.sh)
 #   winget install Git.Git LLVM.LLVM Microsoft.VisualStudio.2022.BuildTools
 param(
-    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check", "bit")][string]$Do,
+    [Parameter(Mandatory = $true, Position = 0)][ValidateSet("setup", "build", "run", "check", "bit", "new")][string]$Do,
     [Parameter(Position = 1)][string]$Name = "",
     [switch]$Release,
     [Parameter(ValueFromRemainingArguments = $true)][string[]]$Steps = @()
@@ -71,6 +72,13 @@ function Install-All {
         Start-Script "ready.sh" @("mark"); Stop-OnFailure "marking the C libraries"
     }
     Write-Host "Ready. Try: tools\bloodbit.ps1 run cube"
+}
+
+function New-Game {
+    if ($Name -eq "") { throw "Give the name of a new folder, such as ..\my-game." }
+    $to = if ([IO.Path]::IsPathRooted($Name)) { $Name } else { Join-Path $from $Name }
+    Start-Script "new.sh" (@([IO.Path]::GetFullPath($to).Replace("\", "/")) + $Steps)
+    Stop-OnFailure "making the game"
 }
 
 function Build-Program {
@@ -133,6 +141,7 @@ try {
     Set-Tools
     switch ($Do) {
         "setup" { Install-All }
+        "new" { New-Game }
         "build" { Build-Program }
         "run" { Build-Program; if (-not $env:BLOODBIT_METER) { $env:BLOODBIT_METER = "1" }; & ".\dist\$Name.exe"; exit $LASTEXITCODE }
         "bit" { Start-Bit @(@($Name) + $Steps | Where-Object { $_ -ne "" }); exit $LASTEXITCODE }

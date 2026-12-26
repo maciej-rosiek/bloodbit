@@ -5,6 +5,7 @@
 | Draws with | Vulkan | Vulkan | Vulkan over Metal (MoltenVK) | WebGPU |
 | Window, keys, gamepads, sound | SDL | SDL | SDL | the page itself |
 | Setup | `sh tools/setup.sh` | `tools\bloodbit.ps1 setup` | `sh tools/setup.sh` | the same as on the system where you build it, with `wasm-ld` and Rust |
+| New game | `sh tools/new.sh ../my-game` | `tools\bloodbit.ps1 new ..\my-game` | `sh tools/new.sh ../my-game` | the same game |
 | Run an example | `sh tools/run.sh cube` | `tools\bloodbit.ps1 run cube` | `sh tools/run.sh cube` | `tools/bit web cube`, then `tools/bit browser dist/cube-web --serve` |
 | Finished game | `tools/bit pack cube` | `tools\bloodbit.ps1 bit pack cube` | `tools/bit pack cube` | the folder of `tools/bit web` is the whole site |
 | Checked by the CI on | Ubuntu 24.04, x86-64 | Windows Server 2025, x86-64 | macOS 15, Apple silicon | Chrome with SwiftShader: `cube`, built on Linux and on Windows |

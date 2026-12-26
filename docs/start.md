@@ -23,6 +23,8 @@ sh tools/new.sh ../my-game
 cd ../my-game && sh bloodbit/tools/setup.sh && sh run.sh
 ```
 
+On Windows: `tools\bloodbit.ps1 new ..\my-game`, then in its folder `bloodbit\tools\bloodbit.ps1 setup` and `bloodbit\tools\bloodbit.ps1 run game`.
+
 The game takes the newest [version](changes.md). Later `bloodbit/tools/bit update` brings it to the next one.
 
 | System | State |
