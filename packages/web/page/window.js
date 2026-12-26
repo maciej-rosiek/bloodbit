@@ -37,6 +37,12 @@ const ASKS = { page: 0, share: 1 };
 /// What the unseen field has at first, so that the key that takes a letter away always finds one.
 const FILLER = " ".repeat(32);
 const PINCH = 11;
+const TILT = 12;
+const SWING = 13;
+/// Less than this comes from no hand: a part of the weight, and radians.
+const STILL_TILT = 0.004;
+const STILL_SWING = 0.0005;
+const WEIGHT = 9.80665;
 const AFTER_A_FINGER_MS = 800;
 const DEAD_SOUND_MS = 1000;
 const STILL_SOUND_MS = 300;
@@ -48,6 +54,53 @@ function keyOf({ code, key }) {
     if (group === "Digit") return digits.charCodeAt(0);
     if (group === "Numpad") return FIRST_PAD_DIGIT + Number(digits);
     return key.length === 1 ? key.toUpperCase().charCodeAt(0) : 0;
+}
+
+/// How a phone is held and how it turns, as `window_sense` in `packages/window/sdl.c` tells it. Some browsers ask the player, and only at a touch.
+function phoneWatcher(waiting) {
+    const Motion = globalThis.DeviceMotionEvent;
+    const asks = typeof Motion?.requestPermission === "function";
+    // The browsers of an iPhone count the weight the other way round, and only they know this style.
+    const sign = CSS.supports("-webkit-touch-callout", "none") ? -1 : 1;
+    let up, told, swung;
+    const forget = () => { up = null; told = [0, 0, 0]; swung = [0, 0]; };
+    const asHeld = (x, y) => [[x, y], [-y, x], [-x, -y], [y, -x]][Math.round((screen.orientation?.angle ?? globalThis.orientation ?? 0) / 90 + 4) % 4];
+    const onMotion = ({ accelerationIncludingGravity: weight, rotationRate: rate, interval }) => {
+        if (weight?.x != null) {
+            const now = [...asHeld(weight.x, weight.y), weight.z].map((one) => one * sign / WEIGHT);
+            up = up ? up.map((one, i) => one + (now[i] - one) * 0.3) : now;
+        }
+        if (rate?.beta == null) return;
+        const seconds = Math.min(interval > 1 ? interval / 1000 : interval, 0.1);
+        const [right, above] = asHeld(rate.alpha, rate.beta).map((one) => one * Math.PI / 180 * seconds);
+        swung = [swung[0] - above, swung[1] + right];
+    };
+    const listen = () => addEventListener("devicemotion", onMotion);
+    const onTouch = () => {
+        removeEventListener("pointerup", onTouch);
+        Motion.requestPermission().then((answer) => { if (answer === "granted") listen(); }).catch(() => {});
+    };
+    forget();
+    return {
+        sense(yes) {
+            forget();
+            removeEventListener("devicemotion", onMotion);
+            removeEventListener("pointerup", onTouch);
+            if (!yes || !Motion) return 0;
+            listen();
+            if (asks) addEventListener("pointerup", onTouch);
+            return 1;
+        },
+        look() {
+            if (up && up.reduce((all, one, i) => all + Math.abs(one - told[i]), 0) > STILL_TILT) {
+                told = up;
+                waiting.push({ kind: TILT, x: up[0], y: up[1], across: up[2] });
+            }
+            if (Math.abs(swung[0]) + Math.abs(swung[1]) < STILL_SWING) return;
+            waiting.push({ kind: SWING, x: swung[0], y: swung[1] });
+            swung = [0, 0];
+        },
+    };
 }
 
 /// Browsers tell nothing about gamepads by themselves: this compares them with how they were.
@@ -191,6 +244,7 @@ function makeGlass(waiting, canvas) {
 export function windowCalls({ memory, canvas }) {
     const waiting = [];
     const watchPads = padWatcher(waiting);
+    const phone = phoneWatcher(waiting);
     const layGlass = makeGlass(waiting, canvas);
     let watched = false;
     let typed = "";
@@ -382,7 +436,10 @@ export function windowCalls({ memory, canvas }) {
             memory.put(down, "u32", pixels("paddingTop", "paddingBottom"));
         },
         window_next(to) {
-            if (!watched) watchPads();
+            if (!watched) {
+                watchPads();
+                phone.look();
+            }
             const next = waiting.shift();
             watched = Boolean(next);
             if (!next) return 0;
@@ -401,6 +458,7 @@ export function windowCalls({ memory, canvas }) {
             while (spoken.childElementCount > MOST_SPOKEN) spoken.firstElementChild.remove();
         },
         window_languages: (to, room) => BigInt(memory.putText(to, room, navigator.languages.join(" "))),
+        window_sense: (yes) => phone.sense(yes),
         // A browser tells no heat, and it chooses the pace itself.
         window_heat: () => 0,
         window_pace() {},

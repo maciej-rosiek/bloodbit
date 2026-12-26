@@ -86,6 +86,17 @@ The native port is in progress in [#61](https://github.com/anything-that-has-blo
 
 **Tried on the emulator:** the phone shakes for 80 ms, the sheet shows the words and the picture, the page opens, the question for the right comes, and the notification comes after a minute with the game in the background. The question for a review reaches the library of Google, but the emulator has no Google Play. **Not tried:** a true phone.
 
+### Tilt
+
+`app.tilts()` asks the phone how it is held, and [`marble`](../examples/marble/marble.blood) rolls with `app.input.tilt()`. It works in the apps for Android and the iPhone and in the browser of a phone, upright and on each side.
+
+- Nothing of it runs before `app.tilts()`, because the sensors cost battery. No right is needed in the apps.
+- A browser may ask the player, as Safari and new versions of Chrome do, at the first touch after `app.tilts()`, and only on a page with `https://`. Without the yes the tilt stays 0, so leave the player another way to steer.
+- All of it stands on the tape. `tools/bit marble tilt 1 0 for 0.7 look` tilts a phone without one.
+- A trembling hand does not keep a picture awake that [stands still](#heat-and-battery).
+
+**Tried on the emulator** with its own sensors, upright and on its side, and on the page with events made by hand. **Not tried:** a true phone, so also the turns (`app.input.swung`) of a true gyro, and Safari.
+
 ### Heat and battery
 
 The engine does this by itself in each game with a window:

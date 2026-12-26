@@ -14,6 +14,7 @@ Before version 1.0 the second number grows when a changed name can break a game,
 - `tools/bit GAME store` makes the pictures that the App Store and Google Play ask for, and [shipping.md](shipping.md#privacy-and-age) has the answers about privacy and age.
 - Phones stay cooler: at most 60 frames in a second there, fewer pixels when the phone is hot, and 15 frames for a picture that stands still.
 - Packed pictures stay small on a phone without BC3: they become ASTC while the game loads.
+- `app.tilts()` and `app.input.tilt()` steer with the tilt of a phone, and `app.input.swung` aims with its turns ([marble](../examples/marble/marble.blood)).
 - A subtitle on a narrow phone stands above the stick.
 
 ## 0.1.0

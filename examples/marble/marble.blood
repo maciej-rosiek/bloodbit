@@ -1,0 +1,82 @@
+/// A marble in a maze on a tray. Tilt the phone, or press the arrows, and bring it into the green hole. A dark hole takes it back to the start.
+/// Shows: The phone as the thing that the player steers with. Its tilt moves the tray, and the marble rolls down.
+namespace marble
+
+/// The tray, the marble and the holes, in metres of a large tray.
+const HALF: geo.Vec2 = geo.Vec2 { x: 4.0, y: 6.0 }
+const R: f32 = 0.28
+const HOLE: f32 = 0.42
+const PULL: f32 = 9.0
+const DRAG: f32 = 0.5
+const START: geo.Vec2 = geo.Vec2 { x: -3.2, y: 5.2 }
+const GOAL: geo.Vec2 = geo.Vec2 { x: 3.2, y: -5.2 }
+
+/// The middle of each wall and its half size.
+const WALLS: [(f32, f32, f32, f32); 8] = [(-4.1, 0.0, 0.1, 6.2), (4.1, 0.0, 0.1, 6.2), (0.0, -6.1, 4.0, 0.1), (0.0, 6.1, 4.0, 0.1), (-1.0, 3.2, 3.0, 0.1), (1.0, 0.6, 3.0, 0.1), (-1.0, -2.0, 3.0, 0.1), (1.4, -4.4, 0.1, 1.6)]
+const HOLES: [(f32, f32); 4] = [(1.2, 5.2), (-2.4, 1.9), (1.2, -0.7), (-0.6, -4.2)]
+
+struct Marble { tray: bloodbit.Node, ball: bloodbit.Node, at: geo.Vec2 = START, speed: geo.Vec2 = geo.Vec2 {}, falls: u32 = 0, won: u32 = 0, words: bloodbit.Control, tock: bloodbit.Sound }
+
+fn tock() -> Vec<f32> { [bloodbit.sin(i.to_f32() * 0.09) * std.f32.exp(i.to_f32() / -500.0) * 0.5 for i in 0..3000] }
+
+fn Marble.back(mut me: Marble) { me.at = START; me.speed = geo.Vec2 {} }
+
+/// Rolls down the tray, and jumps off the walls.
+fn Marble.roll(mut me: Marble, mut app: bloodbit.App, push: geo.Vec2) {
+    me.speed = me.speed.add(bloodbit.vec2(push.x, -push.y).scale(PULL * app.seconds)).scale(1.0 - DRAG * app.seconds)
+    let old = me.at
+    me.at = me.at.add(me.speed.scale(app.seconds))
+    for (x, y, wide, deep) in WALLS {
+        let near = bloodbit.vec2(bloodbit.clamp(me.at.x, x - wide, x + wide), bloodbit.clamp(me.at.y, y - deep, y + deep))
+        let away = me.at.sub(near)
+        let far = away.length()
+        if far >= R || far == 0.0 { continue }
+        let out = away.scale(1.0 / far)
+        let hit = -me.speed.dot(out)
+        me.at = near.add(out.scale(R))
+        if hit <= 0.0 { continue }
+        me.speed = me.speed.add(out.scale(hit * 1.35))
+        if hit > 0.6 { app.play(me.tock, bloodbit.Playback { volume: std.f32.min(hit * 0.2, 1.0) }); app.rumble(0.0, std.f32.min(hit * 0.25, 1.0), 0.04) }
+    }
+    let gone = me.at.sub(old)
+    app.scene.move_to(me.ball, bloodbit.vec3(me.at.x, R, me.at.y))
+    app.scene.turn_by(me.ball, bloodbit.vec3(gone.y, 0.0, -gone.x).scale(1.0 / R))
+}
+
+impl bloodbit.Game for Marble {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Marble", width: 720, height: 960 } }
+
+    fn start(mut app: bloodbit.App) -> Marble {
+        app.tilts()
+        app.scene.sky = .Some(bloodbit.Sky { top: 0x274060, horizon: 0xf2d0a4 })
+        app.scene.sun(at: .{ x: 5.0, y: 9.0, z: 3.0 })
+        app.scene.camera(fit: 0.75, at: .{ y: 15.0, z: 5.0 }, to: .{ z: 0.3 })
+        let tray = app.scene.group()
+        let wood = app.scene.material(colour: 0xc08552, roughness: 0.6)
+        app.scene.box(8.4, 0.3, 12.4, parent: tray, at: .{ y: -0.15 }, material: wood)
+        for (x, y, wide, deep) in WALLS { app.scene.box(wide * 2.0, 0.5, deep * 2.0, parent: tray, at: .{ x, y: 0.25, z: y }, colour: 0x5e3023) }
+        for (x, y) in HOLES { app.scene.cylinder(HOLE, 0.02, parent: tray, at: .{ x, y: 0.005, z: y }, colour: 0x140c08, roughness: 1.0) }
+        app.scene.cylinder(HOLE, 0.02, parent: tray, at: .{ x: GOAL.x, y: 0.005, z: GOAL.y }, colour: 0x52b788)
+        let ball = app.scene.sphere(R, parent: tray, colour: 0xe9ecef, metalness: 0.9, roughness: 0.2)
+        app.scene.torus(R * 0.98, 0.03, parent: ball, colour: 0xd00000)
+        app.pause_menu()
+        app.touch([(.Start, "Pause")], false)
+        Marble { tray, ball, words: app.label(), tock: app.sounds.make(tock()) }
+    }
+
+    fn turn(mut me: Marble, mut app: bloodbit.App) {
+        let push = app.input.tilt().add(app.input.way())
+        app.scene.turn_to(me.tray, x: -push.y * 0.2, z: -push.x * 0.2)
+        me.roll(mut app, push)
+        if me.at.distance_to(GOAL) < HOLE { me.won += 1; me.back() }
+        for (x, y) in HOLES { if me.at.distance_to(bloodbit.vec2(x, y)) < HOLE { me.falls += 1; app.rumble(0.6, 0.0, 0.2); me.back() } }
+        app.say(me.words, "Won ${me.won}, lost ${me.falls}")
+    }
+
+    fn promises(me: Marble, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.between("the marble stays on the tray", std.f32.max(std.f32.abs(me.at.x) - HALF.x, std.f32.abs(me.at.y) - HALF.y), -HALF.y, 0.0)
+        told.goal(me.won > 0, me.at.distance_to(GOAL))
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Marble>() } }

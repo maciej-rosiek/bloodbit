@@ -1,0 +1,56 @@
+/// How the player holds the phone: tilt to steer, and turns to aim.
+namespace bloodbit
+
+/// So far from the level a tilt counts as whole, in radians: about 29 degrees.
+const WHOLE_TILT: f32 = 0.5
+/// No hand is still, so less than this is nothing.
+const LOOSE_TILT: f32 = 0.06
+
+/// The way that is up for the phone, and the one that counts as level.
+struct HeldAs { up: geo.Vec3 = geo.Vec3.ZERO, level: Option<geo.Vec3> = Option.None }
+
+/// From now on the phone tells how it is held: `app.input.tilt()` and `app.input.swung`. The way in which the player holds it at this moment is level; call it again to make
+/// another one level. `false` ends it, which saves the battery. Elsewhere than on a phone nothing happens. A browser may ask the player at the next touch.
+pub fn App.tilts(mut app: App, yes: bool = true) {
+    app.senses = .Some(yes)
+    app.input.held_as = HeldAs {}
+}
+
+fn Input.feel_tilt(mut me: Input, up: geo.Vec3) {
+    if up.length() < 0.001 { return }
+    me.held_as.up = up.normalized()
+    if me.held_as.level is .None { me.held_as.level = .Some(me.held_as.up) }
+}
+
+/// How far the right side and the upper edge of the screen are down, in radians.
+fn angles(up: geo.Vec3) -> geo.Vec2 { geo.vec2(-std.f32.asin(geo.clamp(up.x, -1.0, 1.0)), std.f32.atan2(up.z, up.y)) }
+
+/// How far the player tilts the phone from its level: x to the right, y away from them, at most 1 long, as `input.way()` has it. 0 before `app.tilts()` and on a computer.
+pub fn Input.tilt(me: Input) -> geo.Vec2 {
+    let level = me.held_as.level ?? return geo.Vec2.ZERO
+    let (now, first) = (angles(me.held_as.up), angles(level))
+    let ahead = now.y - first.y
+    if ahead > geo.PI { ahead -= geo.TAU } else if ahead < -geo.PI { ahead += geo.TAU }
+    let way = geo.vec2(now.x - first.x, ahead)
+    let long = way.length()
+    if long <= LOOSE_TILT { return geo.Vec2.ZERO }
+    way.scale(std.f32.min((long - LOOSE_TILT) / (WHOLE_TILT - LOOSE_TILT), 1.0) / long)
+}
+
+/// What a phone tells that a player holds as people do, half upright, and tilts so far: the event for a test. `(0.0, 0.0)` is level.
+pub fn tilted(x: f32, y: f32) -> window.Event {
+    let long = std.f32.sqrt(x * x + y * y)
+    let much = if long == 0.0 { 0.0 } else { (LOOSE_TILT + long * (WHOLE_TILT - LOOSE_TILT)) / long }
+    let (across, ahead) = (x * much, geo.PI * 0.25 + y * much)
+    .Tilt { x: -std.f32.sin(across), y: std.f32.cos(across) * std.f32.cos(ahead), z: std.f32.cos(across) * std.f32.sin(ahead) }
+}
+
+/// The player tilts the phone from its level for so long, and then holds it level again: `trial.tilt(1.0, 0.0, 2.0)` is to the right.
+pub fn Trial.tilt<G: Game>(mut me: Trial<G>, x: f32, y: f32, seconds: f64) needs { engine.Os } {
+    me.turn([tilted(0.0, 0.0), tilted(x, y)])
+    me.wait(seconds - 1.0 / 60.0)
+    me.turn([tilted(0.0, 0.0)])
+}
+
+/// A hand always moves the phone a little. That alone wakes no picture that stands still.
+fn moves(events: [window.Event]) -> bool { for event in events { if !(event is .Tilt { .. } | .Swing { .. }) { return true } }; false }

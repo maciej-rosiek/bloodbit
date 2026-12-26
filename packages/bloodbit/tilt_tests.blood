@@ -1,0 +1,43 @@
+namespace bloodbit
+
+struct Tray { ball: geo.Vec2 = geo.Vec2 {}, looks: geo.Vec2 = geo.Vec2 {} }
+
+impl Game for Tray {
+    fn start(mut app: App) -> Tray { app.tilts(); Tray {} }
+    fn turn(mut me: Tray, mut app: App) {
+        me.ball = me.ball.add(app.input.tilt().scale(app.seconds))
+        me.looks = me.looks.add(app.input.swung)
+    }
+}
+
+fn near_to(one: geo.Vec2, x: f32, y: f32) -> bool { one.distance_to(geo.vec2(x, y)) < 0.002 }
+
+test "a tilt counts from the way in which the player holds the phone" {
+    let input = Input {}
+    assert input.tilt() == geo.Vec2.ZERO
+    for event in [tilted(0.0, 0.0), tilted(1.0, 0.0)] { if event is .Tilt { x, y, z } { input.feel_tilt(geo.vec3(x, y, z)) } }
+    assert near_to(input.tilt(), 1.0, 0.0)
+    if tilted(0.0, -0.5) is .Tilt { x, y, z } { input.feel_tilt(geo.vec3(x, y, z)) }
+    assert near_to(input.tilt(), 0.0, -0.5)
+    let flat = Input {}
+    flat.feel_tilt(geo.vec3(0.0, 0.0, 1.0))
+    assert flat.tilt() == geo.Vec2.ZERO
+    flat.feel_tilt(geo.vec3(0.0, 0.0, 0.0))
+    flat.feel_tilt(geo.vec3(-0.6, 0.0, 0.8))
+    assert near_to(flat.tilt(), 1.0, 0.0)
+}
+
+test "a game steers with the phone, a trembling hand does nothing, and the turns of the phone add up" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Tray>()
+        trial.tilt(0.0, 1.0, 1.0)
+        assert std.f32.abs(trial.game.ball.y - 1.0) < 0.05 && trial.game.ball.x == 0.0
+        let before = trial.game.ball
+        trial.wait(0.5)
+        assert trial.game.ball == before
+        trial.turn([.Swing { x: 0.1, y: 0.0 }, .Swing { x: 0.2, y: -0.1 }])
+        trial.wait(0.1)
+        assert near_to(trial.game.looks, 0.3, -0.1)
+        assert !moves([tilted(0.0, 0.0), .Swing { x: 0.1, y: 0.0 }]) && moves([tilted(0.0, 0.0), .Pinch(0.1)])
+    }
+}

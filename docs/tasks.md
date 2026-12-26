@@ -129,6 +129,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)
 - **Hot phone, battery, limit the frame rate** (fps cap, vsync, throttling, power saving): the engine does it, `app.menu.ui.screen.most_frames`, see [platforms.md](platforms.md#heat-and-battery), [pocket](../examples/pocket/pocket.blood)
 - **Notch, safe area, keyboard on a phone, small words on a dense screen**: the engine does it, see [menus.md](menus.md#phones)
+- **Tilt the phone to steer, turn it to aim** (accelerometer, gyro, gyroscope, motion sensor, motion controls): `app.tilts`, `app.input.tilt`, `app.input.swung`, see [api.md](api.md), [marble](../examples/marble/marble.blood)
 - **Vibration, share, rate the game, open a link, notification** (haptics, review, reminder, push): `app.rumble`, `app.share`, `app.ask_review`, `app.open_page`, `app.remind`, see [platforms.md](platforms.md#what-a-phone-does-for-a-game), [pocket](../examples/pocket/pocket.blood)
 - **Web, phone, Windows, macOS** (browser, android, ios, platform, export, build, port): `tools/bit web`, `tools/bit pack`, `tools/bit NAME phone` for an Android phone, its emulator or the iPhone simulator, see [platforms.md](platforms.md)
 - **Release** (steam, itch, testflight, app store, google play, store, publish, crash report, cloud save, ship): see [shipping.md](shipping.md)

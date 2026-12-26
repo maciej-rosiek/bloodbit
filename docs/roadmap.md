@@ -320,7 +320,7 @@ Optional packages and a tool. They wait until a game needs them:
 
 Core:
 
-- **Devices** ([#59](https://github.com/anything-that-has-blood/bloodbit/issues/59)): gyro, pen, microphone, video.
+- **Devices** ([#59](https://github.com/anything-that-has-blood/bloodbit/issues/59)): the gyro, the touchpad and the light of a gamepad, pen, microphone, video. Phones tell their [tilt and turns](platforms.md#tilt) already.
 
 Optional packages:
 

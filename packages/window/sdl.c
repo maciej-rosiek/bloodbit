@@ -5,7 +5,7 @@
 #include <string.h>
 
 enum { X11, WAYLAND, WINDOWS, MACOS, ANDROID_NATIVE = 5 };
-enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT };
+enum { NOTHING, QUIT, KEY, BUTTON, MOTION, TEXT, SIZE, AWAY, PAD, STICK, SEAT, PINCH, TILT, SWING };
 
 typedef struct {
     uint32_t kind, pressed, echo, button, buttons, clicks, ctrl, shift;
@@ -224,6 +224,76 @@ static int take_seat(SDL_JoystickID which) {
     return -1;
 }
 
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+// The phone feels where up is (in parts of the weight, to the right, up and out of the screen as the player holds it) and how it turns, in radians since the last turn.
+static SDL_Sensor* senses[2];
+static float up[3], told[3], swung[3];
+static Uint64 swung_at;
+
+// The sensors count from the way that a phone is made, and the screen may lie on its side.
+static void as_held(const float* from, float* to) {
+    const SDL_DisplayID screen = SDL_GetDisplayForWindow(window);
+    const SDL_DisplayOrientation now = SDL_GetCurrentDisplayOrientation(screen), made = SDL_GetNaturalDisplayOrientation(screen);
+    // Unknown, landscape, landscape the other way round, portrait, and portrait on its head, as quarter turns to the left.
+    static const int quarters[] = {0, 1, 3, 0, 2};
+    switch ((quarters[now] - quarters[made] + 4) % 4) {
+        case 0: to[0] = from[0], to[1] = from[1]; break;
+        case 1: to[0] = -from[1], to[1] = from[0]; break;
+        case 2: to[0] = -from[0], to[1] = -from[1]; break;
+        case 3: to[0] = from[1], to[1] = -from[0]; break;
+    }
+    to[2] = from[2];
+}
+
+static void sense_event(SDL_SensorEvent felt) {
+    float now[3];
+    as_held(felt.data, now);
+    if (senses[0] && felt.which == SDL_GetSensorID(senses[0])) {
+        const bool first = !up[0] && !up[1] && !up[2];
+        // A hand is never still.
+        for (int i = 0; i < 3; i++) up[i] += (now[i] / SDL_STANDARD_GRAVITY - up[i]) * (first ? 1 : 0.3f);
+    } else {
+        const float seconds = swung_at ? SDL_min((felt.sensor_timestamp - swung_at) * 1e-9f, 0.1f) : 0;
+        swung_at = felt.sensor_timestamp;
+        for (int i = 0; i < 3; i++) swung[i] += now[i] * seconds;
+    }
+}
+
+static int32_t next_sense(Happening* to) {
+    memset(to, 0, sizeof(*to));
+    if (SDL_fabsf(up[0] - told[0]) + SDL_fabsf(up[1] - told[1]) + SDL_fabsf(up[2] - told[2]) > 0.004f) {
+        memcpy(told, up, sizeof(up));
+        *to = (Happening){.kind = TILT, .x = up[0], .y = up[1], .across = up[2]};
+        return 1;
+    }
+    if (SDL_fabsf(swung[0]) + SDL_fabsf(swung[1]) < 0.0005f) return 0;
+    *to = (Happening){.kind = SWING, .x = -swung[1], .y = swung[0]};
+    memset(swung, 0, sizeof(swung));
+    return 1;
+}
+
+uint32_t window_sense(uint32_t yes) {
+    const SDL_SensorType kinds[] = {SDL_SENSOR_ACCEL, SDL_SENSOR_GYRO};
+    for (int i = 0; i < 2; i++) {
+        SDL_CloseSensor(senses[i]);
+        senses[i] = NULL;
+    }
+    memset(up, 0, sizeof(up)), memset(told, 0, sizeof(told)), memset(swung, 0, sizeof(swung));
+    swung_at = 0;
+    if (!yes || !SDL_InitSubSystem(SDL_INIT_SENSOR)) return 0;
+    int count = 0;
+    SDL_SensorID* all = SDL_GetSensors(&count);
+    for (int i = 0; i < count; i++) for (int k = 0; k < 2; k++) if (!senses[k] && SDL_GetSensorTypeForID(all[i]) == kinds[k]) senses[k] = SDL_OpenSensor(all[i]);
+    SDL_free(all);
+    return senses[0] != NULL;
+}
+#else
+uint32_t window_sense(uint32_t yes) {
+    (void)yes;
+    return 0;
+}
+#endif
+
 static int32_t happened_on_pad(const SDL_Event* event, Happening* made) {
     int seat = -1;
     switch (event->type) {
@@ -399,7 +469,7 @@ void window_rest(double seconds) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
     // SDL's own wait would let the system stop the game before its last turn.
     const Uint64 end = SDL_GetTicks() + (Uint64)(seconds * 1000);
-    while (rest == AWAKE && waiting_count == 0 && !slept && !SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST) && SDL_GetTicks() < end) {
+    while (rest == AWAKE && waiting_count == 0 && !slept && !SDL_HasEvents(SDL_EVENT_FIRST, SDL_EVENT_SENSOR_UPDATE - 1) && !SDL_HasEvents(SDL_EVENT_SENSOR_UPDATE + 1, SDL_EVENT_LAST) && SDL_GetTicks() < end) {
         SDL_Delay(4);
         SDL_PumpEvents();
     }
@@ -436,7 +506,11 @@ int32_t window_next(Happening* to) {
         }
 #endif
         SDL_Event event;
+#if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+        if (!SDL_PollEvent(&event)) return next_sense(to);
+#else
         if (!SDL_PollEvent(&event)) return 0;
+#endif
         Happening made;
         memset(&made, 0, sizeof(made));
         float density = SDL_GetWindowPixelDensity(window);
@@ -446,6 +520,9 @@ int32_t window_next(Happening* to) {
         made.buttons = buttons_of(SDL_GetMouseState(&made.x, &made.y));
         switch (event.type) {
 #if defined(SDL_PLATFORM_ANDROID) || defined(SDL_PLATFORM_IOS)
+            case SDL_EVENT_SENSOR_UPDATE:
+                sense_event(event.sensor);
+                continue;
             case SDL_EVENT_FINGER_DOWN:
             case SDL_EVENT_FINGER_MOTION:
             case SDL_EVENT_FINGER_UP:
