@@ -21,11 +21,13 @@ namespace bloodbit
     /// Farther away nobody hears it.
     pub reach: f32 = 60.0
     pub group: Group = Group {}
+    /// Comes higher and goes lower, as a car that drives by. Only with a node.
+    pub fast: bool = false
 }
 
 struct Clip { path: str = "", bytes: Vec<u8> = [], seconds: f64 = 0.0, ready: bool = false, sent: [bool; 2] = [false, false], said: str = "" }
 
-struct Sung { number: u64, sound: Sound, how: Playback, at: f64 = 0.0, started: bool = false, paused: bool = false, told: bool = false, over: bool = false, captioned: bool = false, level: sound.Level = sound.Level {} }
+struct Sung { number: u64, sound: Sound, how: Playback, at: f64 = 0.0, started: bool = false, paused: bool = false, told: bool = false, over: bool = false, captioned: bool = false, level: sound.Level = sound.Level {}, cue: Option<Cue> = Option.None, way: Way = Way {} }
 
 pub struct Sounds {
     /// The node where the player listens. Without one it is the camera.
@@ -40,6 +42,13 @@ pub struct Sounds {
     /// How loud the player wants all of it, and whether the sounds of things wait.
     loudness: f32 = 1.0
     still: bool = false
+    tune: Tune = Tune {}
+    leaving: Vec<Layer> = []
+    hushes: Vec<Hush> = []
+    zones: Vec<Zone> = []
+    /// The hidden group of all things in the scene, once a place has an echo.
+    world: Option<Group> = Option.None
+    echo: f32 = 0.0
 }
 
 const MADE_RATE: u32 = 44100
@@ -94,29 +103,30 @@ pub fn Sounds.set_volume(mut me: Sounds, group: Group, volume: f32) { me.groups[
 pub fn Sounds.set_effects(mut me: Sounds, group: Group, effects: [sound.Setting]) { me.groups[group.index.to_u64()].effects = effects.to_vec(); me.settled = false }
 
 /// How a voice is heard from where the ears are.
-fn Sounds.level(me: Sounds, scene: Scene, how: Playback) -> sound.Level {
-    let volume = sound.to_decibels(std.f32.max(how.volume, 0.00001))
-    let bus = how.group.index.to_i64()
+fn Sounds.level(me: Sounds, scene: Scene, how: Playback, way: Way) -> sound.Level {
+    let volume = sound.to_decibels(std.f32.max(how.volume * (1.0 - way.wall * 0.65), 0.00001))
+    let bus = if me.world is .Some(world) && how.from != Node.NONE && how.group.index == 0 { world.index.to_i64() } else { how.group.index.to_i64() }
     if how.from == Node.NONE { return sound.Level { bus, heard: sound.Heard.everywhere(volume), pitch: how.pitch } }
-    let ears = if scene.alive(me.ears) { me.ears } else { scene.eye }
-    let place = if scene.alive(ears) { scene.world(ears) } else { geo.Transform {} }
+    let place = me.head(scene)
     let away = scene.world_position(how.from).sub(place.origin)
     let heard = sound.Heard.in_space(away.dot(place.basis.x.normalized()), away.dot(place.basis.y.normalized()), away.dot(place.basis.z.normalized()), volume, .Inverse, how.near, how.reach)
-    if heard is .Some(heard) { sound.Level { bus, heard, pitch: how.pitch } } else { sound.Level { bus: -1, pitch: how.pitch } }
+    let pitch = how.pitch * way.pitch
+    if heard is .Some(heard) { sound.Level { bus, heard: sound.Heard { high: heard.high * sound.from_decibels(-way.wall * WALL_HIGH), ..heard }, pitch } } else { sound.Level { bus: -1, pitch } }
 }
 
 /// What changed for the ears since the last frame.
 fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
     let orders: Vec<sound.Order> = []
+    let together: Vec<sound.Order> = []
     if me.live.len() > 0 { orders.push(sound.Order.Live(std.mem.take(mut me.live))) }
-    if !me.settled { let groups = me.groups.clone(); groups[0].volume *= me.loudness; orders.push(.Buses(groups)); me.settled = true }
+    if !me.settled { let groups = me.groups.clone(); groups[0].volume *= me.loudness; for hush in me.hushes { groups[hush.quiet.index.to_u64()].volume *= hush.now }; orders.push(.Buses(groups)); me.settled = true }
     for i in 0..me.voices.len() {
         let one = me.voices[i]
         if one.how.from != Node.NONE && !scene.alive(one.how.from) { me.voices[i].over = true }
         if me.voices[i].over { if one.started { orders.push(.Stop(one.number)) }; continue }
         let index = one.sound.index.to_u64()
-        if !me.clips[index].ready { continue }
-        let level = me.level(scene, one.how)
+        if !me.clips[index].ready || one.cue is .Some(cue) && !one.started && !me.all_ready(cue.kin) { continue }
+        let level = me.level(scene, one.how, one.way)
         if !one.started {
             let way: u64 = if one.how.repeat { 1 } else { 0 }
             let clip = index * 2 + way
@@ -124,13 +134,15 @@ fn Sounds.orders(mut me: Sounds, scene: Scene) -> Vec<sound.Order> {
                 me.clips[index].sent[way] = true
                 orders.push(.Load { clip, bytes: me.clips[index].bytes.clone(), loops: one.how.repeat })
             }
-            orders.push(.Start { voice: one.number, clip, seconds: 0.0, level })
+            let start = sound.Order.Start { voice: one.number, clip, seconds: 0.0, level }
+            if one.cue is .Some(cue) { together.push(if cue.lead > 0 { .StartWith { voice: one.number, clip, level, lead: cue.lead, every: cue.every } } else { start }) } else { orders.push(start) }
             me.voices[i].started = true
         } else if level != one.level { orders.push(.Level { voice: one.number, level }) }
         me.voices[i].level = level
         let paused = one.paused || me.still && one.how.from != Node.NONE
         if paused != one.told { orders.push(.Pause { voice: one.number, paused }); me.voices[i].told = paused }
     }
+    if together.len() > 0 { orders.push(.Together(together)) }
     me.voices.retain { voice => !voice.over }
     orders
 }

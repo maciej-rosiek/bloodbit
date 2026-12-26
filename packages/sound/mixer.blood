@@ -13,11 +13,18 @@ pub enum Order {
     /// The next numbers of a sound that the game makes while it plays, one for both loudspeakers.
     Live(Vec<f32>)
     Start { voice: u64, clip: u64, seconds: f64, level: Level }
+    /// Begins when another voice comes to the next moment that `every` seconds divide, counted from its own begin. Two pieces of music meet so on a beat.
+    StartWith { voice: u64, clip: u64, level: Level, lead: u64, every: f64 }
+    /// All in the same step, so that voices begin in one moment.
+    Together(Vec<Order>)
     Level { voice: u64, level: Level }
     Pause { voice: u64, paused: bool }
     /// The voice fades out quickly.
     Stop(u64)
 }
+
+/// A voice that waits for the beat of another one.
+@derive(Copy) struct Waiting { number: u64, clip: u64, level: Level, lead: u64, every: u64 }
 
 struct Line { bus: Bus = Bus {}, effects: Vec<Effect> = [], sound: Vec<f32> = [], used: bool = false, active: bool = false, last: u64 = 0 }
 
@@ -27,6 +34,7 @@ pub struct Mixer {
     pub ended: Vec<u64> = []
     clips: Vec<Clip> = []
     voices: Vec<Voice> = []
+    waiting: Vec<Waiting> = []
     lines: Vec<Line> = []
     work: Vec<f32> = []
     /// What is mixed but not taken yet begins here.
@@ -62,13 +70,23 @@ pub fn Mixer.obey(mut mixer: Mixer, move order: Order) {
         .Buses(buses) => { mixer.set_buses(move buses) }
         .Live(numbers) => { mixer.live.append_copy(numbers) }
         .Start { voice, clip, seconds, level } => { mixer.start(voice, clip, seconds, level) }
-        .Level { voice, level } => { if mixer.find(voice) is .Some(at) { mixer.voices[at].level = level } }
+        .StartWith { voice, clip, level, lead, every } => { mixer.waiting.push(Waiting { number: voice, clip, level, lead, every: std.f64.round(every * mixer.rate.to_f64()).to_u64() }) }
+        .Together(orders) => { for one in move orders { mixer.obey(move one) } }
+        .Level { voice, level } => {
+            if mixer.find(voice) is .Some(at) { mixer.voices[at].level = level }
+            for one in mut mixer.waiting { if one.number == voice { one.level = level } }
+        }
         .Pause { voice, paused } => {
             let .Some(at) = mixer.find(voice) else { return }
             let state = mixer.voices[at].state
             if state != .Stopping { mixer.voices[at].state = if !paused { .Playing } else if state == .Paused { .Paused } else { .Pausing } }
         }
-        .Stop(voice) => { if mixer.find(voice) is .Some(at) { mixer.voices[at].state = .Stopping } }
+        .Stop(voice) => {
+            if mixer.find(voice) is .Some(at) { mixer.voices[at].state = .Stopping }
+            let count = mixer.waiting.len()
+            mixer.waiting.retain { one => one.number != voice }
+            if mixer.waiting.len() < count { mixer.ended.push(voice) }
+        }
     }
 }
 
@@ -101,6 +119,24 @@ fn Mixer.start(mut mixer: Mixer, number: u64, clip: u64, seconds: f64, level: Le
     mixer.voices.push(move voice)
 }
 
+/// Begins the voices whose beat comes in this step, each at its own moment of it.
+fn Mixer.begin_waiting(mut mixer: Mixer) {
+    if mixer.waiting.is_empty() { return }
+    let still: Vec<Waiting> = []
+    for one in std.mem.take(mut mixer.waiting) {
+        let wait: u64 = 0
+        if mixer.find(one.lead) is .Some(at) && one.every > 0 {
+            let past = mixer.voices[at].since % one.every
+            if past > 0 { wait = one.every - past }
+        }
+        if wait >= STEP { still.push(one); continue }
+        let count = mixer.voices.len()
+        mixer.start(one.number, one.clip, 0.0, one.level)
+        if mixer.voices.len() > count { mixer.voices[count].wait = wait }
+    }
+    mixer.waiting = move still
+}
+
 /// Fills `into` with the next moments, left and right in turns, from -1 to 1.
 pub fn Mixer.mix(mut mixer: Mixer, mut into: [f32]) {
     let done: u64 = 0
@@ -117,6 +153,7 @@ pub fn Mixer.mix(mut mixer: Mixer, mut into: [f32]) {
 fn Mixer.step(mut mixer: Mixer) {
     mixer.steps += 1
     for line in mut mixer.lines { line.used = false }
+    mixer.begin_waiting()
     let work = std.mem.take(mut mixer.work)
     for i in 0..mixer.voices.len() { if mixer.voices[i].state != .Paused { mixer.hear(i, mut work) } }
     mixer.work = move work
@@ -134,7 +171,10 @@ fn Mixer.hear(mut mixer: Mixer, at: u64, mut work: [f32]) {
     let clip = mixer.voices[at].clip
     mixer.clips[clip].heard = mixer.steps
     for i in 0..AHEAD * 2 { work[i] = mixer.voices[at].ahead[i] }
-    let good = mixer.voices[at].play(mut mixer.clips[clip], rate, mut work[AHEAD * 2..(AHEAD + STEP) * 2])
+    let wait = std.mem.replace(mut mixer.voices[at].wait, 0)
+    for i in 0..wait * 2 { work[AHEAD * 2 + i] = 0.0 }
+    let good = wait + mixer.voices[at].play(mut mixer.clips[clip], rate, mut work[(AHEAD + wait) * 2..(AHEAD + STEP) * 2])
+    mixer.voices[at].since += STEP - wait
     if good == STEP { for i in 0..AHEAD * 2 { mixer.voices[at].ahead[i] = work[STEP * 2 + i] } } else {
         let factor: f32 = 1.0
         for i in good..STEP {

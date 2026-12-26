@@ -1,0 +1,89 @@
+/// Hear what is there: a music box behind a wall, a hall with an echo, a cart that drives by, and a wolf that brings the drums. W, A, S, D walk, E speaks with the guard.
+namespace hark
+
+struct Night {
+    walk: bloodbit.Walk = bloodbit.Walk {}
+    walker: bump.Walker
+    space: bump.Space = bump.Space {}
+    layers: Vec<bloodbit.Sound>
+    speech: bloodbit.Group
+    songs: bloodbit.Group
+    words: bloodbit.Sound
+    steps: bloodbit.Variants
+    cart: bloodbit.Node
+    wolf: bloodbit.Node
+    guard: bloodbit.Node
+    lights: Vec<bloodbit.Node>
+    box_voice: bloodbit.Voice
+    far: f32 = 0.0
+    lines: bloodbit.Control
+}
+
+const HALL: geo.Vec3 = geo.Vec3 { x: 14.0, y: 2.0, z: -10.0 }
+const NEAR: f32 = 12.0
+
+impl bloodbit.Game for Night {
+    fn start(mut app: bloodbit.App) -> Night {
+        app.scene.sky = .None
+        app.scene.ambient = 0x8f9cc8
+        app.scene.background = 0x2b3a5e
+        app.scene.sun(at: .{ x: 6.0, y: 12.0, z: 4.0 }, colour: 0xa9bcff, energy: 1.3)
+        app.scene.camera(angle: 65.0)
+        app.hints(true, way: "Walk")
+        app.action("speak", "Speak", keys: [.E], pad: [.West])
+        let stone = app.scene.material(colour: 0x8d93a8, roughness: 0.9)
+        let solid = [app.scene.plane(80.0, 80.0, colour: 0x3d5a46, roughness: 1.0), app.scene.box(0.6, 4.0, 14.0, at: .{ x: -6.0, y: 2.0, z: -6.0 }, material: stone)].to_vec()
+        for (x, z, wide, deep) in [(0.0f32, -5.0f32, 10.0f32, 0.5f32), (0.0, 5.0, 10.0, 0.5), (5.0, 0.0, 0.5, 10.0), (-5.0, -3.4, 0.5, 3.2), (-5.0, 3.4, 0.5, 3.2)] { solid.push(app.scene.box(wide, 4.0, deep, at: HALL.add(bloodbit.vec3(x, 0.0, z)), material: stone)) }
+        solid.push(app.scene.box(10.5, 0.4, 10.5, at: HALL.add(bloodbit.vec3(0.0, 2.2, 0.0)), material: stone))
+        let songs = app.sounds.group(0.8)
+        let speech = app.sounds.group(1.0)
+        app.sounds.hush(songs, speech, 0.25)
+        app.sounds.zone(at: HALL, size: .{ x: 10.0, y: 5.0, z: 10.0 }, echo: 0.8)
+        app.sounds.zone(at: .{ z: 24.0, y: 2.0 }, size: .{ x: 80.0, y: 20.0, z: 16.0 }, soft: 14.0, sound: .Some(app.sounds.make(wind())), volume: 0.8)
+        let box = app.scene.box(0.7, 0.5, 0.5, at: .{ x: -10.0, y: 0.25, z: -6.0 }, colour: 0xd9803f, emission: 0x6b3312)
+        app.scene.lamp(at: .{ y: 1.0 }, parent: box, colour: 0xffb070, energy: 8.0, reach: 7.0)
+        let water = app.scene.sphere(0.15, at: HALL.add(bloodbit.vec3(2.0, -1.8, -2.0)), colour: 0x7fc8ff, emission: 0x2a6f9f)
+        app.scene.lamp(at: HALL.add(bloodbit.vec3(0.0, 1.2, 0.0)), colour: 0x9fd0ff, energy: 7.0, reach: 9.0, shadow: false)
+        let cart = app.scene.box(1.4, 0.8, 2.4, colour: 0xc2412f)
+        app.scene.lamp(at: .{ y: 0.6, z: -1.6 }, parent: cart, colour: 0xffe9b0, energy: 4.0, reach: 8.0, shadow: false)
+        let wolf = app.scene.box(0.5, 0.7, 1.3, colour: 0x23252e)
+        for x in [-0.12f32, 0.12] { app.scene.sphere(0.06, at: .{ x: x, y: 0.2, z: -0.66 }, parent: wolf, colour: 0xff3020, unlit: true) }
+        let guard = app.scene.cone(0.5, 1.7, at: .{ x: 2.0, y: 0.85, z: -4.0 }, colour: 0x4d6fd0)
+        app.scene.sphere(0.28, at: .{ y: 1.0 }, parent: guard, colour: 0xf1c7a0)
+        let me = Night {
+            walker: bump.Walker { at: .{ z: 4.0 } }
+            layers: [app.sounds.make(calm()), app.sounds.make(danger())]
+            speech, songs, cart, wolf, guard
+            words: app.sounds.make(babble())
+            steps: bloodbit.variants([app.sounds.make(step(0)), app.sounds.make(step(1)), app.sounds.make(step(2)), app.sounds.make(step(3))])
+            lights: [app.scene.sphere(0.16, at: .{ x: i.to_f32() * 0.5 - 0.75, y: 3.4, z: -6.0 }, colour: 0x39405c, unlit: true, shadow: false) for i in 0..4]
+            box_voice: app.sounds.play(app.sounds.make(music_box()), from: box, repeat: true, volume: 0.9)
+            lines: app.label("")
+        }
+        for node in solid { app.scene.body(node, mut me.space, 2) }
+        app.sounds.play(app.sounds.make(drop()), from: water, repeat: true, volume: 0.8)
+        app.sounds.play(app.sounds.make(motor()), from: cart, repeat: true, fast: true, volume: 0.7, near: 5.0)
+        me
+    }
+
+    fn turn(mut me: Night, mut app: bloodbit.App) {
+        let before = me.walker.at
+        me.walk.step(mut app, me.space, mut me.walker)
+        me.far += me.walker.at.sub(before).length()
+        if me.far > 2.0 { me.far = 0.0; me.steps.play(mut app, volume: 0.5) }
+        app.scene.move_to(me.cart, bloodbit.around(app.time * 0.95, 22.0, 0.5))
+        app.scene.turn_to(me.cart, y: app.time * 0.95 + bloodbit.PI)
+        app.scene.move_to(me.wolf, bloodbit.vec3(std.f32.sin(app.time * 0.25) * 9.0, 0.4, -10.5))
+        app.scene.look_at(me.wolf, me.walker.at)
+        let wolf = app.scene.position(me.wolf).sub(me.walker.at).length()
+        app.music(me.layers, tempo: TEMPO, group: me.songs, volume: 0.7)
+        app.layer(1, if wolf < NEAR { 1.0 } else { 0.0 })
+        if app.input.did("speak") && app.scene.position(me.guard).sub(me.walker.at).length() < 5.0 { app.play(me.words, group: me.speech, from: me.guard, near: 6.0) }
+        app.muffle(me.space, 2)
+        let beat = app.beat().to_u64() % 4
+        for i in 0..4u64 { app.scene.paint(me.lights[i], if i == beat { if wolf < NEAR { 0xff5a3c } else { 0xffd97a } } else { 0x39405c }) }
+        app.say(me.lines, "Music box behind the wall: ${(app.sounds.behind(me.box_voice) * 100.0).to_i32()} %${if wolf < NEAR { "    The wolf is near" } else { "" }}")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Night>() } }

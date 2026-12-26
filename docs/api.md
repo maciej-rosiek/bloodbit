@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [stories](story.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -181,6 +181,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - `let hit = app.sound("hit.ogg")` in `start`, `app.play(hit)` later. `Playback` has volume, pitch, a place or a node, repeats.
 - `app.play` gives a `Voice`: `app.sounds.stop(voice)`, `app.sounds.pause(voice, true)`, `app.sounds.playing(voice)`, `app.sounds.change(voice, how)`.
 - `app.sounds.group(0.5)` is a `Group` for music or steps, with `app.sounds.set_volume` and `app.sounds.set_effects`. `app.sounds.make(numbers)` makes a sound from code.
+- Music in layers that follows the game on the bar (`app.music`, `app.layer`, `app.beat`), one of several sounds (`bloodbit.variants`), walls (`app.muffle`), echo (`app.sounds.zone`), quiet music while somebody speaks (`app.sounds.hush`): [sound.md](sound.md), `examples/hark`.
 - A sound that the game makes while it plays: `app.sounds.live(numbers)` in each turn, as many as `app.sounds.wanted(app.seconds)` says.
 
 ## Chance and noise

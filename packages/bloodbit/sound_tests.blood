@@ -70,3 +70,91 @@ test "a group has its own volume, and a paused voice is silent" {
     let _ = sounds.hear(scene, mut mixer)
     assert sounds.hear(scene, mut mixer).0 > 0.4
 }
+
+struct Song { calm: Sound, drums: Sound, other: Sound }
+
+impl Game for Song {
+    fn start(mut app: App) -> Song { let long = Vec.filled(88200, 0.1f32); Song { calm: app.sounds.make(long), drums: app.sounds.make(long), other: app.sounds.make(long) } }
+    fn turn(mut me: Song, mut app: App) {}
+}
+
+test "a layer of the music comes on the bar, and other music takes over on the next one" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Song>()
+        let (calm, drums, other) = (trial.game.calm, trial.game.drums, trial.game.other)
+        trial.app.music([calm, drums], tempo: 120.0)
+        trial.wait(0.7)
+        assert std.f32.abs(trial.app.beat() - 1.4) < 0.1
+        trial.app.layer(1, 1.0, fade: 0.1)
+        trial.wait(1.2)
+        assert trial.app.sounds.tune.layers[1].loud == 0.0
+        trial.wait(0.4)
+        assert trial.app.sounds.tune.layers[1].loud == 1.0
+        trial.app.music([other], tempo: 60.0, fade: 0.2)
+        assert trial.app.beat() == 0.0 && trial.app.sounds.voices.len() == 3
+        trial.wait(1.6)
+        assert trial.app.sounds.voices.len() == 3
+        trial.wait(0.5)
+        assert trial.app.sounds.voices.len() == 1 && trial.app.beat() > 0.05
+        trial.app.music([])
+        trial.wait(4.8)
+        assert trial.app.sounds.voices.is_empty()
+    }
+}
+
+test "walls muffle, somebody who speaks makes the music quiet, and a cave echoes" {
+    let scene = Scene {}
+    let _ = scene.camera()
+    let bell = scene.group(at: .{ z: -10.0 })
+    let sounds = Sounds {}
+    let (songs, speech) = (sounds.group(1.0), sounds.group(1.0))
+    sounds.hush(songs, speech, 0.25)
+    let long = sounds.make(Vec.filled(44100, 0.5f32))
+    let voice = sounds.play(long, from: bell)
+    let open = sounds.level(scene, sounds.voices[0].how, sounds.voices[0].way).heard
+    let space = bump.Space {}
+    let _ = space.add(.Box { size: vec3(20.0, 10.0, 1.0) }, vec3(0.0, 0.0, -5.0))
+    assert hidden(space, geo.Vec3.ZERO, vec3(0.0, 0.0, -10.0), bump.ALL) == 1.0 && hidden(space, geo.Vec3.ZERO, vec3(0.0, 0.0, 10.0), bump.ALL) == 0.0
+    let edge = hidden(space, vec3(9.8, 0.0, 0.0), vec3(9.8, 0.0, -10.0), bump.ALL)
+    assert edge > 0.5 && edge < 1.0
+    sounds.voices[0].way.wish = 1.0
+    for _ in 0..60u32 { sounds.listen(scene, 1.0 / 60.0) }
+    let shut = sounds.level(scene, sounds.voices[0].how, sounds.voices[0].way).heard
+    assert sounds.behind(voice) > 0.98 && shut.left < open.left * 0.5 && shut.high < open.high * 0.1
+    let words = sounds.play(long, group: speech)
+    for _ in 0..60u32 { sounds.listen(scene, 1.0 / 60.0) }
+    assert sounds.hushes[0].now < 0.3
+    sounds.stop(words)
+    let _ = sounds.orders(scene)
+    for _ in 0..240u32 { sounds.listen(scene, 1.0 / 60.0) }
+    assert sounds.hushes[0].now > 0.98
+    sounds.zone(at: .{ x: 100.0 }, echo: 1.0)
+    sounds.listen(scene, 1.0 / 60.0)
+    assert sounds.echo == 0.0
+    scene.move_to(scene.eye, vec3(100.0, 0.0, 0.0))
+    sounds.listen(scene, 1.0 / 60.0)
+    assert sounds.echo == 1.0
+}
+
+test "a thing that comes sounds higher, and one that goes lower" {
+    let scene = Scene {}
+    let _ = scene.camera()
+    let car = scene.group(at: .{ x: -40.0, z: -2.0 })
+    let sounds = Sounds {}
+    let _ = sounds.play(sounds.make(Vec.filled(44100, 0.5f32)), from: car, fast: true, repeat: true)
+    for _ in 0..60u32 { scene.move_by(car, vec3(0.5, 0.0, 0.0)); sounds.listen(scene, 1.0 / 60.0) }
+    assert sounds.voices[0].way.pitch > 1.08 && sounds.voices[0].way.pitch < 1.11
+    for _ in 0..120u32 { scene.move_by(car, vec3(0.5, 0.0, 0.0)); sounds.listen(scene, 1.0 / 60.0) }
+    assert sounds.voices[0].way.pitch < 0.94
+}
+
+test "variants never repeat a sound at once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let app = trial<Song>().app
+        let steps = variants([app.sounds.make([0.0]), app.sounds.make([0.0]), app.sounds.make([0.0])])
+        let last: u64 = 9
+        let seen: Vec<u64> = [0, 0, 0]
+        for _ in 0..60u32 { let _ = steps.play(mut app); assert steps.last != last; last = steps.last; seen[last] += 1 }
+        assert seen[0] > 8 && seen[1] > 8 && seen[2] > 8
+    }
+}

@@ -1,0 +1,104 @@
+/// Music in layers that begin together and follow the game on the beat.
+namespace bloodbit
+
+/// When a change of the music comes.
+@derive(Copy, Eq, std.Show) pub enum Moment { Now, Beat, Bar }
+
+@derive(Copy, std.Show) pub struct Score {
+    /// Beats in a minute.
+    pub tempo: f32 = 120.0
+    /// Beats in a bar.
+    pub beats: u32 = 4
+    pub volume: f32 = 1.0
+    pub group: Group = Group {}
+    /// When it takes the place of the music before it.
+    pub when: Moment = Moment.Bar
+    /// So many seconds the old music needs to go.
+    pub fade: f32 = 0.5
+}
+
+/// Voices of one piece begin in the same moment; `lead` is the voice whose beat they wait for.
+@derive(Copy) struct Cue { kin: u64, lead: u64 = 0, every: f64 = 0.0 }
+
+@derive(Copy) struct Layer { voice: Voice, sound: Sound, loud: f32, wish: f32, at: f64 = 0.0, fade: f32 = 0.5 }
+
+@derive(Copy) struct Tune { layers: [Layer; 8] = [Layer { voice: Voice {}, sound: Sound { index: 0 }, loud: 0.0, wish: 0.0 }; 8], count: u64 = 0, score: Score = Score {}, time: f64 = 0.0 }
+
+fn Tune.beat(tune: Tune) -> f64 { 60.0 / std.f32.max(tune.score.tempo, 1.0).to_f64() }
+
+/// The time of the next beat or bar, from now.
+fn Tune.next(tune: Tune, when: Moment) -> f64 {
+    let every = match when { .Now => return tune.time, .Beat => tune.beat(), .Bar => tune.beat() * tune.score.beats.to_f64() }
+    std.f64.ceil(tune.time / every - 0.0001) * every
+}
+
+fn Sounds.all_ready(me: Sounds, kin: u64) -> bool {
+    for one in me.voices { if one.cue is .Some(cue) { if cue.kin == kin && !me.clips[one.sound.index.to_u64()].ready { return false } } }
+    true
+}
+
+/// Plays one or more files of the same length again and again, as one piece of music. Only the first is heard until `app.layer` brings others.
+/// The same music again changes nothing, so a game can say it in each turn. Other music takes over on the next bar, and `app.music([])` ends it.
+pub fn App.music(mut app: App, layers: [Sound], score: Score = Score {}) {
+    let old = app.sounds.tune
+    let same = old.count == layers.len
+    if same { for i in 0..layers.len { if old.layers[i].sound != layers[i] { same = false } } }
+    if same { return }
+    let at = old.next(score.when)
+    let lead = if old.count > 0 { old.layers[0].voice.number } else { 0 }
+    for layer in old.layers[0..old.count] {
+        if layer.loud <= 0.0 && layer.voice != old.layers[0].voice { app.sounds.stop(layer.voice); continue }
+        app.sounds.leaving.push(Layer { loud: std.f32.max(layer.loud, 0.0001) * old.score.volume, wish: 0.0, at: at - old.time, fade: score.fade, ..layer })
+    }
+    let new = Tune { count: std.num.min(layers.len, 8), score, time: if old.count > 0 { old.time - at } else { 0.0 } }
+    let bar = old.beat() * if score.when == .Bar { old.score.beats.to_f64() } else { 1.0 }
+    for i in 0..new.count {
+        let loud: f32 = if i == 0 { 1.0 } else { 0.0 }
+        let voice = app.sounds.play(layers[i], Playback { volume: loud * score.volume, repeat: true, group: score.group })
+        let place = app.sounds.voices.len() - 1
+        app.sounds.voices[place].cue = .Some(Cue { kin: app.sounds.last + 1000000 - i, lead: if score.when == .Now { 0 } else { lead }, every: bar })
+        new.layers[i] = Layer { voice, sound: layers[i], loud, wish: loud }
+    }
+    if layers.len > 8 { app.scene.trouble("music has at most 8 layers") }
+    app.sounds.tune = new
+}
+
+/// How a layer changes.
+@derive(Copy, std.Show) pub struct Turnover { pub when: Moment = Moment.Bar, pub fade: f32 = 0.3 }
+
+/// Brings a layer of the music to this volume at the next bar: `app.layer(1, 1.0)` when danger comes, `app.layer(1, 0.0)` when it is over. The first one is 0.
+pub fn App.layer(mut app: App, layer: u32, volume: f32, how: Turnover = Turnover {}) {
+    let i = layer.to_u64()
+    let tune = app.sounds.tune
+    if i >= tune.count || tune.layers[i].wish == volume { return }
+    app.sounds.tune.layers[i].wish = volume
+    app.sounds.tune.layers[i].at = tune.next(how.when)
+    app.sounds.tune.layers[i].fade = how.fade
+}
+
+/// How many beats of the music are over, with the part of the one that sounds now. Something that hops on the beat: `std.f32.fract(app.beat())`.
+pub fn App.beat(app: App) -> f32 { (std.f64.max(app.sounds.tune.time, 0.0) / app.sounds.tune.beat()).to_f32() }
+
+fn Layer.go(mut layer: Layer, time: f64, seconds: f32) -> bool {
+    if time < layer.at || layer.loud == layer.wish { return false }
+    let step = seconds / std.f32.max(layer.fade, 0.01)
+    layer.loud = if layer.loud < layer.wish { std.f32.min(layer.loud + step, layer.wish) } else { std.f32.max(layer.loud - step, layer.wish) }
+    true
+}
+
+fn Sounds.play_tune(mut me: Sounds, seconds: f64) {
+    if me.tune.count > 0 && me.voices.any({ (one: Sung) -> bool => one.number == me.tune.layers[0].voice.number && one.started }) { me.tune.time += seconds }
+    let how = Playback { repeat: true, group: me.tune.score.group }
+    for i in 0..me.tune.count {
+        if !me.tune.layers[i].go(me.tune.time, seconds.to_f32()) { continue }
+        me.change(me.tune.layers[i].voice, Playback { volume: me.tune.layers[i].loud * me.tune.score.volume, ..how })
+    }
+    for i in 0..me.leaving.len() {
+        me.leaving[i].at -= seconds
+        if !me.leaving[i].go(0.0, seconds.to_f32()) { continue }
+        let one = me.leaving[i]
+        if me.find(one.voice) is .Some(at) { me.voices[at].how.volume = one.loud }
+        if one.loud <= 0.0 { me.stop(one.voice) }
+    }
+    me.leaving.retain { one => one.loud > 0.0 }
+}

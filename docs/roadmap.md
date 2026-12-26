@@ -86,6 +86,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Soft light in two dimensions (radiance cascades): lamps with a size, shapes that shine, a sky, walls that give their colour on (optional) | (none) | `Screen.radiance`, [glow](../examples/glow/glow.blood), [docs/pixel.md](pixel.md#soft-light) |
 | The look and sound of old computers: a world in 256 colours, drawn figures with a dark line, tunes and motors (optional) | none | package `retro`, [docs/retro.md](retro.md) |
 | Sound that the game makes while it plays | `AudioWorklet` | `Sounds.live` |
+| Sound that reacts: music in layers that changes on the bar, variants, walls that muffle, places with an echo or a sound of their own, quiet music while somebody speaks, Doppler; `tools/bit GAME hear` tells what sounds | (other libraries) | [hark](../examples/hark/hark.blood), [sound.md](sound.md) |
 | Files of a game's own | `FileLoader` | `App.bytes` |
 | Models, pictures and shapes from code that come while the game runs: other threads read, build and get the shaders ready, the card gets 4 MB in each frame. 1.28 million triangles: the slowest frame has 9 ms, and 814 ms when the turn itself builds them (RTX 3070, release build) | `Loader`, `compileAsync` | `App.model` and the others in `turn`, `App.grow`, `App.loading`, `App.ready`, `examples/arrive` |
 | Menus: panels, columns, rows, grids, sliders, checks, fields, bars, pictures | (HTML) | `App.menu` |
@@ -142,7 +143,7 @@ What works is in the table above. Open:
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
 
 1. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
-2. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
+2. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture. `tools/bit GAME hear` is a first part of it.
 3. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
 4. **Time as a tree**: jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
 5. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
@@ -210,7 +211,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
 - **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
-- **Sound that reacts** ([#51](https://github.com/maciej-rosiek/bloodbit/issues/51)): music in layers that changes on the beat, variants, walls that muffle.
 - **Rules as data** ([#52](https://github.com/maciej-rosiek/bloodbit/issues/52)): abilities, effects that last and stack, inventory, loot, recipes.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;

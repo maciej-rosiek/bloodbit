@@ -1,0 +1,177 @@
+/// What lies between a sound and the ears: walls, places with an echo or a sound of their own, speed, and somebody who speaks.
+namespace bloodbit
+
+/// So many decibels less of the high tones behind a wall.
+const WALL_HIGH: f32 = 26.0
+const SOUND_SPEED: f32 = 343.0
+/// Faster than this in metres a second, a thing did not move but was put somewhere else.
+const JUMP: f32 = 150.0
+
+/// The way of a sound to the ears. `wall` is 0 in the open and 1 behind a thick wall.
+@derive(Copy, std.Show) struct Way { wall: f32 = 0.0, wish: f32 = 0.0, far: f32 = -1.0, pitch: f32 = 1.0 }
+
+struct Hush { quiet: Group, speaks: Group, to: f32, now: f32 = 1.0 }
+
+/// A place that sounds different, a box from `at` as its middle.
+@derive(Copy, std.Show) pub struct Zone {
+    pub at: geo.Vec3 = geo.Vec3.ZERO
+    pub size: geo.Vec3 = geo.Vec3 { x: 10.0, y: 10.0, z: 10.0 }
+    /// It begins so many metres before the box and is whole inside.
+    pub soft: f32 = 3.0
+    /// How much the things in the scene echo for somebody inside, from 0 to 1.
+    pub echo: f32 = 0.0
+    /// What is heard there, again and again: wind, water, voices of a market.
+    pub sound: Option<Sound> = Option.None
+    pub volume: f32 = 1.0
+    voice: Voice = Voice {}
+}
+
+fn Sounds.head(me: Sounds, scene: Scene) -> geo.Transform {
+    let ears = if scene.alive(me.ears) { me.ears } else { scene.eye }
+    if scene.alive(ears) { scene.world(ears) } else { geo.Transform {} }
+}
+
+/// While a voice of `speaks` plays, the group `quiet` is only `to` as loud: `app.sounds.hush(music, speech, 0.35)`. Once in `start`.
+pub fn Sounds.hush(mut me: Sounds, quiet: Group, speaks: Group, to: f32) { me.hushes.push(Hush { quiet, speaks, to }) }
+
+/// Adds a place with an echo or a sound of its own: `app.sounds.zone(at: cave, size: .{ x: 12.0, y: 6.0, z: 12.0 }, echo: 0.7)`. Once in `start` or when the level begins.
+pub fn Sounds.zone(mut me: Sounds, zone: Zone) {
+    if zone.echo > 0.0 && me.world is .None { me.world = .Some(me.group(1.0)) }
+    let voice = if zone.sound is .Some(what) { me.play(what, Playback { volume: 0.0, repeat: true }) } else { Voice {} }
+    me.zones.push(Zone { voice, ..zone })
+}
+
+/// Takes all places away, for the next level.
+pub fn Sounds.no_zones(mut me: Sounds) { for zone in std.mem.take(mut me.zones) { me.stop(zone.voice) } }
+
+/// How much somebody at this place is inside, from 0 to 1.
+fn Zone.share(zone: Zone, place: geo.Vec3) -> f32 {
+    let away = place.sub(zone.at).abs().sub(zone.size.scale(0.5)).max(geo.Vec3.ZERO).length()
+    1.0 - geo.clamp(away / std.f32.max(zone.soft, 0.001), 0.0, 1.0)
+}
+
+/// Walls of a `bump.Space` make the sounds of nodes behind them dull and quieter. Once in each turn; `layers` are the bodies that count as walls.
+/// Sound goes round corners: five lines to and beside the sound tell how much of it is hidden.
+pub fn App.muffle(mut app: App, space: bump.Space, layers: u32 = bump.ALL) {
+    let head = app.sounds.head(app.scene)
+    for i in 0..app.sounds.voices.len() {
+        let one = app.sounds.voices[i]
+        if one.how.from == Node.NONE || !app.scene.alive(one.how.from) { continue }
+        let place = app.scene.world_position(one.how.from)
+        let far = place.sub(head.origin).length()
+        app.sounds.voices[i].way.wish = if far > one.how.reach || far < 0.8 { 0.0 } else { hidden(space, head.origin, place, layers) }
+        if !one.started { app.sounds.voices[i].way.wall = app.sounds.voices[i].way.wish }
+    }
+}
+
+/// How much of a sound walls hide, from 0 to 1.
+pub fn Sounds.behind(me: Sounds, voice: Voice) -> f32 { if me.find(voice) is .Some(at) { me.voices[at].way.wall } else { 0.0 } }
+
+/// All that sounds now, a line for each: what, how loud in decibels, from which side, behind how much of a wall, and the music.
+pub fn App.hearing(app: App) -> Vec<str> {
+    let lines: Vec<str> = []
+    let me = app.sounds
+    for one in me.voices {
+        let clip = me.clips[one.sound.index.to_u64()]
+        let name = if clip.path == "" { "sound ${one.sound.index}" } else { clip.path.clone() }
+        let heard = me.level(app.scene, one.how, one.way).heard
+        let loud = std.f32.max(heard.left, heard.right) * me.groups[one.how.group.index.to_u64()].volume
+        let state = if one.paused { ", paused" } else if !clip.ready { ", not read yet" } else { "" }
+        let side = if heard.left > heard.right * 1.2 { ", left" } else if heard.right > heard.left * 1.2 { ", right" } else { "" }
+        let wall = if one.way.wall > 0.02 { ", behind a wall ${(one.way.wall * 100.0).to_i32()} %" } else { "" }
+        let pitch = one.how.pitch * one.way.pitch
+        lines.push("$name: ${if loud < 0.0001 { "silent" } else { "${std.f32.round(sound.to_decibels(loud)).to_i32()} dB" }}$side$wall${if std.f32.abs(pitch - 1.0) > 0.005 { ", pitch ${std.f32.round(pitch * 100.0) / 100.0}" } else { "" }}${if one.how.repeat { ", again and again" } else { "" }}$state")
+    }
+    if me.tune.count > 0 {
+        let layers = ""
+        for layer in me.tune.layers[0..me.tune.count] { layers = "$layers ${(layer.loud * 100.0).to_i32()} %${if layer.wish != layer.loud { " (to ${(layer.wish * 100.0).to_i32()} %)" } else { "" }}" }
+        lines.push("music: beat ${std.f32.round(app.beat() * 10.0) / 10.0}, layers$layers")
+    }
+    for hush in me.hushes { if hush.now < 0.99 { lines.push("group ${hush.quiet.index}: ${(hush.now * 100.0).to_i32()} % while somebody speaks") } }
+    if me.echo > 0.0 { lines.push("echo: ${(me.echo * 100.0).to_i32()} %") }
+    lines
+}
+
+fn hidden(space: bump.Space, ears: geo.Vec3, place: geo.Vec3, layers: u32) -> f32 {
+    let way = place.sub(ears).normalized()
+    let side = way.cross(geo.Vec3.UP)
+    side = if side.length() < 0.01 { geo.Vec3.RIGHT } else { side.normalized() }
+    let up = side.cross(way)
+    let blocked: f32 = 0.0
+    let thick: f32 = 0.0
+    for (across, high, counts) in [(0.0f32, 0.0f32, 2.0f32), (1.2, 0.0, 1.0), (-1.2, 0.0, 1.0), (0.0, 1.2, 1.0), (0.0, -0.6, 1.0)] {
+        // The thing that sounds and the one that hears have bodies too, so the line stops a little before both.
+        let from_ = ears.add(way.scale(0.35))
+        let to = place.sub(way.scale(0.45)).add(side.scale(across)).add(up.scale(high))
+        let line = to.sub(from_)
+        let Some(there) = space.ray(from_, line, layers: layers) else { continue }
+        blocked += counts
+        if across == 0.0 && high == 0.0 { if space.ray(to, line.scale(-1.0), layers: layers) is .Some(back) { thick = std.f32.max(line.length() - there.distance - back.distance, 0.0) } }
+    }
+    blocked / 6.0 * geo.clamp(0.6 + thick * 0.4, 0.6, 1.0)
+}
+
+/// What time does to all sounds. `seconds` are those of the clock, not of the game.
+fn Sounds.listen(mut me: Sounds, scene: Scene, seconds: f32) {
+    let head = me.head(scene).origin
+    let part = 1.0 - std.f32.exp(-seconds * 9.0)
+    for one in mut me.voices {
+        if one.how.from == Node.NONE || !scene.alive(one.how.from) { continue }
+        one.way.wall += (one.way.wish - one.way.wall) * part
+        if !one.how.fast || seconds <= 0.0 { continue }
+        let far = scene.world_position(one.how.from).sub(head).length()
+        let speed = if one.way.far < 0.0 { 0.0 } else { (far - one.way.far) / seconds }
+        one.way.far = far
+        if std.f32.abs(speed) < JUMP { one.way.pitch += (SOUND_SPEED / (SOUND_SPEED + speed) - one.way.pitch) * part }
+    }
+    for i in 0..me.hushes.len() {
+        let speaks = me.hushes[i].speaks
+        let wish = if me.voices.any({ (one: Sung) -> bool => one.how.group == speaks && !one.paused && !one.over }) { me.hushes[i].to } else { 1.0 }
+        if std.f32.abs(me.hushes[i].now - wish) < 0.004 { continue }
+        // It gets quiet faster than it comes back.
+        me.hushes[i].now += (wish - me.hushes[i].now) * if wish < me.hushes[i].now { part } else { part * 0.25 }
+        me.settled = false
+    }
+    me.hear_zones(head)
+    me.play_tune(seconds.to_f64())
+}
+
+fn Sounds.hear_zones(mut me: Sounds, head: geo.Vec3) {
+    let echo: f32 = 0.0
+    for i in 0..me.zones.len() {
+        let zone = me.zones[i]
+        let share = zone.share(head)
+        echo = std.f32.max(echo, zone.echo * share)
+        if zone.sound is .Some(_) { me.change(zone.voice, Playback { volume: zone.volume * share, repeat: true }) }
+    }
+    let Some(world) = me.world else { return }
+    if std.f32.abs(echo - me.echo) < 0.01 && (echo > 0.0) == (me.echo > 0.0) && me.groups[world.index.to_u64()].effects.len() > 0 { return }
+    me.echo = echo
+    me.set_effects(world, [sound.Setting.Reverb { predelay_ms: 30.0, room: 0.55 + echo * 0.4, damping: 0.4, wet: echo * 0.55, dry: 1.0 - echo * 0.25 }])
+}
+
+/// One of several sounds by chance, never the same twice in a row, each a little different: steps, hits, birds.
+pub struct Variants {
+    sounds: Vec<Sound>
+    /// The pitch and the volume change by up to this part.
+    pitch: f32
+    volume: f32
+    last: u64 = 0
+    /// Its own dice, so that a sound never changes what happens in the game.
+    chance: geo.Chance = geo.Chance.new(7)
+}
+
+pub fn variants(sounds: [Sound], pitch: f32 = 0.06, volume: f32 = 0.12) -> Variants { Variants { sounds: sounds.to_vec(), pitch, volume, last: sounds.len } }
+
+/// `me.steps.play(mut app, from: hero)`.
+pub fn Variants.play(mut me: Variants, mut app: App, how: Playback = Playback {}) -> Voice {
+    let count = me.sounds.len()
+    if count == 0 { return Voice {} }
+    let next = me.chance.below(if me.last < count && count > 1 { count.to_i32() - 1 } else { count.to_i32() }).to_u64()
+    if count > 1 && me.last < count && next >= me.last { next += 1 }
+    me.last = next
+    let part = me.chance.single() * 2.0 - 1.0
+    app.play(me.sounds[next], Playback { pitch: how.pitch * (1.0 + part * me.pitch), volume: how.volume * (1.0 - me.chance.single() * me.volume), ..how })
+}
+
+impl std.Show for Variants { fn show(me: Variants, mut out: str) { out.push("Variants of ${me.sounds.len()}") } }
