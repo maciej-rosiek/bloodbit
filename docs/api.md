@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [a world that remembers](records.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -184,7 +184,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Movement: `menu.open(panel, .Left)`, `menu.close(panel, .Left)`, `menu.tween(label, .Count(250.0), seconds: 0.6)`, also `.Fill`, `.Fade`, `.Slide`.
 - Abilities, effects that last, bags, loot and recipes as a text file: `rules.read(mut app, "laws")`, `laws.use_on(mut hero, mut wolf, "strike")`, `hero.why("speed")`: [rules.md](rules.md), `examples/duel`.
 - Sharp 2D: `drawn.board(mut app)` in `start`, then in each turn `board.on(layer, pace)`, `board.art(art, at)`, `board.disc`, `board.lamp`, `board.puppet` and `board.show(mut app)`: [drawn.md](drawn.md), `examples/stroll`.
-  Many equal things without entities: fill a `Sheet` with `sheet.put(stamp, at: ..)` or `sheet.lay`, then `app.lay(mut sheet)` in each turn.
+  Many equal things without entities: fill a `Sheet` with `sheet.put(stamp, at: ..)` or `sheet.lay`, then `app.lay(mut sheet)` in each turn. Keep the sheet in a field of the game: a new sheet is a new group of things, and the old one stays.
 - Talks, choices and quests from a text file: `talk.open(mut app, "town")` in `start`, `call.part(mut me.talk, mut app)` in `fn parts` ([packages](packages.md)), or `me.talk.turn(mut app)` in `turn`, `me.talk.begin(mut app, "gate")`: [story.md](story.md), `examples/tale`. Styles in words: `"[b]bold[/] [#fc4]gold[/]"`.
 - Icons in words: `menu.icon("coin", "assets/coin.png")`, then `"12 [coin]"`. Arabic and Hebrew work at once, Chinese after `menu.letters_from("assets/noto.ttf")`.
 - Words in many languages from a file: `app.languages("words")`, `app.tell(label, "count", [("found", "3")])`, `app.word(name)`, `app.speak("de")`. Words for a sound: `app.subtitle(bark, "[A dog barks]")`.

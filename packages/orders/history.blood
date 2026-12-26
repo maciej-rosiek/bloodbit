@@ -1,0 +1,91 @@
+/// Orders: ask first, then do, undo and redo.
+namespace orders
+
+/// A world that goes on in even steps and changes only by orders. `O` is an order as plain data, and `V` is what the picture needs to know of one step.
+/// The player, a bot, a tape and `tools/bit` all give the same orders.
+pub trait World<O, V> {
+    /// One step. It sees nothing but the world, so the same orders at the same steps give the same world.
+    fn step(mut me: Self, number: u64)
+    /// What the order would do, without a change.
+    fn ask(me: Self, order: O) -> Offer
+    /// Does an order that `ask` has nothing against, and gives the order that takes it back.
+    fn obey(mut me: Self, order: O) -> O
+    fn show(me: Self) -> V
+    /// Numbers for a table: `[("money", me.money.to_f64())]`.
+    fn values(me: Self) -> Vec<(str, f64)> { [] }
+    /// An order from the words of an agent: `tools/bit GAME "orders give build 3 4"`.
+    fn order(words: [str]) -> Option<O> { .None }
+}
+
+/// The answer to an order that is not given yet. An empty `why` says that it is possible.
+@derive(std.Show, Eq) pub struct Offer {
+    pub price: f64 = 0.0
+    /// What goes away with it, in words.
+    pub removes: Vec<str> = []
+    pub why: str = ""
+    /// It will never be possible again, so `undo` forgets it.
+    pub never: bool = false
+}
+
+pub fn Offer.no(why: str, never: bool = false) -> Offer { Offer { why: why.clone(), never } }
+
+@derive(papers.Kept, std.Show, Eq, Copy) pub enum Kind { Do, Undo, Redo }
+
+/// What came of a wish: the offer that was taken, or the reason why nothing happened.
+@derive(std.Show) pub struct Told { pub number: u64, pub kind: Kind, pub step: u64, pub offer: Offer }
+
+/// A wish of the player, and the step at which the world hears it. An undo has no orders.
+struct Wish<O> { number: u64 = 0, step: u64 = 0, kind: Kind = Kind.Do, row: Vec<O> = [] }
+
+/// What was done and can be undone, the newest last.
+struct History<O> { done: Vec<Vec<O>> = [], undone: Vec<Vec<O>> = [] }
+
+/// So many wishes can be undone.
+const MOST_UNDO: u64 = 200
+
+/// Does all orders of a row, or none of them. It gives the orders that take them back.
+fn do_row<O, V, W: World<O, V>>(mut world: W, row: Vec<O>) -> (Vec<O>, Offer) {
+    let back: Vec<O> = []
+    let whole = Offer {}
+    for one in row {
+        let offer = World.ask<W>(world, one)
+        if offer.why != "" { take_back<O, V, W>(mut world, back); return ([], offer) }
+        whole.price += offer.price
+        for name in offer.removes { whole.removes.push(name.clone()) }
+        back.push(World.obey<W>(mut world, one))
+    }
+    back.reverse()
+    (move back, whole)
+}
+
+fn take_back<O, V, W: World<O, V>>(mut world: W, back: Vec<O>) { for i in 0..back.len() { let _ = World.obey<W>(mut world, back[back.len() - 1 - i]) } }
+
+fn ask_row<O, V, W: World<O, V>>(mut world: W, row: Vec<O>) -> Offer {
+    if row.len() == 1 { return World.ask<W>(world, row[0]) }
+    let (back, offer) = do_row<O, V, W>(mut world, row)
+    for one in back { let _ = World.obey<W>(mut world, one) }
+    offer
+}
+
+fn History.take<O, V, W: World<O, V>>(mut me: History<O>, mut world: W, wish: Wish<O>) -> Offer {
+    if wish.kind == .Do {
+        let (back, offer) = do_row<O, V, W>(mut world, wish.row)
+        if offer.why != "" { return offer }
+        me.undone = []
+        me.remember(move back)
+        return offer
+    }
+    let row = if wish.kind == .Undo { me.done.pop() ?? { return Offer.no("there is nothing to undo") } } else { me.undone.pop() ?? { return Offer.no("there is nothing to redo") } }
+    let (back, offer) = do_row<O, V, W>(mut world, row)
+    if offer.why != "" {
+        if !offer.never { if wish.kind == .Undo { me.done.push(move row) } else { me.undone.push(move row) } }
+        return offer
+    }
+    if wish.kind == .Undo { me.undone.push(move back) } else { me.remember(move back) }
+    offer
+}
+
+fn History.remember<O>(mut me: History<O>, move back: Vec<O>) {
+    me.done.push(move back)
+    if me.done.len() > MOST_UNDO { let _ = me.done.remove(0) ?? [] }
+}

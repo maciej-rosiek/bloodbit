@@ -1,0 +1,91 @@
+/// What `tools/bit GAME "orders ..."` does, and how a world is kept in a saved game.
+namespace orders
+
+const BUSY: str = "the world is with the other thread; ask again in the next turn"
+const MOST_RUN: u64 = 10000000
+
+fn Simulation.told_agent<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(mut me: Simulation<W, O, V>, words: [str]) -> Option<str> {
+    if move std.mem.take(mut me.home) is .Some(ward) {
+        let said = me.agent_words(mut ward, words)
+        me.home = .Some(move ward)
+        return said
+    }
+    .Some(BUSY)
+}
+
+fn Simulation.agent_words<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(mut me: Simulation<W, O, V>, mut ward: Ward<W, O, V>, words: [str]) -> Option<str> {
+    if words.len() == 0 { return .None }
+    let rest = words[1..words.len()].to_vec()
+    if words[0] == "numbers" { let all = ["${one.0} ${plain(one.1)}" for one in World.values<W>(ward.world)]; return .Some("step ${ward.step}: ${std.text.join(all, ", ")}") }
+    if words[0] == "ask" {
+        let order = World.order<W>(rest) ?? { return .Some("the game knows no order \"${std.text.join(rest, " ")}\"") }
+        return .Some(World.ask<W>(ward.world, order).words("can be done"))
+    }
+    if words[0] == "give" || words[0] == "undo" || words[0] == "redo" {
+        let row: Vec<O> = []
+        if words[0] == "give" { row.push(World.order<W>(rest) ?? { return .Some("the game knows no order \"${std.text.join(rest, " ")}\"") }) }
+        me.sent += 1
+        ward.wishes.push(Wish { number: me.sent, step: ward.step, kind: if words[0] == "give" { .Do } else if words[0] == "undo" { .Undo } else { .Redo }, row: move row })
+        ward.hear()
+        me.show_now(World.show<W>(ward.world), ward.step)
+        return .Some(ward.told[ward.told.len() - 1].offer.words("done"))
+    }
+    if words[0] == "run" && words.len() >= 2 {
+        let count = std.num.min(std.num.parse_u64(words[1]) ?? 0, MOST_RUN)
+        let every = if words.len() >= 4 { std.num.max(std.num.parse_u64(words[3]) ?? 0, 1) } else { std.num.max(count, 1) }
+        let table = ward.table(count, every)
+        me.clock = ward.step.to_f64()
+        me.shown = me.clock
+        me.views = []
+        me.show_now(World.show<W>(ward.world), ward.step)
+        return .Some(table)
+    }
+    .None
+}
+
+fn Simulation.show_now<W, O, V>(mut me: Simulation<W, O, V>, move view: V, step: u64) {
+    if me.views.len() == 0 { me.views.push(Seen { step, view: move view }) } else { let last = me.views.len() - 1; me.views[last].view = move view }
+}
+
+fn plain(number: f64) -> str { if number == std.f64.floor(number) { "${number.to_i64()}" } else { "${std.f64.round(number * 1000.0) / 1000.0}" } }
+
+/// `can be done, price 100, removes a tree` or the reason why not.
+pub fn Offer.words(me: Offer, good: str) -> str {
+    if me.why != "" { return "not possible: ${me.why}" }
+    let text = good.clone()
+    if me.price != 0.0 { text.push(", price ${plain(me.price)}") }
+    if me.removes.len() > 0 { text.push(", removes ${std.text.join(me.removes, " and ")}") }
+    text
+}
+
+/// Lets the world go on without a picture, as fast as it can, with a line of its values every so many steps.
+fn Ward.table<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(mut me: Ward<W, O, V>, count: u64, every: u64) -> str {
+    let rows: Vec<Vec<str>> = []
+    let head: Vec<str> = ["step"]
+    for one in World.values<W>(me.world) { head.push(one.0.clone()) }
+    rows.push(move head)
+    let left = count
+    while true {
+        let row: Vec<str> = ["${me.step}"]
+        for one in World.values<W>(me.world) { row.push(plain(one.1)) }
+        rows.push(move row)
+        if left == 0 { break }
+        me.left = std.num.min(left, every)
+        left -= me.left
+        me.go_on()
+    }
+    let wide: Vec<u64> = Vec.filled(rows[0].len(), 0)
+    for row in rows { for i in 0..row.len() { wide[i] = std.num.max(wide[i], row[i].len()) } }
+    let text = ""
+    for row in rows {
+        for i in 0..row.len() { for _ in row[i].len()..wide[i] { text.push(" ") }; text.push(row[i]); text.push(if i + 1 < row.len() { "  " } else { "\n" }) }
+    }
+    text
+}
+
+/// The share of a list for one step, from the first to before the second, when work on the whole list is too much for one step:
+/// `let (from, to) = orders.part_of(step, 20, me.trees.len())` sees each one once in 20 steps, always in the same order.
+pub fn part_of(step: u64, parts: u64, count: u64) -> (u64, u64) {
+    let at = step % parts
+    (count * at / parts, count * (at + 1) / parts)
+}

@@ -1,0 +1,63 @@
+/// A simulation in a saved game. A world that is with the other thread is written when that thread is done with it.
+namespace orders
+
+impl<O: papers.Kept> papers.Kept for Wish<O> {
+    fn write(me: Wish<O>, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "number", me.number)
+        papers.put(mut on, table, "step", me.step)
+        papers.put(mut on, table, "kind", me.kind)
+        papers.put(mut on, table, "row", me.row)
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Wish<O> {
+        Wish { number: papers.wanted<u64>(mut on, at, "number"), step: papers.wanted<u64>(mut on, at, "step"), kind: papers.wanted<Kind>(mut on, at, "kind"), row: papers.wanted<Vec<O>>(mut on, at, "row") }
+    }
+}
+
+fn write_ward<W: papers.Kept, O: papers.Kept, V>(ward: Ward<W, O, V>, mut on: papers.Paper, table: u32) {
+    papers.put(mut on, table, "world", ward.world)
+    papers.put(mut on, table, "step", ward.step)
+    papers.put(mut on, table, "left", ward.left)
+    papers.put(mut on, table, "done", ward.history.done)
+    papers.put(mut on, table, "undone", ward.history.undone)
+    papers.put(mut on, table, "heard", ward.wishes)
+}
+
+impl<W: World<O, V> + papers.Kept + std.Portable + std.Storable, O: papers.Kept + std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable> papers.Kept for Simulation<W, O, V> {
+    fn write(me: Simulation<W, O, V>, mut on: papers.Paper) -> u32 {
+        let table = papers.begin(mut on)
+        papers.put(mut on, table, "each", me.each)
+        papers.put(mut on, table, "speed", me.speed)
+        papers.put(mut on, table, "clock", me.clock)
+        papers.put(mut on, table, "sent", me.sent)
+        papers.put(mut on, table, "wishes", me.wishes)
+        if me.home is .Some(ward) { write_ward<W, O, V>(ward, mut on, table) } else if me.away is .Some(away) { let _ = away.look { ward => write_ward<W, O, V>(ward, mut on, table) } }
+        table
+    }
+    fn read(mut on: papers.Paper, at: u32) -> Simulation<W, O, V> {
+        let ward = Ward<W, O, V> { world: papers.wanted<W>(mut on, at, "world"), step: papers.wanted<u64>(mut on, at, "step") }
+        papers.other(mut on, at, "left", mut ward.left)
+        papers.other(mut on, at, "done", mut ward.history.done)
+        papers.other(mut on, at, "undone", mut ward.history.undone)
+        papers.other(mut on, at, "heard", mut ward.wishes)
+        let clock = papers.wanted<f64>(mut on, at, "clock")
+        let me = Simulation<W, O, V> { home: .None, each: papers.wanted<f32>(mut on, at, "each"), clock, shown: ward.step.to_f64() }
+        papers.other(mut on, at, "speed", mut me.speed)
+        papers.other(mut on, at, "sent", mut me.sent)
+        papers.other(mut on, at, "wishes", mut me.wishes)
+        me.home = .Some(move ward)
+        me
+    }
+    fn stay(mut me: Simulation<W, O, V>, mut old: Simulation<W, O, V>) {
+        if old.away is .Some(away) { old.home = away.take(); old.away = .None }
+        if move std.mem.take(mut me.home) is .Some(new) {
+            if move std.mem.take(mut old.home) is .Some(before) {
+                papers.stay_within<W>(mut new.world, mut before.world)
+                old.home = .Some(move before)
+            }
+            me.show_now(World.show<W>(new.world), new.step)
+            me.home = .Some(move new)
+        }
+    }
+}

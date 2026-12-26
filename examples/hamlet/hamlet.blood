@@ -1,0 +1,130 @@
+/// A field with 50,000 people. A click builds a house for money, a right click takes one away, Z and Y undo and redo. 1 to 4 set the speed: pause, 1, 16 and 64 times.
+/// The people and the money go on beside the picture, so the camera is smooth at each speed.
+namespace hamlet
+
+const PEOPLE: u64 = 50000
+const SPEEDS: [(str, str, bloodbit.Key, f32); 4] = [("pause", "Pause", .One, 0.0), ("slow", "1x", .Two, 1.0), ("fast", "16x", .Three, 16.0), ("fastest", "64x", .Four, 64.0)]
+
+struct Stamps { wall: bloodbit.Stamp, roof: bloodbit.Stamp, trunk: bloodbit.Stamp, crown: bloodbit.Stamp, person: bloodbit.Stamp }
+
+struct Hamlet {
+    land: orders.Simulation<Land, Order, View>
+    stamps: Stamps
+    sheet: bloodbit.Sheet = .{}
+    ghost: bloodbit.Node
+    middle: geo.Vec3 = geo.Vec3.ZERO
+    under: Option<(u32, u32)> = Option.None
+    money: bloodbit.Control
+    offer: bloodbit.Control
+    news: bloodbit.Control
+}
+
+impl bloodbit.Game for Hamlet {
+    fn start(mut app: bloodbit.App) -> Hamlet {
+        app.hints(true, way: "Move the camera")
+        for (name, words, key, _) in SPEEDS { app.action(name, words, keys: [key]) }
+        app.action("undo", "Undo", keys: [.Z], pad: [.LeftShoulder])
+        app.action("redo", "Redo", keys: [.Y], pad: [.RightShoulder])
+        app.scene.camera(at: .{ y: 48.0, z: 58.0 }, to: .{ z: 4.0 })
+        app.scene.background = 0xbcd6e4
+        app.scene.ambient = 0x93a0b4
+        app.scene.sun(at: .{ x: 30.0, y: 60.0, z: 24.0 }, colour: 0xfff0d8, energy: 2.0, reach: 120.0)
+        app.scene.fog = .Some(.{ density: 0.0025 })
+        app.scene.plane(600.0, 600.0, colour: 0x5f8248)
+        app.scene.box(SIDE.to_f32() * PLOT + 4.0, 0.04, SIDE.to_f32() * PLOT + 4.0, colour: 0x6f9450)
+        let ghost = app.scene.box(PLOT * 0.96, 0.12, PLOT * 0.96, at: .{ y: 0.1 }, colour: 0xffffff)
+        let panel = app.menu.panel(.TopLeft)
+        Hamlet {
+            land: orders.Simulation.new<Land, Order, View>(Land.new(PEOPLE), EACH)
+            stamps: Stamps {
+                wall: app.scene.stamp(bloodbit.box(4.6, 2.6, 3.6))
+                roof: app.scene.stamp(bloodbit.box(3.5, 3.5, 3.5))
+                trunk: app.scene.stamp(bloodbit.cylinder(0.25, 1.6))
+                crown: app.scene.stamp(bloodbit.cone(1.7, 4.4))
+                person: app.scene.stamp(bloodbit.box(0.3, 0.9, 0.3))
+            }
+            ghost
+            money: app.menu.text(panel, "", 420.0)
+            offer: app.menu.text(panel, "", 420.0)
+            news: app.menu.text(panel, "", 420.0)
+        }
+    }
+
+    fn job(box: u64) { let _ = orders.job<Land, Order, View>(box) }
+    fn parts(mut me: Hamlet, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.land, mut app) }
+
+    fn turn(mut me: Hamlet, mut app: bloodbit.App) {
+        let way = app.input.way()
+        me.middle = geo.vec3(bloodbit.clamp(me.middle.x + way.x * 40.0 * app.seconds, -HALF, HALF), 0.0, bloodbit.clamp(me.middle.z - way.y * 40.0 * app.seconds, -HALF, HALF))
+        app.scene.move_to(app.scene.eye, me.middle.add(geo.vec3(0.0, 48.0, 58.0)))
+        for (name, _, _, speed) in SPEEDS { if app.input.did(name) { me.land.speed = speed } }
+        if app.input.did("undo") { me.land.undo() }
+        if app.input.did("redo") { me.land.redo() }
+        me.point(mut app)
+        for told in me.land.news() {
+            let what = match told.kind { .Do => "Done", .Undo => "Undone", .Redo => "Done again" }
+            app.menu.say(me.news, told.offer.words(what))
+        }
+        me.draw(mut app)
+    }
+
+    fn promises(me: Hamlet, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let _ = me.land.look { land => told.between("the money is never below nothing", land.cents.to_f32(), 0.0, 1.0e15) }
+    }
+}
+
+/// Asks what a click would do here, and shows it before the click.
+fn Hamlet.point(mut me: Hamlet, mut app: bloodbit.App) {
+    let ray = app.ray()
+    let far = ray.meets_plane(geo.Plane { normal: geo.Vec3.UP, d: 0.0 }) ?? 0.0
+    let at = ray.at(far)
+    let inside = far > 0.0 && std.f32.abs(at.x) < HALF && std.f32.abs(at.z) < HALF
+    let under: Option<(u32, u32)> = if inside { .Some((((at.x + HALF) / PLOT).to_u32(), ((at.z + HALF) / PLOT).to_u32())) } else { .None }
+    app.scene.show(me.ghost, inside)
+    if under is .Some(plot) {
+        let (x, z) = middle(plot_at(plot.0, plot.1))
+        app.scene.move_to(me.ghost, x: x, y: 0.1, z: z)
+        me.land.ask([build(plot.0, plot.1)])
+        if app.input.clicked(.Left) { me.land.give(build(plot.0, plot.1)) }
+        if app.input.clicked(.Right) { me.land.give(remove(plot.0, plot.1)) }
+    } else { me.land.ask([]) }
+    me.under = under
+    if me.land.offer() is .Some(offer) {
+        app.scene.paint(me.ghost, if offer.why == "" { 0x8fe08a } else { 0xe07a6a }, 0.6)
+        app.menu.say(me.offer, "A house here: ${offer.words("yes")}")
+    } else { app.menu.say(me.offer, "") }
+}
+
+fn Hamlet.draw(mut me: Hamlet, mut app: bloodbit.App) {
+    let sheet = std.mem.replace(mut me.sheet, bloodbit.Sheet {})
+    let stamps = me.stamps
+    let cents = 0i64
+    me.land.see { old, new, part =>
+        cents = new.cents
+        for i in 0..new.plots.len() {
+            let (x, z) = middle(i.to_u32())
+            match new.plots[i] {
+                .House => {
+                    sheet.put(stamps.wall, at: geo.vec3(x, 1.3, z), colour: WALLS[i % 3])
+                    sheet.put(stamps.roof, at: geo.vec3(x, 2.5, z), turn: geo.Quat.turned(geo.Vec3.BACK, 0.7854), colour: 0xa8523c)
+                }
+                .Tree => {
+                    sheet.put(stamps.trunk, at: geo.vec3(x, 0.8, z), colour: 0x6b4a30)
+                    sheet.put(stamps.crown, at: geo.vec3(x, 3.4, z), colour: 0x3f7040)
+                }
+                .Grass => {}
+            }
+        }
+        for i in 0..new.x.len() {
+            sheet.put(stamps.person, at: geo.vec3(bloodbit.mix(old.x[i], new.x[i], part), 0.45, bloodbit.mix(old.z[i], new.z[i], part)), colour: COATS[i % 6])
+        }
+    }
+    app.lay(mut sheet)
+    me.sheet = move sheet
+    app.menu.say(me.money, "Money ${cents / 100}   speed ${me.land.speed.to_i64()}x${if me.land.slow { ", as fast as this computer can" } else { "" }}")
+}
+
+const WALLS: [u32; 3] = [0xf2e6cf, 0xe9d3b4, 0xd9e2e6]
+const COATS: [u32; 6] = [0x9c4a3c, 0x3f5878, 0xc09a50, 0xd8d2c0, 0x3a3a44, 0x6a4a58]
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Hamlet>() } }

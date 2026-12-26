@@ -15,10 +15,34 @@ pub struct Lines {
     sent: std.sync.Atomic<u64>
     warm_jobs: std.sync.Channel<render.WarmJob>
     warmed: std.sync.Channel<render.Warmed>
+    works: std.sync.Channel<Work>
+    worked: std.sync.Channel<Work>
 }
 
+/// Work of the game that goes on beside the picture: the number of a shared box that holds its value, and the time that it took.
+@derive(Copy) pub struct Work { pub number: u64, pub box: u64, pub ms: f32 = 0.0 }
+
+pub fn Work.done(work: Work, run: |u64| -> ()) -> Work needs { std.sys.Clock } {
+    let begin = std.sys.Clock.now()
+    run(work.box)
+    Work { ms: (std.sys.Clock.now() - begin).to_f32() * 0.000001, ..work }
+}
+
+/// The thread for the work of the game, until `hang_up`.
+pub fn Lines.work(lines: Lines, run: |u64| -> ()) needs { std.sys.Clock } {
+    while true {
+        let work = try { lines.works.recv()? } catch { std.sync.ChannelClosed { .. } => return }
+        if lines.works.is_closed() { return }
+        let _ = lines.worked.try_send(work.done { box => run(box) })
+    }
+}
+
+pub fn Lines.give_work(lines: Lines, work: Work) { let _ = lines.works.try_send(work) }
+/// Work that is done, if there is some.
+pub fn Lines.finished_work(lines: Lines) -> Option<Work> { if lines.worked.try_recv() is .Ok(work) { .Some(work) } else { .None } }
+
 pub fn Lines.new() -> Lines {
-    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0) }
+    Lines { mixers: std.sync.Channel.new<sound.Mixer>(0), orders: std.sync.Channel.new<sound.Order>(0), ended: std.sync.Channel.new<u64>(0), mixed: std.sync.Atomic.new(0u64), jobs: std.sync.Channel.new<stage.LevelJob>(0), levels: std.sync.Channel.new<stage.LevelsDone>(0), errands: std.sync.Channel.new<Errand>(0), parcels: std.sync.Channel.new<Parcel>(0), sent: std.sync.Atomic.new(0u64), warm_jobs: std.sync.Channel.new<render.WarmJob>(0), warmed: std.sync.Channel.new<render.Warmed>(0), works: std.sync.Channel.new<Work>(0), worked: std.sync.Channel.new<Work>(0) }
 }
 
 /// The mixer that `speak` takes.
@@ -71,10 +95,11 @@ pub fn Lines.hang_up(lines: Lines) {
     lines.jobs.close()
     lines.errands.close()
     lines.warm_jobs.close()
+    lines.works.close()
 }
 
 pub fn Lines.release(move lines: Lines) {
-    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed } = move lines
+    let Lines { mixers, orders, ended, mixed, jobs, levels, errands, parcels, sent, warm_jobs, warmed, works, worked } = move lines
     std.sync.Channel.release(move mixers)
     std.sync.Channel.release(move orders)
     std.sync.Channel.release(move ended)
@@ -84,4 +109,6 @@ pub fn Lines.release(move lines: Lines) {
     std.sync.Channel.release(move parcels)
     std.sync.Channel.release(move warm_jobs)
     std.sync.Channel.release(move warmed)
+    std.sync.Channel.release(move works)
+    std.sync.Channel.release(move worked)
 }

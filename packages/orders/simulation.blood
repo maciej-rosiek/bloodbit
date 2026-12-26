@@ -1,0 +1,184 @@
+/// The world and its steps, on another thread while the picture is drawn.
+namespace orders
+
+/// The highest `Simulation.speed`.
+pub const MOST_SPEED: f32 = 64.0
+/// The views that wait for their picture.
+const MOST_VIEWS: u64 = 4
+
+/// The world with its work. Either the game has it, or the other thread.
+struct Ward<W, O, V> {
+    world: W
+    history: History<O> = .{}
+    step: u64 = 0
+    /// The steps that are still to do.
+    left: u64 = 0
+    wishes: Vec<Wish<O>> = []
+    question: Vec<O> = []
+    offer: Option<Offer> = Option.None
+    told: Vec<Told> = []
+    view: Option<V> = Option.None
+    log: Vec<Wish<O>> = []
+}
+
+struct Seen<V> { step: u64, view: V }
+
+/// A world that goes on by itself: `me.city = orders.Simulation.new(city, each: 0.1)`, and `call.part(mut me.city, mut app)` in `Game.parts`. The game writes
+/// `fn job(box: u64) { let _ = orders.job<City, Order, View>(box) }`.
+pub struct Simulation<W, O, V> {
+    home: Option<Ward<W, O, V>>
+    away: Option<bloodbit.Away<Ward<W, O, V>>> = Option.None
+    /// The seconds of one step at speed 1.
+    pub each: f32
+    /// 0 is a pause, in which orders still work. 64 is the most.
+    pub speed: f32 = 1.0
+    /// The computer cannot keep up, so the world goes slower than `speed`, and the picture stays smooth.
+    pub slow: bool = false
+    /// Where the clock is, in steps.
+    clock: f64 = 0.0
+    sent: u64 = 0
+    /// How long one step takes, in milliseconds.
+    cost: f32 = 0.0
+    wishes: Vec<Wish<O>> = []
+    question: Vec<O> = []
+    offer: Option<Offer> = Option.None
+    told: Vec<Told> = []
+    views: Vec<Seen<V>> = []
+    /// Where the picture is, in steps.
+    shown: f64 = 0.0
+}
+
+impl<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable> bloodbit.Job for Ward<W, O, V> {
+    fn work(mut me: Ward<W, O, V>) { me.go_on() }
+}
+
+fn Ward.hear<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(mut me: Ward<W, O, V>) {
+    while me.wishes.len() > 0 && me.wishes[0].step <= me.step {
+        let wish = me.wishes.remove(0) ?? return
+        let offer = me.history.take<O, V, W>(mut me.world, wish)
+        me.told.push(Told { number: wish.number, kind: wish.kind, step: me.step, offer })
+        me.log.push(Wish { step: me.step, ..wish })
+    }
+}
+
+fn Ward.go_on<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(mut me: Ward<W, O, V>) {
+    while me.left > 0 {
+        me.hear()
+        World.step<W>(mut me.world, me.step)
+        me.step += 1
+        me.left -= 1
+    }
+    me.hear()
+    if me.question.len() > 0 { me.offer = .Some(ask_row<O, V, W>(mut me.world, me.question)) }
+    me.view = .Some(World.show<W>(me.world))
+}
+
+/// Lets the world in a box go on, on another thread. `Game.job` calls it.
+pub fn job<W: World<O, V> + std.Portable + std.Storable, O: std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable>(box: u64) -> bool { bloodbit.work_on<Ward<W, O, V>>(box) }
+
+pub fn Simulation.new<W: World<O, V> + std.Storable, O: std.Clone + std.Storable, V: std.Storable>(move world: W, each: f32 = 0.1) -> Simulation<W, O, V> {
+    let ward = Ward<W, O, V> { world: move world }
+    ward.go_on()
+    let first = std.mem.take(mut ward.view)
+    let me = Simulation<W, O, V> { home: .Some(move ward), each }
+    if move first is .Some(view) { me.views.push(Seen { step: 0, view: move view }) }
+    me
+}
+
+/// Gives an order. The world does it at the next step, all of the row or nothing, and `news` tells the end under this number.
+pub fn Simulation.give<W, O: std.Clone, V>(mut me: Simulation<W, O, V>, order: O) -> u64 { me.wish(.Do, [order.clone()]) }
+pub fn Simulation.give_row<W, O: std.Clone, V>(mut me: Simulation<W, O, V>, row: Vec<O>) -> u64 { me.wish(.Do, row.clone()) }
+pub fn Simulation.undo<W, O: std.Clone, V>(mut me: Simulation<W, O, V>) -> u64 { me.wish(.Undo, []) }
+pub fn Simulation.redo<W, O: std.Clone, V>(mut me: Simulation<W, O, V>) -> u64 { me.wish(.Redo, []) }
+
+fn Simulation.wish<W, O: std.Clone, V>(mut me: Simulation<W, O, V>, kind: Kind, move row: Vec<O>) -> u64 {
+    me.sent += 1
+    me.wishes.push(Wish { number: me.sent, step: me.clock.to_u64(), kind, row: move row })
+    me.sent
+}
+
+/// Asks what a row of orders would do. `Simulation.offer` has the answer a frame or two later. A list without orders asks nothing.
+pub fn Simulation.ask<W, O: std.Clone, V>(mut me: Simulation<W, O, V>, row: Vec<O>) { me.question = row.clone(); if row.len() == 0 { me.offer = .None } }
+/// The answer to the newest question that has one.
+pub fn Simulation.offer<W, O, V>(me: Simulation<W, O, V>) -> Option<Offer> { me.offer.clone() }
+/// What came of the orders since the last call.
+pub fn Simulation.news<W, O, V>(mut me: Simulation<W, O, V>) -> Vec<Told> { std.mem.take(mut me.told) }
+
+/// Reads the world itself: for a promise or a test. While the other thread works, this waits for it.
+pub fn Simulation.look<W: World<O, V> + std.Portable + std.Storable, O: std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable, R>(me: Simulation<W, O, V>, see: |W| -> R) -> Option<R> {
+    if me.home is .Some(ward) { return .Some(see(ward.world)) }
+    if me.away is .Some(away) { away.look { ward => see(ward.world) } } else { .None }
+}
+
+/// The two whole steps round the moment of the picture, and how far it is from the first to the second, from 0 to 1.
+pub fn Simulation.see<W, O, V>(me: Simulation<W, O, V>, draw: |V, V, f32| -> ()) {
+    if me.views.len() == 0 { return }
+    let next = std.num.min(1, me.views.len() - 1)
+    let (from, to) = (me.views[0].step.to_f64(), me.views[next].step.to_f64())
+    draw(me.views[0].view, me.views[next].view, if to > from { bloodbit.clamp(((me.shown - from) / (to - from)).to_f32(), 0.0, 1.0) } else { 1.0 })
+}
+
+/// How many steps are done, as far as the game knows.
+pub fn Simulation.steps<W, O, V>(me: Simulation<W, O, V>) -> u64 { if me.views.len() == 0 { 0 } else { me.views[me.views.len() - 1].step } }
+
+fn Simulation.come_home<W: World<O, V> + std.Portable + std.Storable, O: std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable>(mut me: Simulation<W, O, V>, mut app: bloodbit.App) {
+    let away = if me.away is .Some(away) { away } else { return }
+    if move app.back(away) is .Some(back) {
+        let (ward, ms) = move back
+        me.away = .None
+        let done = ward.step - me.steps()
+        if done > 0 { me.cost = if me.cost == 0.0 { ms / done.to_f32() } else { me.cost * 0.8 + ms / done.to_f32() * 0.2 } }
+        for told in move std.mem.take(mut ward.told) { me.told.push(move told) }
+        if ward.offer is .Some(offer) { me.offer = .Some(offer.clone()) }
+        ward.offer = .None
+        if move std.mem.take(mut ward.view) is .Some(view) {
+            if done == 0 && me.views.len() > 0 { let last = me.views.len() - 1; me.views[last].view = move view } else { me.views.push(Seen { step: ward.step, view: move view }) }
+        }
+        me.home = .Some(move ward)
+    }
+}
+
+/// Moves the clock, and holds it back when more steps wait than the computer can do in time.
+fn Simulation.tick<W, O, V>(mut me: Simulation<W, O, V>, seconds: f32, room: f32) {
+    let pace = bloodbit.clamp(me.speed, 0.0, MOST_SPEED)
+    let step = (seconds * pace / std.f32.max(me.each, 0.0001)).to_f64()
+    me.clock += step
+    me.slow = false
+    if room > 0.0 && me.cost > 0.0 {
+        let most = me.steps().to_f64() + std.f32.max(room / me.cost, 1.0).to_f64()
+        let given = if me.wishes.len() > 0 { me.wishes[me.wishes.len() - 1].step.to_f64() } else { 0.0 }
+        if me.clock > most && me.clock > given { me.clock = std.f64.max(most, given); me.slow = true }
+    }
+    if me.views.len() == 0 { return }
+    let last = me.views[me.views.len() - 1].step.to_f64()
+    let late = me.clock - me.shown > step * 4.0 + 2.0
+    me.shown = std.f64.min(me.shown + step * (if late { 1.15 } else { 1.0 }), last)
+    while me.views.len() > 2 && (me.shown >= me.views[1].step.to_f64() || me.views.len() > MOST_VIEWS) { let _ = me.views.remove(0) ?? { return } }
+    me.shown = std.f64.max(me.shown, me.views[0].step.to_f64())
+}
+
+fn Simulation.send<W: World<O, V> + std.Portable + std.Storable, O: std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable>(mut me: Simulation<W, O, V>, mut app: bloodbit.App) {
+    if move std.mem.take(mut me.home) is .Some(ward) {
+        let due = me.clock.to_u64()
+        let left = ward.left + (due - std.num.min(due, ward.step + ward.left))
+        if app.room() > 0.0 && me.cost > 0.0 { left = std.num.min(left, std.f32.max(app.room() * 0.5 / me.cost, 1.0).to_u64()) }
+        for wish in move std.mem.take(mut me.wishes) { ward.wishes.push(move wish) }
+        if left == 0 && ward.wishes.len() == 0 && me.question.len() == 0 { me.home = .Some(move ward); return }
+        ward.left = left
+        ward.question = std.mem.take(mut me.question)
+        me.away = .Some(app.beside(move ward))
+    }
+}
+
+impl<W: World<O, V> + std.Portable + std.Storable, O: std.Clone + std.Portable + std.Storable, V: std.Portable + std.Storable> bloodbit.Part for Simulation<W, O, V> {
+    fn about() -> bloodbit.About { bloodbit.About { name: "orders", fits: "0.1", asks: "ask WORDS, give WORDS, undo, redo, numbers, run STEPS every STEPS" } }
+    fn before(mut me: Simulation<W, O, V>, mut app: bloodbit.App) {
+        me.come_home(mut app)
+        me.tick(app.seconds, app.room())
+        me.send(mut app)
+    }
+    fn answer(mut me: Simulation<W, O, V>, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        me.come_home(mut app)
+        me.told_agent(words)
+    }
+}

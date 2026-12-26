@@ -1,0 +1,121 @@
+namespace orders
+
+/// A shelf that holds up to five jars; one breaks in each tenth step.
+@derive(papers.Kept) struct Shelf { jars: i64 = 0, coins: i64 = 10, broken: i64 = 0, @papers.Kept(how: "stays") most: i64 = 5 }
+@derive(papers.Kept, Copy) enum Trade { Buy, Sell { @papers.Kept(how: "") back: i64 } }
+
+impl World<Trade, i64> for Shelf {
+    fn step(mut me: Shelf, number: u64) { if number % 10 == 9 && me.jars > 0 { me.jars -= 1; me.broken += 1 } }
+    fn ask(me: Shelf, order: Trade) -> Offer {
+        match order {
+            .Buy => if me.jars >= me.most { Offer.no("the shelf is full") } else if me.coins < 3 { Offer.no("a jar costs 3") } else { Offer { price: 3.0 } },
+            .Sell { back } => if me.jars == 0 { Offer.no("no jar is left", true) } else { Offer { price: -back.to_f64(), removes: ["a jar"] } },
+        }
+    }
+    fn obey(mut me: Shelf, order: Trade) -> Trade {
+        match order { .Buy => { me.jars += 1; me.coins -= 3; .Sell { back: 3 } }, .Sell { back } => { me.jars -= 1; me.coins += back; .Buy } }
+    }
+    fn show(me: Shelf) -> i64 { me.jars }
+    fn values(me: Shelf) -> Vec<(str, f64)> { [("jars", me.jars.to_f64()), ("coins", me.coins.to_f64())] }
+    fn order(words: [str]) -> Option<Trade> { if words.len() == 1 && words[0] == "buy" { .Some(Trade.Buy) } else { .None } }
+}
+
+struct Store { shelf: Simulation<Shelf, Trade, i64>, told: Vec<Told> = [] }
+
+impl bloodbit.Game for Store {
+    fn start(mut app: bloodbit.App) -> Store { Store { shelf: Simulation.new<Shelf, Trade, i64>(Shelf {}, 0.1) } }
+    fn job(box: u64) { let _ = job<Shelf, Trade, i64>(box) }
+    fn parts(mut me: Store, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.shelf, mut app) }
+    fn turn(mut me: Store, mut app: bloodbit.App) { for told in me.shelf.news() { me.told.push(told.clone()) } }
+}
+
+fn Store.state(me: Store) -> str { me.shelf.look { shelf => papers.text_of(shelf) } ?? "" }
+
+test "orders work in a pause, a row is done whole or not at all, and undo and redo say why not" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Store>()
+        trial.game.shelf.speed = 0.0
+        trial.game.shelf.give(.Buy)
+        trial.game.shelf.give_row([.Buy, .Buy, .Buy])
+        trial.game.shelf.give_row([.Buy, .Buy])
+        trial.wait(0.1)
+        assert trial.game.told.len() == 3
+        assert trial.game.told[1].offer.why == "a jar costs 3" && trial.game.told[2].offer.price == 6.0
+        assert (trial.game.shelf.look { shelf => shelf.jars * 100 + shelf.coins } ?? 0) == 301
+        for _ in 0..3 { trial.game.shelf.undo() }
+        trial.wait(0.1)
+        assert trial.game.told[3].offer.price == -6.0 && trial.game.told[5].offer.why == "there is nothing to undo"
+        assert (trial.game.shelf.look { shelf => shelf.jars * 100 + shelf.coins } ?? 0) == 10
+        trial.game.shelf.redo()
+        trial.game.shelf.redo()
+        trial.wait(0.1)
+        assert (trial.game.shelf.look { shelf => shelf.jars * 100 + shelf.coins } ?? 0) == 301
+        assert trial.game.shelf.steps() == 0
+    }
+}
+
+test "undo says that the jar broke, and goes to the order before it" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Store>()
+        trial.game.shelf.give(.Buy)
+        trial.wait(1.5)
+        trial.game.shelf.undo()
+        trial.game.shelf.undo()
+        trial.wait(0.1)
+        assert trial.game.told[1].offer.why == "no jar is left" && trial.game.told[2].offer.why == "there is nothing to undo"
+    }
+}
+
+test "a question changes nothing, also for a row" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Store>()
+        let before = trial.game.state()
+        trial.game.shelf.ask([.Buy, .Buy])
+        trial.wait(0.05)
+        assert trial.game.shelf.offer() is .Some(offer) && offer.price == 6.0 && offer.why == ""
+        assert trial.game.state() == before
+        trial.game.shelf.ask([])
+        assert trial.game.shelf.offer() is .None
+    }
+}
+
+test "a saved game keeps the world, what can be undone, and the fields that stay" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Store>()
+        trial.game.shelf.give(.Buy)
+        trial.wait(0.45)
+        let text = papers.text_of(trial.game.shelf)
+        assert !text.contains("most")
+        let paper = papers.read_paper("shelf", std.bytes.of_str(text).view_of())
+        let shelf = papers.Kept.read<Simulation<Shelf, Trade, i64>>(mut paper, 0)
+        assert paper.faults.is_empty()
+        papers.Kept.stay<Simulation<Shelf, Trade, i64>>(mut shelf, mut trial.game.shelf)
+        trial.game.shelf = move shelf
+        trial.game.shelf.undo()
+        trial.wait(0.1)
+        assert trial.game.told[1].offer.why == "" && (trial.game.shelf.look { shelf => shelf.coins + shelf.most } ?? 0) == 15
+    }
+}
+
+test "an agent asks, does and lets years go by" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Store>()
+        assert trial.game.shelf.told_agent(["ask", "buy"]) == .Some("can be done, price 3")
+        assert trial.game.shelf.told_agent(["give", "buy"]) == .Some("done, price 3")
+        assert trial.game.shelf.told_agent(["give", "fly"]) == .Some("the game knows no order \"fly\"")
+        assert trial.game.shelf.told_agent(["undo"]) == .Some("done, price -3, removes a jar")
+        assert trial.game.shelf.told_agent(["redo"]) == .Some("done, price 3")
+        assert trial.game.shelf.told_agent(["run", "20", "every", "10"]) == .Some("step  jars  coins\n   0     1      7\n  10     0      7\n  20     0      7\n")
+        trial.wait(0.25)
+        assert trial.game.shelf.steps() == 22
+        assert trial.game.shelf.told_agent(["dance"]) is .None
+    }
+}
+
+test "work on a long list in parts sees each one once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let seen: Vec<u32> = Vec.filled(103, 0)
+        for step in 40..60u64 { let (from, to) = part_of(step, 20, 103); for i in from..to { seen[i] += 1 } }
+        for one in seen { assert one == 1 }
+    }
+}

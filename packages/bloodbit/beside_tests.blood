@@ -1,0 +1,50 @@
+namespace bloodbit
+
+struct Digger { deep: u64 = 0, more: u64 }
+struct Quarry { digger: Digger = Digger { more: 3 }, away: Option<Away<Digger>> = Option.None, ms: f32 = -1.0 }
+
+impl Job for Digger { fn work(mut me: Digger) { me.deep += me.more } }
+
+impl Game for Quarry {
+    fn start(mut app: App) -> Quarry { Quarry {} }
+    fn job(box: u64) { let _ = work_on<Digger>(box) }
+    fn turn(mut me: Quarry, mut app: App) {
+        if me.away is .Some(away) {
+            if move app.back(away) is .Some(back) { let (digger, ms) = move back; me.digger = move digger; me.ms = ms; me.away = .None }
+        }
+        if me.away is .None { me.away = .Some(app.beside(std.mem.replace(mut me.digger, Digger { more: 0 }))) }
+    }
+}
+
+test "in a test the work beside the picture is done after each turn" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Quarry>()
+        trial.turn([])
+        assert trial.game.away is .Some(away) && (away.look { digger => digger.deep } ?? 0) == 3
+        trial.turn([])
+        trial.turn([])
+        assert trial.game.digger.deep == 0 && trial.game.ms >= 0.0
+        assert trial.game.away is .Some(last) && (last.look { digger => digger.deep } ?? 0) == 9
+        assert trial.app.room() == 0.0
+    }
+}
+
+test "another thread works on a value and gives it back" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let lines = host.Lines.new()
+        let deep = 0u64
+        scope {
+            let worker = fork { lines.work { box => let _ = work_on<Digger>(box) } }
+            let box = std.hot.box_new_shared(Digger { more: 5 })
+            for number in 1..4u64 {
+                lines.give_work(host.Work { number, box })
+                while true { if lines.finished_work() is .Some(work) { assert work.number == number; break } }
+            }
+            deep = Away<Digger> { number: 3, box }.look { digger => digger.deep } ?? 0
+            lines.hang_up()
+            std.tasks.Task.join_ok(move worker)
+        }
+        host.Lines.release(move lines)
+        assert deep == 15
+    }
+}

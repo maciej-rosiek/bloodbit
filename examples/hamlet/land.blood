@@ -1,0 +1,136 @@
+/// The field with its people. It knows nothing of the picture: all that happens comes from `step` and from the orders.
+namespace hamlet
+
+pub const SIDE: u32 = 60
+pub const PLOT: f32 = 8.0
+const PLOTS: u32 = SIDE * SIDE
+const HALF: f32 = SIDE.to_f32() * PLOT * 0.5
+const PRICE: i64 = 10000
+const HALF_BACK: i64 = PRICE / 2
+/// What a visit pays, in cents.
+const VISIT: i64 = 2
+const EACH: f32 = 0.1
+const PACE: f32 = 1.4 * EACH
+
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Plot { Grass, Tree, House }
+
+/// `Remove` with all the money back and a new tree is how `Build` is undone.
+@derive(papers.Kept, Copy, Eq, std.Show) pub enum Order { Build { x: u32, y: u32, price: i64 }, Remove { x: u32, y: u32, back: i64, tree: bool } }
+
+@derive(papers.Kept) pub struct Land {
+    pub plots: Vec<Plot> = []
+    houses: Vec<u32> = []
+    pub cents: i64 = 100000
+    visits: u64 = 0
+    x: Vec<f32> = []
+    z: Vec<f32> = []
+    to_x: Vec<f32> = []
+    to_z: Vec<f32> = []
+    /// The house that a person goes to, or `PLOTS` for a walk over the grass.
+    goal: Vec<u32> = []
+    luck: u64 = 7
+}
+
+/// What the picture shows of one step.
+pub struct View { pub plots: Vec<Plot>, pub cents: i64, x: Vec<f32>, z: Vec<f32> }
+
+pub fn Land.new(people: u64) -> Land {
+    let land = Land {}
+    for _ in 0..PLOTS { land.plots.push(if land.draw(4) == 0 { .Tree } else { .Grass }) }
+    for _ in 0..people {
+        let (x, z) = (land.somewhere(), land.somewhere())
+        land.x.push(x)
+        land.z.push(z)
+        land.to_x.push(x)
+        land.to_z.push(z)
+        land.goal.push(PLOTS)
+    }
+    land
+}
+
+fn Land.draw(mut me: Land, count: u32) -> u32 {
+    me.luck = me.luck ^ (me.luck << 13)
+    me.luck = me.luck ^ (me.luck >> 7)
+    me.luck = me.luck ^ (me.luck << 17)
+    ((me.luck >> 16) % count.to_u64()).to_u32()
+}
+
+fn Land.somewhere(mut me: Land) -> f32 { me.draw(100000).to_f32() / 100000.0 * HALF * 2.0 - HALF }
+
+fn plot_at(x: u32, y: u32) -> u32 { y * SIDE + x }
+pub fn middle(plot: u32) -> (f32, f32) { ((plot % SIDE).to_f32() * PLOT + PLOT * 0.5 - HALF, (plot / SIDE).to_f32() * PLOT + PLOT * 0.5 - HALF) }
+
+/// Of ten walks one goes to a house, when there is one.
+fn Land.new_way(mut me: Land, i: u64) {
+    if me.houses.len() > 0 && me.draw(10) == 0 {
+        let house = me.houses[me.draw(me.houses.len().to_u32()).to_u64()]
+        let (x, z) = middle(house)
+        me.goal[i] = house
+        me.to_x[i] = x
+        me.to_z[i] = z + PLOT * 0.32
+    } else {
+        me.goal[i] = PLOTS
+        me.to_x[i] = bloodbit.clamp(me.x[i] + me.somewhere() * 0.2, -HALF, HALF)
+        me.to_z[i] = bloodbit.clamp(me.z[i] + me.somewhere() * 0.2, -HALF, HALF)
+    }
+}
+
+impl orders.World<Order, View> for Land {
+    fn step(mut me: Land, number: u64) {
+        for i in 0..me.x.len() {
+            let (way_x, way_z) = (me.to_x[i] - me.x[i], me.to_z[i] - me.z[i])
+            let far = std.f32.sqrt(way_x * way_x + way_z * way_z)
+            if far > PACE { me.x[i] += way_x / far * PACE; me.z[i] += way_z / far * PACE; continue }
+            if me.goal[i] < PLOTS && me.plots[me.goal[i].to_u64()] == .House { me.visits += 1; me.cents += VISIT }
+            me.new_way(i)
+        }
+    }
+
+    fn ask(me: Land, order: Order) -> orders.Offer {
+        match order {
+            .Build { x, y, price } => {
+                if x >= SIDE || y >= SIDE { return orders.Offer.no("this is not on the field", true) }
+                let plot = me.plots[plot_at(x, y).to_u64()]
+                if plot == .House { return orders.Offer.no("a house stands here") }
+                if me.cents < price { return orders.Offer.no("it costs ${price / 100}, and there are only ${me.cents / 100}") }
+                orders.Offer { price: (price / 100).to_f64(), removes: if plot == .Tree { ["a tree"] } else { [] } }
+            }
+            .Remove { x, y, back, .. } => {
+                if x >= SIDE || y >= SIDE || me.plots[plot_at(x, y).to_u64()] != .House { return orders.Offer.no("no house stands here") }
+                orders.Offer { price: -(back / 100).to_f64(), removes: ["a house"] }
+            }
+        }
+    }
+
+    fn obey(mut me: Land, order: Order) -> Order {
+        match order {
+            .Build { x, y, price } => {
+                let at = plot_at(x, y)
+                let tree = me.plots[at.to_u64()] == .Tree
+                me.plots[at.to_u64()] = .House
+                me.houses.push(at)
+                me.cents -= price
+                .Remove { x, y, back: price, tree }
+            }
+            .Remove { x, y, back, tree } => {
+                let at = plot_at(x, y)
+                me.plots[at.to_u64()] = if tree { .Tree } else { .Grass }
+                me.houses.retain({ (one: u32) -> bool => one != at })
+                me.cents += back
+                .Build { x, y, price: back }
+            }
+        }
+    }
+
+    fn show(me: Land) -> View { View { plots: me.plots.clone(), cents: me.cents, x: me.x.clone(), z: me.z.clone() } }
+    fn values(me: Land) -> Vec<(str, f64)> { [("money", me.cents.to_f64() / 100.0), ("houses", me.houses.len().to_f64()), ("visits", me.visits.to_f64())] }
+    fn order(words: [str]) -> Option<Order> {
+        if words.len() != 3 { return .None }
+        let x = std.num.parse_u32(words[1]) ?? { return .None }
+        let y = std.num.parse_u32(words[2]) ?? { return .None }
+        if words[0] == "build" { .Some(build(x, y)) } else if words[0] == "remove" { .Some(remove(x, y)) } else { .None }
+    }
+}
+
+pub fn build(x: u32, y: u32) -> Order { .Build { x, y, price: PRICE } }
+pub fn remove(x: u32, y: u32) -> Order { .Remove { x, y, back: HALF_BACK, tree: false } }

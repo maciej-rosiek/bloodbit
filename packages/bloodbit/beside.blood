@@ -1,0 +1,62 @@
+/// Work of a game that takes longer than a picture may wait: another thread does it, and the picture goes on.
+namespace bloodbit
+
+/// A value that has work to do beside the picture. The work sees only this value.
+pub trait Job { fn work(mut me: Self) }
+
+/// What was given away, and what came back.
+struct Beside { asked: Vec<host.Work> = [], done: Vec<host.Work> = [], sent: u64 = 0, room: f32 = 0.0 }
+
+/// A value that is with another thread now. `app.back(away)` gives it back.
+@derive(Copy) pub struct Away<T> { number: u64, box: u64 }
+
+/// Lets the value in a box work, when it has this type. A game with one kind of job writes `fn job(box: u64) { let _ = bloodbit.work_on<City>(box) }`.
+pub fn work_on<T: Job + std.Portable + std.Storable>(box: u64) -> bool {
+    match move std.hot.try_box_claim<T>(box) { .Claimed { value } => { value.work(); std.hot.box_put(box, move value); true }, _ => false }
+}
+
+/// Gives a value to another thread, which calls its `work`: `me.away = .Some(app.beside(move city))`. The game names its kinds of jobs in `Game.job`. Without a window, in a test and in a browser the
+/// work is done after this turn, so that the same input gives the same game.
+pub fn App.beside<T: Job + std.Portable + std.Storable>(mut app: App, move value: T) -> Away<T> {
+    app.beside.sent += 1
+    let away = Away<T> { number: app.beside.sent, box: std.hot.box_new_shared(move value) }
+    app.beside.asked.push(host.Work { number: away.number, box: away.box })
+    away
+}
+
+/// The value and the milliseconds that its work took, or nothing while the thread is still at it.
+pub fn App.back<T: Job + std.Portable + std.Storable>(mut app: App, away: Away<T>) -> Option<(T, f32)> {
+    for i in 0..app.beside.done.len() {
+        if app.beside.done[i].number != away.number { continue }
+        let ms = app.beside.done[i].ms
+        app.beside.done.retain({ (one: host.Work) -> bool => one.number != away.number })
+        match move std.hot.try_box_claim<T>(away.box) { .Claimed { value } => return .Some((move value, ms)), _ => return .None }
+    }
+    .None
+}
+
+/// Reads a value that is away, for a save or a promise. While the other thread works on it, this waits until it is done.
+pub fn Away.look<T: Job + std.Portable + std.Storable, R>(away: Away<T>, see: |T| -> R) -> Option<R> {
+    while true {
+        match move std.hot.try_box_claim<T>(away.box) {
+            .Claimed { value } => { let seen = see(value); std.hot.box_put(away.box, move value); return .Some(seen) }
+            .Busy => {}
+            _ => return .None
+        }
+    }
+    .None
+}
+
+/// Takes a value back at once, and waits for the other thread when it must: for a game that is replaced. `app.back` does not wait.
+pub fn Away.take<T: Job + std.Portable + std.Storable>(away: Away<T>) -> Option<T> {
+    while true { match move std.hot.try_box_claim<T>(away.box) { .Claimed { value } => return .Some(move value), .Busy => {}, _ => return .None } }
+    .None
+}
+
+/// How many milliseconds one job may take, so that the picture stays smooth: few where it is done in the frame. 0 says that the clock must not decide, because the same input must give the same game.
+pub fn App.room(app: App) -> f32 { app.beside.room }
+
+fn App.work_beside<G: Game>(mut app: App, lines: host.Lines, alone: bool) needs { std.sys.Clock } {
+    for work in std.mem.take(mut app.beside.asked) { if alone { app.beside.done.push(work.done { box => G.job(box) }) } else { lines.give_work(work) } }
+    while lines.finished_work() is .Some(work) { app.beside.done.push(work) }
+}
