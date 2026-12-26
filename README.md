@@ -10,13 +10,17 @@
 
 A game engine for 3D and 2D, made for agents and written in [Blood](https://blood-lang.org). Tell an agent what game you want: it writes the game, plays it, looks at the picture and repairs what is wrong. There is no editor, only code, text and pictures.
 
-[![A brick house full of holes, a van, and a water tower that falls](docs/pictures/breach.png)](https://anything-that-has-blood.github.io/bloodbit/breach/)
+## Games to play in your browser
 
-**[Shoot this house in your browser](https://anything-that-has-blood.github.io/bloodbit/breach/)**: what loses its hold falls. Or try one of [more than 60 others](https://anything-that-has-blood.github.io/bloodbit/examples/).
+| [![A mech fires a rocket at an alien in wet ruins](docs/shots/temple.png)](https://anything-that-has-blood.github.io/bloodbit/temple/) | [![A meteor hits the towers of a city by a river](docs/shots/mayor.png)](https://anything-that-has-blood.github.io/bloodbit/mayor/) |
+| :-- | :-- |
+| [**Forgotten Temple**](https://anything-that-has-blood.github.io/bloodbit/temple/): fight more and more aliens, take gems and choose new weapons | [**mayor**](https://anything-that-has-blood.github.io/bloodbit/mayor/): build a city, then let a meteor, an earthquake or a tornado break it |
+| [![A brick house full of holes, a van, and a water tower that falls](docs/pictures/breach.png)](https://anything-that-has-blood.github.io/bloodbit/breach/) | [![A land of blocks with red trees](docs/pictures/tarn.png)](https://anything-that-has-blood.github.io/bloodbit/tarn/) |
+| [breach](https://anything-that-has-blood.github.io/bloodbit/breach/): shoot the house, and what loses its hold falls | [tarn](https://anything-that-has-blood.github.io/bloodbit/tarn/): dig, build, and survive the night |
+| [![A small figure of pixels above a cave](docs/pictures/underbough.png)](https://anything-that-has-blood.github.io/bloodbit/underbough/) | [![A walker with a lantern in falling leaves](docs/pictures/stroll.png)](https://anything-that-has-blood.github.io/bloodbit/stroll/) |
+| [underbough](https://anything-that-has-blood.github.io/bloodbit/underbough/): caves below an old tree | [stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/): 10,000 leaves and one lantern |
 
-| [![A walker with a lantern in falling leaves](docs/pictures/stroll.png)](https://anything-that-has-blood.github.io/bloodbit/stroll/) | [![A land of blocks with red trees](docs/pictures/tarn.png)](https://anything-that-has-blood.github.io/bloodbit/tarn/) | [![A small figure of pixels above a cave](docs/pictures/underbough.png)](https://anything-that-has-blood.github.io/bloodbit/underbough/) |
-| --- | --- | --- |
-| [stroll](https://anything-that-has-blood.github.io/bloodbit/stroll/): 10,000 leaves and one lantern | [tarn](https://anything-that-has-blood.github.io/bloodbit/tarn/): dig, build, and survive the night | [underbough](https://anything-that-has-blood.github.io/bloodbit/underbough/): caves below an old tree |
+There are [more than 60 others](https://anything-that-has-blood.github.io/bloodbit/examples/).
 
 ## What it has
 
