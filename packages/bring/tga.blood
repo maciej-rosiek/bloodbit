@@ -1,0 +1,75 @@
+/// Pictures of Targa (TGA): plain, grey or with a list of colours, each also packed.
+namespace bring
+
+/// The file has no sign of its own, so its head must make sense.
+fn is_tga(bytes: [u8]) -> bool {
+    if bytes.len() < 18 { return false }
+    let (listed, kind, deep) = (bytes[1], bytes[2] & 247, bytes[16])
+    let good = match kind { 1 => listed == 1 && (deep == 8 || deep == 16) && wide_enough(bytes[7]), 2 => wide_enough(deep), 3 => deep == 8 || deep == 16, _ => false }
+    good && listed < 2 && bytes[2] < 12 && pair(bytes, 12) > 0 && pair(bytes, 14) > 0
+}
+
+fn wide_enough(deep: u8) -> bool { deep == 15 || deep == 16 || deep == 24 || deep == 32 }
+
+fn pair(bytes: [u8], at: u64) -> u64 { bytes[at].to_u64() | bytes[at + 1].to_u64() << 8 }
+
+/// One colour, as red, green, blue and how solid it is.
+fn tga_colour(bytes: [u8], at: u64, deep: u8) -> [u8; 4] {
+    if deep > 16 { return [bytes[at + 2], bytes[at + 1], bytes[at], if deep == 32 { bytes[at + 3] } else { 255 }] }
+    let all = pair(bytes, at)
+    [five_bits(all >> 10), five_bits(all >> 5), five_bits(all), 255]
+}
+
+fn five_bits(all: u64) -> u8 { ((all & 31) * 255 / 31).to_u8() }
+
+fn read_tga(bytes: [u8]) -> image.Image fails { assets.Broken } {
+    let (kind, packed) = (bytes[2] & 247, bytes[2] > 8)
+    let (width, height, deep) = (pair(bytes, 12), pair(bytes, 14), bytes[16])
+    if width > MOST_SIDE.to_u64() || height > MOST_SIDE.to_u64() || width * height > MOST_PIXELS { fail assets.Broken { what: TOO_LARGE } }
+    let at = 18 + bytes[0].to_u64()
+    let colours: Vec<[u8; 4]> = []
+    let first = pair(bytes, 3)
+    if bytes[1] == 1 {
+        let step = (bytes[7].to_u64() + 7) / 8
+        let count = pair(bytes, 5)
+        if at + count * step > bytes.len() { fail assets.Broken { what: "this picture is broken" } }
+        if kind == 1 { for i in 0..count { colours.push(tga_colour(bytes, at + i * step, bytes[7])) } }
+        at += count * step
+    }
+    let step = (deep.to_u64() + 7) / 8
+    let count = width * height
+    // The best packed file has 128 pixels in one step.
+    if at > bytes.len() || (if packed { (bytes.len() - at) / (step + 1) * 128 } else { (bytes.len() - at) / step }) < count { fail assets.Broken { what: "this picture is cut off" } }
+    let pixels: Vec<u8> = Vec.filled(count * 4, 0)
+    let (left, up) = (bytes[17] & 16 == 0, bytes[17] & 32 == 0)
+    let done: u64 = 0
+    let solid = false
+    while done < count {
+        let run = count
+        let same = false
+        if packed {
+            if at >= bytes.len() { fail assets.Broken { what: "this picture is cut off" } }
+            same = bytes[at] > 127
+            run = std.num.min((bytes[at] & 127).to_u64() + 1, count - done)
+            at += 1
+        }
+        if at + (if same { 1 } else { run }) * step > bytes.len() { fail assets.Broken { what: "this picture is cut off" } }
+        for i in 0..run {
+            let from_ = if same { at } else { at + i * step }
+            let colour = match kind {
+                1 => { let number = if step == 1 { bytes[from_].to_u64() } else { pair(bytes, from_) }; if number < first || number - first >= colours.len() { [0u8, 0, 0, 255] } else { colours[number - first] } }
+                2 => tga_colour(bytes, from_, deep)
+                _ => [bytes[from_], bytes[from_], bytes[from_], if step == 2 { bytes[from_ + 1] } else { 255 }]
+            }
+            let (x, y) = ((done + i) % width, (done + i) / width)
+            let to = ((if up { height - 1 - y } else { y }) * width + (if left { x } else { width - 1 - x })) * 4
+            for c in 0..4u64 { pixels[to + c] = colour[c] }
+            if colour[3] != 0 { solid = true }
+        }
+        at += (if same { 1 } else { run }) * step
+        done += run
+    }
+    // Some programs leave the fourth number empty: nobody wants a picture that nobody sees.
+    if !solid { for i in 0..count { pixels[i * 4 + 3] = 255 } }
+    image.Image { w: width.to_u32(), h: height.to_u32(), pixels }
+}

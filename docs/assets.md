@@ -62,6 +62,8 @@ Real files of these sources were read and looked at.
 
 Not read: ETC and ASTC, HDR in KTX2, Opus, WOFF.
 
+A sound becomes Ogg Vorbis with one or two channels, a tenth of a WAV file or less.
+
 ## What `add` repairs
 
 - **Size**: glTF and FBX know their unit. For OBJ, STL and PLY it guesses metres, centimetres or millimetres, and says so. `--height 1.8` or `--scale 0.01` set it.
@@ -121,7 +123,7 @@ pictures (512, up to 16384 pixels a side), nodes (100,000), memory and time. It 
 folder, and nothing in a file is ever started. Blender opens files with scripts switched off.
 A game reads only the form of the engine, and that reader checks each number that names a part.
 
-PNG, JPEG, WebP and BMP pictures, and sounds in Ogg Vorbis, need no other program. The first `add` of another file gets `bloodbit-read` ready made (5 to 11 MB) from the release `reader` of the repository and compares it with the checksum in `tools/reader/ready.txt`. The build server made it from
+PNG, JPEG, WebP, BMP and TGA pictures, and sounds in Ogg Vorbis and WAV (not the rare ADPCM), need no other program. The first `add` of another file gets `bloodbit-read` ready made (5 to 11 MB) from the release `reader` of the repository and compares it with the checksum in `tools/reader/ready.txt`. The build server made it from
 `tools/reader`; `sh tools/reader.sh build` builds it on your computer. When you change `tools/reader`, no ready program fits any more and yours is built. The workflow `reader` then makes new
 ones on `main`, and its last job tells the lines for `ready.txt`. On another processor than x86-64 (Linux, Windows) it is always built.
 

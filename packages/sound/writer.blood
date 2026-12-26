@@ -1,0 +1,545 @@
+/// Writes sound as Ogg Vorbis. What the ear does not hear beside louder sound is left out, and each file has the shortest words for its own numbers.
+namespace sound
+
+/// Writes numbers as bits, the lowest first.
+struct Ink { bytes: Vec<u8> = [], bits: u64 = 0 }
+
+fn Ink.put(mut ink: Ink, number: u32, width: u32) {
+    let left = width
+    let rest = number
+    while left > 0 {
+        let used = (ink.bits % 8).to_u32()
+        if used == 0 { ink.bytes.push(0) }
+        let part = std.num.min(8 - used, left)
+        let last = ink.bytes.len() - 1
+        ink.bytes[last] = ink.bytes[last] | ((rest & ((1u32 << part) - 1)) << used).to_u8()
+        rest = if part == 32 { 0 } else { rest >> part }
+        left -= part
+        ink.bits += part.to_u64()
+    }
+}
+
+/// The begin of one of the three heads.
+fn Ink.head(kind: u32) -> Ink {
+    let ink = Ink {}
+    ink.put(kind, 8)
+    for letter in VORBIS { ink.put(letter.to_u32(), 8) }
+    ink
+}
+
+/// The shortest lengths of words for these counts; 0 for an entry that never comes. At least two entries get a word, because some readers want that. No word has more than 32 bits.
+fn word_lengths(counts: [u64]) -> Vec<u32> {
+    let lengths = shortest_lengths(counts)
+    let even = counts.to_vec()
+    while lengths.any({ (one: u32) -> bool => one > 32 }) {
+        for i in 0..even.len() { if even[i] > 0 { even[i] = even[i] / 2 + 1 } }
+        lengths = shortest_lengths(even)
+    }
+    lengths
+}
+
+fn shortest_lengths(counts: [u64]) -> Vec<u32> {
+    let lengths: Vec<u32> = Vec.filled(counts.len(), 0u32)
+    let open: Vec<(u64, Vec<u32>)> = []
+    for i in 0..counts.len() { if counts[i] > 0 { open.push((counts[i], [i.to_u32()])) } }
+    for i in 0..counts.len() { if open.len() < 2 && counts[i] == 0 { open.push((1, [i.to_u32()])) } }
+    while open.len() > 1 {
+        let least = [0u64, 1]
+        if open[1].0 < open[0].0 { least = [1, 0] }
+        for i in 2..open.len() { if open[i].0 < open[least[0]].0 { least = [i, least[0]] } else if open[i].0 < open[least[1]].0 { least[1] = i } }
+        let sum = open[least[0]].0 + open[least[1]].0
+        let both = open[least[0]].1.clone()
+        for one in open[least[1]].1 { both.push(one) }
+        for one in both { lengths[one.to_u64()] += 1 }
+        open[std.num.min(least[0], least[1])] = (sum, move both)
+        let _ = open.swap_remove(std.num.max(least[0], least[1])) ?? (0u64, [])
+    }
+    lengths
+}
+
+/// The words themselves, as the specification gives them out: each entry gets the lowest one that is free. Turned round, because words begin with their highest bit.
+@overflow(wrap)
+fn words_of(lengths: [u32]) -> Vec<u32> {
+    let next = [0u32; 34]
+    let words: Vec<u32> = Vec.filled(lengths.len(), 0u32)
+    for i in 0..lengths.len() {
+        let long = lengths[i].to_u64()
+        if long == 0 { continue }
+        let word = next[long]
+        words[i] = word.reverse_bits() >> (32 - long).to_u32()
+        let k = long
+        while k > 0 {
+            if next[k] & 1 != 0 { next[k] = if k == 1 { next[1] + 1 } else { next[k - 1] << 1 }; break }
+            next[k] += 1
+            k -= 1
+        }
+        let above = word
+        for j in long + 1..33 {
+            if next[j] >> 1 != above { break }
+            above = next[j]
+            next[j] = next[j - 1] << 1
+        }
+    }
+    words
+}
+
+/// A codebook of a file: each entry stands for `width` numbers, which are `step` apart; `base` of them are possible. Without a `base` it is only a number.
+@derive(Copy) struct Plan { width: u64, base: i32 = 0, step: i32 = 1, entries: u64 = 0 }
+
+const HEIGHTS: u64 = 128
+const CLASSES: u64 = 9
+/// Heights of the floors (first posts, other posts, short blocks), classes (long, short), and then the numbers.
+const PLANS: [Plan; 13] = [
+    Plan { width: 1, entries: 128 }
+    Plan { width: 1, entries: 128 }
+    Plan { width: 1, entries: 128 }
+    Plan { width: 2, entries: 81 }
+    Plan { width: 2, entries: 81 }
+    Plan { width: 4, base: 3, entries: 81 }
+    Plan { width: 4, base: 3, entries: 81 }
+    Plan { width: 2, base: 5, entries: 25 }
+    Plan { width: 2, base: 9, entries: 81 }
+    Plan { width: 2, base: 15, entries: 225 }
+    Plan { width: 1, base: 31, entries: 31 }
+    Plan { width: 1, base: 31, step: 31, entries: 31 }
+    Plan { width: 1, base: 31, step: 961, entries: 31 }
+]
+const CLASS_BOOK: u64 = 3
+/// The books of each class of numbers, one after the other: the later ones add what the first left.
+const STAGES: [[u64; 3]; 9] = [[0, 0, 0], [5, 0, 0], [6, 0, 0], [7, 0, 0], [8, 0, 0], [9, 0, 0], [10, 0, 0], [11, 10, 0], [12, 11, 10]]
+const LARGEST: f32 = 14800.0
+/// A mark for plain bits in a list of words.
+const PLAIN_BITS: u32 = 31
+
+fn mark(book: u64, entry: u64) -> u32 { book.to_u32() << 16 | entry.to_u32() }
+fn plain(number: u32, width: u32) -> u32 { PLAIN_BITS << 16 | number << 4 | width }
+
+fn class_of(numbers: [i32]) -> u64 {
+    let most: i32 = 0
+    let some: u64 = 0
+    for one in numbers { let size = one.abs(); if size > 0 { some += 1 }; if size > most { most = size } }
+    if most == 0 { 0 } else if most == 1 { if some * 6 <= numbers.len() { 1 } else { 2 } } else if most <= 2 { 3 } else if most <= 4 { 4 } else if most <= 7 { 5 } else if most <= 15 { 6 } else if most <= 480 { 7 } else { 8 }
+}
+
+fn nearest(number: i32, step: i32) -> i32 { if number >= 0 { (number + step / 2) / step } else { -((-number + step / 2) / step) } }
+
+/// All numbers of a packet, class by class, as marks. `part` numbers have one class.
+fn code_numbers(numbers: Vec<i32>, part: u64, book: u64, mut to: Vec<u32>) {
+    let rest = numbers.clone()
+    let count = numbers.len() / part
+    let classes: Vec<u64> = [class_of(numbers[i * part..i * part + part]) for i in 0..count]
+    for stage in 0u64..3 { for i in 0..count {
+        if stage == 0 && i % 2 == 0 { to.push(mark(book, classes[i] * CLASSES + (if i + 1 < count { classes[i + 1] } else { 0 }))) }
+        let with_ = STAGES[classes[i]][stage]
+        if with_ == 0 { continue }
+        let plan = PLANS[with_]
+        let at = i * part
+        while at < i * part + part {
+            let entry: i32 = 0
+            for k in 0..plan.width {
+                let one = nearest(rest[at + plan.width - 1 - k], plan.step)
+                rest[at + plan.width - 1 - k] -= one * plan.step
+                entry = entry * plan.base + one + plan.base / 2
+            }
+            to.push(mark(with_, entry.to_u64()))
+            at += plan.width
+        }
+    } }
+}
+
+fn bark(hertz: f64) -> f64 { 13.0 * std.f64.atan(0.00076 * hertz) + 3.5 * std.f64.atan((hertz / 7500.0) * (hertz / 7500.0)) }
+
+/// How loud a tone must be so that somebody hears it in a quiet room, in decibels below the loudest one of a file.
+fn quiet(hertz: f64) -> f64 {
+    let k = std.f64.max(hertz, 30.0) / 1000.0
+    3.64 * std.f64.pow(k, -0.8) - 6.5 * std.f64.exp(-0.6 * (k - 3.3) * (k - 3.3)) + 0.001 * k * k * k * k - 100.0
+}
+
+/// Some lines of a spectrum that the ear hears as one.
+@derive(Copy) struct Band { first: u64, end: u64, middle: f64, least: f32 }
+
+/// What the writer knows for one size of blocks.
+struct Ear {
+    waves: Waves
+    floor: Floor
+    bands: Vec<Band> = []
+    /// How much of the power of each band hides sound in each other one.
+    hides: Vec<f32> = []
+    /// Numbers with one class.
+    part: u64
+    long: bool
+}
+
+/// The posts of a floor: near one another where the ear is exact. First those in the middle, so that the others lie between known ones.
+fn posts_of(half: u64, rate: u32, apart: f64, least: u64) -> Vec<u64> {
+    let hertz = rate.to_f64() / 2.0 / half.to_f64()
+    let line: Vec<u64> = [0]
+    let next = apart * 0.5
+    for i in 1..half {
+        if bark(i.to_f64() * hertz) < next || i < line[line.len() - 1] + least || line.len() > 31 { continue }
+        line.push(i)
+        next = bark(i.to_f64() * hertz) + apart
+    }
+    line.push(half)
+    let posts: Vec<u64> = []
+    let open: Vec<(u64, u64)> = [(0, line.len() - 1)]
+    let at: u64 = 0
+    while at < open.len() {
+        let (low, high) = open[at]
+        at += 1
+        if high - low < 2 { continue }
+        let middle = (low + high) / 2
+        posts.push(line[middle])
+        open.push((low, middle))
+        open.push((middle, high))
+    }
+    posts
+}
+
+/// The floor as the head of the file has it.
+fn write_floor(mut ink: Ink, posts: [u64], half: u64, long: bool, books: [u64]) {
+    ink.put(1, 16)
+    ink.put(posts.len().to_u32(), 5)
+    let first = posts.len() / 2
+    for i in 0..posts.len() { ink.put(if long && i >= first { 1 } else { 0 }, 4) }
+    for i in 0u64..(if long { 2 } else { 1 }) {
+        ink.put(0, 5)
+        ink.put((books[if long { i } else { 2 }] + 1).to_u32(), 8)
+    }
+    ink.put(1, 2)
+    let width = width_of(half.to_u32()) - 1
+    ink.put(width, 4)
+    for post in posts { ink.put(post.to_u32(), width) }
+}
+
+fn Ear.of(half: u64, rate: u32, channels: u64, long: bool) -> Ear fails { Error } {
+    let ink = Ink {}
+    write_floor(mut ink, posts_of(half, rate, if long { 0.85 } else { 1.7 }, if long { 3 } else { 2 }), half, long, [0, 1, 2])
+    let bits = Bits.of(move ink.bytes)
+    bits.fill()
+    let ear = Ear { waves: Waves.of_block(half * 2), floor: Floor.read(mut bits, 3)?, part: (if long { 16u64 } else { 8 }) * channels, long }
+    let hertz = rate.to_f64() / 2.0 / half.to_f64()
+    let first: u64 = 0
+    for i in 1..=half {
+        if i < half && (i - first < (if long { 4 } else { 2 }) || bark(i.to_f64() * hertz) - bark(first.to_f64() * hertz) < 0.5) { continue }
+        let middle = (first + i).to_f64() * 0.5 * hertz
+        ear.bands.push(Band { first, end: i, middle: bark(middle), least: std.f64.pow(10.0, quiet(middle) / 10.0).to_f32() })
+        first = i
+    }
+    for band in ear.bands { for from_ in ear.bands {
+        let off = band.middle - from_.middle
+        ear.hides.push(std.f64.pow(10.0, (if off < 0.0 { off * 27.0 } else { off * -12.0 }) / 10.0).to_f32())
+    } }
+    ear
+}
+
+/// How coarse each line of a spectrum may be: the noise of that stays hidden below the sound itself. `finer` is in decibels.
+fn Ear.coarse(ear: Ear, spectrum: [f32], finer: f32, mut steps: Vec<f32>) {
+    let powers: Vec<f32> = []
+    for band in ear.bands {
+        let sum: f32 = 0.0
+        let logs: f32 = 0.0
+        for i in band.first..band.end { let power = spectrum[i] * spectrum[i] + 1e-14; sum += power; logs += std.f32.ln(power) }
+        let count = (band.end - band.first).to_f32()
+        // A tone hides less than noise with the same power.
+        let flat = (std.f32.ln(sum / count) - logs / count) * 4.343
+        let tone = std.f32.clamp((flat - 4.0) / 14.0, 0.0, 1.0)
+        // Low bands have few lines, and those of a short block are wide: a tone in them looks like noise.
+        let deep = std.f32.clamp((9.0 - band.middle.to_f32()) / 6.0, 0.0, 1.0)
+        let sure = if ear.long { tone } else { std.f32.max(tone, 0.8) }
+        powers.push(sum * std.f32.pow(10.0, -(15.0 + 12.0 * sure + 8.0 * deep + finer) / 10.0))
+    }
+    let count = ear.bands.len()
+    steps.clear()
+    for i in 0..count {
+        let sum: f32 = 0.0
+        for k in 0..count { sum += powers[k] * ear.hides[i * count + k] }
+        let band = ear.bands[i]
+        let lines = (band.end - band.first).to_f32()
+        let step = std.f32.sqrt(12.0 * std.f32.max(sum, band.least * 0.1) / lines)
+        for _ in band.first..band.end { steps.push(step) }
+    }
+}
+
+/// The floor that is nearest to these steps: writes its heights and turns `steps` into what the reader will see.
+fn Ear.fit(ear: Ear, loudness: [f32], mut steps: Vec<f32>, mut to: Vec<u32>) {
+    let half = ear.waves.half
+    let given: Vec<i64> = []
+    let heights: Vec<i64> = []
+    let wanted = [std.f32.log10(std.f32.max(one, 1e-7)) * (128.0 / 7.0) + 127.5 for one in steps]
+    for i in 0..ear.floor.posts.len() {
+        let post = ear.floor.posts[i]
+        let reach = std.num.max(if i < 2 { 2 } else { (ear.floor.posts[ear.floor.above[i]] - ear.floor.posts[ear.floor.below[i]]) / 8 }, 1)
+        let (low, high) = (if post > reach { post - reach } else { 0 }, std.num.min(post + reach, half))
+        let sum: f32 = 0.0
+        for k in std.num.min(low, half - 1)..high { sum += wanted[k] }
+        let height = std.num.clamp(std.f32.round(sum / (high - std.num.min(low, half - 1)).to_f32()).to_i64(), 0, 127)
+        if i < 2 { given.push(height); heights.push(height); continue }
+        let guess = point_between(ear.floor.posts[ear.floor.below[i]], heights[ear.floor.below[i]], ear.floor.posts[ear.floor.above[i]], heights[ear.floor.above[i]], post)
+        let off = height - guess
+        if off.abs() <= 1 { given.push(0); heights.push(guess); continue }
+        let room = std.num.min(128 - guess, guess)
+        heights.push(height)
+        given.push(if off > 0 { if off < room { off * 2 } else { height } } else { if -off <= room { -off * 2 - 1 } else { 127 - height } })
+    }
+    to.push(plain(1, 1))
+    for i in 0..given.len() {
+        let number = given[i].to_u64()
+        if i < 2 { to.push(plain(number.to_u32(), 7)) } else { to.push(mark(if !ear.long { 2 } else if i - 2 < (given.len() - 2) / 2 { 0 } else { 1 }, number)) }
+    }
+    ear.floor.raise(mut given, 128)
+    for i in 0..half { steps[i] = 1.0 }
+    ear.floor.shape(given, loudness, mut steps)
+}
+
+/// The spectrum round a moment. `rises` and `falls` say how long the block shares its sound with the ones beside it.
+fn Ear.spectrum(ear: Ear, sound: [f32], channels: u64, channel: u64, middle: i64, rises: Waves, falls: Waves, mut points: Points) -> Vec<f32> {
+    let half = ear.waves.half
+    let count = sound.len() / channels
+    let numbers: Vec<f32> = Vec.filled(half, 0.0f32)
+    let old = half / 2
+    for t in 0..half * 2 {
+        let width = if t < half { rises.half } else { falls.half }
+        let lead = (half - width) / 2
+        let i = if t < half { t } else { half * 2 - 1 - t }
+        if i < lead { continue }
+        let at = middle - half.to_i64() + t.to_i64()
+        if at < 0 || at >= count.to_i64() { continue }
+        let value = sound[at.to_u64() * channels + channel]
+        if i < lead + width { value *= if t < half { rises.window[i - lead] } else { falls.window[i - lead] } }
+        if t < old { numbers[old + t] += value } else if t < half { numbers[half + old - 1 - t] -= value } else if t < half + old { numbers[old - 1 - (t - half)] -= value } else { numbers[t - half - old] -= value }
+    }
+    ear.waves.transform(mut numbers, mut points)
+    let less = 2.0 / half.to_f32()
+    for i in 0..half { numbers[i] = numbers[i] * less }
+    numbers
+}
+
+/// Where a sound begins so suddenly that a long block would let its noise be heard before it: for each long block, whether short ones take its place.
+fn sudden(sound: [f32], channels: u64, frames: u64, half: u64, small: u64) -> Vec<bool> {
+    let found: Vec<bool> = Vec.filled(frames, false)
+    let count = sound.len() / channels
+    for channel in 0..channels {
+        let mean: f32 = 1e9
+        for piece in 0..count / small {
+            let power: f32 = 1e-7
+            for i in std.num.max(piece * small, 1)..piece * small + small { let edge = sound[i * channels + channel] - sound[(i - 1) * channels + channel]; power += edge * edge }
+            if power > mean * 10.0 {
+                for at in [piece * small, piece * small + small] { let frame = (at + half / 2) / half; if frame < frames { found[frame] = true } }
+            }
+            mean = if mean > 1e8 { power } else { std.f32.max(mean * 0.7 + power * 0.3, power * 0.1) }
+        }
+    }
+    found[0] = false
+    found
+}
+
+/// One packet: its words, how much sound there is at its end, and its size.
+struct Packed { marks: Vec<u32>, end: u64 }
+
+/// A sound as an Ogg Vorbis file, the channels in turns, one or two of them. `quality` goes from 0 (small) to 10; 5 is good for games.
+pub fn vorbis_file(sound: [f32], rate: u32, channels: u32, quality: f32 = 5.0) -> Vec<u8> fails { Error } {
+    let wide = channels.to_u64()
+    if wide == 0 || wide > 2 || rate < 1000 || rate > 400000 { fail Error { message: "an Ogg file is made from one or two channels and 1000 to 400000 numbers a second" } }
+    let count = sound.len() / wide
+    if count == 0 { fail Error { message: "this sound is empty" } }
+    let half: u64 = if rate > 26000 { 1024 } else if rate > 13000 { 512 } else { 256 }
+    let small: u64 = 128
+    let ears = [Ear.of(half, rate, wide, true)?, Ear.of(small, rate, wide, false)?]
+    let loudness = loudness_steps()
+    let points = [Points.of(half), Points.of(small)]
+    let frames = (count + half - 1) / half + 1
+    let short = sudden(sound, wide, frames, half, small)
+    let finer = (std.f32.clamp(quality, 0.0, 10.0) - 5.0) * 2.0
+    let packets: Vec<Packed> = []
+    for frame in 0..frames {
+        let which: u64 = if short[frame] { 1 } else { 0 }
+        for piece in 0..(if short[frame] { half / small } else { 1 }) {
+            let middle = (frame * half).to_i64() + (if short[frame] { (piece * small + small / 2).to_i64() - (half / 2).to_i64() } else { 0 })
+            let marks: Vec<u32> = [plain(0, 1), plain(which.to_u32(), 1)]
+            let (before, after) = (frame > 0 && short[frame - 1], frame + 1 < frames && short[frame + 1])
+            if which == 0 { marks.push(plain(if before { 0 } else { 1 }, 1)); marks.push(plain(if after { 0 } else { 1 }, 1)) }
+            write_block(sound, wide, middle, ears[which], ears[if which == 1 || before { 1u64 } else { 0 }].waves, ears[if which == 1 || after { 1u64 } else { 0 }].waves, loudness, finer, mut points[which], mut marks)
+            packets.push(Packed { marks, end: middle.to_u64() })
+        }
+    }
+    into_file(packets, ears, rate, wide, count)
+}
+
+fn write_block(sound: [f32], channels: u64, middle: i64, ear: Ear, rises: Waves, falls: Waves, loudness: [f32], finer: f32, mut points: Points, mut marks: Vec<u32>) {
+    let half = ear.waves.half
+    let whole: Vec<i32> = Vec.filled(half * channels, 0i32)
+    let steps: Vec<f32> = []
+    let heard = false
+    for channel in 0..channels {
+        let spectrum = ear.spectrum(sound, channels, channel, middle, rises, falls, mut points)
+        ear.coarse(spectrum, finer, mut steps)
+        let any = false
+        for i in 0..half { if std.f32.abs(spectrum[i]) * 2.0 > steps[i] { any = true; break } }
+        if !any { marks.push(plain(0, 1)); continue }
+        heard = true
+        ear.fit(loudness, mut steps, mut marks)
+        for i in 0..half { whole[i * channels + channel] = std.f32.round(std.f32.clamp(spectrum[i] / steps[i], -LARGEST / 2.0, LARGEST / 2.0)).to_i32() }
+    }
+    if !heard { return }
+    // Two channels become the louder one and how far the other is from it.
+    if channels == 2 { for i in 0..half {
+        let (a, b) = (whole[i * 2], whole[i * 2 + 1])
+        let first = a.abs() > b.abs()
+        let loud = if first { a } else { b }
+        whole[i * 2] = loud
+        whole[i * 2 + 1] = if loud > 0 { a - b } else { b - a }
+    } }
+    code_numbers(whole, ear.part, CLASS_BOOK + (if ear.long { 0 } else { 1 }), mut marks)
+}
+
+fn into_file(packets: Vec<Packed>, ears: [Ear], rate: u32, channels: u64, count: u64) -> Vec<u8> {
+    let counts: Vec<Vec<u64>> = [Vec.filled(plan.entries, 0u64) for plan in PLANS]
+    for packet in packets { for one in packet.marks { let book = (one >> 16).to_u64(); if book != PLAIN_BITS.to_u64() { counts[book][(one & 0xffff).to_u64()] += 1 } } }
+    let lengths: Vec<Vec<u32>> = []
+    let words: Vec<Vec<u32>> = []
+    // Books that nobody needs are not in the file.
+    let place: Vec<u64> = []
+    let used: u64 = 0
+    for i in 0..PLANS.len {
+        let some = i <= CLASS_BOOK + 1
+        for one in counts[i] { some = some || one > 0 }
+        let made: Vec<u32> = if some { word_lengths(counts[i]) } else { [] }
+        words.push(words_of(made))
+        lengths.push(made)
+        place.push(used)
+        if some { used += 1 }
+    }
+    let first = Ink.head(1)
+    first.put(0, 32)
+    first.put(channels.to_u32(), 8)
+    first.put(rate, 32)
+    for _ in 0..3u32 { first.put(0, 32) }
+    first.put(width_of(ears[1].waves.half.to_u32()), 4)
+    first.put(width_of(ears[0].waves.half.to_u32()), 4)
+    first.put(1, 8)
+    let second = Ink.head(3)
+    let maker = "bloodbit"
+    second.put(maker.len().to_u32(), 32)
+    for letter in std.bytes.of_str(maker) { second.put(letter.to_u32(), 8) }
+    second.put(0, 32)
+    second.put(1, 8)
+    let third = Ink.head(5)
+    third.put((used - 1).to_u32(), 8)
+    for i in 0..PLANS.len { if lengths[i].len() > 0 { write_book(mut third, PLANS[i], lengths[i]) } }
+    third.put(0, 6)
+    third.put(0, 16)
+    third.put(1, 6)
+    for ear in ears { write_floor(mut third, ear.floor.posts[2..], ear.waves.half, ear.long, place) }
+    third.put(1, 6)
+    for k in 0..2u64 {
+        third.put(2, 16)
+        third.put(0, 24)
+        third.put((ears[k].waves.half * channels).to_u32(), 24)
+        third.put((ears[k].part - 1).to_u32(), 24)
+        third.put((CLASSES - 1).to_u32(), 6)
+        third.put(place[CLASS_BOOK + k].to_u32(), 8)
+        for stages in STAGES {
+            let bits: u32 = 0
+            for s in 0u64..3 { if stages[s] > 0 && lengths[stages[s]].len() > 0 { bits = bits | 1u32 << s.to_u32() } }
+            third.put(bits, 3)
+            third.put(0, 1)
+        }
+        for stages in STAGES { for s in 0u64..3 { if stages[s] > 0 && lengths[stages[s]].len() > 0 { third.put(place[stages[s]].to_u32(), 8) } } }
+    }
+    third.put(1, 6)
+    for k in 0..2u32 {
+        third.put(0, 16)
+        third.put(0, 1)
+        if channels == 2 { third.put(1, 1); third.put(0, 8); third.put(0, 1); third.put(1, 1) } else { third.put(0, 1) }
+        third.put(0, 2)
+        third.put(0, 8)
+        third.put(k, 8)
+        third.put(k, 8)
+    }
+    third.put(1, 6)
+    for k in 0..2u32 { third.put(if k == 0 { 1 } else { 0 }, 1); third.put(0, 32); third.put(k, 8) }
+    third.put(1, 1)
+    let pages = Pages {}
+    pages.add(first.bytes, 0)
+    pages.close(false)
+    pages.add(second.bytes, 0)
+    pages.add(third.bytes, 0)
+    pages.close(false)
+    for i in 0..packets.len() {
+        let ink = Ink {}
+        for one in packets[i].marks {
+            let book = one >> 16
+            if book == PLAIN_BITS { ink.put(one >> 4 & 0xfff, one & 15) } else { let entry = (one & 0xffff).to_u64(); ink.put(words[book.to_u64()][entry], lengths[book.to_u64()][entry]) }
+        }
+        pages.add(ink.bytes, if i + 1 == packets.len() { count } else { packets[i].end })
+    }
+    pages.close(true)
+    pages.bytes.into_vec()
+}
+
+fn write_book(mut ink: Ink, plan: Plan, lengths: [u32]) {
+    ink.put(0x564342, 24)
+    ink.put(plan.width.to_u32(), 16)
+    ink.put(plan.entries.to_u32(), 24)
+    ink.put(0, 1)
+    ink.put(1, 1)
+    for long in lengths { ink.put(if long > 0 { 1 } else { 0 }, 1); if long > 0 { ink.put(long - 1, 5) } }
+    if plan.base == 0 { ink.put(0, 4); return }
+    ink.put(1, 4)
+    ink.put(1u32 << 31 | 788u32 << 21 | (plan.base / 2 * plan.step).to_u32(), 32)
+    ink.put(788u32 << 21 | plan.step.to_u32(), 32)
+    let width = width_of((plan.base - 1).to_u32())
+    ink.put(width - 1, 4)
+    ink.put(0, 1)
+    for i in 0..plan.base.to_u32() { ink.put(i, width) }
+}
+
+/// Packets in the pages of an Ogg file.
+struct Pages { bytes: std.bytes.Bytes = std.bytes.Bytes.with_capacity(4096), table: Vec<u8> = [], body: Vec<u8> = [], number: u32 = 0, end: u64 = 0, ended: bool = false, goes_on: bool = false }
+
+fn Pages.add(mut me: Pages, packet: [u8], end: u64) {
+    if me.body.len() > 4000 { me.close(false) }
+    let at: u64 = 0
+    while true {
+        if me.table.len() == 255 { me.close(false); me.goes_on = at > 0 }
+        let size = std.num.min(packet.len() - at, 255)
+        me.table.push(size.to_u8())
+        for i in at..at + size { me.body.push(packet[i]) }
+        at += size
+        if size < 255 { break }
+    }
+    me.end = end
+    me.ended = true
+}
+
+fn Pages.close(mut me: Pages, last: bool) {
+    let page = std.bytes.Bytes.with_capacity(me.body.len() + 300)
+    page.push_str("OggS")
+    page.push_byte(0)
+    page.push_byte((if me.goes_on { 1u8 } else { 0 }) | (if me.number == 0 { 2 } else { 0 }) | (if last { 4 } else { 0 }))
+    page.push_u64_le(if me.ended { me.end } else { std.u64.MAX })
+    page.push_u32_le(0x626c6f6f)
+    page.push_u32_le(me.number)
+    page.push_u32_le(0)
+    page.push_byte(me.table.len().to_u8())
+    for one in me.table { page.push_byte(one) }
+    for one in me.body { page.push_byte(one) }
+    let whole = page.into_vec()
+    let sum = check_sum(whole)
+    for i in 0..4u32 { whole[22 + i.to_u64()] = (sum >> (i * 8) & 255).to_u8() }
+    for one in whole { me.bytes.push_byte(one) }
+    me.table.clear()
+    me.body.clear()
+    me.number += 1
+    me.ended = false
+    me.goes_on = false
+}
+
+/// The check sum of an Ogg page.
+fn check_sum(bytes: [u8]) -> u32 {
+    let table: Vec<u32> = [{ let one = i << 24; for _ in 0..8u32 { one = if one >> 31 != 0 { one << 1 ^ 0x04c11db7 } else { one << 1 } }; one } for i in 0u32..256]
+    let sum: u32 = 0
+    for one in bytes { sum = sum << 8 ^ table[((sum >> 24) ^ one.to_u32()).to_u64()] }
+    sum
+}

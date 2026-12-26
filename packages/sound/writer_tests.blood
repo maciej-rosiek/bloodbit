@@ -1,0 +1,147 @@
+namespace sound
+
+fn heard_again(bytes: [u8]) -> (Vec<f32>, Vorbis) fails { Error } {
+    let file = Vorbis.open(bytes.to_vec())?
+    let numbers: Vec<f32> = []
+    let reading = file.read_from(0)
+    while file.read(mut reading, mut numbers) {}
+    (numbers, file)
+}
+
+/// How much louder the sound is than what the file changed, in decibels.
+fn clean(sound: [f32], other: [f32]) -> f32 {
+    let (whole, off) = (1e-9f32, 1e-9f32)
+    for i in 0..sound.len() { whole += sound[i] * sound[i]; off += (sound[i] - other[i]) * (sound[i] - other[i]) }
+    std.f32.log10(whole / off) * 10.0
+}
+
+fn hum(count: u64, rate: u32, channels: u64) -> Vec<f32> {
+    let sound: Vec<f32> = Vec.with_capacity<f32>(count * channels)
+    for i in 0..count { for c in 0..channels {
+        let t = i.to_f32() / rate.to_f32() * 6.2831853
+        sound.push(std.f32.sin(t * 220.0) * 0.4 + std.f32.sin(t * (if c == 0 { 700.0 } else { 1100.0 })) * 0.2)
+    } }
+    sound
+}
+
+test "words of Huffman: each bit is used, and frequent numbers have short ones" {
+    let lengths = word_lengths([1000, 0, 200, 90, 90, 3, 1])
+    assert lengths[1] == 0 && lengths[0] == 1 && lengths[0] < lengths[2] && lengths[2] <= lengths[3] && lengths[3] <= lengths[5]
+    let room: f64 = 0.0
+    for length in lengths { if length > 0 { room += std.f64.pow(0.5, length.to_f64()) } }
+    assert room == 1.0
+    let steep: Vec<u64> = [1, 1]
+    for i in 2..60u64 { steep.push(steep[i - 1] + steep[i - 2]) }
+    for length in word_lengths(steep) { assert length > 0 && length <= 32 }
+}
+
+test "an Ogg file sounds like what went in, with one or two channels and at each rate" {
+    for (rate, channels) in [(48000u32, 2u64), (44100, 1), (22050, 2), (16000, 1), (8000, 1), (96000, 2)] {
+        let sound = hum(rate.to_u64() / 3, rate, channels)
+        let bytes = vorbis_file(sound, rate, channels.to_u32())?
+        let (again, file) = heard_again(bytes)?
+        assert file.rate == rate && file.channels == channels && again.len() == sound.len()
+        assert clean(sound, again) > 15.0
+        assert bytes.len() < sound.len() && bytes.len() < 12000
+    }
+}
+
+test "more quality is nearer and larger" {
+    let sound = hum(20000, 44100, 1)
+    let chance = geo.Chance.new(3)
+    for i in 0..sound.len() { sound[i] += (chance.below(2000).to_f32() - 1000.0) / 10000.0 }
+    let last = (0.0f32, 0u64)
+    for quality in [0.0f32, 5.0, 10.0] {
+        let bytes = vorbis_file(sound, 44100, 1, quality)?
+        let (again, _) = heard_again(bytes)?
+        let now = (clean(sound, again), bytes.len())
+        assert now.0 > last.0 && now.1 > last.1
+        last = now
+    }
+}
+
+test "short, silent and loud sounds keep their length" {
+    for count in [1u64, 2, 63, 128, 1023, 1024, 1025, 2048, 5000] { for loud in [0.0f32, 1.0, 1e-6] {
+        let sound = [if i % 100 < 50 { loud } else { -loud } for i in 0u64..count * 2]
+        let (again, _) = heard_again(vorbis_file(sound, 44100, 2)?)?
+        assert again.len() == sound.len()
+        for number in again { assert std.f32.abs(number) <= loud * 2.0 + 0.0001 }
+    } }
+    for (rate, channels) in [(44100u32, 0u32), (44100, 3), (999, 1), (500000, 1)] { assert (try { let _ = vorbis_file([0.0, 0.0, 0.0], rate, channels)?; false } catch { Error { .. } => true }) }
+    assert (try { let _ = vorbis_file([], 44100, 1)?; false } catch { Error { .. } => true })
+}
+
+test "it is quiet before a sudden sound" {
+    let sound: Vec<f32> = Vec.filled(20000, 0.0f32)
+    for i in 12000..14000u64 { sound[i] = std.f32.sin(i.to_f32() * 0.5) * 0.9 }
+    let (again, _) = heard_again(vorbis_file(sound, 44100, 1)?)?
+    for i in 0..11700u64 { assert std.f32.abs(again[i]) < 0.003 }
+    assert clean(sound, again) > 12.0
+}
+
+test "each page has the right check sum, also when a packet goes over pages" {
+    let chance = geo.Chance.new(5)
+    let sound: Vec<f32> = Vec.with_capacity<f32>(120000)
+    for _ in 0..120000u32 { sound.push((chance.below(20001).to_f32() - 10000.0) / 10000.0) }
+    let bytes = vorbis_file(sound, 44100, 2, 10.0)?
+    let (at, pages) = (0u64, 0u64)
+    while at < bytes.len() {
+        assert little(bytes, at, 4) == 0x5367674f && little(bytes, at + 18, 4) == pages
+        assert (bytes[at + 5] & 4 != 0) == (at + 27 + size_of_page(bytes, at) == bytes.len())
+        let page = bytes[at..at + 27 + size_of_page(bytes, at)].to_vec()
+        let sum = little(page, 22, 4).to_u32()
+        for i in 22..26u64 { page[i] = 0 }
+        assert check_sum(page) == sum
+        at += page.len()
+        pages += 1
+    }
+    assert pages > 5
+}
+
+fn size_of_page(bytes: [u8], at: u64) -> u64 {
+    let size = bytes[at + 26].to_u64()
+    for i in 0..bytes[at + 26].to_u64() { size += bytes[at + 27 + i].to_u64() }
+    size
+}
+
+/// A WAV file with one channel of any kind.
+fn wave_with(kind: u16, bits: u16, channels: u16, body: [u8]) -> Vec<u8> {
+    let bytes = wave_file([], 8000, 1)
+    bytes[20] = kind.to_u8()
+    bytes[22] = channels.to_u8()
+    bytes[34] = bits.to_u8()
+    for i in 0..4u32 { bytes[40 + i.to_u64()] = (body.len().to_u32() >> (i * 8) & 255).to_u8() }
+    for byte in body { bytes.push(byte) }
+    bytes
+}
+
+test "a WAV file has whole numbers, floats, or the 8 bits of a telephone" {
+    let half = std.bytes.Bytes.with_capacity(8)
+    half.push_u64_le((0.5f64).to_bits())
+    assert read_wave(wave_with(3, 64, 1, half.into_vec()))?.numbers == [0.5]
+    assert read_wave(wave_with(7, 8, 1, [0xff, 0x80, 0x00, 0x7f]))?.numbers == [0.0, 32124.0 / 32768.0, -32124.0 / 32768.0, -0.0]
+    assert read_wave(wave_with(6, 8, 1, [0xd5, 0x55, 0xaa, 0x2a]))?.numbers == [8.0 / 32768.0, -8.0 / 32768.0, 32256.0 / 32768.0, -32256.0 / 32768.0]
+}
+
+test "a WAV file becomes an Ogg file with up to two channels" {
+    let body: Vec<u8> = []
+    for i in 0..6000u64 { body.push((128 + i % 3 * 20).to_u8()) }
+    let made = ogg_of_wave(wave_with(1, 8, 3, body))?
+    assert made is .Some(_)
+    if made is .Some(ogg) { assert ogg.channels == 2 && ogg.dropped == 1 && ogg.rate == 8000 && std.f64.abs(seconds_of(ogg.bytes)? - 0.25) < 0.0001 }
+    assert ogg_of_wave(wave_with(2, 4, 1, body))?.is_none() && ogg_of_wave([1, 2, 3])?.is_none()
+}
+
+test "3,000 broken WAV files give an error or an Ogg file that can be read" {
+    let numbers = hum(100, 8000, 2)
+    let whole = wave_file(numbers, 44100, 2)
+    let floats = wave_with(3, 32, 2, whole[44..whole.len()])
+    let chance = geo.Chance.new(2)
+    let read: u64 = 0
+    for i in 0..3000u32 {
+        let broken = chance.broken(if i % 2 == 0 { whole } else { floats })
+        let made = try { ogg_of_wave(broken)? } catch { Error { .. } => .None }
+        if made is .Some(ogg) { let _ = seconds_of(ogg.bytes)?; read += 1 }
+    }
+    assert read > 300 && read < 3000
+}

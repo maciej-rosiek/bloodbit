@@ -10,15 +10,15 @@ fn apart(one: [u8], other: [u8]) -> i32 {
     most
 }
 
-test "the same picture comes from PNG, BMP, WebP and JPEG without another program" {
+test "the same picture comes from PNG, BMP, TGA, WebP and JPEG without another program" {
     provide { std.sys.Host } {
         let png = try { take_picture(sample("png"), "a", 1024)? } catch { _ => { assert false; return } }
         assert png.width == 16 && png.height == 16 && png.pixels.len() == 1024 && png.name == "a" && !png.wide_range
-        for (ending, far) in [("bmp", 0i32), ("webp", 7), ("jpg", 9)] {
+        for (ending, far) in [("bmp", 0i32), ("tga", 0), ("webp", 7), ("jpg", 9)] {
             let other = try { take_picture(sample(ending), "b", 1024)? } catch { _ => { assert false; return } }
             assert other.width == 16 && other.pixels.len() == 1024 && apart(png.pixels[0..12], other.pixels[0..12]) <= far
         }
-        for ending in ["tga", "hdr", "exr"] { assert sample(ending).len() > 0 && !own_picture(sample(ending)) }
+        for ending in ["hdr", "exr"] { assert sample(ending).len() > 0 && !own_picture(sample(ending)) }
     }
 }
 
@@ -36,7 +36,7 @@ test "a broken picture is told and does no harm" {
     provide { std.sys.Host } {
         let chance = geo.Chance.new(7)
         let refused: u64 = 0
-        for ending in ["png", "jpg", "webp", "bmp"] { for _ in 0..400 {
+        for ending in ["png", "jpg", "webp", "bmp", "tga"] { for _ in 0..400 {
             let bytes = sample(ending)
             for _ in 0..1 + chance.below(6) { bytes[chance.below(bytes.len().to_i32()).to_u64()] = chance.below(256).to_u8() }
             if chance.below(3) == 0 { bytes.truncate(chance.below(bytes.len().to_i32()).to_u64()) }
@@ -45,4 +45,37 @@ test "a broken picture is told and does no harm" {
         } }
         assert refused > 200
     }
+}
+
+/// A picture of 2 x 2 pixels, from the top left on.
+fn tga(kind: u8, deep: u8, corner: u8, colours: [u8], body: [u8]) -> Vec<u8> {
+    let bytes: Vec<u8> = [0, if colours.len() > 0 { 1 } else { 0 }, kind, 0, 0, (colours.len() / 3).to_u8(), 0, 24, 0, 0, 0, 0, 2, 0, 2, 0, deep, corner]
+    for byte in colours { bytes.push(byte) }
+    for byte in body { bytes.push(byte) }
+    bytes
+}
+
+test "each form of TGA gives the same pixels" {
+    let want: Vec<u8> = [255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]
+    let list: [u8; 9] = [0, 0, 255, 255, 0, 0, 255, 255, 255]
+    let forms = [
+        tga(2, 24, 32, [], [0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255, 255]),
+        tga(2, 24, 0, [], [255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0, 255]),
+        tga(2, 24, 48, [], [0, 0, 255, 0, 0, 255, 255, 255, 255, 255, 0, 0]),
+        tga(2, 32, 40, [], [0, 0, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 255, 255]),
+        tga(2, 32, 32, [], [0, 0, 255, 0, 0, 0, 255, 0, 255, 0, 0, 0, 255, 255, 255, 0]),
+        tga(2, 16, 32, [], [0, 124, 0, 124, 31, 0, 255, 127]),
+        tga(10, 24, 32, [], [129, 0, 0, 255, 1, 255, 0, 0, 255, 255, 255]),
+        tga(1, 8, 32, list, [0, 0, 1, 2]),
+        tga(9, 8, 32, list, [129, 0, 1, 1, 2]),
+    ]
+    for i in 0..forms.len() {
+        assert own_picture(forms[i])
+        let picture = try { read_tga(forms[i])? } catch { _ => { assert false; return } }
+        assert picture.w == 2 && picture.h == 2 && picture.pixels == want
+        let short = forms[i][0..forms[i].len() - 1]
+        assert (try { let _ = read_tga(short)?; false } catch { _ => true })
+    }
+    let grey = try { read_tga(tga(3, 16, 32, [], [9, 255, 8, 0, 7, 1, 6, 2]))? } catch { _ => { assert false; return } }
+    assert grey.pixels[0..8] == [9, 9, 9, 255, 8, 8, 8, 0]
 }

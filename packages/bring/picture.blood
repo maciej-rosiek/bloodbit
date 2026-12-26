@@ -1,23 +1,26 @@
-/// Pictures that need no other program: PNG, JPEG, WebP and BMP. The rest (TGA, HDR, EXR, DDS, KTX2) goes to `bloodbit-read`.
+/// Pictures that need no other program: PNG, JPEG, WebP, BMP and TGA. The rest (HDR, EXR, DDS, KTX2) goes to `bloodbit-read`.
 namespace bring
 
 const MOST_SIDE: u32 = 16384
 const MOST_PIXELS: u64 = 134217728
+const TOO_LARGE: str = "it is larger than 16384 pixels or 134 megapixels"
 
 fn begins(bytes: [u8], sign: str, at: u64 = 0) -> bool { bytes.len() >= at + sign.len() && bytes[at..at + sign.len()] == std.bytes.of_str(sign) }
 
 fn own_picture(bytes: [u8]) -> bool {
-    begins(bytes, "PNG\r\n", 1) && bytes[0] == 0x89 || bytes.len() > 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff || begins(bytes, "BM") || begins(bytes, "RIFF") && begins(bytes, "WEBP", 8)
+    begins(bytes, "PNG\r\n", 1) && bytes[0] == 0x89 || bytes.len() > 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff || begins(bytes, "BM") || begins(bytes, "RIFF") && begins(bytes, "WEBP", 8) || is_tga(bytes)
 }
 
 /// The picture with sides that are powers of two and not longer than `most`.
 fn take_picture(bytes: [u8], name: str, most: u32) -> RawPicture fails { assets.Broken } {
-    let read = try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch {
-        image.Error.PixelLimit { .. } => fail assets.Broken { what: "it is larger than 16384 pixels or 134 megapixels" }
-        image.Error.Unsupported => fail assets.Broken { what: "this kind of picture has no reader" }
-        image.Error.Malformed => fail assets.Broken { what: "this picture is broken" }
+    let read = if is_tga(bytes) { read_tga(bytes)? } else {
+        try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch {
+            image.Error.PixelLimit { .. } => fail assets.Broken { what: TOO_LARGE }
+            image.Error.Unsupported => fail assets.Broken { what: "this kind of picture has no reader" }
+            image.Error.Malformed => fail assets.Broken { what: "this picture is broken" }
+        }
     }
-    if read.w > MOST_SIDE || read.h > MOST_SIDE { fail assets.Broken { what: "it is larger than 16384 pixels or 134 megapixels" } }
+    if read.w > MOST_SIDE || read.h > MOST_SIDE { fail assets.Broken { what: TOO_LARGE } }
     let (width, height) = (read.w, read.h)
     let picture = RawPicture { name: name.clone(), width, height, first_width: width, first_height: height, wide_range: false, pixels: move read.pixels }
     picture.fit(most)
