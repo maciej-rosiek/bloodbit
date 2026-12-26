@@ -39,7 +39,7 @@ carry. A copy that changed sends its own row to the card, and not all copies of 
 | 100,000 boxes, a release build | before | now: the processor | now: the whole frame |
 | --- | --- | --- | --- |
 | nothing moves | 25.5 ms | 0.07 ms | 0.43 ms |
-| one box moves | 25.5 ms | 0.08 ms | 0.41 ms |
+| one box moves | about the same | 0.08 ms | 0.41 ms |
 | a group of 500 boxes goes away and a new one comes, in each frame | | 0.41 ms | 0.43 ms |
 | a ray through the scene (`scene.cast`, `app.pick`) | 7.2 ms | 0.003 ms | |
 
