@@ -103,6 +103,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | One function with its callers and what it calls; the outline of a file; answers in pages | (editor) | `tools/bit code NAME` |
 | The whole API as one short page, checked against the code | (web pages) | [docs/api.md](api.md), `tools/bit api WORD` |
 | Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
+| Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -130,13 +131,12 @@ What works is in the table above. Open:
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:
 
-1. **Bots that play** ([#35](https://github.com/maciej-rosiek/bloodbit/issues/35)): a thousand sessions on all threads find crashes, places where a player is stuck, and states that nobody saw. With a goal: can the game be won, and how
-   hard is it. They can use the actions of `app.action`, as `tools/bit GAME do jump` does.
-2. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
-3. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
-4. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
-5. **Time as a tree**: jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
-6. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
+1. **Feel in numbers**: turns from a key to a change, the curve of a jump, when the camera loses the player, whether a hit has a sound and a movement.
+2. **Ears**: what plays, how loud, what covers what, what clips, what comes too late, as text and as a picture.
+3. **Places in words**: "a lamp on the table" in place of numbers, a plan of the level as text, and a list of what floats, overlaps or cannot be reached.
+4. **Time as a tree**: jump to the first turn where something is true, ask which line wrote a value, try several ways from one moment, and see what new code changes in old tapes.
+5. **Players send tapes**: a fault that a player reports becomes a test, when the player agrees to send it.
+6. **Bots that know more**: they go on from the best moment for a goal, not yet from states that nobody saw. Clumsy, normal and good bots would give a curve of how hard a game is.
 
 ## Assets from online platforms
 

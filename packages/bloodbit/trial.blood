@@ -6,12 +6,20 @@ pub struct Trial<G> { pub game: G, pub app: App, window: Window, turns: u64 = 0
     /// A broken promise ends the test, unless the test wants to look at it here.
     pub promises: Promises = Promises {}
     pub forgiving: bool = false
+    /// With `forgiving`: what the engine said of a wrong use.
+    pub troubles: Vec<str> = []
 }
 
 /// The game after its `start`.
-pub fn trial<G: Game>(seed: i32 = 1) -> Trial<G> needs { engine.Os, std.sys.Env } {
+pub fn trial<G: Game>(seed: i32 = 1) -> Trial<G> needs { engine.Os, std.sys.Env } { trial_in<G>(place_of<G>(), seed) }
+
+/// Where the files of the game are. With it `trial_in` starts games on many threads, which cannot ask the environment.
+pub fn place_of<G: Game>() -> Place needs { engine.Os, std.sys.Env } { Place.find(G.window().title) }
+
+/// The same as `trial`, for a place that is known.
+pub fn trial_in<G: Game>(place: Place, seed: i32) -> Trial<G> needs { engine.Os } {
     let wish = G.window()
-    let app = new_app(wish, Place.find(wish.title))
+    let app = new_app(wish, place)
     app.chance = geo.Chance.new(seed)
     app.menu.ui.screen.size = geo.vec2(wish.width.to_f32(), wish.height.to_f32())
     app.menu.ui.resized()
@@ -19,8 +27,8 @@ pub fn trial<G: Game>(seed: i32 = 1) -> Trial<G> needs { engine.Os, std.sys.Env 
     Trial { game: move game, app: move app, window: wish }
 }
 
-/// One turn with what the player does in it.
-fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { engine.Os } {
+/// One turn with what the player does in it, as the window tells it.
+pub fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { engine.Os } {
     me.app.input.next_frame()
     for event in events { let used = host.give_event(event, mut me.app.menu.ui); me.app.feel(event, used) }
     me.app.wishes.clear()
@@ -29,7 +37,7 @@ fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { engine.
     me.app.press_hints()
     let stands = me.app.menus_first()
     me.app.seconds = if stands { 0.0 } else { 1.0 / 60.0 }
-    me.app.before = me.app.time
+    me.app.before = if me.app.time == 0.0 { -1.0 } else { me.app.time }
     me.app.time += me.app.seconds
     if !stands {
         me.app.scene.advance(me.app.seconds)
@@ -39,6 +47,7 @@ fn Trial.turn<G: Game>(mut me: Trial<G>, events: [window.Event]) needs { engine.
     if shapes > 0 { let made = shape_all(me.game, shapes); G.shaped(mut me.game, mut me.app, move made) }
     me.app.menus_last(1.0 / 60.0)
     me.app.menu.ui.turn(1.0 / 60.0)
+    if me.forgiving { me.app.gather_troubles(); for words in move std.mem.take(mut me.app.scene.troubles) { me.troubles.push(move words) } }
     me.app.read_files<G>()
     me.app.sounds.advance(1.0 / 60.0)
     me.app.menu.ui.reap()

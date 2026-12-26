@@ -20,6 +20,8 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
   graphics card: `bloodbit.trial<Coins>()` in `examples/coins/coins_tests.blood`, run by `blood test coins`.
 - What must always hold is said once in `fn promises` of the game ("the ball stays between the walls"). `tools/bit` stops in the turn that breaks it and names the values
   ([docs/api.md](docs/api.md#tests-of-the-rules)). A finished game contains nothing of it.
+- `tools/bit GAME bots 1000` plays a thousand sessions by chance on all threads, and tells crashes, turns that never end, broken promises and, when `promises` names a goal, whether and how
+  fast the game was won. Each finding is a tape for `load`. Run it after a change of the rules.
 - **Before you say that a game is done: `tools/bit GAME check`.** It finds what one picture does not show, in less than a minute: pixels that flicker, things that
   jump or vanish when the camera moves, actions that nothing on the window explains, menus that are cut or covered in the windows of a computer, a wide screen and a phone, late frames, and a game that
   does not close or start again. It looks at the present moment and 1.5 s later, so bring the game first to the place in question:

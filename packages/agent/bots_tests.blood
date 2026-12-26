@@ -1,0 +1,35 @@
+namespace agent
+
+/// A walk to the right, past a wall at 3 that only a jump takes. At 10 is the goal.
+struct Walk { who: bloodbit.Node, x: f32 = 0.0, wall: f32 = 3.0 }
+
+impl bloodbit.Game for Walk {
+    fn start(mut app: bloodbit.App) -> Walk {
+        app.action("jump", "Jump", bloodbit.Means { keys: [.Space] })
+        Walk { who: app.scene.sphere(0.5) }
+    }
+
+    fn turn(mut me: Walk, mut app: bloodbit.App) {
+        let next = std.f32.max(me.x + app.input.way().x * app.seconds * 3.0, -20.0)
+        if me.x > me.wall || next <= me.wall || app.input.does("jump") { me.x = next }
+        app.scene.move_to(me.who, bloodbit.vec3(me.x, 0.0, 0.0))
+    }
+
+    fn promises(me: Walk, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.goal(me.x >= 10.0, 10.0 - me.x)
+        told.holds("the walk never goes far back", me.x > -6.0, [me.x])
+    }
+}
+
+test "bots win, find a broken promise, and their tapes play it again" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let all = harvest<Walk>(200, 1800, "", 0, std.sync.Atomic.new(0u64))
+        assert all.winner is .Some(_)
+        assert all.faults.len() == 1 && all.faults[0].times > 1
+        let tape = Tape.read(all.faults[0].tape)
+        let trial = bloodbit.trial<Walk>(tape.seed.to_i32())
+        trial.forgiving = true
+        for turn in 0..tape.length { let (events, _) = tape.play(turn); trial.turn(events) }
+        assert trial.promises.broken.len() == 1 && trial.promises.broken[0].turn == tape.length
+    }
+}

@@ -1,0 +1,336 @@
+/// Bots play many short sessions of a game on all threads, without a window. They press what the game listens to, and tell what they broke.
+namespace agent
+
+/// The bots stop after so long, whatever is left to play.
+const BOT_TIME: u64 = 60000000000
+/// A scene that moved stands still for so many turns: the session is over.
+const BOT_STILL: u64 = 600
+/// From so many of the best moments the search goes on.
+const BEST: u64 = 24
+
+/// Keys that a game may ask for without an action.
+const COMMON: [bloodbit.Key; 8] = [.Space, .Enter, .E, .Shift, .One, .Two, .Three, .R]
+
+/// One session that a bot shall play: first an old tape, then by chance.
+/// The time on the clock says when it must end.
+struct Order { number: u64, turns: u64, before: str = "", folder: str = "", last: u64 = 18446744073709551615 }
+
+enum Ending { Time, Won, Lost, Broken, Quit, Still }
+
+@derive(std.Default) struct Session {
+    number: u64 = 0
+    tape: str = ""
+    turns: u64 = 0
+    ending: Ending = .Time
+    broken: Vec<bloodbit.Broken> = []
+    /// What the engine says of a wrong use.
+    troubles: Vec<str> = []
+    /// How much was missing for the goal at best, and in which turn.
+    least: f32 = 0.0
+    nearest: u64 = 0
+}
+
+impl std.Default for Ending { fn default() -> Ending { .Time } }
+
+/// What a bot holds now, and when it decides again.
+struct Bot { chance: geo.Chance, slow: i32, clicks: bool, way: Vec<i64> = [], next_way: u64 = 0, next_deed: u64 = 0, next_click: u64 = 0, fresh: str = "" }
+
+fn Bot.new(number: u64) -> Bot {
+    let chance = geo.Chance.new((number % 2000000000).to_i32() + 1)
+    let slow = [12i32, 30, 60][chance.below(3).to_u64()]
+    let clicks = chance.below(3) == 0
+    Bot { chance: move chance, slow, clicks }
+}
+
+fn Bot.later(mut me: Bot, turn: u64) -> u64 { turn + 2 + me.chance.below(me.slow * 2).to_u64() }
+
+fn Bot.put(mut me: Bot, mut tape: Tape, turn: u64, text: str) {
+    tape.put(turn, text)
+    me.fresh.push("$turn $text\n")
+}
+
+/// Writes what the bot does from this turn on.
+fn Bot.decide(mut me: Bot, app: bloodbit.App, turn: u64, mut tape: Tape) {
+    if turn >= me.next_way {
+        for key in std.mem.take(mut me.way) { me.put(mut tape, turn, "release $key") }
+        let right = me.chance.below(3)
+        let up = me.chance.below(3)
+        if right > 0 { me.way.push((if right == 1 { bloodbit.Key.Right } else { bloodbit.Key.Left }).number()) }
+        if up > 0 { me.way.push((if up == 1 { bloodbit.Key.Up } else { bloodbit.Key.Down }).number()) }
+        for key in me.way.clone() { me.put(mut tape, turn, "press $key") }
+        me.next_way = me.later(turn)
+    }
+    if turn >= me.next_deed {
+        me.next_deed = me.later(turn)
+        let names = action_names(app)
+        if names.len() == 0 || me.chance.below(8) == 0 {
+            let key = COMMON[me.chance.below(COMMON.len().to_i32()).to_u64()].number()
+            me.put(mut tape, turn, "press $key")
+            me.put(mut tape, turn + 6, "release $key")
+            me.next_deed = std.num.max(me.next_deed, turn + 7)
+        } else {
+            let name = names[me.chance.below(names.len().to_i32()).to_u64()]
+            try {
+                let (begin, end) = hands_for(app, name)?
+                let count = if me.chance.below(2) == 0 { 1 } else { 2 + me.chance.below(me.slow).to_u64() }
+                me.put(mut tape, turn, begin)
+                me.put(mut tape, turn + count, end)
+                me.next_deed = std.num.max(me.next_deed, turn + count + 1)
+            } catch { Trouble { .. } => {} }
+        }
+    }
+    if me.clicks && turn >= me.next_click {
+        me.next_click = me.later(turn) + 20
+        let size = app.menu.ui.screen.size
+        let buttons = button_places(app)
+        let at = if buttons.len() > 0 && me.chance.below(4) == 0 { buttons[me.chance.below(buttons.len().to_i32()).to_u64()].1 } else { geo.vec2(me.chance.single() * size.x, me.chance.single() * size.y) }
+        me.put(mut tape, turn, "move ${at.x} ${at.y}")
+        me.put(mut tape, turn, "click ${at.x} ${at.y} 1")
+    }
+}
+
+fn action_names(app: bloodbit.App) -> Vec<str> {
+    let names: Vec<str> = []
+    for name in app.input.means.keys() { names.push(name.clone()) }
+    names.sort()
+    names
+}
+
+/// The words of the buttons that can be seen, with the middle of each in pixels.
+fn button_places(app: bloodbit.App) -> Vec<(str, geo.Vec2)> {
+    let found: Vec<(str, geo.Vec2)> = []
+    for control in app.menu.ui.shown_controls(engine.ROOT) {
+        if app.menu.ui.is_button(control) { found.push((app.menu.ui.said(control), app.menu.ui.middle(control).scale(app.menu.ui.screen.scale))) }
+    }
+    found
+}
+
+/// A number for where all things stand.
+fn places(scene: bloodbit.Scene) -> u64 {
+    let mark: u64 = 14695981039346656037
+    for one in scene.entries { if one.alive { mark = mixed(mixed_place(mixed_place(mark, one.at), one.stretch), if one.shown { 1 } else { 0 }) } }
+    mark
+}
+
+/// Plays one session. A file has the input as long as it runs, so that a crash leaves it behind.
+fn session<G: bloodbit.Game>(order: Order, place: bloodbit.Place, until: std.sync.Atomic<u64>) -> Session needs { engine.Os } {
+    let tape = Tape.read(order.before)
+    if order.before == "" { tape.seed = order.number + 1 }
+    let begins = if order.before == "" { 0 } else { tape.length }
+    let bot = Bot.new(order.number)
+    bot.next_way = begins
+    bot.next_deed = begins
+    bot.next_click = begins
+    let path = "${order.folder}/${order.number}.tape"
+    let trial = bloodbit.trial_in<G>(place, (tape.seed % 2147483647).to_i32())
+    trial.forgiving = true
+    if order.folder != "" { host.put_down(path, "${tape.text()}\n${order.turns} end\n") }
+    let ending: Ending = .Time
+    let (least, nearest, mark, still, moves) = (3.4e38f32, 0u64, 0u64, 0u64, 0u64)
+    let turn: u64 = 0
+    while turn < order.turns {
+        if turn >= begins {
+            bot.decide(trial.app, turn, mut tape)
+            if bot.fresh != "" && order.folder != "" { host.put_down(path, std.mem.replace(mut bot.fresh, "")) }
+        }
+        if turn % 30 == 0 {
+            let now = std.sys.Clock.now()
+            if now > order.last { break }
+            until.store(now + HANGS, .Relaxed)
+        }
+        let (events, _) = tape.play(turn)
+        trial.turn(events)
+        turn += 1
+        let told = trial.promises
+        if told.broken.len() > 0 || trial.troubles.len() > 0 { ending = .Broken; break }
+        if told.has_goal && told.left < least { least = told.left; nearest = turn }
+        if told.won { ending = .Won; break }
+        if told.lost { ending = .Lost; break }
+        if trial.app.menu.ui.closing is .Some(_) { ending = .Quit; break }
+        if turn % 60 == 0 {
+            let now = places(trial.app.scene)
+            if now != mark { still = 0; moves += 1 } else if moves > 1 { still += 60 }
+            mark = now
+            if still >= BOT_STILL { ending = .Still; break }
+        }
+    }
+    if order.folder != "" { std.sys.Fs.remove(path) ?? {} }
+    let kept = tape.up_to(turn)
+    Session { number: order.number, tape: kept, turns: turn, ending, broken: std.mem.take(mut trial.promises.broken), troubles: std.mem.take(mut trial.troubles), least, nearest }
+}
+
+/// What many sessions found.
+@derive(std.Default) pub struct Harvest {
+    pub sessions: u64 = 0
+    pub turns: u64 = 0
+    /// How many by chance alone, how many of them won, and how long each of these took.
+    pub free: u64 = 0
+    pub won: Vec<u64> = []
+    pub lost: u64 = 0
+    pub quit: u64 = 0
+    pub still: u64 = 0
+    /// Each fault once, with the shortest tape and how many sessions had it.
+    pub faults: Vec<Found> = []
+    /// The shortest tape that won, the first that stood still, and the best that did not win.
+    winner: Option<Session> = Option.None
+    stands: Option<Session> = Option.None
+    best: Vec<Session> = []
+    goal: bool = false
+}
+
+pub struct Found { pub text: str, pub times: u64, pub turns: u64, tape: str }
+
+fn Harvest.add(mut me: Harvest, one: Session, free: bool) {
+    me.sessions += 1
+    me.turns += one.turns
+    if free { me.free += 1 }
+    for broken in one.broken { me.fault("broken promise: ${broken.rule}: ${broken.values}", "broken promise: ${broken.rule}", one) }
+    for trouble in one.troubles { me.fault(trouble, trouble, one) }
+    match one.ending {
+        .Won => {
+            if free { me.won.push(one.turns) }
+            if me.winner is .Some(old) && old.turns <= one.turns {} else { me.winner = .Some(copy_of(one)) }
+        }
+        .Lost => if free { me.lost += 1 },
+        .Quit => me.quit += 1,
+        .Still => { me.still += 1; if me.stands is .None { me.stands = .Some(copy_of(one)) } }
+        _ => {}
+    }
+    if one.nearest == 0 { return }
+    me.goal = true
+    let at: u64 = 0
+    while at < me.best.len() && (me.best[at].least < one.least || me.best[at].least == one.least && me.best[at].nearest <= one.nearest) { at += 1 }
+    if at < BEST { me.best.insert(at, copy_of(one)) ?? {} }
+    me.best.truncate(BEST)
+}
+
+fn copy_of(one: Session) -> Session { Session { number: one.number, tape: one.tape.clone(), turns: one.turns, least: one.least, nearest: one.nearest } }
+
+fn Harvest.fault(mut me: Harvest, text: str, kind: str, one: Session) {
+    for old in mut me.faults {
+        if !old.text.starts_with(kind) { continue }
+        old.times += 1
+        if one.turns < old.turns { old.turns = one.turns; old.tape = one.tape.clone(); old.text = text.clone() }
+        return
+    }
+    me.faults.push(Found { text: text.clone(), times: 1, turns: one.turns, tape: one.tape.clone() })
+}
+
+/// The next sessions: by chance, or on from one of the best moments, a little before it was reached.
+fn Harvest.orders(me: Harvest, from_: u64, count: u64, turns: u64, folder: str, search: bool, last: u64) -> Vec<Order> {
+    let orders: Vec<Order> = []
+    for i in 0..count {
+        let number = from_ + i
+        let before = ""
+        if search && me.best.len() > 0 {
+            let chance = geo.Chance.new(number.to_i32() + 7)
+            let one = me.best[(chance.single() * chance.single() * me.best.len().to_f32()).to_u64()]
+            let back = chance.below(90).to_u64()
+            let old = Tape.read(one.tape)
+            old.cut(if one.nearest > back { one.nearest - back } else { 0 })
+            before = old.text()
+        }
+        orders.push(Order { number, turns, before, folder: folder.clone(), last })
+    }
+    orders
+}
+
+/// Plays `count` sessions of `turns` turns. One half by chance; when the game has a goal, the other half goes on from the best moments until one wins.
+fn harvest<G: bloodbit.Game>(count: u64, turns: u64, folder: str, from_: u64, until: std.sync.Atomic<u64>) -> Harvest needs { engine.Os, std.sys.Env, std.tasks.Tasks } {
+    let began = std.sys.Clock.now()
+    let all = Harvest {}
+    let place = bloodbit.place_of<G>()
+    let batch = std.tasks.Tasks.width() * 4
+    while all.sessions < count {
+        let search = all.goal && all.sessions * 2 >= count
+        if search && all.winner is .Some(_) { break }
+        let limit = if all.sessions * 2 < count { (count + 1) / 2 } else { count }
+        let orders = all.orders(from_ + all.sessions, std.num.min(batch, limit - all.sessions), turns, folder, search, began + BOT_TIME)
+        let played = std.tasks.par_map(orders, { order => session<G>(order, place, until) })
+        for one in played { all.add(one, !search) }
+        if std.sys.Clock.now() - began > BOT_TIME { break }
+    }
+    until.store(0, .Relaxed)
+    all
+}
+
+/// `bots 1000 for 60`: plays the sessions, writes a tape for each thing that somebody must see, and tells it.
+fn Run.bots<G: bloodbit.Game>(mut me: Run<G>, mut words: Words, lines: host.Lines, watch: Watch) needs { Machine } fails { gpu.Error } {
+    let count = if words.counts() { std.num.max((words.number("sessions") ?? 1000.0).to_u64(), 1) } else { 1000 }
+    let turns = std.num.max(turns_of(if words.takes("for") { words.number("seconds") ?? 60.0 } else { 60.0 }), 60)
+    let folder = "${me.folder}/bots"
+    std.sys.Fs.make_dir_all(folder) ?? {}
+    let began = std.sys.Clock.now()
+    let all = harvest<G>(count, turns, folder, me.tape.seed * 1000000, watch.until)
+    let took = (std.sys.Clock.now() - began).to_f64() / 1000000000.0
+    me.say("${all.sessions} sessions${if all.sessions < count && all.winner is .None { " (then the time was over)" } else { "" }}, ${all.turns} turns in ${rounded(took, 1)} s, ${(all.turns.to_f64() / took).to_u64()} in a second")
+    let was = me.turn()
+    let old = Tape.read(me.tape.text())
+    me.tell_wins(all)
+    if all.winner is .Some(one) { me.keep_tape("won", one.tape); me.say("the shortest that wins: `load bots-won`, ${seconds_in(one.turns)}${if me.plays(one.tape, lines, watch)? && me.promises.won { "" } else { ", but the open game does not win with it" }}") }
+    if all.goal && all.winner is .None && all.best.len() > 0 {
+        let near = Tape.read(all.best[0].tape)
+        near.cut(all.best[0].nearest)
+        me.keep_tape("near", near.text())
+        me.say("nobody won. The nearest had ${all.best[0].least} left after ${seconds_in(all.best[0].nearest)}: `load bots-near`")
+    }
+    if all.stands is .Some(one) { me.keep_tape("still", one.tape); me.say("nothing in the scene moved for ${BOT_STILL / 60} s at the end of ${all.still} sessions: `load bots-still`, ${seconds_in(one.turns)}") }
+    if all.quit > 0 { me.say("${all.quit} sessions ended the game themselves") }
+    for i in 0..all.faults.len() {
+        let one = all.faults[i]
+        if i >= 8 { me.say("error: ... and ${all.faults.len() - i} more faults"); break }
+        me.keep_tape("${i + 1}", one.tape)
+        let same = if !one.text.starts_with("broken promise") { "" } else { let _ = me.plays(one.tape, lines, watch)?; if me.broken != "" { "" } else { ", but the open game does not break it there" } }
+        me.say("error: ${one.times} sessions: ${one.text}, after ${seconds_in(one.turns)}: `load bots-${i + 1}`$same")
+    }
+    me.broken = ""
+    me.tape = move old
+    me.start(lines)?
+    me.turns(was, lines, watch)?
+    me.broken = ""
+    me.harvest = .Some(move all)
+}
+
+fn seconds_in(turns: u64) -> str { "${rounded(turns.to_f64() * SECONDS, 1)} s" }
+
+fn Run.keep_tape<G>(me: Run<G>, name: str, tape: str) needs { std.sys.Fs } { std.sys.Fs.write_atomic("${me.folder}/bots-$name.tape", std.bytes.of_str("$tape\n")) ?? {} }
+
+/// Plays the tape of a bot in the open game. False when the game stopped before its end.
+fn Run.plays<G: bloodbit.Game>(mut me: Run<G>, tape: str, lines: host.Lines, watch: Watch) -> bool needs { Machine } fails { gpu.Error } {
+    me.tape = Tape.read(tape)
+    let goal = me.tape.length
+    me.broken = ""
+    me.start(lines)?
+    me.turns(goal, lines, watch)?
+    me.turn() == goal
+}
+
+fn Run.tell_wins<G>(mut me: Run<G>, all: Harvest) {
+    if !all.goal { return }
+    let times = all.won.clone()
+    times.sort()
+    let middle = if times.len() == 0 { "" } else { ", the middle one after ${seconds_in(times[times.len() / 2])}, the fastest after ${seconds_in(times[0])}" }
+    me.say("by chance ${times.len()} of ${all.free} won$middle${if all.lost > 0 { "; ${all.lost} lost" } else { "" }}")
+}
+
+/// `expect bots.won > 0`: what the last `bots` found.
+fn Run.harvested<G>(me: Run<G>, part: str) -> str fails { Trouble } {
+    if me.harvest is .Some(all) {
+        match part {
+            "won" => { return "${if all.winner is .Some(_) { "1" } else { "0" }}" }
+            "wins" => { return "${all.won.len()}" }
+            "faults" => { return "${all.faults.len()}" }
+            "still" => { return "${all.still}" }
+            _ => {}
+        }
+        fail Trouble { message: "no `bots.$part`; there are: bots.won (1 when one won) bots.wins (by chance) bots.faults bots.still" }
+    }
+    fail Trouble { message: "`bots.$part` needs a `bots` before it" }
+}
+
+/// `retry PATH`: plays an unfinished tape of a bot without a window. The command asks this after a crash, to find the session that it came from.
+fn Run.retry<G: bloodbit.Game>(mut me: Run<G>, path: str, watch: Watch) needs { Machine } {
+    let tape = std.sys.Fs.read_text(path) ?? ""
+    let _ = session<G>(Order { number: 0, turns: Tape.read(tape).length, before: tape }, bloodbit.place_of<G>(), watch.until)
+    me.say("${path}: no crash")
+}

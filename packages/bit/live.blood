@@ -257,6 +257,27 @@ fn Live.keep_crash(me: Live) -> str needs { std.sys.Fs } {
     "The game ended in turn $turn without an answer. The next call goes on before that; `tools/bit ${me.game.name} load crash` plays into it again."
 }
 
+/// A crash while bots played leaves a tape of each session that was open. The one that crashes again is the guilty one.
+fn Live.keep_bot(me: Live) -> Option<str> needs { std.sys.Fs, std.sys.Process, std.sys.Clock, std.sys.Env } fails { std.sys.IoError, Trouble } {
+    let folder = "${me.folder}/bots"
+    if !std.sys.Fs.exists(folder)? { return .None }
+    let tapes: Vec<(str, str)> = []
+    for one in std.sys.Fs.list(folder)? { tapes.push((one.name.clone(), std.sys.Fs.read_text("$folder/${one.name}") ?? "")); std.sys.Fs.remove("$folder/${one.name}")? }
+    if tapes.len() == 0 { return .None }
+    me.drop("beat")
+    for (name, text) in tapes {
+        me.write("bot.tape", text)?
+        me.write("ask", "retry ${me.folder}/bot.tape\n")?
+        me.start()?
+        while me.process() != 0 && me.read("answer") == "" { std.sys.Clock.sleep(std.time.millis(3)) }
+        if me.process() != 0 { me.stop(); continue }
+        me.drop("pid")
+        me.write("crash.tape", text)?
+        return .Some("The game crashed in session ${name.replace(".tape", "")} of the bots. `tools/bit ${me.game.name} load crash` plays into it again.")
+    }
+    .Some("The game crashed while bots played, and none of the ${tapes.len()} open sessions does it again alone.")
+}
+
 /// Waits until the game has read what stands in `ask`.
 fn Live.wait_taken(me: Live, pid: u64) needs { std.sys.Fs, std.sys.Process, std.sys.Clock } { while (std.sys.Fs.exists("${me.folder}/ask") ?? false) && alive(pid) { std.sys.Clock.sleep(std.time.millis(1)) } }
 
@@ -298,7 +319,8 @@ fn Live.answer(me: Live, log_from: u64) -> (bool, str) needs { std.sys.Fs, std.s
         if me.process() == 0 {
             if !again && me.read("log").contains("another shape") { again = true; me.start()?; continue }
             me.drop("pid")
-            return (false, "${me.words_of_game(log_from)}\n${me.keep_crash()}")
+            let said = me.words_of_game(log_from)
+            return (false, "$said\n${if me.keep_bot()? is .Some(found) { found } else { me.keep_crash() }}")
         }
         if std.sys.Clock.now() - asked > PATIENCE { me.stop(); return (false, "${me.words_of_game(log_from)}\nNo answer in ${PATIENCE / 1000000000} s: the game is closed.") }
         std.sys.Clock.sleep(std.time.millis(3))

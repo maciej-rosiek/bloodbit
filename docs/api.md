@@ -182,6 +182,23 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 - A `Trial` ends the test. With `trial.forgiving = true` it goes on, and `trial.promises.broken` has the rules that broke. To try a state, write it into the fields first: `trial.game.found = 11`.
 - The program that a player gets never asks, and the rules are not in it.
 
+**Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
+common keys and the mouse.
+
+```
+500 sessions, 1782841 turns in 2.4 s, 742850 in a second
+by chance 24 of 500 won, the middle one after 50.7 s, the fastest after 26.1 s
+the shortest that wins: `load bots-won`, 26.1 s
+```
+
+- A fault is a broken promise, a wrong use of the engine, a crash or a turn that never ends. Each comes with the shortest tape that shows it: `load bots-1`, or `load crash`.
+- A goal tells them more: `told.goal(me.found == COINS, (COINS - me.found).to_f32())` in `promises`, with how much is missing. The first half of the sessions plays by chance alone and shows
+  how hard the game is for somebody who does not know it. When nobody won, the other half goes on from the best moments. `load bots-near` is the best one when still nobody won: look there for a gate
+  that never opens. It is no proof that nobody can win.
+- `load bots-still` is a session in which the scene stopped to move for 10 s.
+- `expect bots.won = 1` and `expect bots.faults = 0` after `bots` are limits in a test, see [`examples/coins/test.txt`](../examples/coins/test.txt).
+- They play up to 60 s of your time. The same seed gives the same sessions when that is enough for all. For a large game use `tools/bit GAME fast bots 100 for 20`.
+
 ## Before an expensive demo
 
 `app.menu.native_warning(words)` returns a panel and a start button in a native window. Wait for the click and remove the panel before doing the work.
