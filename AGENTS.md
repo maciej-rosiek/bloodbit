@@ -197,7 +197,7 @@ library, the input so far (`tape`), the last pictures and the `log`.
 - **`examples/tarn` shows all that the engine can do.** When a feature is done (light, ray tracing, water, sound, physics, menus, anything that a game of blocks can use), add it to `tarn` in the same work,
   or put it into the list "Next for tarn" in `docs/roadmap.md` with the reason why not yet. It must fit the game and not only stand in it. When a system cannot do it, `tarn` falls back by itself and still
   plays on the web. Afterwards look at a picture by day, by night and in a cave, and compare `tools/bit tarn report` with the one before.
-- `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, in the group where a player looks for it, with a link to its page. The site takes its groups from there. Instructions go into this file.
+- `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, in the group where a player looks for it, with a link to its page. The site takes its groups from there. The program itself has a line `/// Shows: Technique. How it works in one or two sentences.` above its `namespace`: its page and its card show it. Instructions go into this file.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
 - The renderer knows only `stage`. It never sees `bloodbit` or `engine`.

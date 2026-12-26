@@ -16,6 +16,23 @@ fn first_words(code: str) -> str {
     ""
 }
 
+const SHOWS: str = "/// Shows: "
+
+/// The technique that an example is there for, and how it works: the line `/// Shows: Name. How it works.` of its program.
+fn shown_by(code: str) -> Option<(str, str)> {
+    for line in code.lines() {
+        if !line.starts_with(SHOWS) { continue }
+        let words = line[SHOWS.len()..line.len()]
+        let end = words.find(". ") ?? return .None
+        return .Some((escaped(words[0..end].clone()), escaped(words[end + 2..words.len()].clone())))
+    }
+    .None
+}
+
+fn shown_in(name: str) -> (str, str) needs { std.sys.Fs } fails { Trouble } {
+    shown_by(text_of("examples/$name/$name.blood")?) ?? fail Trouble { message: "examples/$name/$name.blood: no line `$SHOWS<technique>. <how it works>`" }
+}
+
 fn about_example(name: str) -> str needs { std.sys.Fs } fails { Trouble } { first_words(text_of("examples/$name/$name.blood")?) }
 
 const KEY_WORDS: [str; 11] = ["mouse", "wheel", "Space", "Shift", "Escape", "Enter", "WASD", "key", "keys", "arrow", "arrows"]
@@ -93,14 +110,16 @@ fn add_page(name: str) needs { std.sys.Fs, std.sys.Process } fails { Trouble, st
         std.sys.Fs.rename("$to/$pack", "$SITE/packs/$pack")?
         page = page.replace("\"$pack\"", "\"../packs/$pack\"")
     }
-    let footer = "<footer>${without_keys(about_example(name)?)} <a href=\"../\">All examples</a>, ${source_of(name)}</footer>"
+    let (technique, how) = shown_in(name)?
+    let footer = "<footer><details open><summary>Shows: $technique</summary>$how</details><script>if (matchMedia(\"(pointer: coarse)\").matches) document.querySelector(\"footer details\").open = false;</script>${without_keys(about_example(name)?)} <a href=\"../\">All examples</a>, ${source_of(name)}</footer>"
     std.sys.write_text("$to/index.html", replaced_once(page, "<footer></footer>", footer))?
     std.sys.write_text("$to/version.txt", "${tree_of("examples/$name")?} ${tree_of("packages")?}\n")?
 }
 
 fn card(name: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
     let _ = std.sys.Fs.copy_file("docs/pictures/$name.png", "$SITE/$name.png")?
-    "<li><a href=\"$name/\"><img src=\"$name.png\" alt=\"\" width=\"1280\" height=\"720\" loading=\"lazy\"><b>$name</b></a><p>${about_example(name)?}</p>${source_of(name)}</li>"
+    let (technique, how) = shown_in(name)?
+    "<li><a href=\"$name/\"><img src=\"$name.png\" alt=\"\" width=\"1280\" height=\"720\" loading=\"lazy\"><b>$name</b></a><p><strong>$technique</strong><br>$how</p><p>${about_example(name)?}</p>${source_of(name)}</li>"
 }
 
 fn drop_old_packs(pages: [str]) needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
@@ -125,6 +144,7 @@ const TOP: str = r#"<!doctype html>
     h2 { margin: 2.5rem 0 0; font-size: 1.25rem; }
     nav { display: flex; flex-wrap: wrap; gap: .5rem 1.25rem; margin-top: 1rem; }
     p { margin: .25rem 0; color: var(--quiet); }
+    strong { color: light-dark(#18181b, #fafafa); font-weight: 600; }
     a { color: inherit; }
     ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem; margin: 1rem 0; padding: 0; list-style: none; }
     li { overflow: hidden; border: 1px solid var(--line); border-radius: .75rem; padding-bottom: .75rem; }
@@ -153,7 +173,7 @@ fn site(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
         for name in group.names { cards.push(card(name)?) }
         sections.push("<h2 id=\"${group.id()}\">${group.title}</h2>\n<ul>\n${std.text.join(cards, "\n")}\n</ul>")
     }
-    let about = "<p>A small 3D game engine in Blood. Click a picture to play that example here. <a href=\"$SOURCE\">Source and documents</a></p>
+    let about = "<p>A small 3D game engine in Blood. Each example tells what technique it shows. Click a picture to play it here. <a href=\"$SOURCE\">Source and documents</a></p>
 <p id=\"old\" hidden>This browser has no WebGPU, and the examples need it to draw. Take a new Chrome, Edge, Safari or Firefox.</p>"
     std.sys.write_text("$SITE/index.html", "$TOP$about\n<nav>$ways</nav>\n${std.text.join(sections, "\n")}\n$END")?
     say("The site is in $SITE. Look at it: tools/bit browser $SITE --serve")
