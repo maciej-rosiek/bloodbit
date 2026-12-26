@@ -1,0 +1,126 @@
+/// Bags, things that are worn, loot and recipes.
+namespace rules
+
+/// Puts things into the bag, first onto piles of the same. The answer is how many had no room.
+pub fn Laws.give(laws: Laws, mut to: Figure, item: str, count: u32 = 1) -> u32 {
+    let most = std.num.max((laws.items.get(item) ?? return count).stack, 1)
+    let left = count
+    for empty in [false, true] { for pile in mut to.bag {
+        if left == 0 { return 0 }
+        if empty { if pile.count > 0 { continue } } else if pile.item != item || pile.count == 0 { continue }
+        let room = most - std.num.min(pile.count, most)
+        let more = std.num.min(room, left)
+        if more == 0 { continue }
+        pile.item = item.clone()
+        pile.count += more
+        left -= more
+    } }
+    left
+}
+
+pub fn Figure.count(me: Figure, item: str) -> u32 { let sum: u32 = 0; for pile in me.bag { if pile.item == item { sum += pile.count } }; sum }
+
+/// Takes things out of the bag, all or none.
+pub fn Figure.lose(mut me: Figure, item: str, count: u32 = 1) -> bool {
+    if me.count(item) < count { return false }
+    let left = count
+    for pile in mut me.bag {
+        if pile.item != item { continue }
+        let less = std.num.min(pile.count, left)
+        pile.count -= less
+        left -= less
+        if pile.count == 0 { pile.item = "" }
+    }
+    true
+}
+
+/// Puts a thing from the bag on. What was there before goes into the bag. False when it is not in the bag or cannot be worn.
+pub fn Laws.wear(laws: Laws, mut me: Figure, item: str) -> bool {
+    let what = laws.items.get(item) ?? return false
+    if what.slot == "" || !me.lose(item) { return false }
+    let _ = laws.take_off(mut me, what.slot)
+    let changes: Vec<Lasting> = [Lasting { stat: change.stat.clone(), add: change.size(me, me), percent: change.percent } for change in what.changes]
+    me.running.push(Running { name: item.clone(), worn: true, changes })
+    me.worn.push((what.slot.clone(), item.clone()))
+    true
+}
+
+/// Puts what is worn there back into the bag. False when there is nothing, or no room.
+pub fn Laws.take_off(laws: Laws, mut me: Figure, slot: str) -> bool {
+    let item = ""
+    for one in me.worn { if one.0 == slot { item = one.1.clone() } }
+    if item == "" || laws.give(mut me, item) > 0 { return false }
+    me.worn.retain { one => one.0 != slot }
+    me.running.retain { one => !one.worn || one.name != item }
+    true
+}
+
+/// What a table gives this time.
+pub fn Laws.roll(laws: Laws, table: str, mut chance: geo.Chance) -> Vec<Pile> {
+    let made: Vec<Pile> = []
+    let what = laws.loot.get(table) ?? return made
+    let picks = what.always.clone()
+    let whole: f32 = 0.0
+    for find in what.finds { whole += std.f32.max(find.weight, 0.0) }
+    if whole > 0.0 { for _ in 0..what.rolls {
+        let spot = chance.single() * whole
+        for find in what.finds { spot -= std.f32.max(find.weight, 0.0); if spot < 0.0 { picks.push(find.clone()); break } }
+    } }
+    for find in picks {
+        let count = chance.within(find.many.least.to_i32(), std.num.max(find.many.least, find.many.most).to_i32() + 1).to_u32()
+        if find.item == "" || count == 0 { continue }
+        let there = false
+        for pile in mut made { if pile.item == find.item { pile.count += count; there = true } }
+        if !there { made.push(Pile { item: find.item.clone(), count }) }
+    }
+    made
+}
+
+/// How many more things a recipe needs than the bag has. Empty: it can be made.
+pub fn Laws.lacks(laws: Laws, me: Figure, recipe: str) -> Vec<Pile> {
+    let less: Vec<Pile> = []
+    for part in (laws.recipes.get(recipe) ?? return [Pile { item: recipe.clone(), count: 1 }]).from { let there = me.count(part.item); if there < part.count { less.push(Pile { item: part.item.clone(), count: part.count - there }) } }
+    less
+}
+
+/// Makes a thing from others. False, and nothing changes, when something lacks or the bag has no room for it.
+pub fn Laws.make(laws: Laws, mut me: Figure, recipe: str) -> bool {
+    if laws.lacks(me, recipe).len() > 0 { return false }
+    let what = laws.recipes.get(recipe) ?? return false
+    let before = me.bag.clone()
+    for part in what.from { let _ = me.lose(part.item, part.count) }
+    if laws.give(mut me, what.item, what.count) > 0 { me.bag = before; return false }
+    true
+}
+
+/// The largest value that a number of this figure can reach with what it could wear and all effects of the file at once, and by which way.
+/// Look at it when a rule is new: a game breaks at the sum of things that nobody tried together.
+pub fn Laws.extreme(laws: Laws, me: Figure, stat: str) -> (f32, str) {
+    let best = me.clone()
+    let events: Vec<Event> = []
+    best.bag = [Pile {} for _ in 0..64u32]
+    for item in laws.items.all { if item.slot != "" { let slot = item.slot.clone(); let _ = laws.take_off(mut best, slot) } }
+    let slots: Vec<str> = []
+    for item in laws.items.all { if item.slot != "" && !slots.contains(item.slot) { slots.push(item.slot.clone()) } }
+    for slot in slots {
+        let top = best.value(stat)
+        let choice = ""
+        for i in 0..laws.items.names.len() {
+            if laws.items.all[i].slot != slot { continue }
+            let trying = best.clone()
+            let _ = laws.give(mut trying, laws.items.names[i])
+            let _ = laws.wear(mut trying, laws.items.names[i])
+            if trying.value(stat) > top { top = trying.value(stat); choice = laws.items.names[i].clone() }
+        }
+        if choice != "" { let _ = laws.give(mut best, choice); let _ = laws.wear(mut best, choice) }
+    }
+    for i in 0..laws.effects.names.len() {
+        let name = laws.effects.names[i]
+        for _ in 0..std.num.max(laws.effects.all[i].most, 1) {
+            let trying = best.clone()
+            laws.begin(mut trying, name, best, mut events)
+            if trying.value(stat) > best.value(stat) { best = trying } else { break }
+        }
+    }
+    (best.value(stat), best.why(stat))
+}

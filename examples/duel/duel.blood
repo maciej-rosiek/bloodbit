@@ -1,0 +1,168 @@
+/// Three foes, three abilities, and all rules in laws.toml. W, A, S, D walk, 1 strikes, 2 throws fire, 3 raises the shield, 4 drinks, 5 brews a potion from three herbs.
+namespace duel
+
+struct One { figure: rules.Figure, node: bloodbit.Node, bar: bloodbit.Node }
+
+struct Duel {
+    laws: rules.Laws
+    hero: rules.Figure
+    body: bloodbit.Node
+    foes: Vec<One> = []
+    bar: bloodbit.Control
+    energy: bloodbit.Control
+    told: bloodbit.Control
+    news: bloodbit.Control
+    last: Vec<str> = []
+    round: u32 = 1
+    shield: bloodbit.Node
+}
+
+const ROOM: f32 = 11.0
+
+impl bloodbit.Game for Duel {
+    fn start(mut app: bloodbit.App) -> Duel {
+        let laws = rules.read(mut app, "examples/duel/laws.toml")
+        app.scene.sun(at: .{ x: 5.0, y: 12.0, z: 6.0 }, energy: 1.6)
+        app.scene.camera(at: .{ y: 15.0, z: 13.0 }, to: .{ z: 0.5 }, angle: 42.0)
+        app.scene.cylinder(ROOM + 1.0, 0.4, at: .{ y: -0.2 }, colour: 0xc8b48a, roughness: 1.0)
+        for i in 0..18 { app.scene.box(1.4, 1.1, 0.7, at: bloodbit.around(i.to_f32() * bloodbit.TAU / 18.0, ROOM + 0.8, 0.4), turn: .{ y: i.to_f32() * bloodbit.TAU / 18.0 }, colour: 0x8d7a5c) }
+        app.hints(true, way: "Walk")
+        app.action("strike", "Strike", keys: [.One], pad: [.West])
+        app.action("fire", "Fire", keys: [.Two], pad: [.North])
+        app.action("shield", "Shield", keys: [.Three], pad: [.East])
+        app.action("drink", "Drink", keys: [.Four], pad: [.South])
+        app.action("brew", "Brew", keys: [.Five], pad: [.LeftShoulder])
+        let body = app.scene.cone(0.5, 1.4, at: .{ y: 0.7, z: 4.0 }, colour: 0x3f6fd8)
+        app.scene.sphere(0.32, at: .{ y: 0.9 }, parent: body, colour: 0xf1c7a0)
+        app.scene.box(0.08, 0.9, 0.16, at: .{ x: 0.5, y: 0.3, z: -0.3 }, turn: .{ x: -0.7 }, parent: body, colour: 0xd8dde6, metalness: 1.0, roughness: 0.3)
+        let shield = app.scene.sphere(1.1, parent: body, colour: 0x7fd4ff, alpha: 0.35)
+        let panel = app.menu.panel(.TopLeft)
+        let me = Duel { hero: laws.figure("hero", 1), laws, body, shield, bar: app.menu.bar(panel, 1.0, 0xd84b4b), energy: app.menu.bar(panel, 1.0, 0x4b8fd8), told: app.menu.label(panel, ""), news: app.menu.label(app.menu.panel(.TopRight), "") }
+        me.begin(mut app)
+        me
+    }
+
+    fn turn(mut me: Duel, mut app: bloodbit.App) {
+        if app.renew("examples/duel/laws.toml", mut me.laws) { me.round = 1; me.hero = me.laws.figure("hero", 1); me.begin(mut app) }
+        me.walk(mut app)
+        me.fight(mut app)
+        for one in mut me.foes { me.laws.step(mut one.figure, app.seconds) }
+        for event in me.laws.step(mut me.hero, app.seconds) { me.tell("you", event) }
+        me.bury(mut app)
+        if me.hero.value("health") <= 0.0 { me.note("You fell. A new fight begins"); me.round = 1; me.hero = me.laws.figure("hero", 1); me.begin(mut app) }
+        me.paint(mut app)
+    }
+
+    fn promises(me: Duel, app: bloodbit.App, mut told: bloodbit.Promises) {
+        told.between("nobody is faster than 11", me.hero.value("speed"), 0.0, 11.0)
+        told.between("the armour is never more than a bite", me.hero.value("armour"), 0.0, 4.0)
+        told.goal(me.round > 1, me.foes.len().to_f32())
+    }
+}
+
+/// The foes of the next round, one more each time.
+fn Duel.begin(mut me: Duel, mut app: bloodbit.App) {
+    for one in std.mem.take(mut me.foes) { app.scene.remove(one.node) }
+    if me.laws.effects.names.len() > 0 { let _ = me.laws.put(mut me.hero, "rest") }
+    let count = 2 + me.round
+    for i in 0..count {
+        let toad = i % 3 == 1
+        let at = bloodbit.around(0.6 + i.to_f32() * bloodbit.TAU / count.to_f32() + bloodbit.PI, 7.0, 0.4)
+        let node = app.scene.box(if toad { 1.0 } else { 0.6 }, 0.7, 1.2, at: at, colour: if toad { 0x5f9a4a } else { 0x5b5f6d })
+        for x in [-0.15f32, 0.15] { app.scene.sphere(0.07, at: .{ x: x, y: 0.25, z: -0.62 }, parent: node, colour: 0xffd23c, unlit: true) }
+        let bar = app.scene.box(1.2, 0.12, 0.12, at: .{ y: 0.9 }, parent: node, colour: 0xd84b4b, unlit: true, shadow: false)
+        me.foes.push(One { figure: me.laws.figure(if toad { "toad" } else { "wolf" }, 2), node, bar })
+    }
+}
+
+fn Duel.walk(mut me: Duel, mut app: bloodbit.App) {
+    let way = app.input.way()
+    let step = bloodbit.vec3(way.x, 0.0, -way.y).scale(me.hero.value("speed") * app.seconds)
+    let at = app.scene.position(me.body).add(step)
+    let flat = geo.vec2(at.x, at.z)
+    if flat.length() > ROOM - 0.8 { flat = flat.normalized().scale(ROOM - 0.8) }
+    app.scene.move_to(me.body, bloodbit.vec3(flat.x, 0.7, flat.y))
+    if me.nearest(app) is .Some(i) { app.scene.look_at(me.body, app.scene.position(me.foes[i].node).add(bloodbit.vec3(0.0, 0.3, 0.0))) }
+    for i in 0..me.foes.len() {
+        let node = me.foes[i].node
+        let place = app.scene.position(node)
+        let gap = bloodbit.vec3(flat.x, 0.4, flat.y).sub(place)
+        app.scene.look_at(node, place.add(gap))
+        let push = geo.Vec3.ZERO
+        for k in 0..me.foes.len() { let away = place.sub(app.scene.position(me.foes[k].node)); if k != i && away.length() < 1.6 { push = push.add(away.scale(0.8)) } }
+        let wish = if gap.length() > 1.3 { gap.normalized() } else { geo.Vec3.ZERO }
+        app.scene.move_by(node, wish.add(push).scale(me.foes[i].figure.value("speed") * app.seconds))
+    }
+}
+
+fn Duel.nearest(me: Duel, app: bloodbit.App) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 1000.0
+    for i in 0..me.foes.len() { let far = me.far(app, i); if far < least { least = far; best = .Some(i) } }
+    best
+}
+
+fn Duel.far(me: Duel, app: bloodbit.App, foe: u64) -> f32 { let way = app.scene.position(me.foes[foe].node).sub(app.scene.position(me.body)); geo.vec2(way.x, way.z).length() }
+
+fn Duel.fight(mut me: Duel, mut app: bloodbit.App) {
+    if me.nearest(app) is .Some(i) {
+        let far = me.far(app, i)
+        for ability in ["strike", "fire"] {
+            if !app.input.did(ability) { continue }
+            if me.laws.refuses(me.hero, me.foes[i].figure, ability, far) is .Some(why) { me.note(why); continue }
+            let who = me.foes[i].figure.kind.clone()
+            for event in me.laws.use_on(mut me.hero, mut me.foes[i].figure, ability, far) { me.tell(who, event) }
+            app.scene.tween(me.foes[i].node, .Paint(0xffffff), seconds: 0.08)
+        }
+    }
+    for ability in ["shield", "drink"] {
+        if !app.input.did(ability) { continue }
+        if me.laws.refuses(me.hero, me.hero, ability) is .Some(why) { me.note(why); continue }
+        for event in me.laws.use_alone(mut me.hero, ability) { me.tell("you", event) }
+    }
+    if app.input.did("brew") { me.note(if me.laws.make(mut me.hero, "potion") { "You brewed a potion" } else { "A potion needs three herbs" }) }
+    for i in 0..me.foes.len() { for ability in me.foes[i].figure.abilities.clone() { for event in me.laws.use_on(mut me.foes[i].figure, mut me.hero, ability, me.far(app, i)) { me.tell("you", event) } } }
+}
+
+/// Takes the dead away and gives what they had. What can be worn is worn.
+fn Duel.bury(mut me: Duel, mut app: bloodbit.App) {
+    for i in 0..me.foes.len() {
+        if me.foes[i].figure.value("health") > 0.0 { continue }
+        app.scene.remove(me.foes[i].node)
+        for pile in me.laws.roll("wolf", mut app.chance) {
+            me.note("You got ${pile.count} ${pile.item}")
+            if me.laws.give(mut me.hero, pile.item, pile.count) > 0 { me.note("The bag is full") }
+            if !me.hero.worn.any({ (one: (str, str)) -> bool => one.1 == pile.item }) { let _ = me.laws.wear(mut me.hero, pile.item) }
+        }
+    }
+    me.foes.retain { one => one.figure.value("health") > 0.0 }
+    if me.foes.is_empty() && me.laws.stats.names.len() > 0 { me.round += 1; me.note("Round ${me.round}"); me.begin(mut app) }
+}
+
+fn Duel.tell(mut me: Duel, who: str, event: rules.Event) {
+    match event {
+        .Changed { stat, by, why } => if stat == "health" { me.note("$who: ${if by < 0.0 { "" } else { "+" }}${(by * 10.0).to_i32().to_f32() / 10.0} health from $why") },
+        .Began(effect) => me.note("$who: $effect begins"),
+        .Ended(effect) => me.note("$who: $effect is over"),
+        .Got { .. } => {}
+    }
+}
+
+fn Duel.note(mut me: Duel, words: str) { me.last.push(words.clone()); if me.last.len() > 6 { let _ = me.last.remove(0) ?? "" } }
+
+fn Duel.paint(mut me: Duel, mut app: bloodbit.App) {
+    app.menu.set(me.bar, me.hero.value("health") / 30.0)
+    app.menu.set(me.energy, me.hero.value("energy") / 20.0)
+    app.scene.show(me.shield, me.hero.has("shield") > 0)
+    let bag: Vec<str> = []
+    for pile in me.hero.bag { if pile.count > 0 { bag.push("${pile.count} ${pile.item}") } }
+    app.say(me.told, "Round ${me.round}\n${me.hero.why("speed")}\n${me.hero.why("strength")}\n${me.hero.why("armour")}\nbag: ${std.text.join(bag, ", ")}")
+    app.say(me.news, std.text.join(me.last, "\n"))
+    for one in me.foes {
+        let part = one.figure.value("health") / 16.0
+        app.scene.stretch_to(one.bar, .{ x: std.f32.max(part, 0.01), y: 1.0, z: 1.0 })
+        app.scene.paint(one.node, if one.figure.has("burning") > 0 { 0xff7a2a } else if one.figure.kind == "toad" { 0x5f9a4a } else { 0x5b5f6d })
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Duel>() } }

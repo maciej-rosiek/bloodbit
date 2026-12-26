@@ -164,6 +164,7 @@ The first gamepad is the seat 0; `seat: 1` and so on are for more players, up to
 - Look: `menu.style(bloodbit.Style { box: 0x2f1d12, mark: 0xe9a13b, font: "assets/pirata.ttf" })` for all menus, or for one panel. More to all of this: [menus.md](menus.md).
 - More parts: `menu.list(panel, 300.0, 250.0)` scrolls, `menu.text(panel, words, 330.0)` breaks lines, `menu.drawing` and `menu.draw` show shapes (`Stroke`), `app.sign(node, 2.0)` is a column over a node.
 - Movement: `menu.open(panel, .Left)`, `menu.close(panel, .Left)`, `menu.tween(label, .Count(250.0), seconds: 0.6)`, also `.Fill`, `.Fade`, `.Slide`.
+- Abilities, effects that last, bags, loot and recipes as a text file: `rules.read(mut app, "laws")`, `laws.use_on(mut hero, mut wolf, "strike")`, `hero.why("speed")`: [rules.md](rules.md), `examples/duel`.
 - Sharp 2D: `drawn.board(mut app)` in `start`, then in each turn `board.on(layer, pace)`, `board.art(art, at)`, `board.disc`, `board.lamp`, `board.puppet` and `board.show(mut app)`: [drawn.md](drawn.md), `examples/stroll`.
   Many equal things without entities: fill a `Sheet` with `sheet.put(stamp, at: ..)` or `sheet.lay`, then `app.lay(mut sheet)` in each turn.
 - Talks, choices and quests from a text file: `talk.open(mut app, "town")` in `start`, `me.talk.turn(mut app)` in `turn`, `me.talk.begin(mut app, "gate")`: [story.md](story.md), `examples/tale`. Styles in words: `"[b]bold[/] [#fc4]gold[/]"`.

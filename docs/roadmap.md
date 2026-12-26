@@ -114,6 +114,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Achievements, statistics, best scores and saves in the cloud of Steam, with a folder as a stand-in for tests; after a crash the player can send the tape, which plays the fault again; signed programs; upload to itch.io and Steam of only what changed | (none) | [docs/shipping.md](shipping.md), `App.award`, `Window.reports`, `tools/bit ship`, `examples/coins` |
 | Stories as text: talks with choices and conditions, quests, styles in a line, letters one by one, what was said before, skip, voices, other languages; a check that goes all ways and finds what nobody can reach | (none) | [docs/story.md](story.md), packages `story` and `talk`, `tools/bit story`, `examples/tale` |
 | Sharp 2D: thousands of pictures in one draw, layers that go by at their own speed, atlases packed from a folder, bumps made from a drawing, lamps, shapes with smooth edges, figures made of limbs with clips as text (optional) | (other libraries) | [stroll](../examples/stroll/stroll.blood), [drawn.md](drawn.md) |
+| Rules as data: abilities with cost, cooldown, reach and conditions, effects that last and stack, bags, things to wear, loot, recipes; a number says why it is what it is, and how far it can go (optional) | (none) | [duel](../examples/duel/duel.blood), [rules.md](rules.md) |
 | The same input gives the same state: record, play again, jump, save and load | (none) | `tools/bit`, `BLOODBIT_TAPE` |
 | A whole game as a text file that a person and an agent can change: nodes, shapes, materials, lamps, bodies. After loading, the bodies go on bit for bit | `ObjectLoader`, `toJSON` | `App.save_game`, `App.load_game`, [saving](saving.md), `examples/tower` |
 | Actions with a key, a button of the gamepad, a button for fingers and a hint on the window, all in one line; `check` finds those that nothing explains | (own code) | `app.action`, `app.hints`, `tools/bit GAME do jump` |
@@ -211,7 +212,6 @@ What stays: the drivers of the card, the JavaScript that a browser demands (as l
 - **Phones**: the web page on true phones first, with limits for memory and heat, and a button for the whole screen that lays the game on its side. Two-dimensional games fit a phone that stands (`Screen.fit`), but `drive` is still a strip there. Apps for Android and iOS are under "Later".
 - **Other shops**: Epic, GOG and consoles have no achievements and no cloud here; only Steam has ([docs/shipping.md](shipping.md)).
 - **Sharp 2D** ([drawn.md](drawn.md)): limbs that bend, files of DragonBones, lamps with shadows.
-- **Rules as data** ([#52](https://github.com/maciej-rosiek/bloodbit/issues/52)): abilities, effects that last and stack, inventory, loot, recipes.
 - **Voxels**, most of it found while `tarn` was made:
   - clear voxels (glass, water in the grid), strain (a beam that breaks under its load), and a mesh with pictures turned into voxels;
   - a land without an end: a grid has at most 4096 voxels on a side, and the game itself makes and forgets its parts today;

@@ -1,0 +1,152 @@
+namespace rules
+
+const TEXT: str = "
+[stats]
+health = { first = 20, high = 20 }
+energy = { first = 10, high = 10 }
+speed = { first = 5, high = 12 }
+strength = { first = 3 }
+armour = { first = 0 }
+
+[effects.poison]
+seconds = 3
+again = 'More'
+most = 2
+each = [{ stat = 'health', add = -1 }]
+
+[effects.haste]
+seconds = 5
+changes = [{ stat = 'speed', percent = 50 }]
+
+[abilities.strike]
+reach = 2
+cooldown = 1
+costs = [{ stat = 'energy', add = 4 }]
+does = [{ stat = 'health', add = -2, by = 'strength', against = 'armour' }]
+gives = ['poison']
+
+[abilities.drink]
+aim = 'Own'
+does = [{ stat = 'health', add = 8 }]
+
+[abilities.run]
+aim = 'Own'
+needs = [{ stat = 'health', least = 10 }, { without = 'poison' }]
+gives = ['haste']
+
+[items.potion]
+stack = 3
+does = 'drink'
+
+[items.boots]
+slot = 'feet'
+changes = [{ stat = 'speed', percent = 20 }]
+
+[items.sandals]
+slot = 'feet'
+changes = [{ stat = 'speed', add = 0.5 }]
+
+[items.herb]
+stack = 5
+
+[loot.wolf]
+rolls = 2
+finds = [{ item = 'herb', many = { least = 1, most = 3 }, weight = 3 }, { weight = 1 }]
+always = [{ item = 'boots' }]
+
+[recipes.potion]
+from = [{ item = 'herb', count = 2 }]
+item = 'potion'
+
+[figures.hero]
+abilities = ['strike', 'run']
+places = 3
+bag = [{ item = 'potion', count = 4 }]
+
+[figures.wolf]
+stats = { health = 12, armour = 1 }
+loot = 'wolf'
+"
+
+fn laws_of(text: str) -> Laws { let paper = papers.read_paper("laws.toml", std.bytes.of_str(text)); let laws = bloodbit.Content.read<Laws>(mut paper, 0); assert paper.faults == []; laws }
+fn laws() -> Laws { laws_of(TEXT) }
+
+test "a strike costs, waits, reaches so far, and armour makes it smaller" {
+    let laws = laws()
+    assert laws.faults() == []
+    let hero = laws.figure("hero", 1)
+    let wolf = laws.figure("wolf", 2)
+    assert laws.refuses(hero, wolf, "strike", 5.0) == .Some("strike reaches 2, not 5")
+    let events = laws.use_on(mut hero, mut wolf, "strike", 1.0)
+    assert wolf.value("health") == 8.0 && hero.value("energy") == 6.0 && events.len() == 2 && wolf.has("poison") == 1
+    assert laws.refuses(hero, wolf, "strike", 1.0) == .Some("strike needs 1 seconds more")
+    let _ = laws.step(mut hero, 1.0)
+    let _ = laws.use_on(mut hero, mut wolf, "strike", 1.0)
+    let _ = laws.step(mut hero, 1.0)
+    assert laws.refuses(hero, wolf, "strike", 1.0) == .Some("strike costs 4 energy, and there are 2")
+    assert laws.refuses(hero, hero.clone(), "strike") == .Some("strike is for a foe")
+    assert laws.refuses(wolf, hero, "strike") == .Some("wolf does not know strike")
+}
+
+test "poison works each second, twice as hard the second time, and ends" {
+    let laws = laws()
+    let hero = laws.figure("hero")
+    let wolf = laws.figure("wolf")
+    let events: Vec<Event> = []
+    laws.begin(mut hero, "poison", wolf, mut events)
+    for _ in 0..60u32 { let _ = laws.step(mut hero, 1.0 / 60.0) }
+    assert hero.value("health") == 19.0
+    laws.begin(mut hero, "poison", wolf, mut events)
+    laws.begin(mut hero, "poison", wolf, mut events)
+    assert hero.has("poison") == 2 && laws.refuses(hero, hero, "run") == .Some("run does not work with poison")
+    for _ in 0..600u32 { let _ = laws.step(mut hero, 1.0 / 60.0) }
+    assert hero.value("health") == 13.0 && hero.has("poison") == 0
+}
+
+test "a number says why it is what it is" {
+    let laws = laws()
+    let hero = laws.figure("hero")
+    assert laws.give(mut hero, "boots") == 0 && laws.wear(mut hero, "boots")
+    assert hero.value("speed") == 6.0 && hero.why("speed") == "speed 6 = 5 + 20 % from boots"
+    let _ = laws.use_alone(mut hero, "run")
+    assert hero.why("speed") == "speed 8.5 = 5 + 20 % from boots + 50 % from haste"
+    assert laws.give(mut hero, "sandals") == 0 && laws.wear(mut hero, "sandals")
+    assert hero.count("boots") == 1 && hero.why("speed") == "speed 8.25 = 5 + 50 % from haste + 0.5 from sandals"
+    assert !laws.take_off(mut hero, "feet") && hero.lose("boots") && laws.take_off(mut hero, "feet") && !laws.take_off(mut hero, "feet")
+    let (most, why) = laws.extreme(hero, "speed")
+    assert most == 8.5 && why.contains("boots") && why.contains("haste")
+}
+
+test "a bag has piles and an end, a drink is used up, and a recipe gives nothing back when it fails" {
+    let laws = laws()
+    let hero = laws.figure("hero")
+    assert hero.bag[0] == Pile { item: "potion", count: 3 } && hero.bag[1].count == 1
+    hero.add("health", -15.0)
+    let _ = laws.use_alone(mut hero, "drink")
+    assert hero.value("health") == 13.0 && hero.count("potion") == 3
+    assert laws.give(mut hero, "herb", 12) == 7
+    assert laws.lacks(hero, "potion") == [] && !laws.make(mut hero, "nothing")
+    assert laws.make(mut hero, "potion") && hero.count("herb") == 3 && hero.count("potion") == 4
+}
+
+test "loot falls by its weights" {
+    let laws = laws()
+    let chance = geo.Chance.new(5)
+    let herbs: u32 = 0
+    for _ in 0..1000u32 { let made = laws.roll("wolf", mut chance); assert made[0] == Pile { item: "boots", count: 1 }; for pile in made { if pile.item == "herb" { herbs += pile.count } } }
+    assert herbs > 2850 && herbs < 3150
+}
+
+test "names that nothing has are told" {
+    let laws = laws_of(TEXT.replace("gives = ['poison']", "gives = ['poisson']").replace("against = 'armour'", "against = 'amour'"))
+    assert laws.faults() == ["abilities.strike names the stat \"amour\", but there is none", "abilities.strike names the effect \"poisson\", but there is none"]
+}
+
+test "a figure comes back from a text as it was" {
+    let laws = laws()
+    let hero = laws.figure("hero")
+    let _ = laws.use_alone(mut hero, "run")
+    let paper = papers.read_paper("a", std.bytes.of_str(papers.text_of(hero)))
+    let again = papers.at_spot<Figure>(mut paper, 0)
+    assert "$again" == "$hero" && again.lasts("haste") == 5.0
+}

@@ -1,0 +1,131 @@
+/// Abilities and effects at work.
+namespace rules
+
+/// The size of a change, with the numbers of the one who does it and the one who gets it.
+fn Change.size(change: Change, by: Figure, to: Figure) -> f32 {
+    let size = std.f32.abs(change.add) + if change.by == "" { 0.0 } else { by.value(change.by) }
+    if change.against != "" { size = std.f32.max(size - to.value(change.against), 0.0) }
+    size * if change.add < 0.0 { -1.0 } else { 1.0 }
+}
+
+fn Figure.take(mut me: Figure, change: Change, size: f32, why: str, mut events: Vec<Event>) {
+    let i = me.at(change.stat) ?? return
+    let old = me.amounts[i].now
+    me.add(change.stat, size + old * change.percent / 100.0)
+    let by = me.amounts[i].now - old
+    if by != 0.0 { events.push(Event.Changed { stat: change.stat.clone(), by, why: why.clone() }) }
+}
+
+/// Why somebody cannot use an ability now, in words, or nothing. `target` is the one who is meant, `far` how many metres away.
+pub fn Laws.refuses(laws: Laws, by: Figure, target: Figure, ability: str, far: f32 = 0.0) -> Option<str> {
+    let what = laws.abilities.get(ability) ?? return .Some("there is no ability \"$ability\"")
+    if !by.abilities.contains(ability) && !by.bag.any({ (pile: Pile) -> bool => pile.count > 0 && laws.used_by(pile.item) == ability }) { return .Some("${by.kind} does not know $ability") }
+    let waits = by.waits_for(ability)
+    if waits > 0.0 { return .Some("$ability needs ${short(waits)} seconds more") }
+    if what.reach > 0.0 && far > what.reach { return .Some("$ability reaches ${short(what.reach)}, not ${short(far)}") }
+    let friend = by.side == target.side
+    if what.aim == .Foe && friend || what.aim == .Friend && !friend { return .Some("$ability is for a ${if friend { "foe" } else { "friend" }}") }
+    for cost in what.costs {
+        let need = std.f32.abs(cost.size(by, target))
+        if by.plain(cost.stat) < need { return .Some("$ability costs ${short(need)} ${cost.stat}, and there are ${short(by.plain(cost.stat))}") }
+    }
+    for need in what.needs {
+        let one = if need.of_target { target } else { by }
+        if need.stat != "" { let value = one.value(need.stat); if value < need.least || value > need.most { return .Some("$ability needs ${need.stat} ${if value < need.least { "of at least ${short(need.least)}" } else { "of at most ${short(need.most)}" }}, not ${short(value)}") } }
+        if need.effect != "" && one.has(need.effect) == 0 { return .Some("$ability needs ${need.effect}") }
+        if need.without != "" && one.has(need.without) > 0 { return .Some("$ability does not work with ${need.without}") }
+    }
+    .None
+}
+
+fn Laws.used_by(laws: Laws, item: str) -> str { (laws.items.get(item) ?? return "").does }
+
+/// Uses an ability on somebody. When it is refused nothing happens and the answer is empty.
+pub fn Laws.use_on(laws: Laws, mut by: Figure, mut target: Figure, ability: str, far: f32 = 0.0) -> Vec<Event> {
+    let events: Vec<Event> = []
+    if laws.refuses(by, target, ability, far) is .Some(_) { return events }
+    let what = laws.abilities.get(ability) ?? return events
+    if what.aim == .Own { return events }
+    laws.pay(mut by, target, what, ability)
+    for change in what.does { target.take(change, change.size(by, target), ability, mut events) }
+    for effect in what.gives { laws.begin(mut target, effect, by, mut events) }
+    for effect in what.leaves { let own = by.clone(); laws.begin(mut by, effect, own, mut events) }
+    events
+}
+
+/// The same on oneself: a drink, a shield.
+pub fn Laws.use_alone(laws: Laws, mut by: Figure, ability: str) -> Vec<Event> {
+    let events: Vec<Event> = []
+    let before = by.clone()
+    if laws.refuses(before, before, ability) is .Some(_) { return events }
+    let what = laws.abilities.get(ability) ?? return events
+    laws.pay(mut by, before, what, ability)
+    for change in what.does { by.take(change, change.size(before, before), ability, mut events) }
+    for effect in what.gives { laws.begin(mut by, effect, before, mut events) }
+    for effect in what.leaves { laws.begin(mut by, effect, before, mut events) }
+    events
+}
+
+fn Laws.pay(laws: Laws, mut by: Figure, target: Figure, what: Ability, ability: str) {
+    for cost in what.costs { let size = std.f32.abs(cost.size(by, target)); by.add(cost.stat, -size) }
+    if what.cooldown > 0.0 { by.waits.push((ability.clone(), what.cooldown)) }
+    if by.abilities.contains(ability) { return }
+    for pile in by.bag { if pile.count > 0 && laws.used_by(pile.item) == ability { let item = pile.item.clone(); let _ = by.lose(item, 1); return } }
+}
+
+/// Begins an effect, as if `by` gave it.
+pub fn Laws.begin(laws: Laws, mut to: Figure, effect: str, by: Figure, mut events: Vec<Event>) {
+    let what = laws.effects.get(effect) ?? return
+    for name in what.ends { to.stop(name, mut events) }
+    for one in mut to.running {
+        if one.worn || one.name != effect { continue }
+        if what.again != .Nothing { one.left = what.seconds }
+        if what.again == .More && one.count < what.most { one.count += 1 }
+        return
+    }
+    let changes: Vec<Lasting> = [Lasting { stat: change.stat.clone(), add: change.size(by, to), percent: change.percent } for change in what.changes]
+    let numbers: Vec<(str, f32)> = []
+    for change in what.each { if change.by != "" { numbers.push((change.by.clone(), by.value(change.by))) } }
+    to.running.push(Running { name: effect.clone(), left: what.seconds, beat: what.every, changes, by: numbers })
+    events.push(Event.Began(effect.clone()))
+}
+
+/// The same without somebody who gives it: a place that burns, a game that begins.
+pub fn Laws.put(laws: Laws, mut to: Figure, effect: str) -> Vec<Event> { let events: Vec<Event> = []; let own = to.clone(); laws.begin(mut to, effect, own, mut events); events }
+
+/// Ends an effect before its time.
+pub fn Figure.stop(mut me: Figure, effect: str, mut events: Vec<Event>) {
+    let count = me.running.len()
+    me.running.retain { one => one.worn || one.name != effect }
+    if me.running.len() < count { events.push(Event.Ended(effect.clone())) }
+}
+
+/// Lets the time go on for one figure: effects work and end, abilities get ready. Once in each turn.
+pub fn Laws.step(laws: Laws, mut me: Figure, seconds: f32) -> Vec<Event> {
+    let events: Vec<Event> = []
+    for one in mut me.waits { one.1 -= seconds }
+    me.waits.retain { one => one.1 > 0.0 }
+    let over: Vec<str> = []
+    for i in 0..me.running.len() {
+        if me.running[i].worn { continue }
+        let name = me.running[i].name.clone()
+        let what = laws.effects.get(name) ?? continue
+        me.running[i].beat -= seconds
+        let lasts = what.seconds > 0.0
+        // An effect that ends in the middle of this turn does not work after its end.
+        while me.running[i].beat <= 0.0001 && what.each.len() > 0 && (!lasts || me.running[i].left + me.running[i].beat > -0.0001) {
+            me.running[i].beat += std.f32.max(what.every, 0.01)
+            let one = me.running[i]
+            for change in what.each {
+                let add = std.f32.abs(change.add)
+                for (stat, number) in one.by { if stat == change.by { add += number } }
+                if change.against != "" { add = std.f32.max(add - me.value(change.against), 0.0) }
+                me.take(change, add * one.count.to_f32() * if change.add < 0.0 { -1.0 } else { 1.0 }, name, mut events)
+            }
+        }
+        me.running[i].left -= seconds
+        if lasts && me.running[i].left <= 0.0001 { over.push(name) }
+    }
+    for name in over { me.stop(name, mut events) }
+    events
+}

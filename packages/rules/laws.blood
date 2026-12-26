@@ -1,0 +1,170 @@
+/// The text file with all rules, as `app.content` reads it.
+namespace rules
+
+/// A number that each figure has: health, speed, armour.
+@derive(Copy, bloodbit.Content, std.Show) pub struct Stat {
+    pub first: f32
+    pub low: f32 = 0.0
+    pub high: f32 = 1000000.0
+}
+
+/// What an ability or an effect does to one number.
+@derive(bloodbit.Content, std.Show) pub struct Change {
+    pub stat: str
+    pub add: f32 = 0.0
+    /// 20 is a fifth more, -50 is half of it.
+    pub percent: f32 = 0.0
+    /// A number of the one who does it that is added to `add`, with the sign of `add`: "strength".
+    pub by: str = ""
+    /// A number of the one who gets it that makes the change smaller, but never turns it round: "armour".
+    pub against: str = ""
+}
+
+/// What must be true before an ability works.
+@derive(bloodbit.Content, std.Show) pub struct Need {
+    pub stat: str = ""
+    pub least: f32 = -1000000.0
+    pub most: f32 = 1000000.0
+    /// An effect that must be there, or must not.
+    pub effect: str = ""
+    pub without: str = ""
+    /// It asks the one who is meant and not the one who does it.
+    pub of_target: bool = false
+}
+
+@derive(Copy, Eq, bloodbit.Content, std.Show) pub enum Aim { Foe, Own, Friend, Any }
+
+/// What the same effect does when it comes a second time.
+@derive(Copy, Eq, bloodbit.Content, std.Show) pub enum Again { Longer, More, Nothing }
+
+@derive(bloodbit.Content, std.Show) pub struct Effect {
+    /// 0: it stays until something takes it away.
+    pub seconds: f32 = 0.0
+    /// While it lasts.
+    pub changes: Vec<Change> = []
+    /// Again and again, once in `every` seconds. These changes stay.
+    pub each: Vec<Change> = []
+    pub every: f32 = 1.0
+    pub again: Again = Again.Longer
+    /// With `again = "More"`: how many of it at once.
+    pub most: u32 = 5
+    /// It takes these effects away when it comes: a drink against poison.
+    pub ends: Vec<str> = []
+}
+
+@derive(bloodbit.Content, std.Show) pub struct Ability {
+    pub aim: Aim = Aim.Foe
+    /// 0: any distance.
+    pub reach: f32 = 0.0
+    pub cooldown: f32 = 0.0
+    pub costs: Vec<Change> = []
+    pub needs: Vec<Need> = []
+    /// What it does to the one who is meant, once and for ever.
+    pub does: Vec<Change> = []
+    pub gives: Vec<str> = []
+    /// Effects for the one who uses it.
+    pub leaves: Vec<str> = []
+}
+
+@derive(bloodbit.Content, std.Show) pub struct Item {
+    /// How many share one place of a bag.
+    pub stack: u32 = 1
+    /// Where it is worn: "feet", "hand". Without one nobody can wear it.
+    pub slot: str = ""
+    /// While it is worn.
+    pub changes: Vec<Change> = []
+    /// The ability that uses it up, such as that of a drink.
+    pub does: str = ""
+}
+
+@derive(Copy, bloodbit.Content, std.Show) pub struct Many { pub least: u32 = 1, pub most: u32 = 1 }
+
+@derive(bloodbit.Content, std.Show) pub struct Find {
+    /// Without a name it is nothing: a blank.
+    pub item: str = ""
+    pub many: Many = Many {}
+    /// Beside the others of the table: 3 comes three times as often as 1.
+    pub weight: f32 = 1.0
+}
+
+/// `rolls` times one of `finds` by chance, and all of `always`.
+@derive(bloodbit.Content, std.Show) pub struct Loot { pub rolls: u32 = 1, pub finds: Vec<Find> = [], pub always: Vec<Find> = [] }
+
+@derive(bloodbit.Content, std.Show) pub struct Part { pub item: str, pub count: u32 = 1 }
+
+@derive(bloodbit.Content, std.Show) pub struct Recipe { pub from: Vec<Part>, pub item: str, pub count: u32 = 1 }
+
+/// A kind of figure: its numbers where they differ, what it can do, what it has.
+@derive(bloodbit.Content, std.Show) pub struct Kind {
+    pub stats: bloodbit.Book<f32> = bloodbit.Book {}
+    pub abilities: Vec<str> = []
+    pub places: u32 = 12
+    pub bag: Vec<Part> = []
+    pub worn: Vec<str> = []
+    pub loot: str = ""
+}
+
+@derive(bloodbit.Content, std.Show) pub struct Laws {
+    pub stats: bloodbit.Book<Stat>
+    pub effects: bloodbit.Book<Effect> = bloodbit.Book {}
+    pub abilities: bloodbit.Book<Ability> = bloodbit.Book {}
+    pub items: bloodbit.Book<Item> = bloodbit.Book {}
+    pub loot: bloodbit.Book<Loot> = bloodbit.Book {}
+    pub recipes: bloodbit.Book<Recipe> = bloodbit.Book {}
+    pub figures: bloodbit.Book<Kind> = bloodbit.Book {}
+}
+
+/// Reads `assets/NAME.toml`, and tells names in it that nothing has. For `start`.
+pub fn read(mut app: bloodbit.App, name: str) -> Laws {
+    let laws: Laws = app.content(name)
+    for fault in laws.faults() { app.scene.trouble("$name: $fault") }
+    laws
+}
+
+fn missing(mut faults: Vec<str>, names: Vec<str>, name: str, place: str, kind: str) { if name != "" && !names.contains(name) { faults.push("$place names the $kind \"$name\", but there is none") } }
+
+/// Names that point to nothing.
+pub fn Laws.faults(laws: Laws) -> Vec<str> {
+    let faults: Vec<str> = []
+    if laws.stats.names.is_empty() { return faults }
+    let stats = laws.stats.names
+    for i in 0..laws.effects.names.len() {
+        let place = "effects.${laws.effects.names[i]}"
+        let one = laws.effects.all[i]
+        for list in [one.changes.clone(), one.each.clone()] { laws.check_changes(mut faults, list, place) }
+        for name in one.ends { missing(mut faults, laws.effects.names, name, place, "effect") }
+    }
+    for i in 0..laws.abilities.names.len() {
+        let place = "abilities.${laws.abilities.names[i]}"
+        let one = laws.abilities.all[i]
+        for list in [one.costs.clone(), one.does.clone()] { laws.check_changes(mut faults, list, place) }
+        for name in one.gives { missing(mut faults, laws.effects.names, name, place, "effect") }
+        for name in one.leaves { missing(mut faults, laws.effects.names, name, place, "effect") }
+        for need in one.needs { missing(mut faults, stats, need.stat, place, "stat"); missing(mut faults, laws.effects.names, need.effect, place, "effect"); missing(mut faults, laws.effects.names, need.without, place, "effect") }
+    }
+    for i in 0..laws.items.names.len() {
+        let place = "items.${laws.items.names[i]}"
+        laws.check_changes(mut faults, laws.items.all[i].changes, place)
+        missing(mut faults, laws.abilities.names, laws.items.all[i].does, place, "ability")
+    }
+    for i in 0..laws.loot.names.len() { for list in [laws.loot.all[i].finds.clone(), laws.loot.all[i].always.clone()] { for find in list { missing(mut faults, laws.items.names, find.item, "loot.${laws.loot.names[i]}", "item") } } }
+    for i in 0..laws.recipes.names.len() {
+        let place = "recipes.${laws.recipes.names[i]}"
+        missing(mut faults, laws.items.names, laws.recipes.all[i].item, place, "item")
+        for part in laws.recipes.all[i].from { missing(mut faults, laws.items.names, part.item, place, "item") }
+    }
+    for i in 0..laws.figures.names.len() {
+        let place = "figures.${laws.figures.names[i]}"
+        let one = laws.figures.all[i]
+        for name in one.stats.names { missing(mut faults, stats, name, place, "stat") }
+        for name in one.abilities { missing(mut faults, laws.abilities.names, name, place, "ability") }
+        for part in one.bag { missing(mut faults, laws.items.names, part.item, place, "item") }
+        for name in one.worn { missing(mut faults, laws.items.names, name, place, "item") }
+        missing(mut faults, laws.loot.names, one.loot, place, "loot")
+    }
+    faults
+}
+
+fn Laws.check_changes(laws: Laws, mut faults: Vec<str>, list: [Change], place: str) {
+    for change in list { for name in [change.stat, change.by, change.against] { missing(mut faults, laws.stats.names, name, place, "stat") } }
+}
