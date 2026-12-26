@@ -1,0 +1,114 @@
+/// The contract of an optional package: what it adds to a game, and when. A game names its packages in `Game.parts`; a game that names none has none of their code.
+namespace bloodbit
+
+/// The version of the engine. `About.fits` of a package is compared with it.
+pub const VERSION: str = "0.1.0"
+
+/// What a package says of itself.
+pub struct About {
+    /// One word. It is also the step of `tools/bit` that asks the package: `tools/bit GAME "talk where"`.
+    pub name: str
+    /// The version of bloodbit that it was made for: `0.1` fits 0.1.0 and 0.1.7, and not 0.2.0.
+    pub fits: str = ""
+    /// The systems that it runs on: `linux`, `windows`, `macos`, `web`. Without words all of them.
+    pub systems: Vec<str> = []
+    /// Of what it keeps in a saved game. Another number calls `Part.renew` after an old game was loaded.
+    pub form: u32 = 1
+    /// The seconds between two calls of `Part.step`. With 0 there are none.
+    pub each: f32 = 0.0
+    /// What `Part.answer` knows, for the help of `tools/bit`.
+    pub asks: str = ""
+}
+
+/// Something that a package brings into a game. The struct is a field of the game, so `tools/bit` shows it and a saved game keeps it. Only `about` must be there.
+pub trait Part {
+    fn about() -> About
+    /// After `Game.start`. Here filters of the picture, actions and files belong.
+    fn start(mut me: Self, mut app: App) {}
+    /// In each turn, before and after `Game.turn`. A pause stops both.
+    fn before(mut me: Self, mut app: App) {}
+    fn after(mut me: Self, mut app: App) {}
+    /// In even steps of `About.each` seconds, before `Game.turn`, however long a frame takes.
+    fn step(mut me: Self, mut app: App, seconds: f32) {}
+    /// What must always hold, as `Game.promises`.
+    fn promises(me: Self, app: App, mut told: Promises) {}
+    /// Mistakes that it knows of now, for `tools/bit GAME check parts`.
+    fn faults(me: Self, app: App) -> Vec<str> { [] }
+    /// The answer to words of an agent: `tools/bit GAME "talk where"`. Without one the words are a mistake.
+    fn answer(mut me: Self, mut app: App, words: [str]) -> Option<str> { .None }
+    /// After a saved game was loaded that an older version of the package wrote.
+    fn renew(mut me: Self, mut app: App, form: u32) {}
+}
+
+@derive(Copy, Eq) enum Asked { Start, Before, After, Promises, Faults, Answer }
+
+/// What the engine wants of the packages of a game. `Game.parts` gives it all of them, always in the same order: `call.part(mut me.talk, mut app)`.
+pub struct Call { asked: Asked, told: Promises = Promises {}, words: Vec<str> = [], faults: Vec<str> = [], answer: Option<str> = Option.None, asks: str = "" }
+
+/// A package that the game named.
+struct NamedPart { name: str, form: u32, beat: Steady, old: u32 = 0 }
+
+const MOST_STEPS: u32 = 8
+
+pub fn Call.part<P: Part>(mut me: Call, mut part: P, mut app: App) {
+    let about = P.about()
+    match me.asked {
+        .Start => {
+            if cannot_run(about, VERSION, this_system()) is .Some(why) { app.fault(why) }
+            app.parts.push(NamedPart { name: about.name.clone(), form: about.form, beat: Steady { each: about.each, most: MOST_STEPS } })
+            P.start(mut part, mut app)
+        }
+        .Before => {
+            let at = app.part_at(about.name) ?? return
+            let old = std.mem.replace(mut app.parts[at].old, 0)
+            if old != 0 && old != about.form { P.renew(mut part, mut app, old) }
+            P.before(mut part, mut app)
+            if about.each > 0.0 { let seconds = app.seconds; for _ in 0..app.parts[at].beat.steps(seconds) { P.step(mut part, mut app, about.each) } }
+        }
+        .After => P.after(mut part, mut app),
+        .Promises => P.promises(part, app, mut me.told),
+        .Faults => for one in P.faults(part, app) { me.faults.push("${about.name}: $one") },
+        .Answer => if me.words.len() > 0 && me.words[0] == about.name { me.answer = P.answer(mut part, mut app, me.words[1..me.words.len()]); me.asks = about.asks.clone() },
+    }
+}
+
+fn App.part_at(app: App, name: str) -> Option<u64> { for i in 0..app.parts.len() { if app.parts[i].name == name { return .Some(i) } }; .None }
+
+fn this_system() -> str { match std.os.target() { .Windows => "windows", .MacOs => "macos", .Linux => "linux", _ => "web" } }
+
+/// Why a package cannot run in this engine or on this system.
+fn cannot_run(about: About, version: str, system: str) -> Option<str> {
+    if about.systems.len() > 0 && !about.systems.contains(system) { return .Some("the package `${about.name}` does not run on $system, only on ${std.text.join(about.systems, ", ")}") }
+    if about.fits == "" { return .None }
+    let (mine, wanted) = (numbers_in(version), numbers_in(about.fits))
+    let same = if wanted[0] == 0 { 2u64 } else { 1 }
+    let fits = true
+    for i in 0..same { if mine[i] != wanted[i] { fits = false } }
+    let newer = wanted[1] > mine[1] || wanted[1] == mine[1] && wanted[2] > mine[2]
+    if fits && !newer { return .None }
+    .Some("the package `${about.name}` is made for bloodbit ${about.fits}, and this is $version: take ${if mine[0] < wanted[0] || mine[0] == wanted[0] && newer { "a newer bloodbit" } else { "a newer version of the package" }}")
+}
+
+/// The three numbers of a version.
+fn numbers_in(version: str) -> [u32; 3] {
+    let found = [0u32; 3]
+    let at: u64 = 0
+    for one in version.split(".") { if at < 3 { found[at] = (number_of_word(one) ?? 0.0).to_u32(); at += 1 } }
+    found
+}
+
+fn call_parts<G: Game>(asked: Asked, mut game: G, mut app: App) { let call = Call { asked }; G.parts(mut game, mut app, mut call) }
+
+/// The names of the packages of a game, in their order.
+pub fn App.part_names(app: App) -> Vec<str> { [one.name.clone() for one in app.parts] }
+
+/// What a package answers to words, for `tools/bit`: the first word is its name. Without an answer the second text is what it can be asked.
+pub fn ask_part<G: Game>(mut game: G, mut app: App, words: [str]) -> (Option<str>, str) {
+    let call = Call { asked: .Answer, words: words.to_vec() }
+    G.parts(mut game, mut app, mut call)
+    let Call { answer, asks, .. } = move call
+    (move answer, move asks)
+}
+
+/// The mistakes that the packages of a game know of.
+pub fn part_faults<G: Game>(mut game: G, mut app: App) -> Vec<str> { let call = Call { asked: .Faults }; G.parts(mut game, mut app, mut call); std.mem.take(mut call.faults) }

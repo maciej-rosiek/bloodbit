@@ -17,6 +17,8 @@ namespace render
     Glow(u32), Rim(u32)
     Toned, Edges, Weights, Soft, Large, Shown
     /// The light without the clear things, and the large light from many pictures with what it knows of each pixel, now and in the last picture.
+    /// The picture after a filter of the game.
+    Filtered(u32)
     Bare, Gathered, Facts, OldGathered, OldFacts
 }
 
@@ -34,6 +36,8 @@ namespace render
     /// The tables of SMAA.
     Area, Search
     Smooth
+    /// The numbers of a filter.
+    Values(u32)
     /// The numbers of the frame, as `screen.glsl` names them.
     Numbers
 }
@@ -53,6 +57,8 @@ pub struct Part {
     large: bool = false
     /// Paints over what is there.
     over: gpu.Blend = gpu.Blend.None
+    /// The number of the text, when the shader is a filter of the game.
+    own: Option<u32> = Option.None
 }
 
 /// What a scene and its quality ask of a frame.
@@ -75,6 +81,9 @@ pub struct Part {
     pub contact: bool = false
     pub focus: bool = false
     pub adapts: bool = false
+    /// The filters before and after the tone: the number of each text and 1, in 8 bits.
+    pub light_filters: u32 = 0
+    pub filters: u32 = 0
     pub view: stage.View = stage.View.Picture
 }
 
@@ -146,6 +155,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         parts.push(Part { name: "keep level", shader: "stretch", define: "SAME", reads: [image(.Level)], paints: [.OldLevel] })
         let _ = then(mut parts, "measure", "measure", [image(light), image(.OldLevel), .Smooth, .Numbers], .Level)
     }
+    light = filtered(mut parts, wish, light, wish.light_filters, 0)
     if wish.bloom {
         for i in 0..BLOOMS {
             let _ = then(mut parts, "bloom", "bloom_down", [image(if i == 0 { light } else { .Glow(i - 1) }), .Smooth, .Numbers], .Glow(i))
@@ -166,6 +176,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)
         now = then(mut parts, "soft edges", "smaa_blend", [image(now), image(weights), .Smooth], .Soft)
     }
+    now = filtered(mut parts, wish, now, wish.filters, FILTERS)
     if gathers { now = then(mut parts, "sharpen", "sharpen", [image(now)], .Shown) } else if wish.grows && wish.growth == .Stretched {
         now = then(mut parts, "upscale", "stretch", [image(now), .Smooth, .Numbers], .Shown)
         parts[parts.len() - 1].large = true
@@ -180,6 +191,25 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         parts[parts.len() - 1].define = match wish.view { .Depth => "DEPTH", .Normal => "NORMAL", .Motion => "MOTION", _ => "LIGHT" }
     } else { parts[parts.len() - 1].paints = [.Shown] }
     trimmed(move parts)
+}
+
+/// So many filters before the tone, and so many after it.
+const FILTERS: u32 = 4
+
+/// The filters of the game, one after another.
+fn filtered(mut parts: Vec<Part>, wish: Wish, from_: Image, texts: u32, first: u32) -> Image {
+    let now = from_
+    let deep = wish.rays.copies == 0
+    for i in 0..FILTERS {
+        let text = (texts >> (i * 8)) & 255
+        if text == 0 { continue }
+        let reads: Vec<Read> = [image(now), .Smooth, .Values(first + i), .Numbers]
+        if deep { reads.push(image(.FlatDepth)); reads.push(image(.FlatNormal)) }
+        now = then(mut parts, "filter", "filter", move reads, .Filtered(first + i))
+        parts[parts.len() - 1].define = if deep { "DEEP" } else { "" }
+        parts[parts.len() - 1].own = .Some(text - 1)
+    }
+    now
 }
 
 /// Adds a pass over the whole picture that paints one image.

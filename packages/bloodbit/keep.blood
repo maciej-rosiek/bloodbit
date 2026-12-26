@@ -58,6 +58,7 @@ const MOST_BYTES: u64 = 4 << 20
     contacts: Option<Contacts> = Option.None
     focus: Option<Focus> = Option.None
     adaptation: Option<Adaptation> = Option.None
+    filters: Vec<Filter> = []
     occlusion: Option<Occlusion> = Option.None
     grade: Option<Grade> = Option.None
     shaking: f32 = 1.0
@@ -86,7 +87,10 @@ const MOST_BYTES: u64 = 4 << 20
     free_puppets: Vec<u32> = []
 }
 
-@derive(papers.Kept) struct AppText { form: u32 = 0, time: f32 = 0.0, before: f32 = -1.0, camera: Hand = Hand.Game, chance: geo.Chance = geo.Chance.new(1), speed: f32 = 1.0, flow: Flow = Flow {} }
+/// What a saved game knows of a package: the form that it had, and what was left of its last step.
+@derive(papers.Kept) struct PartText { name: str = "", form: u32 = 1, beat: Steady = Steady {} }
+
+@derive(papers.Kept) struct AppText { parts: Vec<PartText> = [], form: u32 = 0, time: f32 = 0.0, before: f32 = -1.0, camera: Hand = Hand.Game, chance: geo.Chance = geo.Chance.new(1), speed: f32 = 1.0, flow: Flow = Flow {} }
 
 fn Pixels.remember(mut me: Pixels) { if me.source == "" && me.bytes.len() > 0 && me.bytes.len() <= MOST_BYTES { me.own = me.bytes.clone() } }
 
@@ -100,7 +104,7 @@ fn Places.freed(me: Places) -> Vec<(u32, u32)> {
 fn Scene.told(me: Scene, files: std.Map<str, Model>, mut lost: Vec<str>) -> SceneText {
     let text = SceneText {
         eye: me.eye, background: me.background, sky: me.sky, surroundings: me.surroundings, ambient: me.ambient, tone: me.tone, exposure: me.exposure, view: me.view, ray_tracing: me.ray_tracing
-        sampled_lights: me.sampled_lights.clone(), filter_light: me.filter_light, motion_blur: me.motion_blur, fog: me.fog, bloom: me.bloom, occlusion: me.occlusion, contacts: me.contacts, focus: me.focus, adaptation: me.adaptation, grade: me.grade, shaking: me.shaking, area: me.area, time: me.time
+        sampled_lights: me.sampled_lights.clone(), filter_light: me.filter_light, motion_blur: me.motion_blur, fog: me.fog, bloom: me.bloom, occlusion: me.occlusion, contacts: me.contacts, focus: me.focus, adaptation: me.adaptation, filters: me.filters.clone(), grade: me.grade, shaking: me.shaking, area: me.area, time: me.time
         shows: me.shows.clone(), tweens: me.tweens.clone(), free_materials: me.skin_places.freed(), free_geometries: me.geometry_places.freed(), free_textures: me.texture_places.freed(), free_models: me.kit_places.freed(), free_puppets: me.free_puppets.clone()
     }
     for index in me.free { text.free_nodes.push((index, me.entries[index.to_u64()].age)) }
@@ -170,7 +174,7 @@ fn Scene.skin_text(me: Scene, i: u64) -> SkinText {
 pub fn App.game_text<G: papers.Kept>(mut app: App, game: G) -> str {
     let on = papers.Paper {}
     let table = papers.begin(mut on)
-    let first = AppText { form: KEPT_FORM, time: app.time, before: app.before, camera: app.hand, chance: app.chance.clone(), speed: app.speed, flow: app.flow.clone() }
+    let first = AppText { parts: [PartText { name: one.name.clone(), form: one.form, beat: one.beat } for one in app.parts], form: KEPT_FORM, time: app.time, before: app.before, camera: app.hand, chance: app.chance.clone(), speed: app.speed, flow: app.flow.clone() }
     papers.put<AppText>(mut on, table, "app", first)
     papers.put<G>(mut on, table, "game", game)
     let lost: Vec<str> = []
@@ -195,6 +199,7 @@ pub fn App.read_game<G: papers.Kept>(mut app: App, text: str, mut game: G, name:
         if on.faults.is_empty() {
             app.become_scene(move scene)
             game = move new
+            for one in first.parts { if app.part_at(one.name) is .Some(at) { app.parts[at].old = one.form; app.parts[at].beat = Steady { each: app.parts[at].beat.each, ..one.beat } } }
             app.time = first.time
             app.before = first.before
             app.hand = first.camera
@@ -311,7 +316,7 @@ fn App.become_scene(mut app: App, move text: SceneText) {
     let old = std.mem.replace(mut app.scene, Scene {})
     let new = Scene {
         eye: text.eye, background: text.background, sky: text.sky, surroundings: text.surroundings, ambient: text.ambient, tone: text.tone, exposure: text.exposure, view: text.view, ray_tracing: text.ray_tracing
-        sampled_lights: std.mem.take(mut text.sampled_lights), filter_light: text.filter_light, motion_blur: text.motion_blur, fog: text.fog, bloom: text.bloom, occlusion: text.occlusion, contacts: text.contacts, focus: text.focus, adaptation: text.adaptation, grade: text.grade, time: text.time
+        sampled_lights: std.mem.take(mut text.sampled_lights), filter_light: text.filter_light, motion_blur: text.motion_blur, fog: text.fog, bloom: text.bloom, occlusion: text.occlusion, contacts: text.contacts, focus: text.focus, adaptation: text.adaptation, filters: std.mem.take(mut text.filters), grade: text.grade, time: text.time
         shaking: text.shaking, area: text.area, shows: std.mem.take(mut text.shows), tweens: std.mem.take(mut text.tweens), troubles: std.mem.take(mut old.troubles), told: std.mem.take(mut old.told)
     }
     let geometries: Vec<(u32, u32)> = []

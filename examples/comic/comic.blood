@@ -1,0 +1,76 @@
+/// A lighthouse in the ink of a comic. The look is an optional package: the game names it once in `parts`, and has its fields to play with.
+/// Space takes the ink away, the arrow keys up and down make the lines thicker and thinner, the mouse turns the camera.
+namespace comic
+
+struct Comic { ink: ink.Ink = ink.Ink {}, boat: bloodbit.Node, beam: bloodbit.Node, waves: Vec<bloodbit.Node> = [], gulls: Vec<bloodbit.Node> = [] }
+
+fn lighthouse(mut scene: bloodbit.Scene) -> bloodbit.Node {
+    for i in 0..9 {
+        let angle = i.to_f32() * 2.4
+        let far = 0.6 + i.to_f32() * 0.27
+        scene.sphere(1.25 - i.to_f32() * 0.05, at: bloodbit.around(angle, far, -0.45), colour: 0x8a7a6c, roughness: 1.0)
+    }
+    for i in 0..5 { scene.cylinder(0.78 - i.to_f32() * 0.09, 0.9, at: .{ y: 1.1 + i.to_f32() * 0.9 }, colour: if i % 2 == 0 { 0xe8483c } else { 0xfff3dc }) }
+    scene.cylinder(0.72, 0.12, at: .{ y: 5.2 }, colour: 0x3b4a6b)
+    for i in 0..8 { scene.cylinder(0.03, 0.4, at: bloodbit.around(i.to_f32() * bloodbit.TAU / 8.0, 0.64, 5.45), colour: 0x3b4a6b) }
+    let lamp = scene.cylinder(0.3, 0.6, at: .{ y: 5.55 }, colour: 0xffe58a, emission: 0xffd050, emission_energy: 1.2)
+    scene.cone(0.55, 0.6, at: .{ y: 6.15 }, colour: 0xe8483c)
+    scene.box(1.5, 0.9, 1.1, at: .{ x: 1.5, y: 1.0, z: 0.5 }, colour: 0xfff3dc)
+    scene.box(1.7, 0.16, 0.85, at: .{ x: 1.5, y: 1.62, z: 0.82 }, turn: .{ x: 0.7 }, colour: 0x4d7ea8)
+    scene.box(1.7, 0.16, 0.85, at: .{ x: 1.5, y: 1.62, z: 0.2 }, turn: .{ x: -0.7 }, colour: 0x4d7ea8)
+    scene.box(0.32, 0.55, 0.05, at: .{ x: 1.3, y: 0.85, z: 1.07 }, colour: 0x4d7ea8)
+    lamp
+}
+
+fn sailing_boat(mut scene: bloodbit.Scene) -> bloodbit.Node {
+    let boat = scene.group()
+    scene.box(1.5, 0.35, 0.6, at: .{ y: 0.1 }, colour: 0xb5673a, parent: boat)
+    scene.cone(0.42, 0.7, at: .{ x: 1.0, y: 0.1 }, turn: .{ z: -bloodbit.PI * 0.5 }, colour: 0xb5673a, parent: boat)
+    scene.cylinder(0.04, 1.9, at: .{ y: 1.1 }, colour: 0x5d4632, parent: boat)
+    scene.box(0.95, 1.3, 0.04, at: .{ x: -0.5, y: 1.2 }, colour: 0xffffff, parent: boat)
+    boat
+}
+
+fn gull(mut scene: bloodbit.Scene) -> bloodbit.Node {
+    let bird = scene.group()
+    for side in [-1.0f32, 1.0] { scene.box(0.5, 0.03, 0.16, at: .{ x: side * 0.23, y: 0.06 }, turn: .{ z: side * 0.35 }, colour: 0xffffff, parent: bird) }
+    scene.sphere(0.09, colour: 0xffffff, parent: bird)
+    bird
+}
+
+impl bloodbit.Game for Comic {
+    fn start(mut app: bloodbit.App) -> Comic {
+        app.hints(true)
+        app.action("ink", "Ink", keys: [.Space], pad: [.South])
+        app.orbit(distance: 14.5, target: .{ y: 2.3 }, turn: 0.5, lift: 0.22)
+        app.scene.background = 0x8fd0e8
+        app.scene.ambient = 0x5a6478
+        app.scene.sun(at: .{ x: 6.0, y: 7.0, z: 5.0 }, colour: 0xfff0d0, energy: 2.6)
+        app.scene.plane(160.0, 160.0, at: .{ y: -0.1 }, colour: 0x2a7aa0)
+        let me = Comic { beam: lighthouse(mut app.scene), boat: sailing_boat(mut app.scene) }
+        for i in 0..40 {
+            let at = bloodbit.around(i.to_f32() * 2.4, 3.4 + i.to_f32() * 0.42, -0.08)
+            me.waves.push(app.scene.box(0.9, 0.02, 0.06, at: at, turn: .{ y: 0.5 }, colour: 0xeaf8fc))
+        }
+        for _ in 0..3 { me.gulls.push(gull(mut app.scene)) }
+        me
+    }
+
+    fn parts(mut me: Comic, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.ink, mut app) }
+
+    fn turn(mut me: Comic, mut app: bloodbit.App) {
+        if app.input.did("ink") { me.ink.on = !me.ink.on }
+        me.ink.line = bloodbit.clamp(me.ink.line + app.input.way().y * app.seconds * 2.0, 0.0, 5.0)
+        let place = bloodbit.around(app.time * 0.12 + 0.35, 5.2, 0.0)
+        app.scene.move_to(me.boat, place.with_y(std.f32.sin(app.time * 1.7) * 0.06))
+        app.scene.turn_to(me.boat, y: -app.time * 0.12 - 0.35 - bloodbit.PI * 0.5, z: std.f32.sin(app.time * 1.3) * 0.08)
+        for i in 0..me.waves.len() { app.scene.stretch_to(me.waves[i], .{ x: 1.0 + 0.3 * std.f32.sin(app.time * 2.0 + i.to_f32()), y: 1.0, z: 1.0 }) }
+        for i in 0..me.gulls.len() {
+            let turn = app.time * 0.5 + i.to_f32() * 2.1
+            app.scene.move_to(me.gulls[i], bloodbit.around(turn, 2.6 + i.to_f32() * 0.8, 5.4 + i.to_f32() * 0.5 + std.f32.sin(app.time * 2.0 + i.to_f32()) * 0.2))
+            app.scene.turn_to(me.gulls[i], y: -turn)
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Comic>() } }

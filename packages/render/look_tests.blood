@@ -107,6 +107,31 @@ fn lacquer_mirrors(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.N
     assert coated[1].to_i32() > matt + 100 && rim == [0u8, 0, 255]
 }
 
+/// Two filters one after another, one that is broken, and one that sees how far things are.
+fn filters_change(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.background = geo.Colour { r: 0.0, g: 0.0, b: 0.0 }
+    scene.tone = .Clip
+    scene.still(stage.box(geo.vec3(20.0, 20.0, 1.0)), grey(mut scene, 1.0))
+    let part = scene.filter("vec3 paint(vec2 at) {\n    return picture(at) * value(0) + value(15);\n}")
+    let numbers: Vec<f32> = Vec.filled(16, 0.0)
+    numbers[0] = 0.5
+    scene.filters.push(stage.Veil { text: part, values: numbers.clone() })
+    let half = renderer.middle(mut scene)?
+    numbers[15] = 0.25
+    scene.filters.push(stage.Veil { text: part, values: numbers })
+    let both = renderer.middle(mut scene)?
+    assert half > 124 && half < 131 && both > 124 && both < 131
+    scene.filters[0].light = true
+    assert renderer.middle(mut scene)? > both + 20
+    scene.filters.clear()
+    scene.filters.push(stage.Veil { text: scene.filter("vec3 paint(vec2 at) { return vec3(metres(at) < 100.0 ? 1.0 : 0.0, facing(at).z, 0.0); }") })
+    assert renderer.look_at_two(mut scene)?.0[0].to_i32() > 250
+    scene.filters.clear()
+    scene.filters.push(stage.Veil { text: scene.filter("vec3 paint(vec2 at) {\n    return pictures(at);\n}") })
+    assert renderer.middle(mut scene)? > 250
+    assert std.text.join(renderer.complaints, " ").contains("return pictures(at);")
+}
+
 test "the eye gets used to the dark, the camera looks at one thing, touches are dark, figures are drawn and lacquer mirrors" {
     provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
         let renderer = a_renderer("looks")?
@@ -128,5 +153,9 @@ test "the eye gets used to the dark, the camera looks at one thing, touches are 
         renderer.loaded.clear()
         scene = a_stage(mut scene)
         lacquer_mirrors(mut renderer, mut scene)?
+        renderer.forget()
+        renderer.loaded.clear()
+        scene = a_stage(mut scene)
+        filters_change(mut renderer, mut scene)?
     }
 }

@@ -1,200 +1,65 @@
-/// Styles, lists, signs, movement and the ready parts of menus.
 namespace bloodbit
 
-test "a style changes the panels and buttons that are there, and one panel can have its own" {
-    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
-    let panel = menu.panel(.TopLeft)
-    let button = menu.button(panel, "Press")
-    let other = menu.panel(.Right)
-    let there = menu.button(other, "Press")
-    menu.pass()
-    let before = menu.ui.control_size(button.number)
-    menu.style(Style { size: 24 })
-    menu.pass()
-    assert menu.ui.control_size(button.number).y > before.y && menu.ui.control_size(there.number) == menu.ui.control_size(button.number)
-    menu.style(Style { size: 12 }, other)
-    menu.pass()
-    assert menu.ui.control_size(there.number).y < menu.ui.control_size(button.number).y
-    menu.style(Style { size: 40 }, other)
-    assert menu.looks.len() == 2
+@derive(papers.Kept) struct Ticker { pub ticks: u32 = 0, pub notes: Vec<str> = [], old: u32 = 0 }
+
+impl Part for Ticker {
+    fn about() -> About { About { name: "clock", form: 2, each: 0.1, asks: "ticks" } }
+    fn start(mut me: Ticker, mut app: App) { me.notes.push("start") }
+    fn before(mut me: Ticker, mut app: App) { if me.notes.len() < 6 { me.notes.push("before") } }
+    fn after(mut me: Ticker, mut app: App) { if me.notes.len() < 6 { me.notes.push("after") } }
+    fn step(mut me: Ticker, mut app: App, seconds: f32) { me.ticks += 1 }
+    fn promises(me: Ticker, app: App, mut told: Promises) { told.holds("the clock has less than 25 ticks", me.ticks < 25, [me.ticks.to_f32()]) }
+    fn faults(me: Ticker, app: App) -> Vec<str> { if me.ticks == 0 { ["it stands"] } else { [] } }
+    fn answer(mut me: Ticker, mut app: App, words: [str]) -> Option<str> { if words.len() == 1 && words[0] == "ticks" { .Some("${me.ticks}") } else { .None } }
+    fn renew(mut me: Ticker, mut app: App, form: u32) { me.old = form }
 }
 
-test "a list scrolls to the control that gets the keys, and has a size of its own" {
-    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
-    let list = menu.list(menu.panel(.TopLeft), 200.0, 100.0)
-    let rows = [menu.button(list, "Row $i") for i in 0..20]
-    menu.pass()
-    assert menu.ui.control_size(menu.whole(list)) == geo.vec2(200.0, 100.0)
-    let box = menu.ui.control_get_global_rect(menu.whole(list))
-    assert !box.has(menu.ui.middle(rows[19].number))
-    menu.focus(rows[19])
-    menu.pass()
-    assert box.has(menu.ui.middle(rows[19].number)) && !box.has(menu.ui.middle(rows[0].number))
-    menu.size(list, 200.0, 300.0)
-    menu.pass()
-    assert menu.ui.control_size(menu.whole(list)).y == 300.0
+@derive(papers.Kept) struct Tower { clock: Ticker = Ticker {} }
+
+impl Game for Tower {
+    fn start(mut app: App) -> Tower { Tower {} }
+    fn parts(mut me: Tower, mut app: App, mut call: Call) { call.part(mut me.clock, mut app) }
+    fn turn(mut me: Tower, mut app: App) { if me.clock.notes.len() < 6 { me.clock.notes.push("game") } }
 }
 
-test "a count changes only the number in the words, and a closed panel is hidden and whole" {
-    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
-    let panel = menu.panel(.TopLeft)
-    let gold = menu.label(panel, "Gold 10 of 99")
-    let bar = menu.bar(panel, 0.0)
-    menu.tween(gold, .Count(20.0), seconds: 1.0, ease: .Linear)
-    menu.tween(bar, .Fill(1.0), seconds: 1.0, ease: .Linear)
-    menu.advance(0.5)
-    assert menu.ui.said(gold.number) == "Gold 15 of 99" && geo.nearly(menu.value(bar), 0.5) && menu.tweening(gold)
-    menu.advance(0.6)
-    assert menu.ui.said(gold.number) == "Gold 20 of 99" && !menu.tweening(gold)
-    menu.close(panel, .Left)
-    menu.advance(0.1)
-    assert menu.ui.canvas_item_strength(menu.whole(panel)) < 1.0 && menu.ui.canvas_item_shift(menu.whole(panel)).x < 0.0
-    menu.advance(1.0)
-    assert !menu.ui.is_shown(menu.whole(panel)) && menu.ui.canvas_item_strength(menu.whole(panel)) == 1.0
-    menu.open(panel, .Left)
-    assert menu.ui.is_shown(menu.whole(panel)) && menu.ui.canvas_item_strength(menu.whole(panel)) == 0.0
-    menu.advance(1.0)
-    assert menu.ui.canvas_item_strength(menu.whole(panel)) == 1.0 && menu.ui.canvas_item_shift(menu.whole(panel)) == geo.Vec2.ZERO
-}
-
-test "numbers in words keep their places" {
-    assert counted(2.5, 3.25) == "2.50" && counted(-1.5, 0.5) == "-1.5" && counted(1.6, 4.0) == "2"
-    assert number_in("a -12.5 b") == .Some((2, 7)) && number_in("7.") == .Some((0, 1)) && number_in("none") is .None
-}
-
-test "icons are pictures in words, and an unknown name stays a word" {
-    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
-    menu.icon_image("coin", Pixels { width: 1, height: 1, bytes: [255, 200, 0, 255] })
-    let label = menu.label(Control {}, "3 [coin] [stone]")
-    menu.pass()
-    assert menu.ui.said(label.number) == "3 [coin] [stone]" && menu.ui.signed("[coin]") != "[coin]" && menu.ui.signed("[stone]") == "[stone]"
-}
-
-fn Menu.cell_middle(me: Menu, bag: u64, cell: u64) -> geo.Vec2 { me.ui.middle(me.bags[bag].cells[cell].number) }
-
-fn Menu.grab(mut me: Menu, from_: geo.Vec2, to: geo.Vec2) {
-    let _ = me.ui.take_event(engine.InputEvent { kind: .Button, pressed: true, button_index: 1, button_mask: 1, position: from_ })
-    me.hear()
-    me.carry()
-    let _ = me.ui.take_event(engine.InputEvent { kind: .Motion, button_mask: 1, position: to })
-    me.hear()
-    me.carry()
-    let _ = me.ui.take_event(engine.InputEvent { kind: .Button, button_index: 1, position: to })
-    me.hear()
-    me.carry()
-}
-
-test "things go from bag to bag by a drag or by two presses, and heaps of one kind join" {
-    let menu = provide { std.sys.Host, std.tasks.PoolTasks } { a_menu() }
-    let mine = menu.bag(menu.panel(.Left), 2, 4)
-    let chest = menu.bag(menu.panel(.Right), 2, 4)
-    assert menu.give(mine, Goods { icon: "coin", count: 3 }) && menu.give(mine, Goods { icon: "coin", count: 2 }) && menu.give(mine, Goods { icon: "pot" })
-    assert menu.goods(mine, 0) == .Some(Goods { icon: "coin", count: 5 })
-    menu.lay(chest, 3, .Some(Goods { icon: "coin", count: 10 }))
-    menu.pass()
-    menu.grab(menu.cell_middle(0, 0), menu.cell_middle(1, 3))
-    assert menu.changed(chest) && menu.changed(mine)
-    assert menu.goods(chest, 3) == .Some(Goods { icon: "coin", count: 15 }) && menu.goods(mine, 0) is .None
-    menu.pass()
-    menu.press(menu.bags[0].cells[1])
-    menu.carry()
-    menu.press(menu.bags[1].cells[0])
-    menu.carry()
-    assert menu.goods(chest, 0) == .Some(Goods { icon: "pot" }) && menu.goods(mine, 1) is .None
-    menu.grab(menu.cell_middle(1, 0), menu.cell_middle(1, 3))
-    assert menu.goods(chest, 0) == .Some(Goods { icon: "coin", count: 15 }) && menu.goods(chest, 3) == .Some(Goods { icon: "pot" })
-    assert !menu.take(chest, "coin", 16) && menu.take(chest, "coin", 15) && menu.goods(chest, 0) is .None
-    assert menu.give(mine, Goods { icon: "a" }) && menu.give(mine, Goods { icon: "b" }) && menu.give(mine, Goods { icon: "c" }) && menu.give(mine, Goods { icon: "d" }) && !menu.give(mine, Goods { icon: "e" })
-}
-
-struct Yard { post: Node, sign: Control, map: Control, jumps: u32 = 0 }
-
-impl Game for Yard {
-    fn start(mut app: App) -> Yard {
-        app.action("jump", "Jump", keys: [.Space], pad: [.South])
-        app.action("duck", "Duck", keys: [.C])
-        app.pause_menu()
-        app.scene.camera(at: .{ y: 2.0, z: 10.0 }, to: .{ y: 2.0 })
-        let post = app.scene.box(1.0, 1.0, 1.0)
-        let sign = app.sign(post, 2.0, 20.0)
-        app.menu.label(sign, "Post")
-        let map = app.map(app.menu.panel(.TopRight), post, 100.0, metres: 50.0)
-        Yard { post, sign, map }
-    }
-    fn turn(mut me: Yard, mut app: App) { if app.input.did("jump") { me.jumps += 1 } }
-}
-
-test "a sign stands over its node, and is gone behind the camera, far away and after the node" {
+test "a package works around the turn of a game, in even steps, answers, and keeps its promises" {
     provide { std.sys.Host, std.tasks.PoolTasks } {
-        let trial = trial<Yard>()
+        let trial = trial<Tower>()
+        assert part_faults<Tower>(mut trial.game, mut trial.app)[0] == "clock: it stands"
+        trial.wait(1.02)
+        assert std.text.join(trial.game.clock.notes, " ") == "start before game after before game"
+        assert trial.game.clock.ticks == 10 && trial.app.part_names().contains("clock")
+        assert ask_part<Tower>(mut trial.game, mut trial.app, ["clock", "ticks"]).0 == .Some("10")
+        let (none, asks) = ask_part<Tower>(mut trial.game, mut trial.app, ["clock", "hands"])
+        assert none is .None && asks == "ticks"
+        trial.forgiving = true
+        trial.wait(2.0)
+        assert trial.promises.broken.len() == 1 && trial.promises.broken[0].rule == "the clock has less than 25 ticks"
+    }
+}
+
+test "a package hears that a saved game is older than itself" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = trial<Tower>()
+        trial.wait(0.5)
+        let text = trial.app.game_text(trial.game)
+        assert text.contains("form = 2")
+        assert trial.app.read_game(text, mut trial.game)
         trial.wait(0.1)
-        let place = trial.app.menu.ui.control_get_global_rect(trial.game.sign.number)
-        assert trial.app.menu.ui.is_shown(trial.game.sign.number)
-        assert std.f32.abs(place.middle().x - 640.0) <= 1.0 && std.f32.abs(place.end().y - 360.0) <= 1.0
-        trial.app.menu.show(trial.game.sign, false)
-        trial.wait(0.05)
-        assert !trial.app.menu.ui.is_shown(trial.game.sign.number)
-        trial.app.menu.show(trial.game.sign, true)
-        trial.wait(0.05)
-        assert trial.app.menu.ui.is_shown(trial.game.sign.number)
-        for away in [vec3(0.0, 0.0, 30.0), vec3(0.0, 0.0, -30.0)] {
-            trial.app.scene.move_to(trial.game.post, away)
-            trial.wait(0.05)
-            assert !trial.app.menu.ui.is_shown(trial.game.sign.number)
-        }
-        trial.app.scene.remove(trial.game.post)
+        assert trial.game.clock.old == 0
+        trial.app.parts[0].form = 1
+        let older = trial.app.game_text(trial.game)
+        assert trial.app.read_game(older, mut trial.game)
         trial.wait(0.1)
-        assert !trial.app.menu.lives(trial.game.sign)
+        assert trial.game.clock.old == 1
     }
 }
 
-test "a map shows a mark where its node is, and holds a far one at the edge" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let trial = trial<Yard>()
-        let near = trial.app.scene.group(at: .{ x: 10.0, z: -5.0 })
-        let far = trial.app.scene.group(at: .{ x: 400.0 })
-        trial.app.map_mark(trial.game.map, near, 0xff0000)
-        trial.app.map_mark(trial.game.map, far, 0x00ff00, 4.0, true)
-        let strokes = trial.app.map_strokes(trial.app.menu.maps[0])
-        assert strokes[1] is .Disc { x, y, .. } && x == 70.0 && y == 40.0
-        assert strokes[2] is .Disc { x, y, .. } && x == 95.0 && y == 50.0
-        trial.app.scene.turn_to(trial.game.post, y: -PI / 2.0)
-        trial.app.menu.maps[0].look.turns = true
-        let turned = trial.app.map_strokes(trial.app.menu.maps[0])
-        assert turned[2] is .Disc { x, y, .. } && geo.nearly(x, 50.0) && y == 5.0
-    }
-}
-
-test "the player gives an action another key, and the keys and the sound stay for the next start" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let trial = trial<Yard>()
-        trial.press(.Escape)
-        assert trial.app.paused()
-        trial.press(.Space)
-        assert !trial.app.paused() && trial.game.jumps == 0
-        trial.press(.Escape)
-        trial.app.show_settings(true)
-        let (name, button) = trial.app.settings.keys[0].clone()
-        assert name == "jump"
-        trial.app.menu.focus(button)
-        trial.press(.Enter)
-        assert trial.app.settings.waits == "jump"
-        trial.press(.C)
-        assert trial.app.settings.waits == ""
-        trial.app.menu.focus(trial.app.settings.sound)
-        trial.press(.Left)
-        trial.press(.Escape)
-        trial.press(.Escape)
-        assert !trial.app.paused()
-        trial.press(.Space)
-        assert trial.game.jumps == 0
-        trial.press(.C)
-        assert trial.game.jumps == 1
-        assert trial.app.input.means.lookup_str("duck") is .Some(means) && means.keys[0] == .Space
-        let next = new_app(Window {}, Place {})
-        next.saves = trial.app.saves.clone()
-        let _ = begin_game<Yard>(mut next, Window {})
-        assert next.input.means.lookup_str("jump") is .Some(means) && means.keys[0] == .C
-        assert std.f32.abs(next.sounds.loudness - 0.95) < 0.001
-    }
+test "a package says when it does not fit" {
+    let about = About { name: "ink", fits: "0.2" }
+    assert cannot_run(about, "0.2.7", "linux") is .None
+    assert cannot_run(about, "0.1.3", "linux") == .Some("the package `ink` is made for bloodbit 0.2, and this is 0.1.3: take a newer bloodbit")
+    assert cannot_run(about, "0.3.0", "linux") == .Some("the package `ink` is made for bloodbit 0.2, and this is 0.3.0: take a newer version of the package")
+    assert cannot_run(About { name: "ink", fits: "1.2" }, "1.4.0", "web") is .None
+    assert cannot_run(About { name: "ink", systems: ["linux", "web"] }, "1.0.0", "macos") == .Some("the package `ink` does not run on macos, only on linux, web")
 }

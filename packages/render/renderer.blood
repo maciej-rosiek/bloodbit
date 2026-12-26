@@ -372,7 +372,7 @@ fn Renderer.sync_materials(mut me: Renderer, scene: stage.Stage) needs { gpu.Nat
                 me.recipe(look, scene.globals, moving, sampled).program(me.device)?
             } catch {
                 gpu.Error { message } => {
-                    let words = explained(look, message)
+                    let words = explained(look.text, message)
                     if !me.complaints.contains(words) { me.complaints.push(words) }
                     me.recipe(look.loud(), scene.globals, moving, sampled).program(me.device)?
                 }
@@ -641,6 +641,24 @@ fn halton(at: u64, base: u64) -> f32 {
 /// The same with down as up, as the pictures are.
 fn turned_over(projection: geo.Matrix) -> geo.Matrix { geo.Matrix { y: geo.Vec4 { y: -1.0 } }.mul(projection) }
 
+fn Renderer.write_filters(mut me: Renderer, scene: stage.Stage) needs { gpu.Native, std.Unsafe } {
+    let (early, late) = (0u64, FILTERS.to_u64())
+    for one in scene.filters {
+        let at = if one.light { early += 1; early - 1 } else { late += 1; late - 1 }
+        if at >= me.seat.values.len() || one.light && early > FILTERS.to_u64() { continue }
+        let numbers: Vec<f32> = Vec.filled(VALUES, 0.0)
+        for i in 0..std.num.min(one.values.len(), VALUES) { numbers[i] = one.values[i] }
+        me.device.write_floats(me.seat.values[at], 0, numbers)
+    }
+}
+
+/// The numbers of the texts of the filters, as `Wish` holds them.
+fn filter_row(scene: stage.Stage, light: bool) -> u32 {
+    let (row, count) = (0u32, 0u32)
+    for one in scene.filters { if one.light == light && count < FILTERS && one.text < 255 { row = row | ((one.text + 1) << (count * 8)); count += 1 } }
+    row
+}
+
 /// Writes what `screen.glsl` names.
 fn Renderer.write_screen(mut me: Renderer, scene: stage.Stage, seen: geo.Matrix, size: [f32; 4], shift: [f32; 4]) needs { gpu.Native, std.Unsafe } {
     let numbers = size.to_vec()
@@ -738,7 +756,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     for look in scene.looks { for slot in look.textures { if slot.source != .Given { looks_read = true } } }
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
-    Wish { rays: ray_room(scene), sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), adapts: scene.effects.adapt is .Some(_), view: scene.effects.view }
+    Wish { rays: ray_room(scene), sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), adapts: scene.effects.adapt is .Some(_), light_filters: filter_row(scene, true), filters: filter_row(scene, false), view: scene.effects.view }
 }
 
 /// Draws the stage as part of the frame that `gpu.Device.start` began. The picture it returns has the size asked for,
@@ -776,7 +794,9 @@ fn Renderer.ready_view(mut me: Renderer, scene: stage.Stage, across: u32, down: 
     if wish.rays.copies > 0 && wish.growth.gathers() { wish.growth = .Sharpened }
     if wish.rays.meshes > MAX_MESH_ROWS || wish.rays.copies > MAX_COPIES { fail gpu.Error { message: "too much for ray tracing: at most 65,536 things, and 700,000 triangles in all different meshes together, where each copy of a model with bones counts as 1.3 meshes" } }
     if me.seat.view is .Some(old) && wish.rays.copies > 0 && old.wish.hardware == wish.hardware && old.wish.rays.holds(wish.rays) { wish.rays = old.wish.rays }
+    if me.texts.filters.len() < scene.filter_texts.len() { me.texts.filters = scene.filter_texts.clone() }
     me.ensure_view(wish, across, down)?
+    me.write_filters(scene)
     wish
 }
 

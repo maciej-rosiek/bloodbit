@@ -26,7 +26,7 @@ struct View {
 fn Image.format(image: Image) -> gpu.Format {
     match image {
         .Occlusion | .SoftOcclusion => .R8,
-        .Glow(_) | .Rim(_) | .Colour | .FlatLight | .Light | .Blurred | .Focused | .SoftFocused | .Level | .OldLevel | .Toned | .Soft | .Large | .Bare | .Gathered | .OldGathered | .Facts | .OldFacts => .Rgba16,
+        .Glow(_) | .Rim(_) | .Filtered(_) | .Colour | .FlatLight | .Light | .Blurred | .Focused | .SoftFocused | .Level | .OldLevel | .Toned | .Soft | .Large | .Bare | .Gathered | .OldGathered | .Facts | .OldFacts => .Rgba16,
         .Traced | .TraceGuide | .OldTraceGuide | .Drift | .TraceColour | .SoftTraced | .WideTraced | .Reservoir | .Estimate | .OldReservoir | .OldEstimate => .Rgba16,
         .Guide | .OldGuide | .Albedo | .Normal | .FlatNormal | .Weights | .Shown => .Rgba8,
         .Motion | .FlatMotion | .Moments | .OldMoments => .RgHalf,
@@ -52,7 +52,7 @@ fn Image.size(image: Image, view: (u32, u32), light: (u32, u32), whole: (u32, u3
         .Large | .Shown | .Gathered | .Facts | .OldGathered | .OldFacts => whole,
         .Occlusion | .SoftOcclusion => smaller(view, 0),
         .Glow(level) | .Rim(level) => smaller(light, level),
-        .Blurred | .Focused | .SoftFocused | .Toned => light,
+        .Blurred | .Focused | .SoftFocused | .Filtered(_) | .Toned => light,
         .Level | .OldLevel => (1, 1),
         _ => view,
     }
@@ -62,7 +62,7 @@ fn Image.size(image: Image, view: (u32, u32), light: (u32, u32), whole: (u32, u3
 fn smaller(size: (u32, u32), more: u32) -> (u32, u32) { (std.num.max(((size.0 + 1) / 2) >> more, 1), std.num.max(((size.1 + 1) / 2) >> more, 1)) }
 
 fn Read.slot(read: Read, samples: u32) -> gpu.Slot {
-    match read { .World => .World, .Rays => .Rows, .Pictures | .Colours => .Array, .Panorama => .Plain, .Tiled => .Sampler, .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers | .Lamps => .Uniform }
+    match read { .World => .World, .Rays => .Rows, .Pictures | .Colours => .Array, .Panorama => .Plain, .Tiled => .Sampler, .Image(image) => image.slot(samples), .Grades => .Volume, .Area | .Search => .Plain, .Smooth => .Sampler, .Numbers | .Lamps | .Values(_) => .Uniform }
 }
 
 fn View.picture(view: View, image: Image) -> gpu.Picture {
@@ -88,15 +88,19 @@ fn Renderer.bound(me: Renderer, view: View, read: Read) -> gpu.Bound fails { gpu
         .Panorama => .Light(if view.rays is .Some(rays) && rays.pictures.panorama is .Some(panorama) { panorama.picture.view } else { me.blank.view }),
         .Tiled => .Sampler(me.tiled),
         .Lamps => .Uniform(me.seat.sampled, SAMPLED * 4),
+        .Values(at) => .Uniform(me.seat.values[at.to_u64()], VALUES * 4),
         .Numbers => .Uniform(me.seat.screen, SCREEN * 4),
     }
 }
+
+/// So many numbers a filter has.
+const VALUES: u64 = 16
 
 /// The name of the pipeline of a part: parts with the same name share it.
 fn Part.key(part: Part, samples: u32) -> str {
     let many = false
     for image in part.paints { if image.many() { many = true } }
-    "${part.shader} ${part.define} ${part.large} ${if many { samples } else { 1 }} ${part.paints[0].format() == .Rgba8}"
+    "${part.shader}${if part.own is .Some(own) { "$own" } else { "" }} ${part.define} ${part.large} ${if many { samples } else { 1 }} ${part.paints[0].format() == .Rgba8}"
 }
 
 fn Renderer.painter(mut me: Renderer, part: Part, samples: u32) -> str needs { gpu.Native, std.Unsafe } fails { gpu.Error } {
@@ -107,7 +111,16 @@ fn Renderer.painter(mut me: Renderer, part: Part, samples: u32) -> str needs { g
     let targets: Vec<gpu.Format> = []
     for image in part.paints { targets.push(image.format()) }
     let layout = me.device.group_layout(move slots)?
-    let pipeline = whole_pipeline(mut me.device, layout, me.texts, part.shader, me.texts.part(part), move targets, part.over, if part.paints[0].many() { samples } else { 1 })?
+    let own = if part.own is .Some(own) && own.to_u64() < me.texts.filters.len() { me.texts.filters[own.to_u64()].clone() } else { "" }
+    let samples = if part.paints[0].many() { samples } else { 1 }
+    let pipeline = try { whole_pipeline(mut me.device, layout, me.texts, part.shader, me.texts.part(part), targets.clone(), part.over, samples)? } catch {
+        gpu.Error { message } => {
+            if own == "" { fail gpu.Error { message } }
+            let words = "a filter: ${explained(own, message)}"
+            if !me.complaints.contains(words) { me.complaints.push(words) }
+            whole_pipeline(mut me.device, layout, me.texts, part.shader, me.texts.filter(me.texts.start(part), UNFILTERED), targets.clone(), part.over, samples)?
+        }
+    }
     me.painters.insert(key.clone(), Painter { layout: move layout, pipeline })
     key
 }
@@ -141,6 +154,7 @@ fn Renderer.ensure_view(mut me: Renderer, wish: Wish, across: u32, down: u32) ne
         let (w, h) = image.size((width, height), if wish.growth.gathers() { (across, down) } else { (width, height) }, (across, down))
         pictures.push((image, me.device.picture(gpu.TextureShape { width: w, height: h, samples: if image.many() { wish.samples } else { 1 }, format: image.format(), drawn: true, written: image == .Gathered && wish.growth == .Learned })?))
     }
+    if wish.filters | wish.light_filters != 0 { while me.seat.values.len() < FILTERS.to_u64() * 2 { me.seat.values.push(me.device.buffer(gpu.UNIFORM, VALUES * 4)?) } }
     let copy = me.device.group(me.copy_layout, [.View(pictures[0].1.view)])?
     let view = View { asked: (across, down), width, height, wish, plan: move plan, pictures: move pictures, copy, grower: if wish.growth == .Learned { .Some(me.device.grower((width, height), (across, down))?) } else { .None } }
     if wish.rays.copies > 0 {

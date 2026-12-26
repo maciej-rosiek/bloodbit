@@ -1,5 +1,5 @@
-/// `tools/bit story`: reads the stories of a game, goes all ways through them, and tells what is wrong.
-namespace bit
+/// `tools/bit story GAME`, or a file with the ending .talk: reads the stories of a game, goes all ways through them, and tells what is wrong.
+namespace story
 
 /// All files with this ending in a folder and below it.
 fn files_with(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } {
@@ -14,14 +14,14 @@ fn files_with(folder: str, ending: str) -> Vec<str> needs { std.sys.Fs } {
 
 /// What stands in a story and what is wrong with it. The second one is false when something is.
 fn story_report(path: str, text: str) -> (str, bool) {
-    let book = story.read(path, text)
+    let book = read(path, text)
     let faults = book.faults.clone()
     let lines = book.lines()
     let words: u64 = 0
     for line in lines { words += line.words.split(" ").len() }
     let ways = ""
     if faults.len() == 0 {
-        let walk = book.walk(story.MOST_MOMENTS)
+        let walk = book.walk(MOST_MOMENTS)
         faults = walk.faults.clone()
         ways = if walk.whole { ", all ways looked at (${walk.moments} moments)" } else { ". It has too many moments to look at all ways: ${walk.moments} were looked at" }
     }
@@ -32,18 +32,17 @@ fn story_report(path: str, text: str) -> (str, bool) {
     (if faults.len() == 0 { "$about\nok" } else { "$about\n${std.text.join(faults, "\n")}" }, faults.len() == 0)
 }
 
-fn stories(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
-    let paths: Vec<str> = []
-    if words.len() == 1 && words[0].ends_with(".talk") { paths.push(words[0].clone()) } else {
-        let work = Workshop.find()?
-        let folder = if words.len() == 0 { "." } else { (work.game_named(words[0]) ?? fail Trouble { message: "no game `${words[0]}`, and no file with the ending .talk" }).folder.clone() }
-        for path in files_with(folder, ".talk") { paths.push(path.clone()) }
-        if paths.len() == 0 { fail Trouble { message: "there is no story (a file with the ending .talk) in $folder" } }
-    }
+/// The command of the package: `tools/bit` gives the folder of a game in the place of its name.
+pub fn main() -> u8 needs { std.sys.Host } {
+    let words = std.os.args()
+    let folder = if words.len() == 0 { "." } else { words[0].clone() }
+    let paths: Vec<str> = if folder.ends_with(".talk") { [folder.clone()].to_vec() } else { files_with(folder, ".talk") }
+    if paths.len() == 0 { std.sys.Stdio.eprintln("there is no story (a file with the ending .talk) in $folder"); return 1 }
     let fine = true
     for path in paths {
-        let (text, good) = story_report(path, std.sys.Fs.read_text(path) ?? fail Trouble { message: "cannot read $path" })
-        say(text)
+        let text = std.sys.Fs.read_text(path) ?? { std.sys.Stdio.eprintln("cannot read $path"); fine = false; continue }
+        let (told, good) = story_report(path, text)
+        std.sys.Stdio.write_out("$told\n") ?? {}
         fine = fine && good
     }
     if fine { 0 } else { 1 }

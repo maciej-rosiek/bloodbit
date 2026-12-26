@@ -1,10 +1,10 @@
 /// The texts of all shaders.
 namespace render
 
-const FILES: [str; 49] = ["focus", "focus_soft", "measure", "contact", "trace", "layer", "bend", "gather_rays", "resolve_rays", "sample_lights", "keep_light", "filter_light", "sieve", "hide", "seeing", "cut", "ways", "around", "bloom_down", "bloom_up", "occlusion", "occlusion_soft", "occlusion_over", "frame", "surface_start", "surface_end", "canvas_start", "canvas_end", "paper", "copy", "whole", "screen", "flatten", "flatten_motion", "finish", "view", "motion_blur", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end", "ffx_a", "ffx_fsr1", "gather", "keep", "stretch"]
+const FILES: [str; 50] = ["filter_start", "focus", "focus_soft", "measure", "contact", "trace", "layer", "bend", "gather_rays", "resolve_rays", "sample_lights", "keep_light", "filter_light", "sieve", "hide", "seeing", "cut", "ways", "around", "bloom_down", "bloom_up", "occlusion", "occlusion_soft", "occlusion_over", "frame", "surface_start", "surface_end", "canvas_start", "canvas_end", "paper", "copy", "whole", "screen", "flatten", "flatten_motion", "finish", "view", "motion_blur", "smaa_edges", "smaa_weights", "smaa_blend", "upscale", "upscale_end", "sharpen", "sharpen_end", "ffx_a", "ffx_fsr1", "gather", "keep", "stretch"]
 
 /// The texts of the shaders by the names of their files, and the tables of SMAA.
-pub struct Texts { files: std.Map<str, str>, smaa_area: Vec<u8>, smaa_search: Vec<u8> }
+pub struct Texts { files: std.Map<str, str>, smaa_area: Vec<u8>, smaa_search: Vec<u8>, filters: Vec<str> = [] }
 
 /// Reads the texts from the folder of the renderer's shaders.
 pub fn Texts.read(folder: str) -> Texts needs { std.sys.Fs } fails { gpu.Error } {
@@ -23,18 +23,30 @@ fn Texts.file(texts: Texts, name: str) -> str { texts.files.lookup_str(name) ?? 
 
 const EXTENSION: str = "#extension GL_EXT_samplerless_texture_functions : require\n"
 
-/// The whole text of a pass over the picture.
-fn Texts.part(texts: Texts, part: Part) -> str {
+/// What stands before the text of a pass over the picture.
+fn Texts.start(texts: Texts, part: Part) -> str {
     let text = if part.define == "" { EXTENSION } else { "$EXTENSION#define ${part.define} 1\n" }
     if part.large { text = "$text#define LARGE 1\n" }
     if part.define == "HARDWARE_RAYS" { text = "$text#extension GL_EXT_ray_query : require\n" }
     for i in 0..part.reads.len() { if part.reads[i] == .Numbers { text = "$text#define NUMBERS $i\n${texts.file("screen")}" } }
+    text
+}
+
+/// The whole text of a pass over the picture.
+fn Texts.part(texts: Texts, part: Part) -> str {
+    let text = texts.start(part)
+    if part.own is .Some(own) { return texts.filter(text, if own.to_u64() < texts.filters.len() { texts.filters[own.to_u64()].clone() } else { UNFILTERED }) }
     if part.shader == "trace" { text = "$text#ifdef IN_FRAGMENT\n${texts.file("ways")}#endif\n" }
     if part.shader == "upscale" || part.shader == "sharpen" {
         return "$text#ifdef IN_FRAGMENT\n#define A_GPU 1\n#define A_GLSL 1\n${texts.file("ffx_a")}${texts.file(part.shader)}${texts.file("ffx_fsr1")}${texts.file("${part.shader}_end")}#endif\n"
     }
     "$text${texts.file(part.shader)}"
 }
+
+/// A filter that changes nothing, in the place of one that does not compile.
+const UNFILTERED: str = "vec3 paint(vec2 at) { return picture(at); }"
+
+fn Texts.filter(texts: Texts, start: str, own: str) -> str { "$start#ifdef IN_FRAGMENT\n${texts.file("filter_start")}#line 1 1\n$own\n#line 1 2\nvoid main() { painted = vec4(paint(gl_FragCoord.xy / picture_size), 1.0); }\n#endif\n" }
 
 const SIEVE_STEPS: [str; 3] = ["SEE", "ADD", "KEEP"]
 const CUT_STEPS: [str; 4] = ["SEE", "SUM", "ADD", "KEEP"]
@@ -71,15 +83,16 @@ fn declarations(look: stage.Look, globals: stage.Block) -> str {
     text
 }
 
-/// What `glslang` says about the text of a look, with the lines as their writer knows them.
-fn explained(look: stage.Look, message: str) -> str {
+/// What `glslang` says about the text of a look or of a filter, with the lines as their writer knows them.
+fn explained(written: str, message: str) -> str {
+    let own = written.lines()
     let found: Vec<str> = []
     for line in message.lines() {
         if !line.starts_with("ERROR: 1:") { continue }
         let rest = line["ERROR: 1:".len..line.len]
         let colon = rest.find(":") ?? continue
         let number = std.num.parse_u64(rest[0..colon]) ?? continue
-        let words = "line $number:${rest[colon + 1..rest.len]}\n    ${look.line(number)}"
+        let words = "line $number:${rest[colon + 1..rest.len]}\n    ${if number > 0 && number <= own.len() { own[number - 1].trim().clone() } else { "" }}"
         let follows = words.contains("missing #endif") || words.contains("compilation terminated")
         if found.len() < 3 && !follows && !found.contains(words) { found.push(words) }
     }
@@ -132,7 +145,7 @@ fn LookText.holes(text: LookText) -> Option<gpu.Source> {
 }
 
 /// All shaders that the renderer can ask for when it draws a stage with these looks. A browser has no ray queries of the card.
-pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block, web: bool = false) -> Vec<gpu.Source> {
+pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block, web: bool = false, filters: [str] = []) -> Vec<gpu.Source> {
     let sources: Vec<gpu.Source> = [
         gpu.Source { stage: .Vertex, name: "whole", code: texts.file("whole") }
         gpu.Source { stage: .Vertex, name: "paper", code: texts.file("paper") }
@@ -146,6 +159,12 @@ pub fn Texts.sources(texts: Texts, looks: [stage.Look], globals: stage.Block, we
         for part in wish.plan().parts {
             if part.work != .Whole || !known.insert("${part.shader} ${part.define} ${part.large}") { continue }
             sources.push(gpu.Source { stage: .Fragment, name: part.shader.clone(), code: texts.part(part) })
+        }
+    }
+    for own in filters {
+        for (define, large) in [("DEEP", false), ("DEEP", true), ("", false)] {
+            let part = Part { name: "filter", shader: "filter", define: define.clone(), large, reads: [image(.Shown), .Smooth, .Values(0), .Numbers], paints: [.Shown], own: .Some(0) }
+            sources.push(gpu.Source { stage: .Fragment, name: "filter", code: texts.filter(texts.start(part), own) })
         }
     }
     sources.push(gpu.Source { stage: .Fragment, name: "layer", code: texts.layer() })

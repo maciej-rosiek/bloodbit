@@ -1,0 +1,153 @@
+/// `tools/bit package`: optional packages, new ones and those of others. And the commands that packages bring.
+namespace bit
+
+/// The command of a package: `packages/NAME/command.blood` with a `main`.
+struct Command { name: str, folder: str, about: str }
+
+const ORIGIN: str = "ORIGIN.txt"
+const PACKAGE_HELP: str = "tools/bit package list                                    the optional packages here, where they come from, and their licences\ntools/bit package new NAME                                makes packages/NAME from the template: a part, a filter of the picture, a test\ntools/bit package add ADDRESS REVISION [FOLDER]           takes the package of a Git repository into packages/, at this commit or tag"
+
+fn last_name(path: str) -> str { let names = path.split("/"); names[names.len() - 1].clone() }
+
+/// The line after `///` at the head of a file.
+fn about_line(text: str) -> str { for line in text.lines() { if line.starts_with("/// ") { return line[4..line.len()].trim().clone() } }; "" }
+
+fn Workshop.commands(me: Workshop) -> Vec<Command> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found: Vec<Command> = []
+    for member in me.members {
+        let text = std.sys.Fs.read_text("${me.root}/$member/command.blood") ?? continue
+        found.push(Command { name: last_name(member), folder: member.clone(), about: about_line(text) })
+    }
+    found
+}
+
+fn Workshop.command_named(me: Workshop, name: str) -> Option<Command> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for one in me.commands()? { if one.name == name { return .Some(one.clone()) } }
+    .None
+}
+
+/// The newest change of the code in a folder.
+fn newest_in(folder: str) -> i64 needs { std.sys.Fs } {
+    let newest: i64 = 0
+    for one in std.sys.Fs.list(folder) ?? [] { if one.name.ends_with(".blood") { newest = std.num.max(newest, (std.sys.Fs.stat("$folder/${one.name}") ?? continue).modified.ns) } }
+    newest
+}
+
+/// Builds the command when its code is newer, and runs it. A word that names a game becomes the folder of the game.
+fn Workshop.run_command(me: Workshop, one: Command, words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let program = "${me.root}/.tools/${one.name}"
+    let made = if (try std.sys.Fs.stat(program)) is .Ok(there) { there.modified.ns } else { 0 }
+    if made < newest_in("${me.root}/${one.folder}") {
+        std.sys.Fs.make_dir_all("${me.root}/.tools")?
+        let command = std.sys.command("blood")
+        command.args = ["build", "${one.name}.main", "--release", "-o", program.clone()]
+        command.cwd = me.root.clone()
+        let out = std.sys.Process.run_status(command)?
+        if out.status != (.Code { code: 0 }) { fail Trouble { message: "the command of the package `${one.name}` does not compile:\n${out.stderr}" } }
+    }
+    let given: Vec<str> = []
+    for word in words { given.push(if me.game_named(word) is .Some(game) { "${me.root}/${game.folder}" } else { word.clone() }) }
+    run_with(program, given)?
+}
+
+fn packages(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    let work = Workshop.find()?
+    if words.len() == 1 && words[0] == "list" { say(work.package_list()); return 0 }
+    if words.len() == 2 && words[0] == "new" { say(work.new_package(words[1])?); return 0 }
+    if (words.len() == 3 || words.len() == 4) && words[0] == "add" { say(work.add_package(words[1], words[2], if words.len() == 4 { words[3].clone() } else { "" })?); return 0 }
+    say(PACKAGE_HELP)
+    if words.len() == 0 { 0 } else { 1 }
+}
+
+/// Those that no part of the engine needs, or that come from somebody else.
+fn Workshop.package_list(me: Workshop) -> str needs { std.sys.Fs } {
+    let told: Vec<str> = []
+    for member in me.members {
+        let text = std.sys.Fs.read_text("${me.root}/$member/package.blood") ?? continue
+        let origin = std.sys.Fs.read_text("${me.root}/$member/$ORIGIN") ?? ""
+        let own = member.starts_with("packages/") && !me.is_core(last_name(member))
+        if origin == "" && !own && !(member.starts_with("bloodbit/packages/") && !me.is_core(last_name(member))) { continue }
+        told.push("${last_name(member)}: ${about_line(text)}${if origin == "" { "" } else { "\n    ${std.text.join(origin.trim().lines(), "\n    ")}" }}")
+    }
+    std.text.join(told, "\n")
+}
+
+/// The engine itself needs these, or they are tools.
+const CORE: [str; 21] = ["look", "agent", "assets", "bit", "bloodbit", "bring", "bump", "ecs", "engine", "geo", "gpu", "host", "hot", "papers", "render", "sampler", "sound", "stage", "web", "window", "drawn"]
+
+fn Workshop.is_core(me: Workshop, name: str) -> bool { CORE.to_vec().contains(name) }
+
+fn fair_name(name: str) -> bool {
+    if name == "" || is_number(name[0..1]) { return false }
+    for one in std.bytes.of_str(name) { if !(one >= 'a' && one <= 'z' || one >= '0' && one <= '9' || one == '_') { return false } }
+    true
+}
+
+/// The folder of the engine, for its template and its version.
+fn Workshop.engine(me: Workshop) -> str {
+    for member in me.members { if member.ends_with("packages/bloodbit") { return "${me.root}/${member[0..member.len() - "packages/bloodbit".len()]}" } }
+    "${me.root}/"
+}
+
+/// Finds a place for a package, and makes the workspace know it.
+fn Workshop.room_for(me: Workshop, name: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    if !fair_name(name) { fail Trouble { message: "`$name` is no name for a package: small letters, digits and _" } }
+    for member in me.members { if last_name(member) == name { fail Trouble { message: "there is a package `$name` already: $member" } } }
+    let path = "${me.root}/workspace.blood"
+    let text = std.sys.Fs.read_text(path) ?? ""
+    if !text.contains("\"packages/*\"") { std.sys.Fs.write_atomic(path, std.bytes.of_str(text.replace("members: [", "members: [\"packages/*\", ")))? }
+    "${me.root}/packages/$name"
+}
+
+fn Workshop.new_package(me: Workshop, name: str) -> str needs { std.sys.Fs } fails { Trouble, std.sys.IoError } {
+    let folder = me.room_for(name)?
+    let engine = me.engine()
+    let code = std.sys.Fs.read_text("${engine}packages/bloodbit/parts.blood") ?? ""
+    let version = (between(code, "VERSION: str = \"", "\"") ?? "0.1.0").split(".")
+    std.sys.Fs.make_dir_all(folder)?
+    for file in names_in("${engine}tools/package", "")? {
+        let text = std.sys.Fs.read_text("${engine}tools/package/$file") ?? ""
+        std.sys.Fs.write_atomic("$folder/${file.replace("NAME", name)}", std.bytes.of_str(text.replace("NAME", name).replace("VERSION", "${version[0]}.${version[1]}")))?
+    }
+    "packages/$name is there. A game takes it with `Dep { name: \"$name\", allow_ffi: true }` in its package.blood, and `call.part(mut me.piece, mut app)` in `fn parts`"
+}
+
+fn git(words: [str]) -> str needs { std.sys.Process } fails { Trouble, std.sys.IoError } {
+    let command = std.sys.command("git")
+    command.args = words.to_vec()
+    let out = std.sys.Process.run_status(command)?
+    if out.status != (.Code { code: 0 }) { fail Trouble { message: "git: ${"${out.stderr}".trim()}" } }
+    "${out.stdout}".trim().clone()
+}
+
+const LICENCES: [str; 5] = ["LICENSE", "LICENSE.txt", "LICENSE.md", "LICENCE", "COPYING"]
+
+/// Copies the package at one commit. Nothing of it runs before a game or a command of it is built.
+fn Workshop.add_package(me: Workshop, address: str, revision: str, inside: str) -> str needs { std.sys.Fs, std.sys.Process, std.sys.Env } fails { Trouble, std.sys.IoError } {
+    let copy = "${std.sys.temp_dir()}/bloodbit-package-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(copy, 448)?
+    let (answer, wrong) = try { (me.take_package(copy, address, revision, inside)?, "") } catch { Trouble { message } => ("", message), std.sys.IoError { path, kind } => ("", "$path: $kind") }
+    let _ = try std.sys.Fs.remove_tree(copy)
+    if wrong != "" { fail Trouble { message: wrong } }
+    answer
+}
+
+fn Workshop.take_package(me: Workshop, copy: str, address: str, revision: str, inside: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Trouble, std.sys.IoError } {
+    if address.starts_with("-") || revision.starts_with("-") || inside.contains("..") { fail Trouble { message: "`$address $revision $inside` is no address, revision and folder" } }
+    let _ = git(["clone", "--quiet", "--no-checkout", "--", address.clone(), copy.clone()])?
+    let commit = git(["-C", copy.clone(), "rev-parse", "--verify", "$revision^{commit}"])?
+    if !commit.starts_with(revision) && git(["-C", copy.clone(), "tag", "--list", revision.clone()])? == "" { fail Trouble { message: "`$revision` is no commit and no tag. A branch moves: take the commit $commit" } }
+    let _ = git(["-C", copy.clone(), "checkout", "--quiet", commit.clone()])?
+    let from_ = if inside == "" { copy.clone() } else { "$copy/$inside" }
+    let about = std.sys.Fs.read_text("$from_/package.blood") ?? fail Trouble { message: "there is no package.blood in $address${if inside == "" { ". The third word can name its folder" } else { "/$inside" }}" }
+    let name = between(about, "name: \"", "\"") ?? ""
+    let licence = ""
+    for file in LICENCES { for place in [from_.clone(), copy.clone()] { if licence == "" { licence = std.sys.Fs.read_text("$place/$file") ?? "" } } }
+    if licence == "" { fail Trouble { message: "$address has no licence, so nobody may use it: ask its author for a file LICENSE" } }
+    let folder = me.room_for(name)?
+    copy_all(from_, folder)?
+    let first = licence.trim().lines()[0].trim()
+    std.sys.Fs.write_atomic("$folder/LICENSE", std.bytes.of_str(licence))?
+    std.sys.Fs.write_atomic("$folder/$ORIGIN", std.bytes.of_str("from: $address\ncommit: $commit\nlicence: $first\n"))?
+    "packages/$name is there, at the commit $commit. Its licence: $first\nA game takes it with `Dep { name: \"$name\" }` in its package.blood"
+}

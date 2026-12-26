@@ -1,0 +1,76 @@
+/// In a game: a field `ink: ink.Ink`, and in `fn parts` the line `call.part(mut me.ink, mut app)`. The fields can change while the game runs.
+namespace ink
+
+@derive(std.Show, papers.Kept) pub struct Ink {
+    pub on: bool = true
+    /// How many pixels a line is wide, in a picture 720 pixels high.
+    pub line: f32 = 1.6
+    /// How many steps the light has.
+    pub steps: f32 = 4.0
+    /// How strong the strokes are that lie in the shade; 0 has none.
+    pub strokes: f32 = 0.55
+    /// How many pixels are between two strokes, in a picture 720 pixels high.
+    pub gap: f32 = 6.0
+    @papers.Kept(how: "colour") pub colour: u32 = 0x1a1620
+    /// Lines end where things are so many metres away.
+    pub far: f32 = 60.0
+    place: u64 = 0
+}
+
+const LOOK: str = r#"float bright(vec3 colour) { return dot(colour, vec3(0.3, 0.59, 0.11)); }
+
+float edge(vec2 at, vec2 wide) {
+    float here = metres(at);
+    vec3 way = facing(at);
+    float most = 0.0;
+    for (int i = 0; i < 4; i++) {
+        vec2 to = i == 0 ? vec2(1, 0) : i == 1 ? vec2(0, 1) : i == 2 ? vec2(0.7, 0.7) : vec2(0.7, -0.7);
+        float a = metres(at + to * wide), b = metres(at - to * wide);
+        // A flat floor that runs away has the same step to both sides, and gets no line.
+        float bend = abs(1.0 / a + 1.0 / b - 2.0 / here) * here;
+        float turn = 1.0 - min(dot(way, facing(at + to * wide)), dot(way, facing(at - to * wide)));
+        most = max(most, max(smoothstep(0.03, 0.09, bend), here < 1e5 ? smoothstep(0.25, 0.6, turn) : 0.0));
+    }
+    return most * (1.0 - smoothstep(value(4) * 0.6, value(4), min(here, min(metres(at + vec2(wide.x, 0)), metres(at + vec2(0, wide.y))))));
+}
+
+float stroke(vec2 pixel, float gap, float dark) {
+    float place = abs(fract((pixel.x + pixel.y) / gap) - 0.5) * 2.0;
+    return smoothstep(1.0 - dark, 1.0 - dark + 2.0 / gap, place);
+}
+
+vec3 paint(vec2 at) {
+    float grain = size.y / 720.0;
+    vec3 colour = picture(at);
+    float light = max(bright(colour), 0.001);
+    float level = (floor(light * value(1)) + smoothstep(0.35, 0.65, fract(light * value(1)))) / value(1);
+    vec3 flat_ = clamp(colour * mix(1.0, level / light, 0.75), 0.0, 1.0);
+    vec3 ink = vec3(value(5), value(6), value(7));
+    vec2 pixel = at * size / grain;
+    float dark = metres(at) < 1e5 ? clamp(0.6 - light * 1.35, 0.0, 0.5) : 0.0;
+    float lines = stroke(pixel, value(3), dark);
+    if (light < 0.22) lines = max(lines, stroke(vec2(pixel.x, -pixel.y), value(3), dark * 0.8));
+    flat_ = mix(flat_, ink, lines * value(2) * step(0.02, dark));
+    return mix(flat_, ink, edge(at, value(0) * grain / size));
+}"#
+
+impl bloodbit.Part for Ink {
+    fn about() -> bloodbit.About { bloodbit.About { name: "ink", fits: "0.1", asks: "now" } }
+
+    fn start(mut me: Ink, mut app: bloodbit.App) {
+        me.place = app.scene.filters.len()
+        app.scene.filters.push(.{ shader: LOOK })
+        me.give(mut app.scene)
+    }
+
+    fn after(mut me: Ink, mut app: bloodbit.App) { me.give(mut app.scene) }
+
+    fn answer(mut me: Ink, mut app: bloodbit.App, words: [str]) -> Option<str> { if words.len() == 1 && words[0] == "now" { .Some("$me") } else { .None } }
+}
+
+fn Ink.give(me: Ink, mut scene: bloodbit.Scene) {
+    if me.place >= scene.filters.len() { return }
+    let ink = geo.hex(me.colour)
+    scene.filters[me.place].on = me.on
+    scene.filters[me.place].values = [me.line, me.steps, me.strokes, me.gap, me.far, ink.r, ink.g, ink.b]
+}
