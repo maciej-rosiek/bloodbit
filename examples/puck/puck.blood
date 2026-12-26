@@ -1,0 +1,126 @@
+/// Air hockey for two over a network. The arrow keys or the stick move the bat, and the first with seven goals wins. Alone you play against the computer: open this page in a second window beside the first one,
+/// and the two play against each other.
+/// Shows: Playing together. The computers send only what the players press. When a message comes late, the last turns are played again, so nobody waits for the network.
+namespace puck
+
+const LONG: f32 = 8.0
+const WIDE: f32 = 4.4
+const GATE: f32 = 1.5
+const BAT: f32 = 0.7
+const DISC: f32 = 0.4
+const TURN: f32 = 1.0 / 60.0
+const GOALS: u32 = 7
+
+/// All of the game that both computers must agree on. The first player has the near half, where `y` is less than 0.
+@derive(std.Show) struct Table { bats: Vec<geo.Vec2>, moves: Vec<geo.Vec2>, disc: geo.Vec2 = geo.Vec2 {}, speed: geo.Vec2 = geo.Vec2 {}, goals: Vec<u32>, rests: u32 = 60, hits: u32 = 0 }
+
+fn table() -> Table { Table { bats: [geo.vec2(0.0, -6.0), geo.vec2(0.0, 6.0)], moves: [geo.Vec2 {}, geo.Vec2 {}], goals: [0, 0] } }
+
+impl peers.Rules for Table {
+    fn step(mut me: Table, hands: [peers.Hand]) {
+        for i in 0..2u64 {
+            let side: f32 = if i == 0 { -1.0 } else { 1.0 }
+            // Each player sees their own half below, so for the second one the table is turned round.
+            let old = me.bats[i]
+            me.moves[i] = geo.vec2(geo.mix(me.moves[i].x, -side * hands[i].way().x * 13.0, 0.25), geo.mix(me.moves[i].y, -side * hands[i].way().y * 13.0, 0.25))
+            let next = old.add(me.moves[i].scale(TURN))
+            let deep = bloodbit.clamp(next.y * side, BAT, LONG - BAT)
+            me.bats[i] = geo.vec2(bloodbit.clamp(next.x, BAT - WIDE, WIDE - BAT), deep * side)
+            me.moves[i] = me.bats[i].sub(old).scale(1.0 / TURN)
+        }
+        if me.rests > 0 { me.rests -= 1; if me.rests == 0 && me.goals.contains(GOALS) { me.goals = [0, 0] }; return }
+        me.disc = me.disc.add(me.speed.scale(TURN))
+        me.speed = me.speed.scale(0.997)
+        if std.f32.abs(me.disc.x) > WIDE - DISC { me.disc.x = bloodbit.clamp(me.disc.x, DISC - WIDE, WIDE - DISC); me.speed.x = -me.speed.x; me.hits += 1 }
+        if std.f32.abs(me.disc.y) > LONG - DISC && std.f32.abs(me.disc.x) > GATE - DISC { me.disc.y = bloodbit.clamp(me.disc.y, DISC - LONG, LONG - DISC); me.speed.y = -me.speed.y; me.hits += 1 }
+        for i in 0..2u64 {
+            let gap = me.disc.sub(me.bats[i])
+            if gap.length() >= BAT + DISC { continue }
+            let way = if gap.length() > 0.001 { gap.normalized() } else { geo.vec2(0.0, if i == 0 { 1.0 } else { -1.0 }) }
+            me.disc = me.bats[i].add(way.scale(BAT + DISC))
+            let into = me.speed.sub(me.moves[i]).dot(way)
+            if into < 0.0 { me.speed = me.speed.sub(way.scale(into * 1.9)); me.hits += 1 }
+            if me.speed.length() > 22.0 { me.speed = me.speed.normalized().scale(22.0) }
+        }
+        if std.f32.abs(me.disc.y) > LONG + DISC {
+            let scored: u64 = if me.disc.y > 0.0 { 0 } else { 1 }
+            me.goals[scored] += 1
+            me.disc = geo.vec2(0.0, if scored == 0 { 2.0 } else { -2.0 })
+            me.speed = geo.Vec2 {}
+            me.rests = if me.goals[scored] == GOALS { 240 } else { 60 }
+        }
+    }
+
+    /// Stays before its gate, and goes for the disc when that is near.
+    fn think(me: Table, seat: u64) -> peers.Hand {
+        let side: f32 = if seat == 0 { -1.0 } else { 1.0 }
+        let near = me.disc.y * side > 0.3 && me.disc.y * side < me.bats[seat].y * side
+        let goal = if near { me.disc } else { geo.vec2(me.disc.x * 0.5, side * (LONG - 1.6)) }
+        let way = goal.sub(me.bats[seat]).scale(0.55)
+        peers.aimed(geo.vec2(-side * way.x, -side * way.y))
+    }
+}
+
+struct Puck { match_: peers.Match<Table>, bats: Vec<bloodbit.Node>, disc: bloodbit.Node, eye: bloodbit.Node, score: bloodbit.Control, news: bloodbit.Control, seat: u64 = 9, hits: u32 = 0, clack: bloodbit.Sound }
+
+fn on_table(at: geo.Vec2, height: f32) -> geo.Vec3 { bloodbit.vec3(at.x, height, -at.y) }
+
+fn clack() -> Vec<f32> { [bloodbit.sin(i.to_f32() * 0.21) * std.f32.exp(i.to_f32() / -500.0) * 0.5 for i in 0..4000] }
+
+impl bloodbit.Game for Puck {
+    fn window() -> bloodbit.Window { bloodbit.Window { title: "Puck", width: 1280, height: 720 } }
+
+    fn start(mut app: bloodbit.App) -> Puck {
+        app.scene.background = 0x12151c
+        app.scene.sky = .Some(.{ ground: 0x2a3040, energy: 0.6 })
+        app.scene.sun(at: .{ x: 5.0, y: 12.0, z: 3.0 }, energy: 1.5, reach: 30.0)
+        app.scene.box(WIDE * 2.0, 0.4, LONG * 2.0, at: .{ y: -0.2 }, colour: 0xe9eef5, roughness: 0.25)
+        app.scene.box(WIDE * 2.0, 0.02, 0.1, colour: 0xd6455d)
+        app.scene.torus(1.5, 0.04, colour: 0xd6455d)
+        for side in [-1.0f32, 1.0] {
+            app.scene.box(0.4, 0.7, LONG * 2.0 + 0.8, at: .{ x: side * (WIDE + 0.2) }, colour: 0x39435a)
+            for part in [-1.0f32, 1.0] { app.scene.box(WIDE - GATE, 0.7, 0.4, at: .{ x: part * (WIDE + GATE) * 0.5, z: side * (LONG + 0.2) }, colour: 0x39435a) }
+            app.scene.box(GATE * 2.0, 0.02, 0.4, at: .{ y: -0.05, z: side * (LONG + 0.2) }, colour: if side > 0.0 { 0x2f7de1 } else { 0xf08c2e })
+        }
+        let bats: Vec<bloodbit.Node> = []
+        for colour in [0x2f7de1u32, 0xf08c2e] {
+            let bat = app.scene.cylinder(BAT, 0.3, colour: colour, roughness: 0.3)
+            app.scene.sphere(0.32, at: .{ y: 0.35 }, parent: bat, colour: colour, roughness: 0.3)
+            bats.push(bat)
+        }
+        let disc = app.scene.cylinder(DISC, 0.16, colour: 0x20242e, roughness: 0.3)
+        let eye = app.scene.camera(fit: 1.0, at: .{ y: 19.0, z: 13.0 }, to: .{ z: 1.0 }, angle: 46.0)
+        app.hints(true, way: "Move")
+        app.pause_menu()
+        let panel = app.menu.panel(.TopLeft)
+        Puck { match_: peers.begin(table()), bats, disc, eye, score: app.menu.label(panel, ""), news: app.menu.label(panel, ""), clack: app.sounds.make(clack()) }
+    }
+
+    fn turn(mut me: Puck, mut app: bloodbit.App) {
+        me.match_.play(mut app, peers.hand(app, []))
+        let now = me.match_.now
+        for i in 0..2u64 { app.scene.move_to(me.bats[i], on_table(now.bats[i], 0.15)) }
+        app.scene.move_to(me.disc, on_table(now.disc, 0.08))
+        if now.hits > me.hits { app.play(me.clack, bloodbit.Playback { from: me.disc, near: 30.0 }) }
+        me.hits = now.hits
+        if me.seat != me.match_.seat {
+            me.seat = me.match_.seat
+            let near: f32 = if me.seat == 0 { 1.0 } else { -1.0 }
+            app.scene.move_to(me.eye, bloodbit.vec3(0.0, 19.0, 13.0 * near))
+            app.scene.look_at(me.eye, bloodbit.vec3(0.0, 0.0, 1.0 * near))
+        }
+        let (mine, theirs) = (now.goals[me.seat], now.goals[1 - me.seat])
+        app.menu.say(me.score, "$mine : $theirs")
+        app.menu.say(me.news, if me.match_.apart is .Some(turn) { "The two games differ since turn $turn" } else if me.match_.waits { "Waiting for the other player" }
+            else if mine == GOALS { "You win" } else if theirs == GOALS { "The other one wins" } else if me.match_.alone { "Against the computer" } else { "Against another player" })
+    }
+
+    fn promises(me: Puck, app: bloodbit.App, mut told: bloodbit.Promises) {
+        let now = me.match_.now
+        told.between("the disc stays on the table", std.f32.abs(now.disc.x), 0.0, WIDE)
+        told.between("the first bat stays in its half", now.bats[0].y, BAT - LONG, -BAT)
+        told.goal(now.goals[0] == GOALS, (GOALS - now.goals[0]).to_f32())
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Puck>() } }

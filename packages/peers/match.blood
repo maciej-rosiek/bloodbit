@@ -1,0 +1,219 @@
+/// The same game on several computers.
+namespace peers
+
+/// All rules of a game that is played together, apart from what is drawn. The same hands must give the same state, so a rule asks no clock, no `app`
+/// and no chance but one that lies in the state.
+pub trait Rules {
+    /// One turn of 1/60 s. `hands` has one for each seat.
+    fn step(mut me: Self, hands: [Hand])
+    /// What the computer does at a seat where nobody sits.
+    fn think(me: Self, seat: u64) -> Hand { Hand {} }
+}
+
+/// How many turns pass before a hand counts. Within this time a message is not late.
+const DELAY: u64 = 2
+/// A computer waits when it is so many turns beyond what it knows of the others.
+const MOST_GUESSED: u64 = 30
+/// Each so many turns the computers compare their states.
+const EACH_SUM: u64 = 60
+const MOST_SUMS: u64 = 16
+const MOST_SEATS: u64 = 8
+/// Between two turns that a computer gives away because the others are behind.
+const PACE: u64 = 4
+const MOST_LEAD: f32 = 2.0
+const HEAD: str = "peers"
+
+/// The hands of a seat from the turn `from_` on.
+struct Seat { from_: u64 = 0, hands: Vec<Hand> = [], last: Hand = Hand {}
+    /// Which of my hands the player there has, how far that computer is, and how far it is before mine as it sees it.
+    has: u64 = 0, turn: u64 = 0, ahead: i64 = 0 }
+
+fn Seat.end(seat: Seat) -> u64 { seat.from_ + seat.hands.len() }
+
+/// The hand in this turn. When it is not here yet, the player surely does what they did before.
+fn Seat.at(seat: Seat, turn: u64) -> Hand { if turn >= seat.from_ && turn < seat.end() { seat.hands[turn - seat.from_] } else { seat.last } }
+
+fn Seat.take(mut seat: Seat, hand: Hand) { seat.hands.push(hand); seat.last = hand }
+
+fn Seat.forget(mut seat: Seat, before: u64) { while seat.from_ < before && seat.hands.len() > 0 { let _ = seat.hands.remove(0) ?? break; seat.from_ += 1 } }
+
+/// A game that several computers play. `now` is what the player sees: its last turns can be a guess, until the hands of the others are here.
+pub struct Match<R> {
+    pub now: R
+    first: R
+    /// The state after the turns whose hands are all known.
+    sure: R
+    sure_turn: u64 = 0
+    pub turn: u64 = 0
+    /// The seat of this computer.
+    pub seat: u64 = 0
+    /// No other computer is here, so `think` plays the other seats.
+    pub alone: bool = true
+    /// The others are late, and the game stands still until they are heard.
+    pub waits: bool = false
+    /// The first turn in which the computers did not have the same state: a fault in the rules.
+    pub apart: Option<u64> = Option.None
+    /// How many turns were played again.
+    pub again: u64 = 0
+    beat: bloodbit.Steady = bloodbit.Steady {}
+    seats: Vec<Seat> = []
+    /// The hands of the turns after `sure_turn`, as they were played.
+    used: Vec<Vec<Hand>> = []
+    sums: Vec<(u64, u64)> = []
+    /// How much larger this computer sees its lead than the others do, over some turns.
+    lead: f32 = 0.0
+    gave: u64 = 0
+}
+
+/// A match for so many seats that begins with this state. Until the program outside gives a seat, the computer plays the others.
+pub fn begin<R: Rules + std.Clone + std.Show>(first: R, seats: u64 = 2) -> Match<R> {
+    let made: Vec<Seat> = [Seat {} for _ in 0..std.num.max(seats, 1)]
+    Match { now: first.clone(), sure: first.clone(), first: first.clone(), seats: move made }
+}
+
+/// Begins again from the first state, at this seat.
+fn Match.sit<R: Rules + std.Clone + std.Show>(mut me: Match<R>, seat: u64, count: u64, alone: bool) {
+    let hands: Vec<Hand> = if alone { [] } else { [Hand {} for _ in 0..DELAY] }
+    me.now = me.first.clone()
+    me.sure = me.first.clone()
+    me.sure_turn = 0
+    me.turn = 0
+    me.seat = seat
+    me.alone = alone
+    me.waits = false
+    me.apart = .None
+    me.seats = [Seat { hands: hands.clone(), has: DELAY } for _ in 0..count]
+    me.used.clear()
+    me.sums.clear()
+    me.lead = 0.0
+    me.gave = 0
+}
+
+/// Hears the others, plays as many turns of 1/60 s as the clock wants, and tells the others what this player does. Call it once in each `turn` of the game, and draw `now`.
+pub fn Match.play<R: Rules + std.Clone + std.Show>(mut me: Match<R>, mut app: bloodbit.App, hand: Hand) {
+    for line in app.messages() { me.hear(line) }
+    for _ in 0..me.beat.steps(app.seconds) { me.step(hand) }
+    if !me.alone { app.post(me.tell()) }
+}
+
+/// One turn without an `app`, for tests.
+pub fn Match.step<R: Rules + std.Clone + std.Show>(mut me: Match<R>, hand: Hand) {
+    if me.alone {
+        let hands: Vec<Hand> = []
+        for seat in 0..me.seats.len() { hands.push(if seat == me.seat { hand } else { Rules.think<R>(me.now, seat) }) }
+        Rules.step<R>(mut me.now, hands)
+        me.turn += 1
+        return
+    }
+    me.settle()
+    me.waits = me.turn >= me.sure_turn + MOST_GUESSED
+    if me.waits || me.gives_way() { return }
+    me.seats[me.seat].take(hand)
+    me.guess()
+    me.turn += 1
+}
+
+/// Plays the next turn with what is known of the hands.
+fn Match.guess<R: Rules + std.Clone + std.Show>(mut me: Match<R>) {
+    let turn = me.sure_turn + me.used.len()
+    let hands: Vec<Hand> = [seat.at(turn) for seat in me.seats]
+    Rules.step<R>(mut me.now, hands)
+    me.used.push(move hands)
+}
+
+/// Brings the sure state as far as all hands are known. When a guess was wrong, the turns after it are played again.
+fn Match.settle<R: Rules + std.Clone + std.Show>(mut me: Match<R>) {
+    let known = me.turn
+    for seat in me.seats { known = std.num.min(known, seat.end()) }
+    let wrong = false
+    let count = known - me.sure_turn
+    for i in 0..count {
+        let hands: Vec<Hand> = [seat.at(me.sure_turn) for seat in me.seats]
+        for k in 0..hands.len() { if hands[k] != me.used[i][k] { wrong = true } }
+        Rules.step<R>(mut me.sure, hands)
+        me.sure_turn += 1
+        if me.sure_turn % EACH_SUM == 0 {
+            me.sums.push((me.sure_turn, sum_of("${me.sure}")))
+            if me.sums.len() > MOST_SUMS { let _ = me.sums.remove(0) ?? (0, 0) }
+        }
+    }
+    me.used = me.used[count..me.used.len()].to_vec()
+    // A guess that comes later can also be wrong now, because it follows the last hand that is known.
+    for i in 0..me.used.len() { for k in 0..me.seats.len() { if me.used[i][k] != me.seats[k].at(me.sure_turn + i) { wrong = true } } }
+    if wrong {
+        let turns = me.used.len()
+        me.used.clear()
+        me.now = me.sure.clone()
+        for _ in 0..turns { me.guess() }
+        me.again += turns
+    }
+    let needed = me.sure_turn
+    for i in 0..me.seats.len() { if i != me.seat { needed = std.num.min(needed, me.seats[i].has) } }
+    me.seats[me.seat].forget(needed)
+    for i in 0..me.seats.len() { if i != me.seat { me.seats[i].forget(me.sure_turn) } }
+}
+
+/// How far this computer is before the slowest other one, as it sees it.
+fn Match.ahead<R>(me: Match<R>) -> i64 {
+    let most: i64 = -1000
+    for i in 0..me.seats.len() { if i != me.seat { most = std.num.max(most, me.turn.to_i64() - me.seats[i].turn.to_i64()) } }
+    most
+}
+
+/// Messages take the same time both ways, so who sees a larger lead than the others do is too fast.
+fn Match.gives_way<R>(mut me: Match<R>) -> bool {
+    let theirs: i64 = 1000
+    for i in 0..me.seats.len() { if i != me.seat { theirs = std.num.min(theirs, me.seats[i].ahead) } }
+    me.lead += (std.num.min(me.ahead() - theirs, MOST_GUESSED.to_i64()).to_f32() - me.lead) * 0.1
+    if me.gave > 0 { me.gave -= 1; return false }
+    if me.lead < MOST_LEAD { return false }
+    me.gave = PACE
+    true
+}
+
+/// The line for the others: my hands that somebody does not have yet, so that a lost message is no harm.
+pub fn Match.tell<R>(me: Match<R>) -> str {
+    let mine = me.seats[me.seat]
+    let has = std.text.join([(if i == me.seat { "0" } else { "${me.seats[i].end()}" }) for i in 0..me.seats.len()], ",")
+    let (turn, sum) = if me.sums.len() > 0 { me.sums[me.sums.len() - 1] } else { (0u64, 0u64) }
+    "$HEAD ${me.seat} ${me.turn} ${me.ahead()} $has $turn,$sum ${mine.from_} ${std.text.join([one.written() for one in mine.hands], " ")}".trim()
+}
+
+/// Takes a line of another computer, or of the program outside: `peers seat 0 of 2` and `peers alone`. Everything else is not for the match.
+pub fn Match.hear<R: Rules + std.Clone + std.Show>(mut me: Match<R>, line: str) {
+    let words = std.text.split_whitespace(line)
+    if words.len() < 2 || words[0] != HEAD { return }
+    if words[1] == "alone" { let count = me.seats.len(); me.sit(0, count, true); return }
+    if words[1] == "seat" {
+        if words.len() != 5 { return }
+        let (seat, count) = (std.num.parse_u64(words[2]) ?? return, std.num.parse_u64(words[4]) ?? return)
+        if count >= 2 && count <= MOST_SEATS && seat < count { me.sit(seat, count, false) }
+        return
+    }
+    if words.len() < 7 || me.alone { return }
+    let seat = std.num.parse_u64(words[1]) ?? return
+    let turn = std.num.parse_u64(words[2]) ?? return
+    let ahead = std.num.parse_i64(words[3]) ?? return
+    let has = words[4].split(",")
+    let sum = words[5].split(",")
+    let from_ = std.num.parse_u64(words[6]) ?? return
+    if seat >= me.seats.len() || seat == me.seat || has.len() != me.seats.len() || sum.len() != 2 { return }
+    let hands: Vec<Hand> = []
+    for i in 7..words.len() { hands.push(hand_in(words[i]) ?? return) }
+    let known = me.seats[seat].end()
+    // A line with a gap before it, or with more than anybody can know, is wrong.
+    if from_ > known || from_ + hands.len() > me.turn + 4 * MOST_GUESSED { return }
+    for i in 0..hands.len() { if from_ + i >= known { me.seats[seat].take(hands[i]) } }
+    let mine = std.num.parse_u64(has[me.seat]) ?? return
+    if mine <= me.seats[me.seat].end() { me.seats[seat].has = std.num.max(me.seats[seat].has, mine) }
+    if turn >= me.seats[seat].turn { me.seats[seat].turn = turn; me.seats[seat].ahead = ahead }
+    let (when, number) = (std.num.parse_u64(sum[0]) ?? return, std.num.parse_u64(sum[1]) ?? return)
+    for (one, own) in me.sums { if one == when && own != number && me.apart is .None { me.apart = .Some(when) } }
+}
+
+@overflow(wrap)
+fn sum_of(text: str) -> u64 {
+    let sum: u64 = 14695981039346656037
+    for letter in std.bytes.of_str(text) { sum = (sum ^ letter.to_u64()) * 1099511628211 }
+    sum
+}

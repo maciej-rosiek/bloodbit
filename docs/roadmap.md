@@ -110,6 +110,7 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Rules that must hold after each turn, said once by the game; the command stops in the turn that breaks one, with the values. A finished game contains none of it | (none) | `fn promises`, `tools/bit`, `bloodbit.trial`, `examples/coins` |
 | Bots that play hundreds of sessions on all threads: crashes, turns that never end, broken rules, whether the game can be won and after how long; each finding as a tape | (none) | `tools/bit GAME bots`, `examples/coins` |
 | Soft noise on a plane and in space, with a seed and layers, the same numbers on all systems | `SimplexNoise`, `ImprovedNoise` | `geo.Noise`, `geo.chance_at`, `examples/tarn`, `examples/underbough` |
+| Two to eight computers in one game that send only what the players press: turns are played again when a message comes late, lost messages do no harm, and the states are compared | (none) | `peers` with [puck](../examples/puck/puck.blood), `tools/bit state`, [docs/peers.md](peers.md) |
 | A program or a page round the game that says what happens in it and hears what the player does: lines of text in and out, on the tape like keys | (none) | `app.messages`, `app.post`, `BLOODBIT_MESSAGES`, `examples/errands`, [docs/messages.md](messages.md) |
 | Levels that give back all that they made, timers, signals between things that do not know each other, slow motion for all or for some | (own code) | `app.go_to`, `app.timer`, `app.send`, `app.speed`, `scene.pace`, `examples/gates` |
 | Words in many languages from a file, with the forms of words for numbers; a change while the game runs; larger words, subtitles with an arrow to the side of the sound, buttons of the gamepad in the settings; a check for missing words, words that do not fit, pale words and colours that some eyes cannot tell apart; a screen reader in the browser | (own code) | `app.languages`, `app.tell`, `app.subtitle`, `tools/bit GAME check words colours`, `examples/coins`, [people.md](people.md) |
@@ -368,14 +369,12 @@ second way exists only for the sky, one place with `scene.surroundings`, and dar
 13. **Matter that moves** ([#42](https://github.com/maciej-rosiek/bloodbit/issues/42)): water that flows, cloth, soft bodies, smoke that goes round things, and things that break anywhere, not only voxels.
     - First: "More weight" from the list above, and compute shaders. What counts for the rules of a game must stay the same on all systems, so it stays on the processor.
     - Small step: a flag in the wind.
-14. **Play together over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible. A program outside can already hold the connection and hand each game its lines ([messages.md](messages.md)).
-    The same input gives the same state on Linux, Windows, macOS and in a browser: the CI compares `coins` and `tower` after 10,000 turns (`tools/bit state`). Next: two players who send only their input, and turns that are played again when a message comes late.
-    - Gives: two ways, because no single one fits all games. *Same input*: players send only their input, and the engine plays the last turns again when a
-      message comes late (fights, sport, small groups). *A server decides*: it holds the state and sends each player what they may see (many players, secrets, worlds that stay).
-    - First: the same state on all systems for the first way; a game that runs without a window as a server for the second.
+14. **A server for a game over a network.** ([#43](https://github.com/maciej-rosiek/bloodbit/issues/43)) Built late, but nothing before it may make it impossible.
+    The first way is there: players who send only their input, see [peers.md](peers.md). The CI compares the state of three games after 10,000 turns on all systems.
+    - Gives: the server holds the state and sends each player what they may see (many players, secrets, worlds that stay).
+    - First: a game that runs without a window as a server, and the difference between two states in few bytes.
     - Platforms: all; a browser cannot open plain UDP, so it needs WebRTC or WebTransport. Nobody tried either here.
-    - Small step: the CI compares the state of `coins` and `tower` after 10,000 turns on Linux, Windows, macOS and the web. Then two players in one example,
-      tested on one computer with late and lost messages.
+    - Small step: `puck` with a server that has the only true state, tested on one computer with late and lost messages.
     - Until then a game can use the `http` package of Blood, for example for a list of best scores.
 
 ### Beyond

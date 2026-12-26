@@ -114,6 +114,7 @@ plays it, repairs the game, and proves the repair with all tapes of all players.
 When the same input gives the same state on all systems, players exchange only their input, and the engine plays the last turns again when a message comes late (rollback).
 Games need no code for it, and bots can test it with lost and late messages. [Photon Quantum](https://blog.photonengine.com/the-evolution-of-deterministic-multiplayer-photon-quantum-now-a-unity-verified-solution/) sells this for Unity.
 
+- Done for the rules of a game that stand in one struct: [peers.md](peers.md). The scene needs no copy that way.
 - Decided: networking is a large goal in [roadmap.md](roadmap.md). This way fits small groups. Many players, secrets and worlds that stay need a server that decides, so both ways are there.
 - The first step is done: the CI compares the state of two games after 10,000 turns between Linux, Windows, macOS and the web (`tools/bit state`). `exp`, `pow` and `atan2` of the systems can still differ.
   [Box3D](https://box2d.org/posts/2026/06/announcing-box3d/) reaches the same result on all platforms with normal numbers, renew with fixed-point numbers.

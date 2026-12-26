@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [build tools and maps of values](plans.md), [people with a day, needs and a memory](folk.md), [roads, rails and pipes](roads.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md), [a program or a page round the game](messages.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [playing together](peers.md), [a world that remembers](records.md), [orders and a simulation beside the picture](orders.md), [build tools and maps of values](plans.md), [people with a day, needs and a memory](folk.md), [roads, rails and pipes](roads.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md), [a program or a page round the game](messages.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).
@@ -239,7 +239,7 @@ fn promises(me: Coins, app: bloodbit.App, mut told: bloodbit.Promises) {
 
 **The same state everywhere.** `app.scene.state()` is a number for where all nodes are, how they are turned, and their colours: two computers that play the same game compare it. Cameras are
 not in it, because they follow the shape of the window; `state(true)` has them. `tools/bit state coins` plays the built game for 10,000 turns, with keys of its actions by chance, and says where
-the state on the page `dist/coins-web` first differs. The CI does it with `coins` and `tower` on Linux, Windows, macOS and in a browser. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
+the state on the page `dist/coins-web` first differs. The CI does it with `coins`, `tower` and `puck` on Linux, Windows, macOS and in a browser. Use `bloodbit.sin` and `cos`, not those of `std`: these can differ in the last bit.
 
 **Bots** play many short sessions on all threads, without a window: `tools/bit coins bots 1000 for 60`. A game needs no code for them. They use its actions, the arrow keys, some
 common keys and the mouse.

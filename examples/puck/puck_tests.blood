@@ -1,0 +1,36 @@
+namespace puck
+
+test "two games over a slow network stay the same and hear each other" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let (one, other) = (bloodbit.trial<Puck>(), bloodbit.trial<Puck>())
+        let to_one: Vec<str> = []
+        let to_other: Vec<str> = []
+        one.turn([.Message("peers seat 0 of 2")])
+        other.turn([.Message("peers seat 1 of 2")])
+        for turn in 0..1200u64 {
+            // Lines stay on the way for 8 turns, and each fifth one is lost.
+            let near: Vec<window.Event> = if turn == 100 { [.Key { key: bloodbit.Key.Up.number(), pressed: true, echo: false, held: window.Held {} }] } else { [] }
+            let far = near.clone()
+            if to_one.len() > 8 { near.push(.Message(to_one.remove(0) ?? "")) }
+            if to_other.len() > 8 { far.push(.Message(to_other.remove(0) ?? "")) }
+            one.turn(near)
+            other.turn(far)
+            for line in one.app.posted() { to_other.push(if turn % 5 == 0 { "" } else { line.clone() }) }
+            for line in other.app.posted() { to_one.push(if turn % 5 == 2 { "" } else { line.clone() }) }
+        }
+        assert one.game.match_.apart is .None && other.game.match_.apart is .None
+        assert !one.game.match_.alone && one.game.match_.turn > 1100 && other.game.match_.turn > 1100
+        assert one.game.match_.again > 0
+        assert one.game.match_.now.bats[0].y > -1.0 && other.game.match_.now.bats[0].y > -1.0
+    }
+}
+
+test "the computer plays when nobody else is here" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Puck>()
+        trial.hold(.Up, 1.5)
+        trial.wait(20.0)
+        assert trial.game.match_.alone && trial.game.match_.now.hits > 2
+        assert trial.app.posted().is_empty()
+    }
+}
