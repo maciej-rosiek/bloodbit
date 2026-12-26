@@ -1,0 +1,21 @@
+namespace bit
+
+test "a pack holds each file whole, and gunzip reads it" {
+    let files: Vec<(str, Vec<u8>)> = [("a/\"b\".txt", std.bytes.of_str("one")), ("empty", []), ("c", [(i % 251).to_u8() for i in 0u64..100000])]
+    let plain = joined(files)
+    let names = "[[\"a/\\\"b\\\".txt\",3],[\"empty\",0],[\"c\",100000]]"
+    assert std.bytes.load_u32_le(plain, 0).to_u64() == names.len() && plain[4..4 + names.len()] == std.bytes.of_str(names)
+    assert plain.len() == 4 + names.len() + 100003
+    let back = try { std.compress.gzip.decompress(gzipped(plain), 1000000)? } catch { _ => [] }
+    assert back == plain && gzipped(plain).len() < 5000
+}
+
+test "a page names its packs, takes the head of the game, and waits with a warning" {
+    let plain = "<title>bloodbit</title>\n<style></style>\n<script id=\"files\" type=\"application/json\"></script>\n"
+    let (code, own) = (Pack { path: "code-1.pack", size: 5 }, [Pack { path: "own-2.pack", size: 7 }])
+    let files = "<script id=\"files\" type=\"application/json\">{\"code\":{\"path\":\"code-1.pack\",\"size\":5},\"packs\":[{\"path\":\"own-2.pack\",\"size\":7}],\"variables\":{\"A\":\"1\"}}</script>\n"
+    let early = "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"code-1.pack\">\n<link rel=\"preload\" as=\"fetch\" crossorigin href=\"own-2.pack\">\n"
+    assert page_of(plain, "", code, own, ["A=1"]) == "<title>bloodbit</title>\n<style></style>\n$early$files"
+    let head = "<title>$$&</title><meta name=\"bloodbit-warning\">\n"
+    assert page_of(plain, head, code, own, ["A=1"]) == "<style></style>\n$head$files"
+}

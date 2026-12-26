@@ -1,4 +1,4 @@
-// Asks a game for the texts of its shaders and compiles them for browsers: glslang to SPIR-V, naga to WGSL. All games share what is ready in .cache. tools/page.mjs calls it.
+// Asks a game for the texts of its shaders and compiles them for browsers: glslang to SPIR-V, naga to WGSL. All games share what is ready in .cache. tools/web.sh calls it: `node tools/shaders.mjs dist/cube-web`.
 import { execFile } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -51,13 +51,12 @@ async function compile([name, { kind, text }]) {
     await Promise.all([rm(`${own}.${kind}`), rm(`${own}.spv`)]);
 }
 
-export async function makeShaders(folder) {
-    const texts = await textsOf(folder);
-    if (!texts.length) throw new Error("the game gave no shaders");
-    await mkdir(CACHE, { recursive: true });
-    await mkdir(join(folder, "shaders"), { recursive: true });
-    const waiting = [...texts];
-    await Promise.all(Array.from({ length: availableParallelism() }, async () => { while (waiting.length) await compile(waiting.pop()); }));
-    await Promise.all(texts.map(([name]) => copyFile(`${CACHE}/${name}.wgsl`, join(folder, "shaders", `${name}.wgsl`))));
-    return texts.length;
-}
+const [folder] = process.argv.slice(2);
+const texts = await textsOf(folder);
+if (!texts.length) throw new Error("the game gave no shaders");
+await mkdir(CACHE, { recursive: true });
+await mkdir(join(folder, "shaders"), { recursive: true });
+const waiting = [...texts];
+await Promise.all(Array.from({ length: availableParallelism() }, async () => { while (waiting.length) await compile(waiting.pop()); }));
+await Promise.all(texts.map(([name]) => copyFile(`${CACHE}/${name}.wgsl`, join(folder, "shaders", `${name}.wgsl`))));
+console.log(`${texts.length} shaders`);

@@ -1,0 +1,80 @@
+/// `tools/bit page FOLDER [NAME=VALUE...]`: puts the files of a game for browsers into compressed packs with a hash in their names, and writes the page that loads them.
+/// tools/web.sh calls it. The game gets each NAME when the address of the page does not have it.
+namespace bit
+
+/// The packs, and the folders in each of them.
+const PACKS: [(str, [str; 2]); 3] = [("engine", ["engine", ""]), ("shaders", ["shaders", ""]), ("own", ["examples", "assets"])]
+
+@derive(std.Json) struct Pack { path: str, size: u64 }
+
+fn in_json(text: str) -> str { std.json.encode(text.clone()) }
+
+/// The file that `gunzip` reads.
+fn gzipped(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = [0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 2, 255]
+    out.append_move(std.compress.deflate.deflate_level(bytes, 9))
+    out.push_u32_le(std.hash.crc32(bytes))
+    out.push_u32_le((bytes.len() & 0xffffffff).to_u32())
+    out
+}
+
+/// The files one after the other. Before them stands the list with their names and lengths, and before that the length of the list.
+fn joined(files: [(str, Vec<u8>)]) -> Vec<u8> {
+    let list = std.text.join([("[${in_json(one.0)},${one.1.len()}]") for one in files], ",")
+    let out: Vec<u8> = []
+    out.push_u32_le((list.len() + 2).to_u32())
+    out.append_cloned(std.bytes.of_str("[$list]"))
+    for one in files { out.append_cloned(one.1) }
+    out
+}
+
+fn keep_pack(folder: str, name: str, bytes: [u8]) -> Pack needs { std.sys.Fs } fails { std.sys.IoError } {
+    let packed = gzipped(bytes)
+    let path = "$name-${std.enc.hex_32(std.crypto.sha256(packed))[0..16]}.pack"
+    std.sys.Fs.write("$folder/$path", packed)?
+    Pack { path, size: packed.len() }
+}
+
+fn files_below(folder: str, part: str, mut into: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_folder("$folder/$part") { return }
+    for name in names_in("$folder/$part", "")? { if is_folder("$folder/$part/$name") { files_below(folder, "$part/$name", mut into)? } else { into.push("$part/$name") } }
+}
+
+fn page_of(plain: str, head: str, code: Pack, packs: [Pack], variables: [str]) -> str {
+    let page = if head == "" { plain.clone() } else { replaced_once(replaced_once(plain, "<title>bloodbit</title>\n", ""), "</style>\n", "</style>\n$head") }
+    let early = ""
+    if !head.contains("name=\"bloodbit-warning\"") {
+        early = "<link rel=\"preload\" as=\"fetch\" crossorigin href=\"${code.path}\">\n"
+        for pack in packs { early.push("<link rel=\"preload\" as=\"fetch\" crossorigin href=\"${pack.path}\">\n") }
+    }
+    let given = [{ let at = one.find("=") ?? one.len(); "${in_json(one[0..at])}:${in_json(one[std.num.min(at + 1, one.len())..one.len()])}" } for one in variables]
+    let files = "{\"code\":${std.json.encode(code)},\"packs\":[${std.text.join([std.json.encode(pack) for pack in packs], ",")}],\"variables\":{${std.text.join(given, ",")}}}"
+    replaced_once(page, "<script id=\"files\" type=\"application/json\"></script>", "$early<script id=\"files\" type=\"application/json\">$files</script>")
+}
+
+fn page(words: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Trouble, std.sys.IoError } {
+    if words.len() == 0 { fail Trouble { message: "tools/bit page FOLDER [NAME=VALUE...]" } }
+    let folder = words[0].clone()
+    let plain = text_of("$folder/index.html")?
+    let code = keep_pack(folder, "code", std.sys.Fs.read("$folder/game.wasm")?)?
+    std.sys.Fs.remove("$folder/game.wasm")?
+    let packs: Vec<Pack> = []
+    let size = code.size
+    for (name, parts) in PACKS {
+        let paths: Vec<str> = []
+        for part in parts { if part != "" { files_below(folder, part, mut paths)? } }
+        paths.sort()
+        if paths.len() > 0 {
+            let files = [(path.clone(), std.sys.Fs.read("$folder/$path")?) for path in paths]
+            let pack = keep_pack(folder, name, joined(files))?
+            size += pack.size
+            packs.push(pack)
+        }
+        for part in parts { if part != "" && is_folder("$folder/$part") { std.sys.Fs.remove_tree("$folder/$part")? } }
+    }
+    let head = std.sys.Fs.read_text("$folder/head.html") ?? ""
+    if std.sys.Fs.exists("$folder/head.html")? { std.sys.Fs.remove("$folder/head.html")? }
+    std.sys.write_text("$folder/index.html", page_of(plain, head, code, packs, words[1..words.len()]))?
+    say("A first visit loads ${(size + 512) / 1024} KB.")
+    0
+}

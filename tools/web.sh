@@ -56,7 +56,8 @@ build_site() {
     [ ! -d "$own" ] || cp "$own"/* "$to/"
     meter=
     [ ! -d "examples/$1" ] || meter=BLOODBIT_METER=1
-    node "$bloodbit/tools/page.mjs" "$to" $meter
+    node "$bloodbit/tools/shaders.mjs" "$to"
+    sh "$bloodbit/tools/bit" page "$to" $meter
     echo "The game is in $to. Try it: node $bloodbit/tools/browser.mjs $to --serve"
 }
 

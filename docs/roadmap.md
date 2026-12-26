@@ -174,9 +174,9 @@ and NRI, and the profiler). The tools have 2,200 lines of C++ (`bloodbit-read`) 
 Less of that means fewer things to install, one language to read and repair, and the checks of Blood everywhere. A step counts only when nothing gets slower, all pictures stay the same,
 and it works on all four systems. In this order, because the first ones cost little and help most:
 
-1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare` and `site`, so nobody needs Python for the engine any more. Next is the script that makes the
-   packs of a page (`page.mjs`). `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
-   - Small step: the packs of `page.mjs`, with the same files inside and no larger.
+1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `page`, so nobody needs Python for the engine any more.
+   `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
+   - Small step: the steps of `shaders.mjs` behind naga and `glslang`, when a game can give its shaders without a page.
 2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one, first those that Blood packages or our own code read already (PNG, WAV, Ogg Vorbis). Then glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.
    - Small step: a PNG file goes in without a C++ compiler, and `tools/broken.sh` finds nothing.
