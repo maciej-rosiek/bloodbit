@@ -28,7 +28,7 @@ Small whole games to begin with or to take parts from. Each has a start, a way t
 4. **Play it yourself after each step** with [the loop](#the-loop): the keys that a player presses, then `look` and `see`. Code that compiles proves nothing about a game.
 5. **Write the rules down**: `fn promises` for what must always hold, with `told.goal` for how one wins, and tests with `bloodbit.trial`.
 6. **Done** means that all of this is true:
-   - `blood test` passes, and `tools/bit game bots 1000` finds no fault. A session plays 60 s: `bots 200 for 300` for a longer game. When chance cannot win it, a file of steps or a test wins it.
+   - `blood test` passes, and `tools/bit game bots 1000` finds no fault. They stop after 60 s of your time, so a large game plays fewer: that is good too, and `fast bots 1000` plays more. A session plays 60 s: `bots 200 for 300` for a longer game. When chance cannot win it, a file of steps or a test wins it.
    - `tools/bit game check` has no fault, in the menu and in the middle of the game.
    - Somebody who never saw it knows from the window alone what to do, and how to start again.
    - You looked at a picture of the start, the middle, the end, and `resize 390 844`.
@@ -54,6 +54,8 @@ When the user wants no pull request, suggest an [issue](https://github.com/macie
   picture after about 3 seconds, and a step without new code takes 0.1 to 0.3 s. The first call in a checkout compiles the engine (10 to 25 s), the first
   call for another game takes about half of that. `tools/bit` alone lists the steps: time, keys, mouse and gamepad, pictures (parts, sides, moments, several values on
   one sheet, differences), the scene as text (what is seen, what hides it, why not), values, conditions.
+  After larger changes `. bloodbit/tools/env.sh; blood check game` names the mistakes sooner, without a picture.
+  The game stays open and stands still between two calls: begin with `again` when the steps need the start. In a game of your own only its own name works here: look at an example in a checkout of bloodbit, or read it with `code`.
 - **To read code: `tools/bit code NAME`**, not a whole file: `tools/bit code Scene.place` prints one function or type of the engine or of your game, the lines that use it, and
   the heads of what it calls. `code FILE` is the outline of a file with line numbers, `code FILE:LINE` the part around a line that the compiler named. A name that several
   things have gives their places, and a wrong name the near ones. No answer of `tools/bit` is longer than 4,000 characters: `tools/bit more 2` is its next page.
@@ -107,7 +109,7 @@ When the user wants no pull request, suggest an [issue](https://github.com/macie
 - Trait functions cannot have `needs`. What a game wants from the machine it asks of `app`, and the loop does it. `std.Unsafe` cannot be in a bundle, so each `main` names it beside `bloodbit.Machine`.
 - The game needs the package `bloodbit` in its `package.blood`, `geo` and `stage` when its own functions name a `geo.Vec3` or a `stage.Mesh`, and one `Dep` for each optional package.
 - `blood guide` explains the language on one page, after `. bloodbit/tools/env.sh`. What it leaves out: `std.num.min` for whole numbers and `std.f32.min` for others, `std.f32.pow`, `std.text.join(list, ", ")`,
-  `list.remove(i) ?? return` because it gives an `Option`, and `let _ = app.play(sound)` when a call that gives a value is the last thing in an `if` or a function.
+  `list.remove(i) ?? return` because it gives an `Option`, `let _ = app.play(sound)` when a call that gives a value is the last thing in an `if` or a function, a type for a list of plain numbers (`let all: Vec<f32> = [1.0, 2.0]`), and a closure that uses a name from outside cannot be kept in a variable: make it a function.
 
 ## A finished game
 

@@ -191,7 +191,7 @@ PNG, JPEG, WebP and SVG. A file that is missing or broken gives an empty sprite,
 ## A hero for a platform game
 
 ```blood
-let hero = flat.Runner { at: feet, size: geo.vec2(9.0, 13.0) }            // gravity, fall, hurry, drift, step, steepest, late, early
+let hero = flat.Runner { at: feet, size: geo.vec2(9.0, 13.0) }            // gravity, fall, hurry, drift, step, steepest, late, early, jumps (2: a second one in the air)
 if app.input.did("jump") { hero.jump(40.0) }                              // units high; also a little before it lands or after an edge
 if !app.input.does("jump") { hero.let_go() }                              // a short press is a low jump
 hero.run(space, wish, seconds)                                            // `wish` in pixels a second

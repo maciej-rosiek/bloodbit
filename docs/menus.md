@@ -15,7 +15,12 @@ pictures as frames: their corners of `cut` pixels keep their size. A second valu
 ## Lists and long words
 
 `menu.list(panel, 300.0, 250.0)` is a column that scrolls when more is in it than fits: with the wheel, a finger, the bar, and with the keys, which bring each control into view.
-`menu.text(panel, words, 330.0)` breaks long words into lines of that width.
+`menu.text(panel, words, 330.0)` breaks long words into lines of that width, and shorter ones as long as the window is narrower.
+
+## The mouse and the keys
+
+- All of a panel takes the click, also a drawing or a label in it. While the game has the mouse with `app.catch_mouse(true)`, the menus feel no mouse: call `app.catch_mouse(false)` before a panel with buttons.
+- `menu.focus(button)` lets Enter, Space and the lower button of a gamepad press it. A button keeps the keys after a click too, so Space and the arrows do not reach the game: `menu.focus(bloodbit.Control {})` gives them back. A hidden button has no keys.
 
 ## Signs over things
 

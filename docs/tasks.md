@@ -16,20 +16,22 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 
 - **Walk in first person** (fps, shooter, mouse look, eyes): `app.walk()`, with walls `Walk.step` and a `bump.Walker`, see [bump.md](bump.md), [walk](../examples/walk/walk.blood), a whole game [shooter](../recipes/shooter/shooter.blood)
 - **Walk in third person** (character controller, run, jump, stairs, slope, gravity, ground): `bump.Walker` with a `bloodbit.Follow` camera, see [bump.md](bump.md), [court](../examples/court/court.blood), with an animated figure [trek](../examples/trek/trek.blood), a whole game [adventure](../recipes/adventure/adventure.blood)
-- **Jump and run in 2D** (platformer, side scroller, jump, ladder, slope, tiles): `pixel` paints, `flat` moves the figure, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), a whole game [platformer](../recipes/platformer/platformer.blood)
+- **Jump and run in 2D** (platformer, side scroller, jump, second jump in the air, double jump, late jump, coyote time, one way platform, ladder, slope, tiles): `pixel` paints, `flat` moves the figure, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood), a whole game [platformer](../recipes/platformer/platformer.blood)
 - **Move from above in 2D** (top down, stealth, twin stick, maze): `flat.Space` and `input.way`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood)
 - **Keys, gamepad and fingers at once** (controls, input, buttons, remap, touch, mobile, controller): `app.action`, `input.way`, `app.hints`, [coins](../examples/coins/coins.blood)
 - **A camera** (follow, orbit, top view, zoom, shake, cut, collision, cinematic): `app.orbit`, `app.walk`, `bloodbit.Follow`, `scene.shake`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
+- **A camera in 2D** (follow the hero, side view, scroll): `screen.follow`, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood)
 - **A camera over a town** (strategy, rts, top down, bird, pan, city builder): `app.survey`, `app.look_to`, `app.look_after`, [knoll](../examples/knoll/knoll.blood)
 - **Several views** (split screen, minimap, mirror, portal, security camera, two players): `scene.split`, `scene.inset`, `scene.mirror`, `scene.portal`, see [cameras.md](cameras.md), [tag](../examples/tag/tag.blood)
 - **Play over a network** (multiplayer, online, coop, versus, lan, rollback): the package `peers`, see [peers.md](peers.md), [puck](../examples/puck/puck.blood)
 
 ## Others in the world
 
-- **An enemy that follows** (chase, pathfinding, navigation, monster, ai, path, hunt): the package `ways`, see [ways.md](ways.md), [town](../examples/town/town.blood); in 2D [sneak](../examples/sneak/sneak.blood)
+- **An enemy that follows** (chase, pathfinding, navigation, monster, ai, path, round walls, hunt): the package `ways`, see [ways.md](ways.md), [town](../examples/town/town.blood); in 2D [sneak](../examples/sneak/sneak.blood)
 - **A figure goes to a place** (walk to, click to move, npc, route): `scene.go` with a path of the package `ways`, `scene.arrived`, see [ways.md](ways.md)
-- **An enemy that walks to and fro** (patrol, platform, turn round, goomba): the guards in [cave](../examples/cave/cave.blood) and [sneak](../examples/sneak/sneak.blood)
-- **Move along a fixed route** (waypoints, track, conveyor, slow down, progress, creep): the metres of each one and a list of places, `Field.place` in [content.blood of defence](../recipes/defence/content.blood); a figure that only goes there `scene.go`
+- **A platform that moves** (lift, raft, elevator, carries the hero): `space.carry` before the step of the hero, see [pixel.md](pixel.md), [cave](../examples/cave/cave.blood); the same call of `bump` in 3D, see [bump.md](bump.md)
+- **An enemy that walks to and fro** (patrol, platform, turn round, goomba, stomp, jump on the head): the guards in [cave](../examples/cave/cave.blood) and [sneak](../examples/sneak/sneak.blood)
+- **Move along a fixed route** (waypoints, track, road, conveyor, slow down, progress, creep): the metres of each one and a list of places, `Field.place` in [content.blood of defence](../recipes/defence/content.blood); a figure that only goes there `scene.go`
 - **An enemy that sees** (sight, vision, cone, line of sight, guard, stealth, patrol): in 2D `space.sees`, see [pixel.md](pixel.md), [sneak](../examples/sneak/sneak.blood); in 3D `space.ray` from the eyes, see [bump.md](bump.md)
 - **Waves of enemies** (spawn, spawner, horde, tower defence, timer): `app.every` or `app.timer` and `scene.add` in `turn`, from numbers in the code [shooter](../recipes/shooter/shooter.blood), from a text file [defence](../recipes/defence/defence.blood), for thousands entities, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood), ways for many [town](../examples/town/town.blood)
 - **Thousands of things that move** (crowd, bullets, swarm, ecs, entities, particles with rules): the package `ecs`, see [ecs.md](ecs.md), [swarm](../examples/swarm/swarm.blood)
@@ -38,14 +40,16 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## Hits, weight and force
 
 - **Things touch or stop each other** (collision, hitbox, trigger, overlap, wall, pickup, collect): `bump.Space` in 3D, `flat.Space` in 2D, see [bump.md](bump.md), [court](../examples/court/court.blood); for a round pickup the distance of two places is enough, [coins](../examples/coins/coins.blood)
-- **Shoot and aim** (gun, bullet, projectile, weapon, raycast, laser, crosshair, hitscan): in first person a ray from `Walk.at` along `Walk.turn()` (`app.ray` goes through the mouse or the finger, not through the middle of the window), then `space.ray` or `scene.cast`, see [bump.md](bump.md), aim mark and gun in the hand [shooter](../recipes/shooter/shooter.blood), [breach](../examples/breach/breach.blood)
+- **Shoot and aim** (gun, bullet, projectile, weapon, raycast, laser, crosshair, aim mark, gun in the hand, hitscan): in first person a ray from `Walk.at` along `Walk.turn()` (`app.ray` is the same as long as the mouse is caught, but on a phone it goes through the finger), then `space.ray` or `scene.cast`, see [bump.md](bump.md), aim mark and gun in the hand [shooter](../recipes/shooter/shooter.blood), [breach](../examples/breach/breach.blood)
 - **Bodies that fall and push** (physics, rigid body, gravity, joint, hinge, rope, motor, ragdoll, stack): `bump` with `heavy`, see [bump.md](bump.md), [tower](../examples/tower/tower.blood); in 2D [pixel.md](pixel.md), [toys](../examples/toys/toys.blood), [pinball](../examples/pinball/pinball.blood)
 - **Break and dig** (destruction, voxel, blocks, minecraft, mine, explode): the package `voxel`, see [voxel.md](voxel.md), [breach](../examples/breach/breach.blood), [valley](../examples/valley/valley.blood), [tarn](../examples/tarn/tarn.blood); in 2D [underbough](../examples/underbough/underbough.blood)
-- **Click on a thing** (pick, select, mouse, drag, point and click, hover, board game, grid): `app.pick`, `app.ray`, [pick](../examples/pick/pick.blood)
+- **A door that opens, with a key** (lock, room, building, indoors, open a wall): move its node, `space.carry` its body, and give it to the `ways.Map` with `map.refresh`; the key is a field of the game, see [bump.md](bump.md) and [ways.md](ways.md)
+- **Shots that run out** (ammunition, ammo, magazine, reload, boxes to pick up, second gun): numbers in the game, a box is picked up by its distance, a magazine in [shooter](../recipes/shooter/shooter.blood)
+- **Click on a thing** (pick, select, mouse, drag, point and click, hover, board game, grid, chosen square, cursor on the ground, place a tower, build): `app.pick`, `app.ray`, [pick](../examples/pick/pick.blood), squares [defence](../recipes/defence/defence.blood), whole buildings [plans.md](plans.md)
 
 ## Rules of the game
 
-- **Health, damage and abilities** (hp, life, attack, mana, stats, buff, cooldown, spell, combat, fight, level up, experience): the package `rules`, numbers in a text file, see [rules.md](rules.md), [duel](../examples/duel/duel.blood)
+- **Health, damage and abilities** (hp, life, heal, medicine, attack, mana, stats, buff, cooldown, spell, combat, fight, level up, experience): the package `rules`, numbers in a text file, see [rules.md](rules.md), [duel](../examples/duel/duel.blood)
 - **Lives and a wound** (hearts, lose, hurt, red flash, invincible, blink, knock back, spikes, fall down): [platformer](../recipes/platformer/platformer.blood), the red rim is `scene.filters` in [shooter](../recipes/shooter/shooter.blood)
 - **Win, lose and play again** (game over, end screen, victory, restart, round): a stage in the game, a panel with a button, `app.start_again` or a function that begins a round, [shooter](../recipes/shooter/shooter.blood), [puzzle](../recipes/puzzle/puzzle.blood)
 - **Buy and upgrade** (money, price, coins, shop, tower, sell): [defence](../recipes/defence/defence.blood)
@@ -54,12 +58,12 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 - **Dialogue and quests** (talk, conversation, story, choice, npc speech, mission, visual novel): the packages `story` and `talk`, see [story.md](story.md), [tale](../examples/tale/tale.blood)
 - **Levels, doors and switches** (next level, room, scene change, event, signal, trigger, key, lever): `app.go_to`, `app.send`, `app.heard`, [gates](../examples/gates/gates.blood)
 - **Undo a move** (redo, take back, history, sokoban, puzzle, chess): keep a list of the moves in the game and take the last one back, `Board.undo` in [board.blood of puzzle](../recipes/puzzle/board.blood); with the package `orders` for a large simulation, see [orders.md](orders.md)
-- **Time** (timer, countdown, clock, delay, pause, slow motion, turn based, every second): `app.timer`, `app.every`, `app.speed`, [gates](../examples/gates/gates.blood)
+- **Time** (timer, countdown, clock, delay, pause, slow motion, speed up, turn based, every second): `app.timer`, `app.every`, `app.speed`, [gates](../examples/gates/gates.blood)
 - **Chance** (random, dice, shuffle, seed, procedural, noise, roguelike): `app.chance`, `geo.Noise`, `geo.chance_at`, [land.blood of tarn](../examples/tarn/land.blood)
 - **Numbers and levels in text files** (data, config, balance, toml, tuning, hot reload): `app.content`, see [content.md](content.md), [golf](../examples/golf/golf.blood)
 - **High score and achievements** (score, best, leaderboard, trophy, statistics): `app.save("best", ..)`, `app.score`, `app.award`, see [shipping.md](shipping.md), [coins](../examples/coins/coins.blood)
 - **Things for money** (purchase, in-app purchase, buy, price, restore, store, unlock, premium): `app.offers`, `app.buy`, `app.owns`, see [shipping.md](shipping.md#things-for-money), [bazaar](../examples/bazaar/bazaar.blood)
-- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
+- **Save and checkpoint** (load, continue, persist, savegame, respawn, slot, test a save between two starts): a value `app.save`, the whole game `app.save_game`, see [saving.md](saving.md), [tower](../examples/tower/tower.blood)
 - **A world that remembers** (persistent, open world, chest stays open, differences, mods): the package `records`, see [records.md](records.md), [homes](../examples/homes/homes.blood)
 
 ## Build and manage
@@ -81,9 +85,11 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## On the window
 
 - **Main menu, pause and settings** (title screen, options, start screen, choose a level, quit, volume): `app.pause_menu`, `app.settings`, `menu.panel`, see [menus.md](menus.md), [bazaar](../examples/bazaar/bazaar.blood), start screen and levels [puzzle](../recipes/puzzle/puzzle.blood)
-- **Words and bars on the window** (hud, ui, gui, interface, label, health bar, button, slider, text, message in the middle, size of a bar): `app.label`, `app.menu`, see [menus.md](menus.md), [paint](../examples/paint/paint.blood)
+- **Words and bars on the window** (hud, ui, gui, interface, label, health bar, button, slider, text, message in the middle, value of a bar): `app.label`, `app.menu`, `menu.set`, see [menus.md](menus.md), [paint](../examples/paint/paint.blood)
+- **Keys after a click on a button** (focus, Enter begins, button keeps the keys, Space): `menu.focus(button)` gives a button the keys, `menu.focus(bloodbit.Control {})` gives them back to the game, see [menus.md](menus.md)
+- **Menus on a phone** (tall window, portrait, upright, layout, narrow): `menu.anchor` moves a panel, `menu.text` fits its lines again, `app.size` tells the shape, look with `resize 390 844`, see [menus.md](menus.md)
 - **Show the way to the goal** (arrow, marker, compass, objective, map mark): `app.map` with `app.map_mark`, and a beam of light over the thing, [adventure](../recipes/adventure/adventure.blood)
-- **Signs over things** (name tag, floating text, damage number, marker, decal, debug line): `app.sign`, `scene.decal`, `scene.lines`, see [menus.md](menus.md), [signs](../examples/signs/signs.blood)
+- **Signs over things** (name tag, floating text, damage number, marker, range circle, ring on the ground, decal, debug line): `app.sign`, `scene.decal`, `scene.lines`, see [menus.md](menus.md), [signs](../examples/signs/signs.blood)
 - **Charts and tables** (graph, statistics, list, history): `menu.chart`, `menu.table`, see [menus.md](menus.md), [loaf](../examples/loaf/loaf.blood)
 - **Languages, large words, subtitles** (translate, localisation, accessibility, colour blind, screen reader): `app.languages`, `app.subtitle`, see [people.md](people.md), [coins](../examples/coins/coins.blood)
 
@@ -108,7 +114,7 @@ The page has the exact calls; `tools/bit api NAME` shows one from the code. A li
 ## Test, measure, bring to players
 
 - **Test a game** (unit test, bot, promise, invariant, playtest, balance, difficulty): `bloodbit.trial`, `fn promises`, `tools/bit GAME bots`, see [the loop](games.md#the-loop), [coins_tests.blood](../examples/coins/coins_tests.blood)
-- **Hold two keys in a test, or play a whole game** (pilot, script, winning run, press, walkthrough): `trial.hold_all`, `trial.act`, a file of steps for `tools/bit`, see [api.md](api.md#tests-of-the-rules), [win.txt of defence](../recipes/defence/win.txt)
+- **Hold two keys in a test, or play a whole game** (pilot, script, winning run, press, walkthrough): `trial.hold_all`, `trial.down` and `trial.up` for a pilot that decides in each turn, `trial.act`, `trial.turn` for other events, a file of steps for `tools/bit`, see [api.md](api.md#tests-of-the-rules), [win.txt of defence](../recipes/defence/win.txt)
 - **Do the controls feel good** (jump height, input lag, responsive, coyote time, buffer, camera loses the player, hit feedback, juice): `tools/bit GAME feel`, `feel hit health`, limits with `expect feel.jump.time < 0.8`, see [judge.md](judge.md), [test of court](../examples/court/test.txt)
 - **See it as on a phone** (portrait, touch buttons, thumb, small window): `tools/bit GAME resize 390 844`; with the buttons `tools/bit browser FOLDER --portrait`, see [platforms.md](platforms.md)
 - **Find why it is slow** (performance, fps, frame rate, lag, profile, optimise): `tools/bit GAME report`, see [the loop](games.md#the-loop), [drawing.md](drawing.md), fewer pixels [wheel](../examples/wheel/wheel.blood)

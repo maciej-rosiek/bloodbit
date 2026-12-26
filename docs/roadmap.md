@@ -170,7 +170,6 @@ What works is in the table above. Open:
   request, if RenderDoc is installed.
 - **A clean end**: a checked program leaves its device open, because the validation would name each buffer that is still there. Free all before the end, then the validation can also find leaks.
 
-- **Five fixed tasks** ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)): the first run is in [newcomers.md](newcomers.md). Open: a run with agents that know nothing of the engine, one that begins with the recipes, and a sixth task that goes from a game into the engine and back.
 
 **Judgement for agents.** Agents write code that compiles, but they do not know whether the game is good. These are tools beside the engine: no game must use them, a finished game
 contains nothing of them, and the engine measures while the game sets the limits. The reasons and first steps are in [ideas.md](ideas.md). In this order:

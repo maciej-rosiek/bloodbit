@@ -20,6 +20,8 @@ namespace flat
     /// A jump counts this long after the edge, and this long before the feet are down.
     pub late: f32 = 0.09
     pub early: f32 = 0.1
+    /// How many jumps it has until the feet are down again: 2 for a second jump in the air.
+    pub jumps: u32 = 1
     /// The speed of its strokes in water, and on a ladder.
     pub stroke: f32 = 90.0
     pub ladder: f32 = 60.0
@@ -45,6 +47,7 @@ namespace flat
     rises: bool = false
     wished: f32 = 1e9
     away: f32 = 1e9
+    used: u32 = 0
     high: f32 = 0.0
     dropping: f32 = 0.0
 }
@@ -55,7 +58,7 @@ pub fn Runner.stands(me: Runner) -> bool { me.ground != Body.NONE }
 pub fn Runner.shape(me: Runner) -> Shape { Shape.Box { size: me.size } }
 pub fn Runner.middle(me: Runner) -> geo.Vec2 { geo.vec2(me.at.x, me.at.y - me.size.y * 0.5) }
 
-/// The player wants to jump so many units high. It happens at once, or as soon as the feet are down.
+/// The player wants to jump so many units high. It happens at once, or as soon as the feet are down. In the air it needs `jumps`.
 pub fn Runner.jump(mut me: Runner, high: f32) { me.wished = 0.0; me.high = high }
 /// The player does not hold the button: the jump ends lower. It counts once for each jump, so call it in every turn without the button.
 pub fn Runner.let_go(mut me: Runner) { if me.rises && me.speed.y < 0.0 { me.speed.y *= 0.45; me.rises = false } }
@@ -90,12 +93,14 @@ pub fn Runner.run(mut me: Runner, space: Space, wish: f32, seconds: f32) {
     me.dropping = more(me.dropping - seconds, 0.0)
     let place = me.middle()
     if me.stands() { place = me.go(space, place, space.speed_at(me.ground, me.at).scale(seconds)).0 }
-    place = me.pushed_out(space, place)
+    place = me.lifted(space, me.pushed_out(space, place), seconds)
     if me.climbs || me.leaps { me.away = 0.0 }
+    if me.away == 0.0 { me.used = 0 } else if me.away > me.late && me.used == 0 { me.used = 1 }
     if me.swims && me.up > 0.0 { me.ground = Body.NONE }
     let goal = if me.swims { wish * 0.6 + me.stream.x } else if me.climbs { wish * 0.5 } else { wish }
     me.speed.x = geo.move_toward(me.speed.x, goal, (if me.stands() { me.hurry } else { me.drift }) * seconds)
-    if me.wished <= me.early && me.away <= me.late {
+    if me.wished <= me.early && (me.away <= me.late || me.used < me.jumps) {
+        me.used += 1
         me.speed.y = -std.f32.sqrt(2.0 * me.gravity * me.high)
         me.wished = 1e9
         me.away = 1e9
@@ -190,6 +195,18 @@ fn Runner.pushed_out(me: Runner, space: Space, from_: geo.Vec2) -> geo.Vec2 {
         place = place.add(way.scale(deepest + SKIN))
     }
     place
+}
+
+/// A platform with one way that rises came into the feet since the last step: it takes the runner along.
+fn Runner.lifted(me: Runner, space: Space, from_: geo.Vec2, seconds: f32) -> geo.Vec2 {
+    if me.dropping > 0.0 { return from_ }
+    let up: f32 = 0.0
+    space.touches(me.shape(), from_, { touch =>
+        let rises = -space.speed_at(touch.body, me.at).y
+        let near = rises * seconds + space.metre * 0.02
+        if space.held[touch.body.index.to_u64()].kept.one_way && rises > 0.0 && me.speed.y > -rises && -touch.normal.y > 0.7 && touch.deep <= near { up = more(up, touch.deep) }
+    }, me.asked())
+    if up > 0.0 { from_.sub(geo.vec2(0.0, up + SKIN)) } else { from_ }
 }
 
 /// Keeps the feet on the ground, or falls.

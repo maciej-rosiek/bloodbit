@@ -27,7 +27,7 @@ After `load_game` all nodes, materials, geometries and bodies have the names tha
 - `app.saved_games()` gives the names for a menu. `app.game_text(me)` and `app.read_game(text, mut me)` do the same with a text, without a file.
 - A field of your struct can be a number, a text, `bool`, `geo.Vec2`, `Vec3`, `Quat` and `Colour`, `Option`, `Vec`, a map with texts as names, a pair, a node, material, geometry, texture or model, `bump.Space`, `Body` and `Link`, `ecs.World`,
   `Steady`, `Orbit`, `Walk`, `geo.Chance`, and each struct and enum with `@derive(papers.Kept)`. `@papers.Kept(how: "not")` before a field leaves it out; it needs a first value. With `how: "stays"` it is left out too, but after a load it has what it had in the open game: for tables that `start` read from files.
-- A run without a window keeps saved games only until its end, unless `BLOODBIT_SAVES=file` names a file.
+- A run without a window keeps saved games only until its end, unless `BLOODBIT_SAVES=file` names a file. That is for the program itself: `tools/bit` always begins without saves, so that a tape gives the same each time. To test what stays after the end, build with `tools/bit build GAME` and start `dist/GAME` twice with `BLOODBIT_SAVES`.
 
 ## The file
 
