@@ -194,8 +194,23 @@ float engine_lamplight(int first, float metres, vec3 lamp, vec3 place, vec3 norm
     return light / 9.0;
 }
 
+float engine_brightest(vec3 colour) { return max(colour.r, max(colour.g, colour.b)); }
+
+// Light in steps with a thin soft rim, and one spot of shine with a hard rim.
+void engine_toon() {
+    float lit = clamp(dot(NORMAL, LIGHT) * min(ATTENUATION, 1.0), 0.0, 1.0) * TOON;
+    float soft = clamp(fwidth(lit), 0.01, 0.5);
+    float steps = (floor(lit) + smoothstep(0.0, soft * 1.5, fract(lit)) * step(0.0001, lit)) / TOON;
+    vec3 light = LIGHT_COLOR * max(ATTENUATION, 1.0);
+    DIFFUSE_LIGHT += light * min(steps, 1.0) * (1.0 - METALLIC * 0.5) / PI;
+    float size = mix(0.9995, 0.9, ROUGHNESS);
+    float spot = dot(NORMAL, normalize(LIGHT + VIEW));
+    SPECULAR_LIGHT += light * (1.0 - ROUGHNESS) * smoothstep(size, size + fwidth(spot) * 1.5 + 0.0005, spot) * step(0.0001, lit) * mix(vec3(0.2), ALBEDO, METALLIC);
+}
+
 // The usual light: a matt part, and a shine with the GGX shape.
 void engine_light() {
+    if (TOON > 0.5) { engine_toon(); return; }
     float to_light = dot(NORMAL, LIGHT);
     if (to_light <= 0.0 || ATTENUATION <= 0.0) return;
     vec3 light = LIGHT_COLOR * (to_light * ATTENUATION);
@@ -206,8 +221,25 @@ void engine_light() {
     float rough = max(ROUGHNESS * ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
     vec3 base = mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC);
     vec3 shine = base + (1.0 - base) * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0);
-    DIFFUSE_LIGHT += light * (1.0 - shine) * (1.0 - METALLIC) / PI;
-    SPECULAR_LIGHT += light * engine_mirrors(to_light, to_eye, to_half, rough * rough) * shine;
+    vec3 matt = light * (1.0 - shine) * (1.0 - METALLIC) / PI;
+    vec3 mirrored = light * engine_mirrors(to_light, to_eye, to_half, rough * rough) * shine;
+    if (engine_brightest(SHEEN) > 0.0) {
+        // Fluff shines where one looks along it: the shape of Estevez and Kulla, seen as Neubelt does.
+        float fluff = 1.0 / max(SHEEN_ROUGHNESS * SHEEN_ROUGHNESS, 0.01);
+        float spread = (2.0 + fluff) * pow(max(1.0 - to_half * to_half, 0.0078), fluff * 0.5) / (2.0 * PI);
+        matt *= 1.0 - 0.5 * engine_brightest(SHEEN);
+        SPECULAR_LIGHT += light * SHEEN * spread / (4.0 * (to_light + to_eye - to_light * to_eye));
+    }
+    if (CLEARCOAT > 0.0) {
+        float coat_to_light = max(dot(engine_flat_normal, LIGHT), 0.0);
+        float coat_rough = max(CLEARCOAT_ROUGHNESS * CLEARCOAT_ROUGHNESS, engine_around_at.w < 0.0 ? 0.15 : 0.002);
+        float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - max(dot(VIEW, half_way), 0.0), 5.0));
+        matt *= 1.0 - coat;
+        mirrored *= 1.0 - coat;
+        SPECULAR_LIGHT += LIGHT_COLOR * (coat_to_light * ATTENUATION * coat) * engine_mirrors(coat_to_light, max(dot(engine_flat_normal, VIEW), 0.0001), max(dot(engine_flat_normal, half_way), 0.0), coat_rough * coat_rough);
+    }
+    DIFFUSE_LIGHT += matt;
+    SPECULAR_LIGHT += mirrored;
 }
 
 void engine_shine() {
@@ -303,6 +335,7 @@ void main() {
 #ifdef MOVED_LIGHT
     LIGHT_VERTEX = seen_place;
 #endif
+    engine_flat_normal = NORMAL;
 #ifdef HAS_FRAGMENT
     look_fragment();
 #endif
@@ -334,6 +367,13 @@ void main() {
 #ifndef NO_AMBIENT
     vec3 matt = engine_sky_matt(NORMAL) * (AO * (1.0 - METALLIC));
     vec3 shine = engine_sky_seen(reflect(-VIEW, NORMAL), ROUGHNESS) * engine_shine_of(mix(vec3(0.16 * SPECULAR * SPECULAR), ALBEDO, METALLIC), ROUGHNESS, dot(NORMAL, VIEW)) * AO;
+    if (TOON > 0.5) shine *= METALLIC;
+    if (engine_brightest(SHEEN) > 0.0) shine += SHEEN * engine_sky_matt(NORMAL) * (pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0) * AO);
+    if (CLEARCOAT > 0.0) {
+        float coat = CLEARCOAT * (0.04 + 0.96 * pow(1.0 - clamp(dot(engine_flat_normal, VIEW), 0.0, 1.0), 5.0));
+        matt *= 1.0 - coat;
+        shine = shine * (1.0 - coat) + engine_sky_seen(reflect(-VIEW, engine_flat_normal), CLEARCOAT_ROUGHNESS) * coat * AO;
+    }
     around = ALBEDO * matt + shine;
     DIFFUSE_LIGHT += matt;
     SPECULAR_LIGHT += shine;

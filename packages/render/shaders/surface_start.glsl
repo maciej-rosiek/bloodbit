@@ -8,6 +8,10 @@ bool FRONT_FACING;
 vec3 ALBEDO = vec3(1.0), EMISSION = vec3(0.0), LIGHT, LIGHT_COLOR, DIFFUSE_LIGHT = vec3(0.0), SPECULAR_LIGHT = vec3(0.0);
 vec3 NORMAL_MAP = vec3(0.5, 0.5, 1.0);
 float ALPHA = 1.0, NORMAL_MAP_DEPTH = 1.0, AO = 1.0, ROUGHNESS = 1.0, SPECULAR = 0.5, METALLIC = 0.0, ATTENUATION = 1.0, ALPHA_SCISSOR_THRESHOLD = 0.0;
+// Lacquer over the surface, the fluff of cloth, and in how many steps a drawn figure gets its light (0 for the usual light).
+float CLEARCOAT = 0.0, CLEARCOAT_ROUGHNESS = 0.05, SHEEN_ROUGHNESS = 0.4, TOON = 0.0;
+vec3 SHEEN = vec3(0.0);
+vec3 engine_flat_normal;
 
 #ifdef MOVED_LIGHT
 vec3 LIGHT_VERTEX;

@@ -6,7 +6,7 @@ const FRAME: u64 = 1624
 /// So many of them come before those about the lamps.
 const FRAME_START: u64 = 160
 /// The numbers of `screen.glsl`.
-const SCREEN: u64 = 84
+const SCREEN: u64 = 96
 const SAMPLED: u64 = 4 + 256 * 8
 /// The bytes for the numbers that every look can read.
 const GLOBALS: u64 = 4096
@@ -648,8 +648,16 @@ fn Renderer.write_screen(mut me: Renderer, scene: stage.Stage, seen: geo.Matrix,
     for matrix in [projection, projection.unproject(), scene.camera.place.matrix(), me.seat.before ?? geo.Matrix {}] { push_matrix(mut numbers, matrix) }
     for number in [me.brightness * scene.exposure, match scene.tone { .Clip => 0.0f32, .Neutral => 1.0, .Filmic => 2.0 }, scene.effects.motion_blur, scene.time] { numbers.push(number) }
     let bloom = scene.effects.bloom ?? stage.Bloom { strength: 0.0, threshold: 1.0, radius: 0.0 }
+    let contact = scene.effects.contact ?? stage.Contact { length: 0.0, strength: 0.0 }
     let occlusion = scene.effects.occlusion ?? stage.Occlusion { radius: 1.0, strength: 0.0 }
-    for number in [bloom.strength, bloom.threshold, bloom.radius, if me.graded == 0 { 0.0 } else { scene.grade.strength }, occlusion.radius, occlusion.strength, if scene.camera.perspective { 0.0 } else { 1.0 }, 0.0, shift[0], shift[1], shift[2], shift[3]] { numbers.push(number) }
+    for number in [bloom.strength, bloom.threshold, bloom.radius, if me.graded == 0 { 0.0 } else { scene.grade.strength }, occlusion.radius, occlusion.strength, if scene.camera.perspective { 0.0 } else { 1.0 }, contact.strength, shift[0], shift[1], shift[2], shift[3]] { numbers.push(number) }
+    let focus = scene.effects.focus ?? stage.Focus { metres: 1.0, depth: 0.0, blur: 0.0, near: false }
+    let adapt = scene.effects.adapt ?? stage.Adapt { key: 1.0, least: 1.0, most: 1.0, seconds: 0.0 }
+    let to_sun = scene.camera.place.basis.transposed().apply(scene.sun.way.normalized())
+    let passed = std.f32.max(scene.time - (me.seat.measured ?? -1000.0), 0.0)
+    me.seat.measured = .Some(scene.time)
+    let step = if adapt.seconds <= 0.0 { 1.0f32 } else { 1.0 - std.f32.exp(-3.0 * passed / adapt.seconds) }
+    for number in [focus.metres, focus.depth, focus.blur, if focus.near { 1.0 } else { 0.0 }, adapt.key, adapt.least, adapt.most, step, to_sun.x, to_sun.y, to_sun.z, contact.length] { numbers.push(number) }
     me.device.write_floats(me.seat.screen, 0, numbers)
 }
 
@@ -730,7 +738,7 @@ fn wish_of(scene: stage.Stage, quality: Quality) -> Wish {
     for look in scene.looks { for slot in look.textures { if slot.source != .Given { looks_read = true } } }
     let lamp_shadows = false
     for lamp in scene.lamps { if lamp.shadow && lamp.kind != .Way { lamp_shadows = true } }
-    Wish { rays: ray_room(scene), sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), view: scene.effects.view }
+    Wish { rays: ray_room(scene), sampled: scene.sampled_lights.len() > 0, sun_shadow: scene.sun.shadow, lamp_shadows, looks_read, samples: quality.samples, smooth: quality.smooth, grows: quality.scale < 1.0, growth: if quality.scale < 1.0 || quality.growth.gathers() { quality.growth } else { .Sharpened }, motion_blur: scene.effects.motion_blur > 0.0, bloom: scene.effects.bloom is .Some(_), occlusion: scene.effects.occlusion is .Some(_), contact: scene.effects.contact is .Some(_), focus: scene.effects.focus is .Some(_), adapts: scene.effects.adapt is .Some(_), view: scene.effects.view }
 }
 
 /// Draws the stage as part of the frame that `gpu.Device.start` began. The picture it returns has the size asked for,

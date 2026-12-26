@@ -1,0 +1,98 @@
+/// A line round a thing, for drawn looks and for the one below the mouse.
+namespace bloodbit
+
+/// The line of `Scene.outline`.
+@derive(Copy, Eq, std.Show, papers.Kept) pub struct Outline {
+    @papers.Kept(how: "colour") pub colour: u32 = 0x101014
+    /// In pixels of the picture, near and far.
+    pub width: f32 = 3.0
+    /// Above 1 it glows with `Scene.bloom`.
+    pub energy: f32 = 1.0
+}
+
+/// A line round a node and all that it carries. Clear things and particles get none.
+pub fn Scene.outline(mut me: Scene, node: Node, how: Outline = Outline {}) { me.entries[me.mine(node, "outline")].outline = .Some(how) }
+
+/// Takes the line of `Scene.outline` away.
+pub fn Scene.no_outline(mut me: Scene, node: Node) { me.entries[me.mine(node, "no_outline")].outline = .None }
+
+/// The material of an outline on the stage, for things with bones and without.
+struct Rim { how: Outline, bones: bool, moves: Option<u32>, made: u32 }
+
+/// The numbers of materials in a `Kin` that belong to outlines begin here.
+const RIMS: u32 = 0x40000000
+
+fn outline_text(bones: bool) -> str {
+    let bent = if bones { BONES.replace("void vertex() {", "void bends() {") } else { "" }
+    "shader_type spatial;
+render_mode unshaded, shadows_disabled, cull_front;
+uniform vec4 colour : source_color;
+uniform float width;
+uniform float energy;
+${bent}void vertex() {
+${if bones { "    bends();\n" } else { "" }}    vec4 here = PROJECTION_MATRIX * (MODELVIEW_MATRIX * vec4(VERTEX, 1.0));
+    vec3 stretch = max(vec3(dot(MODEL_MATRIX[0], MODEL_MATRIX[0]), dot(MODEL_MATRIX[1], MODEL_MATRIX[1]), dot(MODEL_MATRIX[2], MODEL_MATRIX[2])), vec3(1e-12));
+    vec3 out_ = mat3(MODELVIEW_MATRIX) * (NORMAL / stretch);
+    vec2 way = vec2(PROJECTION_MATRIX[0][0] * out_.x, PROJECTION_MATRIX[1][1] * out_.y) * VIEWPORT_SIZE;
+    way = length(way) > 0.0001 ? normalize(way) : vec2(0.0);
+    here.xy += way * width * 2.0 / VIEWPORT_SIZE * here.w;
+    here.z -= 0.0002 * here.w;
+    POSITION = here;
+}
+void fragment() { ALBEDO = colour.rgb * energy; }
+"
+}
+
+fn bits_of(place: geo.Vec3) -> (u32, u32, u32) { (std.f32.to_bits(place.x + 0.0), std.f32.to_bits(place.y + 0.0), std.f32.to_bits(place.z + 0.0)) }
+
+/// The same shape whose corners at one place go the same way, so that the line has no gaps at hard edges.
+fn puffed(mesh: stage.Mesh) -> stage.Mesh {
+    let sums: std.Map<(u32, u32, u32), geo.Vec3> = std.Map.new()
+    let known: std.Map<(u32, u32, u32), Vec<geo.Vec3>> = std.Map.new()
+    for i in 0..mesh.corners() {
+        let normal = mesh.normal(i)
+        let at = bits_of(mesh.place(i))
+        let ones = known.remove(at) ?? []
+        let new = true
+        for one in ones { if one.dot(normal) > 0.999 { new = false } }
+        if new { ones.push(normal); let _ = sums.insert(at, (sums.lookup(at) ?? geo.Vec3.ZERO).add(normal)) }
+        let _ = known.insert(at, move ones)
+    }
+    let made = stage.Mesh { indices: mesh.indices.clone(), levels: mesh.levels.clone() }
+    for i in 0..mesh.corners() {
+        let sum = sums.lookup(bits_of(mesh.place(i))) ?? geo.Vec3.UP
+        made.push(mesh.place(i), if sum.length() > 0.001 { sum.normalized() } else { mesh.normal(i) }, mesh.light(i), mesh.uvs(i), mesh.custom(i))
+    }
+    made
+}
+
+/// The thing of the stage that is the outline of all things with this geometry, by its place among the batches.
+fn Scene.rim_batch(me: Scene, geometry: u32, material: Material, how: Outline, bones: bool, alone: u32, mut shown: Shown, mut to: stage.Stage) -> u64 {
+    let found: Option<u64> = .None
+    let moves: Option<u32> = .None
+    for (name, texture) in me.skins[material.index.to_u64()].pictures { if bones && name == "moves" && me.texture_places.has(texture.index, texture.age) { moves = .Some(shown.pictures[texture.index.to_u64()].0) } }
+    for i in 0..shown.rims.len() { if shown.rims[i].how == how && shown.rims[i].bones == bones && shown.rims[i].moves == moves { found = .Some(i) } }
+    let rim = found ?? {
+        let made = to.material(to.look(outline_text(bones)))
+        let colour = geo.hex(how.colour)
+        to.set(made, "colour", [colour.r, colour.g, colour.b, 1.0])
+        to.set(made, "width", [how.width])
+        to.set(made, "energy", [how.energy])
+        if bones { to.set_picture(made, "moves", moves) }
+        shown.rims.push(Rim { how, bones, moves, made })
+        shown.rims.len() - 1
+    }
+    if bones { to.set_picture(shown.rims[rim].made, "bones", shown.bones) }
+    let kin = Kin { geometry, material: RIMS + rim.to_u32(), shadow: false, alone }
+    if shown.known.lookup(kin) is .Some(at) { return at }
+    let puff = shown.puffs.lookup(geometry) ?? {
+        let made = to.mesh(puffed(me.geometries[geometry.to_u64()]))
+        let _ = shown.puffs.insert(geometry, made)
+        made
+    }
+    let thing = to.thing(stage.Thing { mesh: puff, material: shown.rims[rim].made, shadow: false })
+    let made = shown.free_batches.pop() ?? shown.batches.len()
+    put_at(mut shown.batches, made.to_u32(), Batch { kin, thing })
+    let _ = shown.known.put(kin, made)
+    made
+}

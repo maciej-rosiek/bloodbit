@@ -1,0 +1,132 @@
+namespace render
+
+fn grey(mut scene: stage.Stage, bright: f32) -> u32 { scene.material(scene.look("shader_type spatial;\nrender_mode unshaded;\nvoid fragment() { ALBEDO = vec3($bright) * COLOR.rgb; }\n")) }
+
+fn Renderer.middle(mut me: Renderer, mut scene: stage.Stage) -> i32 needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } { me.look_at_two(mut scene)?.0[1].to_i32() }
+
+fn eye_gets_used(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.background = geo.Colour { r: 0.02, g: 0.02, b: 0.02 }
+    let dark = scene.still(stage.box(geo.vec3(20.0, 20.0, 1.0)), grey(mut scene, 0.02))
+    let bright = scene.still(stage.box(geo.vec3(20.0, 20.0, 1.0)), grey(mut scene, 0.5))
+    scene.show(bright, false)
+    let plain = renderer.middle(mut scene)?
+    scene.effects.adapt = .Some(stage.Adapt { key: 0.2, least: 0.2, most: 6.0, seconds: 1.0 })
+    scene.time = 1.0
+    let used = renderer.middle(mut scene)?
+    assert plain < 45 && used > 85
+    scene.show(dark, false)
+    scene.show(bright, true)
+    scene.time = 1.02
+    let blinded = renderer.middle(mut scene)?
+    scene.effects.bloom = .Some(stage.Bloom { strength: 0.0, threshold: 1.0, radius: 0.5 })
+    scene.time = 1.04
+    let still_blinded = renderer.middle(mut scene)?
+    scene.time = 4.0
+    let calm = renderer.middle(mut scene)?
+    assert blinded > 240 && still_blinded > 235
+    assert calm < 150 && calm > 90
+}
+
+/// How many pixels of the middle row are neither the thing nor the background.
+fn Renderer.soft_pixels(mut me: Renderer, mut scene: stage.Stage) -> u32 needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let pixels = me.whole(mut scene, 128, 128)?
+    let count: u32 = 0
+    for x in 0..128u64 { let one = pixels[(64 * 128 + x) * 4]; if one > 12 && one < 243 { count += 1 } }
+    count
+}
+
+fn camera_looks_at_one(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.background = geo.Colour { r: 0.0, g: 0.0, b: 0.0 }
+    scene.tone = .Clip
+    let _ = scene.still(stage.box(geo.vec3(1.0, 1.0, 1.0)), grey(mut scene, 1.0))
+    assert renderer.soft_pixels(mut scene)? == 0
+    scene.effects.focus = .Some(stage.Focus { metres: 2.5, depth: 0.2, blur: 0.05, near: true })
+    assert renderer.soft_pixels(mut scene)? <= 2
+    scene.effects.focus = .Some(stage.Focus { metres: 0.5, depth: 0.1, blur: 0.05, near: true })
+    let far = renderer.soft_pixels(mut scene)?
+    scene.effects.focus = .Some(stage.Focus { metres: 30.0, depth: 0.1, blur: 0.05, near: true })
+    let near = renderer.soft_pixels(mut scene)?
+    scene.effects.focus = .Some(stage.Focus { metres: 30.0, depth: 0.1, blur: 0.05, near: false })
+    let only_far = renderer.soft_pixels(mut scene)?
+    assert far > 6 && near > 6 && only_far == 0
+}
+
+fn touches_are_dark(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let matt = scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.6); }\n"))
+    let _ = scene.still(stage.box(geo.vec3(20.0, 20.0, 1.0)), matt)
+    let small = scene.still(stage.box(geo.vec3(0.3, 0.3, 0.06)), matt)
+    let copies: Vec<f32> = []
+    stage.push_instance(mut copies, geo.placed(geo.vec3(0.18, 0.0, 0.53), geo.Quat.IDENTITY, geo.Vec3.ONE), geo.Colour.WHITE, geo.Vec4.ZERO)
+    scene.set_instances(small, move copies)
+    scene.sun = stage.Sun { way: geo.vec3(0.9, 0.0, 0.45).normalized(), colour: geo.Colour.WHITE, energy: 2.0, shadow: true, reach: 2000.0 }
+    let coarse = renderer.look_at_two(mut scene, 400)?.0[1].to_i32()
+    scene.effects.contact = .Some(stage.Contact { length: 0.3, strength: 1.0 })
+    assert renderer.look_at_two(mut scene, 400)?.0[1].to_i32() < coarse - 40
+}
+
+fn ball_mesh() -> stage.Mesh {
+    let mesh = stage.Mesh {}
+    for y in 0..25u32 { for x in 0..49u32 {
+        let (turn, down) = (x.to_f32() / 48.0 * geo.TAU, y.to_f32() / 24.0 * geo.PI)
+        let normal = geo.vec3(geo.cos(turn) * geo.sin(down), geo.cos(down), geo.sin(turn) * geo.sin(down))
+        let at = mesh.corner(stage.Corner { place: normal, normal })
+        if x > 0 && y > 0 { mesh.triangle(at - 50, at, at - 49); mesh.triangle(at - 50, at - 1, at) }
+    } }
+    mesh
+}
+
+/// How many greens a ball has.
+fn Renderer.shades(mut me: Renderer, mut scene: stage.Stage) -> u64 needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    let pixels = me.whole(mut scene, 128, 128)?
+    let found: std.Map<u32, u32> = std.Map.new()
+    for i in 0..128u64 * 128 { let one = pixels[i * 4 + 1].to_u32() / 3; let _ = found.insert(one, (found.lookup(one) ?? 0) + 1) }
+    let many: u64 = 0
+    for count in found.values() { if count > 60 { many += 1 } }
+    many
+}
+
+fn drawn_in_steps(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ambient_energy = 0.0
+    scene.sun = stage.Sun { way: geo.vec3(0.6, 0.5, 0.6).normalized(), colour: geo.Colour.WHITE, energy: 1.0, shadow: false }
+    let ball = scene.still(ball_mesh(), scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.8); ROUGHNESS = 1.0; }\n")))
+    let usual = renderer.shades(mut scene)?
+    scene.show(ball, false)
+    let _ = scene.still(ball_mesh(), scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.8); ROUGHNESS = 1.0; TOON = 2.0; }\n")))
+    let drawn = renderer.shades(mut scene)?
+    assert usual > 15 && drawn >= 3 && drawn <= 6
+}
+
+fn lacquer_mirrors(mut renderer: Renderer, mut scene: stage.Stage) needs { gpu.Native, std.Unsafe, std.tasks.Tasks } fails { gpu.Error } {
+    scene.ambient_energy = 0.0
+    scene.sun = stage.Sun { way: geo.Vec3.BACK, colour: geo.Colour.WHITE, energy: 1.0, shadow: false }
+    let bare = scene.still(ball_mesh(), scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.3, 0.05, 0.05); ROUGHNESS = 0.9; }\n")))
+    let matt = renderer.middle(mut scene)?
+    scene.show(bare, false)
+    let _ = scene.still(ball_mesh(), scene.material(scene.look("shader_type spatial;\nvoid fragment() { ALBEDO = vec3(0.3, 0.05, 0.05); ROUGHNESS = 0.9; CLEARCOAT = 1.0; CLEARCOAT_ROUGHNESS = 0.2; }\n")))
+    let (coated, rim) = renderer.look_at_two(mut scene)?
+    assert coated[1].to_i32() > matt + 100 && rim == [0u8, 0, 255]
+}
+
+test "the eye gets used to the dark, the camera looks at one thing, touches are dark, figures are drawn and lacquer mirrors" {
+    provide { std.sys.Host, std.Unsafe, std.tasks.PoolTasks, gpu.Nri, gpu.Maker, gpu.Heap } {
+        let renderer = a_renderer("looks")?
+        let scene = a_stage(mut stage.Stage {})
+        eye_gets_used(mut renderer, mut scene)?
+        renderer.forget()
+        renderer.loaded.clear()
+        scene = a_stage(mut scene)
+        camera_looks_at_one(mut renderer, mut scene)?
+        renderer.forget()
+        renderer.loaded.clear()
+        scene = a_stage(mut scene)
+        touches_are_dark(mut renderer, mut scene)?
+        renderer.forget()
+        renderer.loaded.clear()
+        scene = a_stage(mut scene)
+        drawn_in_steps(mut renderer, mut scene)?
+        renderer.forget()
+        renderer.loaded.clear()
+        scene = a_stage(mut scene)
+        lacquer_mirrors(mut renderer, mut scene)?
+    }
+}

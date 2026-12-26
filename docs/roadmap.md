@@ -65,6 +65,8 @@ This page lists only open work below the table "Have". A finished thing moves in
 | Fog, near and high, with the glow of the sun | `Fog`, `FogExp2` | `Scene.fog` |
 | The scene or an HDR panorama in metal and glass, and as light on all things | `PMREMGenerator`, `CubeCamera`, `RGBELoader` | `Scene.surroundings`, `Sky.picture` |
 | Bloom | `UnrealBloomPass` | `Scene.bloom` |
+| A camera that focuses, an eye that adapts, shadows where things touch | `BokehPass`, `AdaptiveToneMappingPass`, none | `Scene.focus`, `Scene.adaptation`, `Scene.contacts`; [studio](../examples/studio/studio.blood) |
+| Lacquer, cloth, drawn light in steps, lines round things | `MeshPhysicalMaterial`, `MeshToonMaterial`, `OutlinePass` | `Standard.coat`, `sheen`, `toon`, `Scene.outline` |
 | Ambient occlusion (GTAO), only on the light of the sky | `GTAOPass` | `Scene.occlusion` |
 | Particles that the card moves; soft before things, with a sheet of pictures | none | `Scene.particles`, `burst` |
 | Particles that end, lie or bounce where they meet the scene, start others, are shapes, and are pulled or whirled; trails behind blades and rockets | none | `Particles.meets`, `then`, `shape`, `force`, `Scene.trail`; [forge](../examples/forge/forge.blood) |
@@ -245,7 +247,6 @@ Optional packages too, after the contract for packages ([#69](https://github.com
 
 ## Useful for fewer games
 
-- **Look** ([#54](https://github.com/maciej-rosiek/bloodbit/issues/54)): depth of field, automatic exposure, clear coat, contact shadows, HDR screens, toon and outlines.
 - **Characters** ([#55](https://github.com/maciej-rosiek/bloodbit/issues/55)): clothes that change, a graph of states as text, clips on top of clips, motion matching.
 - **Mods** ([#56](https://github.com/maciej-rosiek/bloodbit/issues/56)): content and safe code from players.
 - **Online services** ([#57](https://github.com/maciej-rosiek/bloodbit/issues/57)): lobby, matchmaking, chat, voice. The state of the game over a network is 14 below.

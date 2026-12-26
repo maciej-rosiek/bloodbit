@@ -10,7 +10,9 @@ namespace render
     Albedo, Reservoir, Estimate, Guide, OldReservoir, OldEstimate, OldGuide
     FlatDepth, FlatNormal, FlatLight, FlatMotion
     Occlusion, SoftOcclusion
-    Light, Blurred
+    Light, Blurred, Focused, SoftFocused
+    /// One pixel: how much brighter the picture must be shown, now and on the last picture.
+    Level, OldLevel
     /// The bright parts of the light, each time half as large, and the rims that they make, each time twice as large.
     Glow(u32), Rim(u32)
     Toned, Edges, Weights, Soft, Large, Shown
@@ -70,6 +72,9 @@ pub struct Part {
     pub motion_blur: bool = false
     pub bloom: bool = false
     pub occlusion: bool = false
+    pub contact: bool = false
+    pub focus: bool = false
+    pub adapts: bool = false
     pub view: stage.View = stage.View.Picture
 }
 
@@ -96,6 +101,7 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         let soft = then(mut parts, "soft occlusion", "occlusion_soft", [image(dark), image(.FlatDepth), .Numbers], .SoftOcclusion)
         parts.push(Part { name: "darken", shader: "occlusion_over", reads: [image(soft), image(.FlatDepth), image(.FlatLight), .Numbers], paints: [.Colour], over: .Multiply })
     }
+    if wish.contact && wish.sun_shadow { parts.push(Part { name: "contact shadows", shader: "contact", reads: [image(.FlatDepth), image(.FlatNormal), image(.FlatLight), .Numbers], paints: [.Colour], over: .Multiply }) }
     if wish.sampled && wish.view == .Picture {
         parts.push(Part { name: "sample lights", shader: "sample_lights",
             reads: [image(.FlatDepth), image(.FlatNormal), image(.FlatMotion), image(.OldReservoir), image(.OldEstimate), image(.OldGuide), .Lamps, .Numbers],
@@ -132,7 +138,14 @@ pub fn Wish.plan(wish: Wish) -> Plan {
         parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "SOFT", reads: [image(.Traced), image(.TraceGuide), .Rays, image(.Moments)], paints: [.SoftTraced, .OldMoments] })
         parts.push(Part { name: "resolve rays", shader: "resolve_rays", define: "WIDE", reads: [image(.SoftTraced), image(.TraceGuide), .Rays, image(.TraceColour)], paints: [.WideTraced] })
         light = .WideTraced
-    } else if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
+    } else {
+        if wish.focus { light = then(mut parts, "focus", "focus", [image(light), image(.FlatDepth), .Numbers], .Focused); light = then(mut parts, "focus", "focus_soft", [image(light)], .SoftFocused) }
+        if wish.motion_blur { light = then(mut parts, "motion blur", "motion_blur", [image(light), image(.FlatMotion), .Smooth, .Numbers], .Blurred) }
+    }
+    if wish.adapts {
+        parts.push(Part { name: "keep level", shader: "stretch", define: "SAME", reads: [image(.Level)], paints: [.OldLevel] })
+        let _ = then(mut parts, "measure", "measure", [image(light), image(.OldLevel), .Smooth, .Numbers], .Level)
+    }
     if wish.bloom {
         for i in 0..BLOOMS {
             let _ = then(mut parts, "bloom", "bloom_down", [image(if i == 0 { light } else { .Glow(i - 1) }), .Smooth, .Numbers], .Glow(i))
@@ -145,8 +158,9 @@ pub fn Wish.plan(wish: Wish) -> Plan {
     }
     let toned: Vec<Read> = [image(light), .Grades, .Smooth, .Numbers]
     if wish.bloom { toned.push(image(.Rim(0))) }
+    if wish.adapts { toned.push(image(.Level)) }
     let now = then(mut parts, "tone", "finish", move toned, .Toned)
-    if wish.bloom { parts[parts.len() - 1].define = "BLOOM" }
+    parts[parts.len() - 1].define = if wish.bloom && wish.adapts { "BLOOM_ADAPTED" } else if wish.bloom { "BLOOM" } else if wish.adapts { "ADAPTED" } else { "" }
     if wish.smooth && !gathers {
         let edges = then(mut parts, "edges", "smaa_edges", [image(now), .Smooth], .Edges)
         let weights = then(mut parts, "edge weights", "smaa_weights", [image(edges), .Area, .Search, .Smooth], .Weights)

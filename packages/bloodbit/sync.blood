@@ -19,6 +19,9 @@ struct Shown {
     /// For each cloud of particles its thing, the material of it, the version that it has, and its mesh.
     clouds: Vec<(u32, u32, u32, u32)> = []
     dot: Option<u32> = Option.None
+    /// The materials of outlines, and for each geometry its mesh for them.
+    rims: Vec<Rim> = []
+    puffs: std.Map<u32, u32> = std.Map.new()
     table: Option<Table> = Option.None
     /// The thing with the lines of this turn, and its mesh.
     sketch: Option<(u32, u32)> = Option.None
@@ -119,6 +122,8 @@ fn Scene.lend(mut me: Scene, geometry: u64) -> stage.Mesh {
     std.mem.replace(mut me.geometries[geometry], move small)
 }
 
+fn Shown.forget_puff(mut me: Shown, geometry: u32, mut to: stage.Stage) { if me.puffs.lookup(geometry) is .Some(puff) { to.drop_mesh(puff); let _ = me.puffs.remove(geometry) } }
+
 fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     for i in 0..me.geometries.len() {
         let age = me.geometry_places.ages[i]
@@ -128,6 +133,7 @@ fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         if old % 2 == 0 {
             shown.drop_batches(.Some(i.to_u32()), .None, mut to)
             to.drop_mesh(made)
+            shown.forget_puff(i.to_u32(), mut to)
         }
         shown.meshes[i] = (if age % 2 == 0 { to.mesh(me.lend(i)) } else { 0 }, age)
         if age % 2 == 0 && me.slow_geometries.contains(i.to_u32()) { to.coming.push(.Mesh(shown.meshes[i].0)) }
@@ -139,6 +145,7 @@ fn Scene.give_geometries(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         let (made, age) = shown.meshes[i.to_u64()]
         if age % 2 == 1 { continue }
         to.change_mesh(made, me.lend(i.to_u64()))
+        if shown.puffs.lookup(i) is .Some(puff) { to.change_mesh(puff, puffed(me.geometries[i.to_u64()])) }
         for k in 0..shown.batches.len() { if shown.batches[k].kin.geometry == i { shown.batches[k].numbers = [] } }
     }
 }
@@ -186,13 +193,14 @@ fn Scene.first_bone(me: Scene, one: Entry) -> geo.Vec4 {
 
 struct Found { numbers: Vec<Vec<f32>> = [], lamps: Vec<stage.Lamp> = [], sun: Option<stage.Sun> = Option.None }
 
-fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) {
+fn Scene.gather(me: Scene, i: u64, above: geo.Transform, outline: Option<Outline>, mut shown: Shown, mut found: Found, mut to: stage.Stage) {
     let one = me.entries[i]
     if !one.shown { return }
     let place = above.mul(geo.placed(one.at, one.turn, one.stretch))
+    let line = if one.outline is .Some(_) { one.outline } else { outline }
     match one.what {
         .Mesh { geometry, material } => {
-            if !me.geometry_places.has(geometry.index, geometry.age) || !me.skin_places.has(material.index, material.age) { return me.gather_children(i, place, mut shown, mut found, mut to) }
+            if !me.geometry_places.has(geometry.index, geometry.age) || !me.skin_places.has(material.index, material.age) { return me.gather_children(i, place, line, mut shown, mut found, mut to) }
             let skin = shown.materials[material.index.to_u64()].made
             let clear = to.looks[to.materials[skin.to_u64()].look.to_u64()].blend != .Solid
             let kin = Kin { geometry: geometry.index, material: material.index, shadow: one.shadow, alone: if clear || me.apart.contains(i.to_u32()) { i.to_u32() + 1 } else { 0 } }
@@ -204,7 +212,15 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
                 made
             }
             while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
-            stage.push_instance(mut found.numbers[at], if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }, one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one))
+            let clothed = one.strings is .Some(_)
+            let row: Vec<f32> = []
+            stage.push_instance(mut row, if one.strings is .Some(strings) { me.world(me.puppets[strings.puppet.to_u64()].node) } else { one.measured(place) }, one.colour.to_linear().mul(one.tint.to_linear()), me.first_bone(one))
+            if line is .Some(how) && !clear {
+                let rim = me.rim_batch(geometry.index, material, how, clothed, if me.apart.contains(i.to_u32()) { i.to_u32() + 1 } else { 0 }, mut shown, mut to)
+                while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
+                for number in row { found.numbers[rim].push(number) }
+            }
+            for number in row { found.numbers[at].push(number) }
         }
         .Light(light) => {
             let way = place.basis.z.neg().normalized()
@@ -216,7 +232,7 @@ fn Scene.gather(me: Scene, i: u64, above: geo.Transform, mut shown: Shown, mut f
         }
         _ => {}
     }
-    me.gather_children(i, place, mut shown, mut found, mut to)
+    me.gather_children(i, place, line, mut shown, mut found, mut to)
 }
 
 /// The thing of the stage that shows a node, on the last picture.
@@ -234,7 +250,7 @@ pub fn Scene.thing_of(me: Scene, shown: Shown, index: u32) -> Option<u32> {
     }
 }
 
-fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, mut shown, mut found, mut to) } }
+fn Scene.gather_children(me: Scene, i: u64, place: geo.Transform, outline: Option<Outline>, mut shown: Shown, mut found: Found, mut to: stage.Stage) { for child in me.entries[i].children { me.gather(child.index.to_u64(), place, outline, mut shown, mut found, mut to) } }
 
 fn Scene.give_sketch(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     if me.sketch.empty() { if shown.sketch is .Some(old) { to.show(old.0, false) }; return }
@@ -279,6 +295,13 @@ fn Scene.give_clouds(me: Scene, mut shown: Shown, mut to: stage.Stage) {
     }
 }
 
+/// How far the sharp node is, along the way in which the camera looks.
+fn Scene.focus_metres(me: Scene, focus: Focus) -> f32 {
+    if !me.alive(focus.on) { return focus.metres }
+    let eye = me.seen_through().place
+    std.f32.max(me.world_position(focus.on).sub(eye.origin).dot(eye.basis.z.neg()), 0.05)
+}
+
 /// Puts the scene on the stage. The engine calls it once for each frame.
 fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     me.tidy_shows()
@@ -292,7 +315,7 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
     if me.ray_tracing { me.give_corners(shown, mut to) }
     to.clock = me.time
     let found = Found {}
-    for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, mut shown, mut found, mut to) } }
+    for i in 0..me.entries.len() { if me.entries[i].alive && !me.alive(me.entries[i].parent) { me.gather(i, geo.Transform.IDENTITY, .None, mut shown, mut found, mut to) } }
     while found.numbers.len() < shown.batches.len() { found.numbers.push([]) }
     let lowest = shown.low
     let highest = shown.high
@@ -335,6 +358,9 @@ fn Scene.set_stage(mut me: Scene, mut shown: Shown, mut to: stage.Stage) {
         fog: if me.fog is .Some(fog) { .Some(stage.Fog { colour: geo.hex(fog.colour), density: fog.density, ground: fog.ground, thinner: fog.thinner, glow: fog.glow }) } else { .None }
         bloom: if me.bloom is .Some(bloom) { .Some(stage.Bloom { strength: bloom.strength, threshold: bloom.threshold, radius: bloom.radius }) } else { .None }
         occlusion: if me.occlusion is .Some(occlusion) { .Some(stage.Occlusion { radius: occlusion.radius, strength: occlusion.strength }) } else { .None }
+        contact: if me.contacts is .Some(contacts) { .Some(stage.Contact { length: contacts.length, strength: contacts.strength }) } else { .None }
+        focus: if me.focus is .Some(focus) { .Some(stage.Focus { metres: me.focus_metres(focus), depth: focus.depth, blur: focus.blur, near: focus.near }) } else { .None }
+        adapt: if me.adaptation is .Some(adapt) { .Some(stage.Adapt { key: adapt.key, least: adapt.least, most: adapt.most, seconds: adapt.seconds }) } else { .None }
     }
     me.give_grade(mut shown, mut to)
     to.sky = .None

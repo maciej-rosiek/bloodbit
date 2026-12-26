@@ -26,6 +26,14 @@ namespace bloodbit
     pub unlit: bool = false
     /// Keeps the pixels of the pictures sharp.
     pub sharp: bool = false
+    /// Lacquer over the colour, from 0 to 1: car paint, a glazed cup. It mirrors by itself, also where the paint below is rough or has bumps.
+    pub coat: f32 = 0.0
+    pub coat_roughness: f32 = 0.05
+    /// The colour of the fluff of velvet and wool, seen where one looks along the cloth. Black is none.
+    @papers.Kept(how: "colour") pub sheen: u32 = BLACK
+    pub sheen_roughness: f32 = 0.4
+    /// Light in so many steps, as in a drawn film: 2 or 3. With 0 it is the usual light. `Scene.outline` gives the line round it.
+    pub toon: f32 = 0.0
 }
 
 fn Standard.pictured(s: Standard) -> bool { s.picture != Texture.NONE || s.normal != Texture.NONE || s.orm != Texture.NONE || s.glow != Texture.NONE }
@@ -43,11 +51,11 @@ pub fn Standard.text(s: Standard, bones: bool = false) -> str {
     let names = if pictured { "uniform sampler2D picture : source_color, $filter;\nuniform sampler2D bumps : $filter;\nuniform sampler2D orm : $filter;\nuniform sampler2D glow : source_color, $filter;\n" } else { "" }
     let lines = "    vec2 at = UV * repeat;\n    vec4 paint = colour * COLOR;\n"
     if pictured { lines = "$lines    paint *= texture(picture, at);\n" }
-    lines = "$lines    ALBEDO = paint.rgb;\n    ROUGHNESS = roughness;\n    METALLIC = metalness;\n    EMISSION = emission.rgb * emission.a;\n"
+    lines = "$lines    ALBEDO = paint.rgb;\n    ROUGHNESS = roughness;\n    METALLIC = metalness;\n    EMISSION = emission.rgb * emission.a;\n    CLEARCOAT = coat.x;\n    CLEARCOAT_ROUGHNESS = coat.y;\n    TOON = coat.z;\n    SHEEN = sheen.rgb;\n    SHEEN_ROUGHNESS = sheen.a;\n"
     if pictured { lines = "$lines    vec3 parts = texture(orm, at).rgb;\n    AO = parts.r;\n    ROUGHNESS *= parts.g;\n    METALLIC *= parts.b;\n    EMISSION *= texture(glow, at).rgb;\n    vec4 bump = texture(bumps, at);\n    vec2 slope = vec2(bump.r * bump.a, bump.g) * 2.0 - 1.0;\n    NORMAL_MAP = vec3(slope, sqrt(max(1.0 - dot(slope, slope), 0.0))) * 0.5 + 0.5;\n    NORMAL_MAP_DEPTH = normal_depth;\n" }
     if s.clear || s.alpha < 1.0 { lines = "$lines    ALPHA = paint.a;\n" }
     if s.cutoff > 0.0 { lines = "$lines    if (paint.a < cutoff) discard;\n" }
-    "shader_type spatial;\n${modes}uniform vec4 colour : source_color;\nuniform vec4 emission : source_color;\nuniform vec2 repeat;\nuniform float roughness;\nuniform float metalness;\nuniform float normal_depth;\nuniform float cutoff;\n$names${if bones { BONES } else { "" }}void fragment() {\n$lines}\n"
+    "shader_type spatial;\n${modes}uniform vec4 colour : source_color;\nuniform vec4 emission : source_color;\nuniform vec2 repeat;\nuniform float roughness;\nuniform float metalness;\nuniform float normal_depth;\nuniform float cutoff;\nuniform vec4 coat;\nuniform vec4 sheen : source_color;\n$names${if bones { BONES } else { "" }}void fragment() {\n$lines}\n"
 }
 
 /// Moves a corner by its four bones. `assets.pack_bones` says how they lie in the custom numbers of a corner; each bone has three rows in the picture.
@@ -73,6 +81,7 @@ fn ready_texts() -> Vec<str> {
     for lit in [false, true] { texts.push(sprite_text(false, lit, true)); texts.push(line_text(lit)) }
     texts.push(DECAL.clone())
     texts.push(CHIPS.clone())
+    for bones in [false, true] { texts.push(outline_text(bones)) }
     for add in [false, true] { texts.push(trail_text(add)) }
     texts
 }
@@ -80,6 +89,7 @@ fn ready_texts() -> Vec<str> {
 fn Standard.numbers(s: Standard) -> Vec<(str, Vec<f32>)> {
     let colour = geo.hex(s.colour)
     let emission = geo.hex(s.emission)
+    let sheen = geo.hex(s.sheen)
     [
         ("colour", [colour.r, colour.g, colour.b, s.alpha])
         ("emission", [emission.r, emission.g, emission.b, s.emission_energy])
@@ -88,6 +98,8 @@ fn Standard.numbers(s: Standard) -> Vec<(str, Vec<f32>)> {
         ("metalness", [s.metalness])
         ("normal_depth", [if s.normal != Texture.NONE { s.normal_depth } else { 0.0 }])
         ("cutoff", [s.cutoff])
+        ("coat", [s.coat, s.coat_roughness, s.toon, 0.0])
+        ("sheen", [sheen.r, sheen.g, sheen.b, s.sheen_roughness])
     ]
 }
 

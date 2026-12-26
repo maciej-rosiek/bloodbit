@@ -3,6 +3,13 @@
 layout(set = 0, binding = 0) uniform texture2D light;
 layout(set = 0, binding = 1) uniform texture3D grades;
 layout(set = 0, binding = 2) uniform sampler smooth_sampler;
+#ifdef BLOOM_ADAPTED
+#define BLOOM 1
+#define ADAPTED 1
+layout(set = 0, binding = 5) uniform texture2D level;
+#elif defined(ADAPTED)
+layout(set = 0, binding = 4) uniform texture2D level;
+#endif
 #ifdef BLOOM
 layout(set = 0, binding = 4) uniform texture2D rim;
 #endif
@@ -26,6 +33,9 @@ void main() {
     vec3 seen = texelFetch(light, ivec2(gl_FragCoord.xy), 0).rgb;
 #ifdef BLOOM
     seen += textureLod(sampler2D(rim, smooth_sampler), gl_FragCoord.xy / picture_size, 0.0).rgb * screen_bloom.x;
+#endif
+#ifdef ADAPTED
+    seen *= exp(texelFetch(level, ivec2(0), 0).r);
 #endif
     vec3 bright = max(seen * screen_tone.x, 0.0);
     if (screen_tone.y > 1.5) bright = filmic(bright); else if (screen_tone.y > 0.5) bright = neutral(bright);
