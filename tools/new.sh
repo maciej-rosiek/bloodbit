@@ -37,6 +37,8 @@ if [ -n "$kind" ]; then
     done
 fi
 cd "$to"
+# On a clean system this gets Blood and glslang. Windows has tools\bloodbit.ps1 for it.
+case "$(uname)" in MINGW* | MSYS*) ;; *) sh bloodbit/tools/setup.sh blood ;; esac
 . bloodbit/tools/env.sh
 blood pkg lock
 git add -A
