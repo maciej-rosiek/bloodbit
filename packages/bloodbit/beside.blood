@@ -30,7 +30,7 @@ pub fn App.back<T: Job + std.Portable + std.Storable>(mut app: App, away: Away<T
         if app.beside.done[i].number != away.number { continue }
         let ms = app.beside.done[i].ms
         app.beside.done.retain({ (one: host.Work) -> bool => one.number != away.number })
-        match move std.hot.try_box_claim<T>(away.box) { .Claimed { value } => return .Some((move value, ms)), _ => return .None }
+        return if move away.take() is .Some(value) { .Some((move value, ms)) } else { .None }
     }
     .None
 }
@@ -49,7 +49,13 @@ pub fn Away.look<T: Job + std.Portable + std.Storable, R>(away: Away<T>, see: |T
 
 /// Takes a value back at once, and waits for the other thread when it must: for a game that is replaced. `app.back` does not wait.
 pub fn Away.take<T: Job + std.Portable + std.Storable>(away: Away<T>) -> Option<T> {
-    while true { match move std.hot.try_box_claim<T>(away.box) { .Claimed { value } => return .Some(move value), .Busy => {}, _ => return .None } }
+    while true {
+        match move std.hot.try_box_lease<T>(away.box, std.hot.box_key<T>()) {
+            .Claimed { value: (lease, value) } => { std.hot.box_retire(move lease); return .Some(move value) }
+            .Busy => {}
+            .Invalid => return .None
+        }
+    }
     .None
 }
 
