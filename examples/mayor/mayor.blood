@@ -1,9 +1,9 @@
 /// A city to build. Draw streets, mark land for homes, shops and works, and houses and towers grow there when people want them. Power comes from stations, parks and schools make
-/// people move in, and smoke drives them away. 1 to 9 or Tab choose the tool, a drag builds. W, A, S, D move the camera, Q and E turn it to its four sides, the wheel goes near in thirteen steps. F3 shows the times of the frames and the numbers of the city. L is the next hour of the day.
-/// Shows: A city builder with a day and a night, seen without perspective as the great ones of old. Hundreds of detailed buildings from free models, light in their windows, streets that a shader paints, traffic, smoke, a river and rules that grow a city.
+/// people move in, and smoke drives them away. 1 to 9 or Tab choose the tool, a drag builds. W, A, S, D move the camera, Q and E turn it to its four sides, the wheel goes near in thirteen steps. The last tools bring a meteor, an earthquake, a tornado or a fire, and what they break stays broken until somebody clears it. F3 shows the times of the frames and the numbers of the city. L is the next hour of the day.
+/// Shows: A city builder with a day and a night, seen without perspective as the great ones of old. Hundreds of detailed buildings from free models, light in their windows, streets that a shader paints, traffic, smoke, a river rules that grow a city, and disasters that break it: walls fall floor by floor, towers fall over, the land gets pits and cracks.
 namespace mayor
 
-enum Work { Look, Do(Act) }
+enum Work { Look, Do(Act), Strike(Disaster) }
 struct Tool { icon: str, words: str, about: str, work: Work }
 
 fn tools_of() -> Vec<Tool> {
@@ -19,7 +19,12 @@ fn tools_of() -> Vec<Tool> {
         Tool { icon: "shield", words: "Police", about: "Better land in a wide circle", work: .Do(.Build(POLICE)) }
         Tool { icon: "hospital", words: "Hospital", about: "Better land in a wide circle", work: .Do(.Build(HOSPITAL)) }
         Tool { icon: "stadium", words: "Stadium", about: "The whole city wants to live near it", work: .Do(.Build(STADIUM)) }
-        Tool { icon: "clear", words: "Clear", about: "Drag over all that shall go", work: .Do(.Clear) }
+        Tool { icon: "clear", words: "Clear", about: "Drag over all that shall go, also ruins and pits", work: .Do(.Clear) }
+        Tool { icon: "siren", words: "Fire station", about: "Puts out fires in a wide circle", work: .Do(.Build(FIREHOUSE)) }
+        Tool { icon: "meteor", words: "Meteor", about: "Click where it shall hit. A drag brings many", work: .Strike(.Meteor) }
+        Tool { icon: "quake", words: "Earthquake", about: "Drag a line where the land shall break", work: .Strike(.Quake) }
+        Tool { icon: "tornado", words: "Tornado", about: "Drag the way that it shall go", work: .Strike(.Storm) }
+        Tool { icon: "flame", words: "Fire", about: "Click a building. The fire goes on to its neighbours", work: .Strike(.Fire) }
     ]
 }
 const KEYS: [bloodbit.Key; 9] = [.One, .Two, .Three, .Four, .Five, .Six, .Seven, .Eight, .Nine]
@@ -31,6 +36,11 @@ const MONTH: f32 = 4.0
 struct Mayor {
     town: Town
     view: Scenery
+    havoc: Havoc
+    wreckage: Wreckage
+    /// True from the start of a disaster until the news say what it took.
+    struck: bool = false
+    counted: u64 = 0
     traffic: Traffic
     radio: Radio
     light: Daylight
@@ -68,11 +78,20 @@ fn Mayor.choose(mut me: Mayor, mut app: bloodbit.App, tool: u64) {
     let _ = app.play(me.sounds.press, volume: 0.4)
 }
 
+fn Mayor.strike_of(me: Mayor) -> Option<Disaster> { if me.tools[me.tool].work is .Strike(what) { .Some(what) } else { .None } }
+
+/// Marks in red where a disaster will strike.
+fn Mayor.aim(mut me: Mayor, what: Disaster, from_: geo.Vec3, to: geo.Vec3) {
+    let wide: f32 = match what { .Meteor => 34.0, .Quake => 12.0, .Storm => STORM_WIDE, .Fire => 9.0 }
+    for z in FIRST..LAST { for x in FIRST..LAST { if off_line(geo.vec2(middle(x), middle(z)), geo.vec2(from_.x, from_.z), geo.vec2(to.x, to.z)) < wide { me.view.bytes[slot(x, z) * 4 + 2] = 2; me.shown.push(slot(x, z)) } } }
+}
+
 /// The tiles under the hand: what the plan would do, in blue and in red, with its price.
 fn Mayor.preview(mut me: Mayor, mut app: bloodbit.App) {
     let act = me.act_of()
     let (from_, to) = (me.plan.at ?? me.from_, me.plan.at ?? me.from_)
-    let shows = me.plan.at.is_some() && act.is_some()
+    let strike = if me.struck { Option<Disaster>.None } else { me.strike_of() }
+    let shows = me.plan.at.is_some() && (act.is_some() || strike.is_some())
     let first = if me.plan.draws() { me.from_ } else { from_ }
     let (a, b) = ((tile_of(first.x), tile_of(first.z)), (tile_of(to.x), tile_of(to.z)))
     let asked = if shows { "${me.tool} $a $b ${me.town.last} ${me.town.money / 100} ${me.town.changes}" } else { "" }
@@ -83,6 +102,7 @@ fn Mayor.preview(mut me: Mayor, mut app: bloodbit.App) {
     me.price = ""
     if me.ghost is .Some(old) { app.scene.show(old.1, false) }
     if !shows { return }
+    if strike is .Some(what) { me.aim(what, first, to) }
     if act is .Some(what) {
         let offer = me.town.offer(what, a, b)
         for (x, z, fits) in offer.tiles { me.view.bytes[slot(x, z) * 4 + 2] = if fits && offer.why == "" { 1 } else { 2 }; me.shown.push(slot(x, z)) }
@@ -107,6 +127,13 @@ fn Mayor.show_ghost(mut me: Mayor, mut app: bloodbit.App, shape: u64, at: (i32, 
 fn Mayor.build(mut me: Mayor, mut app: bloodbit.App) {
     if me.tool == 0 { me.pick(mut app); return }
     let to = me.plan.at ?? return
+    if me.strike_of() is .Some(what) {
+        me.havoc.begin(mut me.town, what, geo.vec2(me.from_.x, me.from_.z), geo.vec2(to.x, to.z))
+        me.struck = true
+        me.asked = "struck"
+        me.menus.tell(mut app, match what { .Meteor => "[meteor] A meteor comes down on the city!", .Quake => "[quake] The land shakes. Get out of the houses!", .Storm => "[tornado] A tornado goes through the city!", .Fire => "[flame] Fire! Houses near a fire station are safer" })
+        return
+    }
     let act = me.act_of() ?? return
     if me.town.act(act, (tile_of(me.from_.x), tile_of(me.from_.z)), (tile_of(to.x), tile_of(to.z))) {
         let _ = app.play(if act == .Clear { me.sounds.cleared } else { me.sounds.built }, volume: 0.6)
@@ -129,7 +156,7 @@ fn Mayor.pick(mut me: Mayor, mut app: bloodbit.App) {
 
 /// Months go by, and the picture follows.
 fn Mayor.live(mut me: Mayor, mut app: bloodbit.App) {
-    me.clock += app.seconds * me.pace.to_f32()
+    if !me.struck { me.clock += app.seconds * me.pace.to_f32() }
     if me.clock >= MONTH {
         me.clock = 0.0
         let before = me.town.people
@@ -139,7 +166,16 @@ fn Mayor.live(mut me: Mayor, mut app: bloodbit.App) {
         if me.town.used > me.town.power { me.menus.tell(mut app, "[zap] The city needs another power station") } else if me.town.unlit > 0 { me.menus.tell(mut app, "[zap] ${me.town.unlit} tiles have no power. Streets and zones carry it from a station") }
         if me.town.money < 0 { me.menus.tell(mut app, "[coins] The money is gone. Wait for the taxes") }
     }
+    me.havoc.turn(mut me.town, std.f32.min(app.seconds, 0.05))
+    if me.struck && me.havoc.calm(me.town) {
+        me.struck = false
+        me.menus.stale = true
+        let (houses, people) = me.town.lost
+        if houses > 0 { me.menus.tell(mut app, "[siren] It is over: $houses buildings are ruins and $people people have no home. They come back where streets and power are") }
+    }
+    if me.town.changes != me.counted { me.counted = me.town.changes; me.menus.stale = true }
     let changed = me.town.changed.len() > 0
+    me.wreckage.follow(mut app, mut me.town, mut me.view)
     me.view.follow(mut app, mut me.town, false)
     if changed || me.clock == 0.0 { me.view.power(mut app, me.town) }
     if me.smoke && (changed || me.clock == 0.0) { me.show_smoke() }
@@ -172,6 +208,8 @@ fn Mayor.debug(me: Mayor, mut app: bloodbit.App) {
     app.debug("Appeal", "${(me.town.appeal(tile_of(at.x), tile_of(at.z)) * 100.0).to_i32()} %")
     app.debug("Camera", "${me.eye.target.x.to_i32()}, ${me.eye.target.z.to_i32()} from ${me.eye.distance.to_i32()} m")
     app.debug("Buildings", "${me.town.buildings.len()}")
+    app.debug("Ruins", "${me.town.ruins.len()}")
+    app.debug("Fires", "${me.town.burning.len()}")
     app.debug("Cars", "${me.traffic.cars.len()}")
 }
 
@@ -194,9 +232,10 @@ impl bloodbit.Game for Mayor {
         let plan = plans.Plan { way: .Row, wide: CELL, snaps: [.Squares { cell: CELL }] }
         plan.open(mut app, "Build", "")
         let sounds = Noises { press: app.sound("$FOLDER/press.ogg"), built: app.sound("$FOLDER/built.ogg"), cleared: app.sound("$FOLDER/cleared.ogg"), no: app.sound("$FOLDER/no.ogg") }
-        let me = Mayor { town: move town, view: move view, traffic: new_traffic(mut app), radio: new_radio(mut app), light: Daylight { sun: app.scene.sun(at: .{ x: 1.0, y: 1.0, z: 1.0 }, reach: 1500.0) }, tools: move tools, menus: move menus, sounds, plan: move plan }
+        let traffic = new_traffic(mut app)
+        let me = Mayor { town: move town, view: move view, havoc: Havoc.new(), wreckage: new_wreckage(mut app, traffic), traffic: move traffic, radio: new_radio(mut app), light: Daylight { sun: app.scene.sun(at: .{ x: 1.0, y: 1.0, z: 1.0 }, reach: 1500.0) }, tools: move tools, menus: move menus, sounds, plan: move plan }
         me.choose(mut app, 0)
-        app.show_frames()
+        app.show_frames(true)
         me
     }
 
@@ -206,11 +245,13 @@ impl bloodbit.Game for Mayor {
         me.keys(mut app)
         let done = me.plan.turn(mut app, { x, z => std.f32.max(height(x, z), 0.0) })
         if me.plan.spots.len() > 0 && !me.plan.asks() { me.from_ = me.plan.spots[0].at }
+        if done is .Some(spots) && spots.len() > 0 { me.from_ = spots[0].at }
         me.preview(mut app)
         me.plan.say(mut app, me.price)
         if done.is_some() { me.build(mut app) }
         me.live(mut app)
         if me.light.turn(mut app, me.days, app.scene.position(app.scene.eye).sub(me.eye.target).length()) { me.view.night(mut app, me.light.night) }
+        me.wreckage.turn(mut app, me.town, me.havoc, me.view, me.light.night)
         me.traffic.turn(mut app, me.town, me.light.night)
         me.radio.turn(mut app, me.light.night > 0.5)
         me.debug(mut app)

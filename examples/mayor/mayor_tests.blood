@@ -95,3 +95,78 @@ test "a city goes on far beyond the streets of the start" {
     assert town.buildings.any({ (one: Building) -> bool => one.x < -10 && one.lit })
     assert town.offer(.Street, (30, 95), (30, 110)).tiles.len() == 1
 }
+
+fn run(mut havoc: Havoc, mut town: Town, seconds: f32) { for _ in 0..(seconds * 30.0).to_i32() { havoc.turn(mut town, 1.0 / 30.0) } }
+
+test "a meteor leaves a pit where nobody can build, ruins around it, and clearing gives the land back" {
+    let (town, havoc) = (city(), Havoc.new())
+    let before = town.buildings.len()
+    havoc.begin(mut town, .Meteor, geo.vec2(middle(24), middle(40)), geo.vec2(middle(24), middle(40)))
+    run(mut havoc, mut town, FLIGHT - 0.2)
+    assert town.scars.len() == 0 && town.buildings.len() == before
+    run(mut havoc, mut town, 3.0)
+    assert town.scars.len() == 1 && town.at(24, 40).scar != 0 && town.ruins.len() > 3 && town.lost.0 > 3
+    assert town.offer(.Street, (24, 40), (24, 40)).why != "" && !town.street(24, 40)
+    for one in town.ruins { assert town.building(one.number) is .None && town.at(one.x, one.z).use_ == .Ruin }
+    assert town.act(.Clear, (20, 36), (28, 44)) && town.scars.len() == 0 && town.at(24, 40) .scar == 0 && town.offer(.Street, (24, 40), (24, 40)).why == ""
+}
+
+test "an earthquake opens a crack from one end to the other and breaks more houses near it than far away" {
+    let (town, havoc) = (city(), Havoc.new())
+    havoc.begin(mut town, .Quake, geo.vec2(middle(5), middle(40)), geo.vec2(middle(35), middle(40)))
+    run(mut havoc, mut town, 3.0)
+    assert town.at(6, 40).scar != 0 && town.at(34, 40).scar == 0
+    run(mut havoc, mut town, QUAKE)
+    assert town.at(34, 40).scar != 0 && havoc.calm(town)
+    let near = [one for one in town.ruins if one.z > 33 && one.z < 47].len()
+    assert near > town.ruins.len() - near && town.ruins.len() > 20
+}
+
+test "a tornado breaks what stands on its way and nothing far from it" {
+    let (town, havoc) = (city(), Havoc.new())
+    havoc.begin(mut town, .Storm, geo.vec2(middle(4), middle(50)), geo.vec2(middle(30), middle(50)))
+    run(mut havoc, mut town, 20.0)
+    assert havoc.calm(town) && town.ruins.len() > 8
+    for one in town.ruins { assert one.z > 40 && one.z < 60 }
+}
+
+test "a fire goes to the neighbours and ends, and a fire station saves the house" {
+    let (town, havoc) = (city(), Havoc.new())
+    assert town.standing[FIREHOUSE] == 1
+    let far = geo.vec2(middle(57), middle(4))
+    assert town.guard.at(far.x, far.y) < 0.1
+    let spread = false
+    for _ in 0..4 {
+        havoc.begin(mut town, .Fire, far, far)
+        for _ in 0..90 { run(mut havoc, mut town, 1.0); if town.burning.len() > 1 { spread = true } }
+    }
+    assert spread && town.ruins.len() > 0
+    let (safe, guards) = (city(), Havoc.new())
+    let near = geo.vec2(middle(21), middle(48))
+    guards.begin(mut safe, .Fire, near, near)
+    assert safe.burning.len() == 1
+    let number = safe.burning[0].number
+    run(mut guards, mut safe, 12.0)
+    assert safe.building(number) is .Some(_)
+}
+
+test "houses come back over cold ruins, and the ruin goes" {
+    let (town, havoc) = (city(), Havoc.new())
+    havoc.begin(mut town, .Storm, geo.vec2(middle(4), middle(50)), geo.vec2(middle(30), middle(50)))
+    run(mut havoc, mut town, 20.0)
+    let before = town.ruins.len()
+    for _ in 0..30 { town.month() }
+    assert town.ruins.len() < before
+    for one in town.ruins { assert town.at(one.x, one.z).use_ == .Ruin && town.at(one.x, one.z).building == one.number }
+}
+
+test "all four disasters in the window: each building has its picture, and each ruin its rubble" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let trial = bloodbit.trial<Mayor>()
+        trial.wait(0.2)
+        for what in [Disaster.Meteor, .Quake, .Storm, .Fire] { trial.game.havoc.begin(mut trial.game.town, what, geo.vec2(0.0, 0.0), geo.vec2(0.0, 0.0)) }
+        trial.wait(30.0)
+        assert trial.game.town.ruins.len() > 10 && trial.game.view.houses.len() == trial.game.town.buildings.len()
+        assert trial.game.wreckage.piles.len() + trial.game.wreckage.falling.len() == trial.game.town.ruins.len()
+    }
+}

@@ -119,7 +119,8 @@ Bloodbit converts and scales them. [The credits](examples/temple/CREDITS.txt) na
 ## Mayor
 
 The buildings, cars and trees come from [Sketchfab](https://sketchfab.com), most under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The pictures of the ground from [Poly Haven](https://polyhaven.com)
-and [ambientCG](https://ambientcg.com) and the sounds of [Kenney](https://kenney.nl) are CC0 1.0. The music is "On My Way", "Backbay Lounge", "Lobby Time", "Late Night Radio" and "Limit 70" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0.
+and [ambientCG](https://ambientcg.com) and the sounds of [Kenney](https://kenney.nl) are CC0 1.0,
+as are the flames, the smoke and the explosions of [Unity Labs Paris](https://unity.com/blog/engine-platform/free-vfx-image-sequences-flipbooks) and the sounds of the disasters by Joth, mieki256, AntumDeluge and Tsorthan Grove from [OpenGameArt](https://opengameart.org). The music is "On My Way", "Backbay Lounge", "Lobby Time", "Late Night Radio" and "Limit 70" by Kevin MacLeod ([incompetech.com](https://incompetech.com)), CC BY 4.0.
 Bloodbit converts and scales the models. See the example's CREDITS.txt for each author and address.
 The icons are from [Lucide](https://lucide.dev) 0.544.0, Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022:
 

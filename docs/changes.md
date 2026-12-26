@@ -10,7 +10,8 @@ Before version 1.0 the second number grows when a changed name can break a game,
 
 ## Next
 
-- [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models: a rich city by a river, seen without perspective, with a radio for the day and one for the night.
+- [mayor](../examples/mayor/mayor.blood) is a city builder with a day and a night, made from free models: a rich city by a river, seen without perspective, with a radio for the day and one for the night. A meteor, an earthquake, a tornado and a fire break it: walls fall floor by floor, towers fall over, and the land gets pits and cracks.
+- `Scene.shake` moves a flat camera by a part of what it sees. It turned it before, and far above a city the picture jumped by a hundred metres.
 - `Survey { flat: true, step: 1.26, sides: 4 }` looks down as the city games of old: no depth, a step of the wheel at once, and Q and E to the next side.
 - `app.debug("Enemies", "12")` adds a line of the game to the panel behind F3.
 - A flat camera shows the fine triangles of near things. It took the simplest shapes before when it stood far away, and houses lost their roofs and walls.

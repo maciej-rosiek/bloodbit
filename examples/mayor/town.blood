@@ -9,9 +9,9 @@ const CELL: f32 = 16.0
 const TILES: u64 = 16384
 
 @derive(Copy, Eq, std.Show) enum Zone { None, Homes, Shops, Works }
-@derive(Copy, Eq, std.Show) enum Use { Free, Street, Lot }
+@derive(Copy, Eq, std.Show) enum Use { Free, Street, Lot, Ruin }
 
-@derive(Copy) struct Tile { zone: Zone = Zone.None, use_: Use = Use.Free, building: u64 = 0, lit: bool = false, garden: bool = false }
+@derive(Copy) struct Tile { zone: Zone = Zone.None, use_: Use = Use.Free, building: u64 = 0, lit: bool = false, garden: bool = false, torn: bool = false, scar: u64 = 0 }
 
 /// A shape of a building. `level` says how much the place must please before it comes, and `holds` how many live or work there.
 /// `file` is its model, `size` and `tone` change its size and how bright it is, and with `twins` two of them stand side by side.
@@ -24,7 +24,9 @@ const HOSPITAL: u64 = 3
 const PLANT: u64 = 4
 const STADIUM: u64 = 5
 
-const SHAPES: [Shape; 61] = [
+const FIREHOUSE: u64 = 61
+
+const SHAPES: [Shape; 62] = [
     Shape { file: "plaza", words: "Fountain square", price: 150, upkeep: 4, pleases: 16.0, reach: 110.0 }
     Shape { file: "school", words: "School", wide: 4, price: 2400, upkeep: 60, pleases: 26.0, reach: 300.0 }
     Shape { file: "police", words: "Police station", wide: 3, price: 1800, upkeep: 55, pleases: 20.0, reach: 280.0 }
@@ -86,6 +88,7 @@ const SHAPES: [Shape; 61] = [
     Shape { file: "soda", words: "Soda factory", zone: Zone.Works, level: 3, wide: 3, holds: 300, dirt: 38.0, reach: 170.0 }
     Shape { file: "hall", words: "Freight hall", zone: Zone.Works, level: 3, wide: 3, holds: 190, dirt: 24.0, reach: 150.0 }
     Shape { file: "works", words: "Machine works", zone: Zone.Works, level: 3, wide: 3, holds: 320, dirt: 42.0, reach: 180.0 }
+    Shape { file: "firehouse", words: "Fire station", wide: 3, price: 1900, upkeep: 60, pleases: 10.0, reach: 260.0 }
 ]
 
 const STREET_PRICE: i32 = 12
@@ -94,7 +97,7 @@ const CLEAR_PRICE: i32 = 5
 /// One power station gives light to so many people and jobs.
 const PLANT_POWER: i32 = 32000
 
-@derive(Copy) struct Building { number: u64, shape: u64, x: i32, z: i32, facing: i32 = 0, lit: bool = true }
+@derive(Copy) struct Building { number: u64, shape: u64, x: i32, z: i32, facing: i32 = 0, lit: bool = true, fell: i32 = 0 }
 
 /// What the player does with the tiles from one corner to the other.
 @derive(Copy, Eq) enum Act { Street, Zone(Zone), Build(u64), Clear }
@@ -125,6 +128,8 @@ struct Town {
     unlit: i32 = 0
     pleasant: spread.Grid
     dirt: spread.Grid
+    /// How near the next fire station is, from 0 to 1.
+    guard: spread.Grid
     chance: geo.Chance
     /// Grows with each act of the player.
     changes: u64 = 0
@@ -134,6 +139,13 @@ struct Town {
     changed: Vec<(i32, i32)> = []
     came: Vec<Building> = []
     gone: Vec<u64> = []
+    /// Buildings of which only walls and rubble are left, what burns, and the pits and cracks in the land.
+    ruins: Vec<Building> = []
+    burning: Vec<Blaze> = []
+    scars: Vec<Scar> = []
+    fallen: Vec<(Building, Fall)> = []
+    /// How many buildings and people a disaster took.
+    lost: (i32, i32)
 }
 
 const WAYS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)]
@@ -156,7 +168,9 @@ fn Town.new(height: |f32, f32| -> f32, seed: i32 = 4) -> Town {
         wet.push(low < -0.3)
         steep.push(high > 0.3)
     } }
-    Town { tiles: Vec.filled(TILES, Tile {}), wet: move wet, steep: move steep, pleasant: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), dirt: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), chance: geo.Chance.new(seed), standing: Vec.filled(SHAPES.len(), 0) }
+    let guard = spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL)
+    guard.sum = .Strongest
+    Town { tiles: Vec.filled(TILES, Tile {}), wet: move wet, steep: move steep, pleasant: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), dirt: spread.Grid.new(WIDE.to_u64(), WIDE.to_u64(), CELL), guard: move guard, lost: (0, 0), chance: geo.Chance.new(seed), standing: Vec.filled(SHAPES.len(), 0) }
 }
 
 fn Town.at(me: Town, x: i32, z: i32) -> Tile { if inside(x, z) { me.tiles[slot(x, z)] } else { Tile {} } }
@@ -202,10 +216,10 @@ fn Town.offer(me: Town, act: Act, from_: (i32, i32), to: (i32, i32)) -> Offer {
         if !inside(x, z) { if whole { offer.why = "Outside of the city" }; continue }
         let (here, i) = (me.tiles[slot(x, z)], slot(x, z))
         let (why, price): (str, i32) = match act {
-            .Street => if me.steep[i] { ("Too steep", 0) } else if here.use_ == .Lot { ("A building stands there", 0) } else if here.use_ == .Street { ("", 0) } else { ("", if me.wet[i] { STREET_PRICE * 8 } else { STREET_PRICE }) }
-            .Zone(zone) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free { ("Not free", 0) } else { ("", if here.zone == zone { 0 } else { ZONE_PRICE }) }
-            .Build(_) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free { ("Not free", 0) } else { ("", 0) }
-            .Clear => if here.use_ == .Free && here.zone == .None { ("Nothing to clear", 0) } else { ("", CLEAR_PRICE) }
+            .Street => if me.steep[i] { ("Too steep", 0) } else if here.use_ == .Lot { ("A building stands there", 0) } else if here.use_ == .Ruin || here.scar != 0 { ("Clear it first", 0) } else if here.use_ == .Street { ("", 0) } else { ("", if me.wet[i] { STREET_PRICE * 8 } else { STREET_PRICE }) }
+            .Zone(zone) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free || here.scar != 0 { ("Not free", 0) } else { ("", if here.zone == zone { 0 } else { ZONE_PRICE }) }
+            .Build(_) => if me.steep[i] { ("Too steep", 0) } else if me.wet[i] { ("Water", 0) } else if here.use_ != .Free || here.scar != 0 { ("Not free", 0) } else { ("", 0) }
+            .Clear => if here.use_ == .Free && here.zone == .None && !here.torn && here.scar == 0 { ("Nothing to clear", 0) } else { ("", CLEAR_PRICE) }
         }
         let fits = why == ""
         offer.price += price
@@ -233,7 +247,7 @@ fn Town.act(mut me: Town, act: Act, from_: (i32, i32), to: (i32, i32)) -> bool {
                 match act {
                     .Street => { me.tiles[i] = Tile { use_: Use.Street, lit: me.tiles[i].lit }; me.changed.push((x, z)) }
                     .Zone(zone) => { me.tiles[i].zone = zone; me.changed.push((x, z)) }
-                    _ => { if me.tiles[i].use_ == .Lot { me.pull_down(me.tiles[i].building, true) }; me.tiles[i] = Tile {}; me.changed.push((x, z)) }
+                    _ => { if me.tiles[i].scar != 0 { me.heal(me.tiles[i].scar) }; if me.tiles[i].use_ == .Lot { me.pull_down(me.tiles[i].building, true) } else if me.tiles[i].use_ == .Ruin { me.sweep(me.tiles[i].building, true) }; me.tiles[i] = Tile {}; me.changed.push((x, z)) }
                 }
             }
         }
@@ -263,7 +277,7 @@ fn Town.raise(mut me: Town, shape: u64, x: i32, z: i32) -> u64 {
     let new = Building { number: me.last, shape, x, z, facing: me.front(x, z, kind.wide) ?? 0 }
     for k in z..z + kind.wide { for i in x..x + kind.wide {
         let old = me.tiles[slot(i, k)]
-        if old.use_ == .Lot { me.pull_down(old.building, false) }
+        if old.use_ == .Lot { me.pull_down(old.building, false) } else if old.use_ == .Ruin { me.sweep(old.building, false) }
         me.tiles[slot(i, k)] = Tile { zone: kind.zone, use_: Use.Lot, building: me.last, lit: old.lit }
         me.changed.push((i, k))
     } }
@@ -272,21 +286,29 @@ fn Town.raise(mut me: Town, shape: u64, x: i32, z: i32) -> u64 {
     let reach = if kind.reach > 0.0 { kind.reach } else { 150.0 }
     if pleases > 0.0 { me.pleasant.put(me.last, .{ x: middle(x) + at, z: middle(z) + at, strength: pleases, reach }) }
     if kind.dirt > 0.0 { me.dirt.put(me.last, .{ x: middle(x) + at, z: middle(z) + at, strength: kind.dirt, reach }) }
+    if shape == FIREHOUSE { me.guard.put(me.last, .{ x: middle(x) + at, z: middle(z) + at, strength: 1.0, reach: 420.0 }) }
     me.buildings.push(new)
     me.came.push(new)
     me.last
 }
 
-fn Town.pull_down(mut me: Town, number: u64, clears: bool) {
+/// Takes a building out of the lists and leaves its tiles as they are.
+fn Town.take(mut me: Town, number: u64) -> Option<Building> {
     let at = 0u64
     while at < me.buildings.len() && me.buildings[at].number != number { at += 1 }
-    if at == me.buildings.len() { return }
-    let old = me.buildings.swap_remove(at) ?? return
+    if at == me.buildings.len() { return .None }
+    let old = me.buildings.swap_remove(at) ?? return .None
     me.standing[old.shape] -= 1
-    let kind = SHAPES[old.shape]
-    for k in old.z..old.z + kind.wide { for i in old.x..old.x + kind.wide { me.tiles[slot(i, k)] = Tile { zone: if clears { Zone.None } else { kind.zone }, lit: me.tiles[slot(i, k)].lit }; me.changed.push((i, k)) } }
     let _ = me.pleasant.take(number)
     let _ = me.dirt.take(number)
+    let _ = me.guard.take(number)
+    .Some(old)
+}
+
+fn Town.pull_down(mut me: Town, number: u64, clears: bool) {
+    let old = me.take(number) ?? return
+    let kind = SHAPES[old.shape]
+    for k in old.z..old.z + kind.wide { for i in old.x..old.x + kind.wide { me.tiles[slot(i, k)] = Tile { zone: if clears { Zone.None } else { kind.zone }, lit: me.tiles[slot(i, k)].lit }; me.changed.push((i, k)) } }
     me.gone.push(number)
 }
 
@@ -347,6 +369,7 @@ fn Town.month(mut me: Town) {
     me.months += 1
     me.count()
     me.money += me.income
+    me.rebuild()
     for zone in [Zone.Homes, .Shops, .Works] {
         let wanted = me.wanted(zone)
         if wanted <= 0.0 { continue }
@@ -397,7 +420,8 @@ fn Town.room(me: Town, zone: Zone, x: i32, z: i32, kind: Shape) -> bool {
     if !inside(x, z) || !inside(x + kind.wide - 1, z + kind.wide - 1) { return false }
     for k in z..z + kind.wide { for i in x..x + kind.wide {
         let tile = me.tiles[slot(i, k)]
-        if tile.zone != zone || !tile.lit { return false }
+        if tile.zone != zone || !tile.lit || tile.scar != 0 { return false }
+        if tile.use_ == .Ruin && !me.is_cold(tile.building) { return false }
         if tile.use_ == .Lot && me.building(tile.building) is .Some(old) && SHAPES[old.shape].level >= kind.level { return false }
     } }
     me.front(x, z, kind.wide) is .Some(_)

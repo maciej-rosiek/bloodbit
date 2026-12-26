@@ -74,7 +74,7 @@ fn new_scenery(mut app: bloodbit.App) -> Scenery {
     let land = app.scene.group()
     for mesh in ground_meshes() { app.scene.cast_shadow(app.scene.add(mesh.clone(), material: ground, parent: land), false) }
     let water = app.scene.shader(painted("cull_back", WATER))
-    app.scene.cast_shadow(app.scene.plane(700.0, 5400.0, at: .{ x: 168.0, y: WATER_LINE }, material: water), false)
+    app.scene.cast_shadow(app.scene.plane(240.0, 5400.0, at: .{ x: 168.0, y: WATER_LINE }, material: water), false)
     let bulbs = app.scene.shader(painted("cull_back", BULB))
     let lamp = app.scene.group()
     app.scene.attach(light_model(mut app, "lamp"), lamp)
@@ -151,9 +151,9 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
     if !inside(x, z) { return }
     let at = slot(x, z)
     let (tile, arms) = (town.tiles[at], town.arms(x, z))
-    let use_ = match tile.use_ { .Free => if tile.garden && tile.zone == .None { 3u8 } else { 0 }, .Street => 1, .Lot => 2 }
+    let use_ = match tile.use_ { .Free => if tile.garden && tile.zone == .None { 3u8 } else { 0 }, .Street => 1, .Lot | .Ruin => 2 }
     let zone = match tile.zone { .None => 0u8, .Homes => 1, .Shops => 2, .Works => 3 }
-    me.bytes[at * 4] = use_ + zone * 4
+    me.bytes[at * 4] = use_ + zone * 4 + if tile.torn { 16u8 } else { 0 }
     me.bytes[at * 4 + 1] = arms.to_u8()
     me.stale = true
     for old in std.mem.take(mut me.small[at]) { app.scene.remove(old) }
@@ -161,7 +161,7 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
     let new: Vec<bloodbit.Node> = []
     match tile.use_ {
         .Free => {
-            if !town.wet[at] && tile.zone == .None { for i in 0..5i32 { if tile.garden || has_tree(x, z, town.steep[at], i) { new.push(me.grow(mut app, x, z, i)) } } }
+            if !town.wet[at] && tile.zone == .None && !tile.torn && tile.scar == 0 { for i in 0..5i32 { if tile.garden || has_tree(x, z, town.steep[at], i) { new.push(me.grow(mut app, x, z, i)) } } }
         }
         .Lot => if tile.zone == .Homes && town.building(tile.building) is .Some(one) && SHAPES[one.shape].wide == 1 {
             let (dx, dz) = WAYS[one.facing.to_u64()]
@@ -170,6 +170,7 @@ fn Scenery.renew(mut me: Scenery, mut app: bloodbit.App, town: Town, x: i32, z: 
                 new.push(me.plant(mut app, if side < 0.0 { me.plants.lime } else { me.plants.maple }, mx - dx.to_f32() * 6.6 + dz.to_f32() * 6.4 * side, mz - dz.to_f32() * 6.6 + dx.to_f32() * 6.4 * side, 0.55 + chance(x, z, side.to_i32() + 8) * 0.3))
             }
         }
+        .Ruin => {}
         .Street => {
             if town.wet[at] {
                 let deck = app.scene.another(me.deck, at: .{ x: mx, z: mz }, turn: .{ y: if arms & 5 != 0 && arms & 10 == 0 { geo.PI * 0.5 } else { 0.0 } })

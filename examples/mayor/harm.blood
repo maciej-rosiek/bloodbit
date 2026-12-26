@@ -1,0 +1,264 @@
+/// The disasters as rules, without a picture: what a meteor, an earthquake, a tornado and a fire do to the city, and when.
+namespace mayor
+
+@derive(Copy, Eq, std.Show) enum Disaster { Meteor, Quake, Storm, Fire }
+
+/// How a building ends: it sinks into itself, a blow from one side throws it over, it burns out, or the land takes it.
+@derive(Copy, std.Show) enum Fall { Sinks, Thrown(geo.Vec2), Burns, Swallowed }
+
+@derive(Copy) struct Blaze { number: u64, seconds: f32 = 0.0 }
+
+/// A round pit when both ends are one place, else a crack from one end to the other. `open` goes from 0 to 1.
+@derive(Copy) struct Scar { number: u64, from_: geo.Vec2, to: geo.Vec2, wide: f32, open: f32 = 0.0 }
+
+@derive(Copy) struct Meteor { number: u64, at: geo.Vec2, wide: f32, left: f32 }
+@derive(Copy) struct Quake { scar: u64, seconds: f32 = 0.0 }
+@derive(Copy) struct Storm { at: geo.Vec2, way: geo.Vec2, seconds: f32 = 0.0, lasts: f32 }
+/// Something that happens to a building a little later.
+@derive(Copy) struct Blow { number: u64, left: f32, how: Fall }
+
+const FLIGHT: f32 = 2.6
+const QUAKE: f32 = 9.0
+const STORM_WIDE: f32 = 24.0
+const STORM_FAST: f32 = 30.0
+const MOST_SCARS: u64 = 8
+const MOST_FIRES: u64 = 40
+/// So many months a ruin lies before somebody builds there again.
+const COLD: i32 = 3
+
+struct Havoc {
+    meteors: Vec<Meteor> = []
+    quake: Option<Quake> = .None
+    storm: Option<Storm> = .None
+    blows: Vec<Blow> = []
+    /// Meteors that hit in this turn, for the picture.
+    hits: Vec<Meteor> = []
+    chance: geo.Chance
+    count: u64 = 0
+    /// The city counts its people and its power again some moments after a change.
+    owed: f32 = 0.0
+    spreads: f32 = 0.0
+}
+
+fn place_of(one: Building) -> geo.Vec2 { let (x, z) = stands(one); geo.vec2(x, z) }
+
+/// How far a place is from the line between two others.
+fn off_line(at: geo.Vec2, from_: geo.Vec2, to: geo.Vec2) -> f32 {
+    let way = to.sub(from_)
+    let part = geo.clamp(at.sub(from_).dot(way) / std.f32.max(way.length_squared(), 0.01), 0.0, 1.0)
+    at.distance_to(from_.lerp(to, part))
+}
+
+fn Town.is_cold(me: Town, number: u64) -> bool { for one in me.ruins { if one.number == number { return me.months - one.fell >= COLD } }; true }
+fn Town.burns(me: Town, number: u64) -> bool { me.burning.any({ (one: Blaze) -> bool => one.number == number }) }
+
+/// Each month some people come back to their cold ruins and build the same house again, where a street and power are.
+fn Town.rebuild(mut me: Town) {
+    let left: i32 = 5
+    for one in me.ruins.clone() {
+        let kind = SHAPES[one.shape]
+        if left == 0 { return }
+        if kind.zone == .None || !me.is_cold(one.number) || me.front(one.x, one.z, kind.wide) is .None { continue }
+        let good = true
+        for k in 0..kind.wide { for i in 0..kind.wide { let tile = me.at(one.x + i, one.z + k); if !tile.lit || tile.scar != 0 { good = false } } }
+        if good { let _ = me.raise(one.shape, one.x, one.z); left -= 1 }
+    }
+}
+
+/// A building becomes a ruin on the same tiles.
+fn Town.wreck(mut me: Town, number: u64, how: Fall) {
+    let old = me.take(number) ?? return
+    old.fell = me.months
+    let kind = SHAPES[old.shape]
+    me.lost = (me.lost.0 + 1, me.lost.1 + if kind.zone == .Homes { kind.holds } else { 0 })
+    me.burning.retain({ (one: Blaze) -> bool => one.number != number })
+    for k in old.z..old.z + kind.wide { for i in old.x..old.x + kind.wide {
+        let before = me.tiles[slot(i, k)]
+        me.tiles[slot(i, k)] = Tile { zone: kind.zone, use_: .Ruin, building: number, lit: before.lit, torn: true, scar: before.scar }
+        me.changed.push((i, k))
+    } }
+    me.ruins.push(old)
+    me.fallen.push((old, how))
+}
+
+/// Takes a ruin away.
+fn Town.sweep(mut me: Town, number: u64, clears: bool) {
+    let left: Vec<Building> = []
+    for old in std.mem.take(mut me.ruins) {
+        if old.number != number { left.push(old); continue }
+        let kind = SHAPES[old.shape]
+        for k in old.z..old.z + kind.wide { for i in old.x..old.x + kind.wide {
+            let at = slot(i, k)
+            if me.tiles[at].use_ != .Ruin || me.tiles[at].building != number { continue }
+            me.tiles[at] = Tile { zone: if clears { Zone.None } else { kind.zone }, lit: me.tiles[at].lit, scar: me.tiles[at].scar }
+            me.changed.push((i, k))
+        } }
+        me.gone.push(number)
+    }
+    me.ruins = move left
+}
+
+/// Fills a pit or a crack with earth again.
+fn Town.heal(mut me: Town, number: u64) {
+    me.scars.retain({ (one: Scar) -> bool => one.number != number })
+    for z in FIRST..LAST { for x in FIRST..LAST { let at = slot(x, z); if me.tiles[at].scar == number { me.tiles[at].scar = 0; me.tiles[at].torn = true; me.changed.push((x, z)) } } }
+}
+
+/// Nothing is left on this tile: no street, no ruin, no tree.
+fn Town.tear(mut me: Town, x: i32, z: i32, scar: u64) {
+    if !inside(x, z) { return }
+    let at = slot(x, z)
+    if me.tiles[at].use_ == .Lot { me.wreck(me.tiles[at].building, .Swallowed) }
+    if me.tiles[at].use_ == .Ruin { if scar == 0 { return }; me.sweep(me.tiles[at].building, false) }
+    if me.wet[at] && me.tiles[at].use_ == .Free { return }
+    me.tiles[at] = Tile { zone: me.tiles[at].zone, lit: me.tiles[at].lit, torn: true, scar: if me.wet[at] { 0 } else { scar } }
+    me.changed.push((x, z))
+}
+
+fn Town.ignite(mut me: Town, number: u64) { if me.burning.len() < MOST_FIRES && me.building(number) is .Some(_) && !me.burns(number) { me.burning.push(Blaze { number }) } }
+
+fn Havoc.new(seed: i32 = 77) -> Havoc { Havoc { chance: geo.Chance.new(seed) } }
+fn Havoc.calm(me: Havoc, town: Town) -> bool { me.meteors.len() == 0 && me.quake is .None && me.storm is .None && me.blows.len() == 0 && town.burning.len() == 0 }
+
+fn Havoc.scar(mut me: Havoc, mut town: Town, from_: geo.Vec2, to: geo.Vec2, wide: f32) -> u64 {
+    if town.scars.len() >= MOST_SCARS { town.heal(town.scars[0].number) }
+    me.count += 1
+    town.scars.push(Scar { number: me.count, from_, to, wide })
+    me.count
+}
+
+/// Where a disaster strikes when the player draws from one place to the other. A click is enough: then a crack and a tornado find a way of their own.
+fn Havoc.way(mut me: Havoc, what: Disaster, from_: geo.Vec2, to: geo.Vec2) -> (geo.Vec2, geo.Vec2) {
+    if from_.distance_to(to) > 40.0 { return (from_, to) }
+    let way = geo.Vec2.from_angle(me.chance.single() * geo.TAU)
+    match what { .Quake => (to.sub(way.scale(230.0)), to.add(way.scale(230.0))), .Storm => (to, to.add(way.scale(460.0))), _ => (to, to) }
+}
+
+fn Havoc.begin(mut me: Havoc, mut town: Town, what: Disaster, first: geo.Vec2, last: geo.Vec2) {
+    if me.calm(town) { town.lost = (0, 0) }
+    let (from_, to) = me.way(what, first, last)
+    let long = from_.distance_to(to)
+    match what {
+        .Meteor => {
+            let count = std.num.min(1 + (long / 75.0).to_i32(), 8)
+            for i in 0..count {
+                me.count += 1
+                let at = if count == 1 { to } else { from_.lerp(to, i.to_f32() / (count - 1).to_f32()).add(geo.vec2(me.chance.single() - 0.5, me.chance.single() - 0.5).scale(24.0)) }
+                me.meteors.push(Meteor { number: me.count, at, wide: if count == 1 { 34.0 } else { 15.0 + me.chance.single() * 9.0 }, left: FLIGHT + i.to_f32() * 0.42 })
+            }
+        }
+        .Quake => {
+            let scar = me.scar(mut town, from_, to, 17.0)
+            me.quake = .Some(Quake { scar })
+            for one in town.buildings {
+                let far = off_line(place_of(one), from_, to)
+                if me.chance.single() < 0.62 * std.f32.exp(-far / 95.0) { me.blows.push(Blow { number: one.number, left: 0.8 + me.chance.single() * (QUAKE - 1.5), how: if me.chance.single() < 0.25 { .Thrown(geo.Vec2.from_angle(me.chance.single() * geo.TAU)) } else { .Sinks } }) }
+            }
+        }
+        .Storm => { me.storm = .Some(Storm { at: from_, way: from_.direction_to(to), lasts: geo.clamp(long / STORM_FAST, 6.0, 40.0) }) }
+        .Fire => {
+            let near: Option<(u64, f32)> = .None
+            for one in town.buildings {
+                let far = off_line(place_of(one), from_, to) - SHAPES[one.shape].wide.to_f32() * CELL * 0.5
+                if long > 1.0 && far < 6.0 { town.ignite(one.number) }
+                if far < 60.0 && (near is .None || near is .Some(old) && far < old.1) { near = .Some((one.number, far)) }
+            }
+            if near is .Some(one) { town.ignite(one.0) }
+        }
+    }
+}
+
+/// One turn of all disasters.
+fn Havoc.turn(mut me: Havoc, mut town: Town, seconds: f32) {
+    me.hits = []
+    let falling: Vec<Meteor> = []
+    for old in std.mem.take(mut me.meteors) { let one = old; one.left -= seconds; if one.left > 0.0 { falling.push(one) } else { me.strike(mut town, one) } }
+    me.meteors = move falling
+    let later: Vec<Blow> = []
+    for old in std.mem.take(mut me.blows) { let one = old; one.left -= seconds; if one.left > 0.0 { later.push(one) } else { if one.how is .Burns { town.ignite(one.number) } else { town.wreck(one.number, one.how) } } }
+    me.blows = move later
+    me.shake(mut town, seconds)
+    me.whirl(mut town, seconds)
+    me.burn(mut town, seconds)
+    if town.changed.len() > 0 { me.owed = std.f32.max(me.owed, 0.01) }
+    if me.owed > 0.0 { me.owed += seconds; if me.owed > 0.4 { me.owed = 0.0; town.count(); town.changes += 1 } }
+}
+
+/// A meteor hits: a pit, a ring where houses fall away from it, and a wider one with fires.
+fn Havoc.strike(mut me: Havoc, mut town: Town, one: Meteor) {
+    let scar = me.scar(mut town, one.at, one.at, one.wide)
+    for i in 0..town.scars.len() { if town.scars[i].number == scar { town.scars[i].open = 1.0 } }
+    let far = (one.wide / CELL).to_i32() + 2
+    for z in tile_of(one.at.y) - far..tile_of(one.at.y) + far + 1 { for x in tile_of(one.at.x) - far..tile_of(one.at.x) + far + 1 {
+        let away = geo.vec2(middle(x), middle(z)).distance_to(one.at)
+        if away < one.wide * 1.05 { town.tear(x, z, scar) } else if away < one.wide * 1.6 && town.street(x, z) { town.tear(x, z, 0) }
+    } }
+    for house in town.buildings {
+        let place = place_of(house)
+        let away = place.distance_to(one.at) - SHAPES[house.shape].wide.to_f32() * CELL * 0.35
+        let left = away / 190.0
+        if away < one.wide * 2.5 { me.blows.push(Blow { number: house.number, left, how: .Thrown(one.at.direction_to(place)) }) } else if away < one.wide * 4.2 && me.chance.single() < 0.35 { me.blows.push(Blow { number: house.number, left: left + 0.4, how: .Burns }) }
+    }
+    me.hits.push(one)
+}
+
+/// The crack opens from one end to the other and takes what stands over it.
+fn Havoc.shake(mut me: Havoc, mut town: Town, seconds: f32) {
+    let quake = me.quake ?? return
+    quake.seconds += seconds
+    let part = geo.clamp((quake.seconds - 0.6) / (QUAKE * 0.6), 0.0, 1.0)
+    for i in 0..town.scars.len() {
+        if town.scars[i].number != quake.scar { continue }
+        town.scars[i].open = part
+        let scar = town.scars[i]
+        let end = scar.from_.lerp(scar.to, part)
+        for back in 0..4 {
+            let at = end.sub(scar.from_.direction_to(scar.to).scale(back.to_f32() * 6.0))
+            if part > 0.0 && scar.from_.distance_to(end) >= back.to_f32() * 6.0 { let (x, z) = (tile_of(at.x), tile_of(at.y)); if inside(x, z) && town.at(x, z).scar == 0 { town.tear(x, z, quake.scar) } }
+        }
+        break
+    }
+    me.quake = if quake.seconds > QUAKE { .None } else { .Some(quake) }
+}
+
+/// The tornado goes its way in a soft curve and pulls apart what it touches.
+fn Havoc.whirl(mut me: Havoc, mut town: Town, seconds: f32) {
+    let storm = me.storm ?? return
+    storm.seconds += seconds
+    let bend = storm.way.orthogonal().scale(bloodbit.sin(storm.seconds * 0.9) * 0.55)
+    storm.at = storm.at.add(storm.way.add(bend).scale(STORM_FAST * seconds))
+    let hit = [one.number for one in town.buildings if place_of(one).distance_to(storm.at) < STORM_WIDE + SHAPES[one.shape].wide.to_f32() * CELL * 0.3]
+    for number in hit { town.wreck(number, .Thrown(storm.way.orthogonal())) }
+    for z in -1..2i32 { for x in -1..2i32 {
+        let (i, k) = (tile_of(storm.at.x) + x, tile_of(storm.at.y) + z)
+        if inside(i, k) && !town.at(i, k).torn && town.at(i, k).use_ == .Free { town.tear(i, k, town.at(i, k).scar) }
+    } }
+    me.storm = if storm.seconds > storm.lasts { .None } else { .Some(storm) }
+}
+
+/// Fires eat houses and go to the next ones. Near a fire station somebody puts them out.
+fn Havoc.burn(mut me: Havoc, mut town: Town, seconds: f32) {
+    if town.burning.len() == 0 { return }
+    me.spreads += seconds
+    let goes_on = me.spreads > 1.0
+    if goes_on { me.spreads -= 1.0 }
+    let (over, near): (Vec<u64>, Vec<u64>) = ([], [])
+    let left: Vec<Blaze> = []
+    for old in std.mem.take(mut town.burning) {
+        let fire = old
+        fire.seconds += seconds
+        let one = town.building(fire.number) ?? continue
+        let (at, wide) = (place_of(one), SHAPES[one.shape].wide)
+        let guard = town.guard.at(at.x, at.y)
+        if guard > 0.15 && fire.seconds > 9.0 - 5.0 * guard { continue }
+        if fire.seconds > 9.0 + wide.to_f32() * 3.0 { over.push(fire.number); continue }
+        left.push(fire)
+        if goes_on && me.chance.single() < if guard > 0.15 { 0.06f32 } else { 0.21 } {
+            let next = town.at(one.x + me.chance.within(-2, wide + 2), one.z + me.chance.within(-2, wide + 2))
+            if next.use_ == .Lot && next.building != fire.number { near.push(next.building) }
+        }
+    }
+    town.burning = move left
+    for number in over { town.wreck(number, .Burns) }
+    for number in near { town.ignite(number) }
+}
