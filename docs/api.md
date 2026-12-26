@@ -2,7 +2,7 @@
 
 One line for each group. **`tools/bit api WORD`** shows the exact form, the fields and their first values from the code, for example
 `tools/bit api tween` or `tools/bit api Light`. `tools/bit api` alone lists all names. Other packages have their own page:
-[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
+[entities](ecs.md), [bodies and walkers](bump.md), [paths and crowds](ways.md), [saving](saving.md), [release to players](shipping.md), [optional packages](packages.md), [a world that remembers](records.md), [stories](story.md), [sound](sound.md), [2D games of pixels](pixel.md), [sharp 2D](drawn.md), [old computers](retro.md), [large lands](land.md), [voxels](voxel.md), [menus](menus.md), [languages and games for all people](people.md), [models and files](assets.md), [content files](content.md), [levels from parts](building.md).
 
 A game is `impl bloodbit.Game`. Only `start` is a must, it builds the scene. `turn` comes before each frame, `window` gives the title and the size. All else
 hangs on `app`. The smallest one is [`examples/cube/cube.blood`](../examples/cube/cube.blood).

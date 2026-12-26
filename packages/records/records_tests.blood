@@ -1,0 +1,86 @@
+namespace records
+
+const WORLD: str = "[kind.chest]\nopen = false\ngold = 5\n[kind.old_chest]\nlike = \"chest\"\ngold = 9\n[kind.bread]\nstate = \"fresh\"\nlater = [{ field = \"state\", after = 24, to = \"stale\" }, { field = \"state\", after = 72, to = \"rotten\" }]\n[place.house]\nfile = \"house.toml\"\n[place.yard]\n[thing.well]\nkind = \"chest\"\nin = \"yard\"\nat = [1, 2.5, 3]\n"
+const HOUSE: str = "[thing.house_chest]\nkind = \"old_chest\"\nat = [1, 0, 0]\n[thing.loaf]\nkind = \"bread\"\n"
+const PACK: str = "[kind.chest]\ngold = 50\n[thing.house_chest]\ngold = 500\n[thing.throne]\nkind = \"chest\"\nin = \"yard\"\n"
+
+fn a_world(pack: bool) -> World {
+    let world = World {}
+    world.layer_of("world.toml", std.bytes.of_str(WORLD))
+    if pack { world.layer_of("pack.toml", std.bytes.of_str(PACK)) }
+    world
+}
+
+test "a thing in a place that sleeps keeps what the player did, and the save holds only that" {
+    let world = a_world(false)
+    assert world.in_place("house").is_empty()
+    world.wake_with("house", std.bytes.of_str(HOUSE))
+    world.awake.push("house")
+    assert std.text.join(world.in_place("house"), " ") == "house_chest loaf"
+    assert world.number("house_chest", "gold") == 9.0 && !world.truth("house_chest", "open") && world.at("well") == geo.vec3(1.0, 2.5, 3.0)
+    world.put("house_chest", "open", .Truth(true), "the player opened it")
+    world.put("house_chest", "gold", .Number(3.0))
+    world.put("house_chest", "gold", .Number(9.0))
+    world.move_to("loaf", "player")
+    let sword = world.make("chest", "house", "the player built it")
+    world.sleep("house")
+    assert world.base.things.len() == 1 && world.changed() == 3
+    let text = papers.text_of(world)
+    assert text.len() < 700 && !text.contains("gold") && !text.contains("well")
+    let on = papers.read_paper("save", std.bytes.of_str(text))
+    let back: World = papers.at_spot(mut on, 0)
+    papers.stay_within(mut back, mut world)
+    assert on.faults.is_empty() && back.word("loaf", "state") == "fresh" && back.there("loaf")
+    back.wake_with("house", std.bytes.of_str(HOUSE))
+    assert std.text.join(back.in_place("house"), " ") == "chest#1 house_chest" && sword == "chest#1"
+    assert back.truth("house_chest", "open") && back.number("house_chest", "gold") == 9.0 && back.place("loaf") == "player"
+    assert back.tell("house_chest").contains("open = true (the player opened it, hour 0.0; at first false in world.toml)")
+    assert back.make("chest", "yard") == "chest#2"
+}
+
+test "things change by themselves with the hours, also while nobody looks" {
+    let world = a_world(false)
+    world.wake_with("house", std.bytes.of_str(HOUSE))
+    world.hour = 23.0
+    assert world.word("loaf", "state") == "fresh"
+    world.hour = 30.0
+    assert world.word("loaf", "state") == "stale"
+    world.put("loaf", "state", .Word("fresh"), "baked again")
+    world.hour = 50.0
+    assert world.word("loaf", "state") == "fresh"
+    world.hour = 110.0
+    assert world.word("loaf", "state") == "rotten" && world.tell("loaf").contains("by itself after 72")
+}
+
+test "a pack changes single fields, and an old save says when it is gone" {
+    let world = a_world(true)
+    world.wake_with("house", std.bytes.of_str(HOUSE))
+    assert world.number("house_chest", "gold") == 500.0 && world.word("house_chest", "kind") == "old_chest" && world.number("well", "gold") == 50.0
+    assert world.there("throne") && world.tell("house_chest").contains("500.0 in pack.toml")
+    world.put("throne", "open", .Truth(true))
+    let _ = world.make("chest", "yard")
+    world.base = Base {}
+    world.layer_of("world.toml", std.bytes.of_str(WORLD))
+    let faults = World.faults(world)
+    assert faults.len() == 1 && faults[0].contains("the pack pack.toml is gone")
+    assert !world.there("throne") && world.there("well")
+}
+
+test "an event is said once and waits for all who listen" {
+    let world = a_world(false)
+    world.say("died", "cat")
+    world.listen("quest", "died")
+    world.listen("shop", "died")
+    world.say("died", "smith", "in the rain")
+    let first = world.hear("quest")
+    assert first.len() == 1 && first[0].about == "smith" && first[0].words == "in the rain"
+    assert world.hear("quest").is_empty() && world.events.len() == 1
+    assert world.hear("shop").len() == 1 && world.events.is_empty()
+}
+
+test "a mistake in a file has its line" {
+    let world = World {}
+    world.layer_of("w.toml", std.bytes.of_str("[kind.bread]\nlater = [{ field = \"state\" }]\n[thing.a]\nkind = \"cake\"\n[city.b]\nx = 1\n"))
+    assert std.text.join(world.base.faults, "\n").contains("w.toml:2") && std.text.join(world.base.faults, "\n").contains("city")
+    assert World.faults(world)[0].contains("`cake`, which no file has")
+}

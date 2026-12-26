@@ -1,0 +1,132 @@
+/// What the files say: kinds, things and places, from several layers over each other. Nothing of it is saved.
+namespace records
+
+/// A value of a thing.
+@derive(Eq, std.Show, papers.Kept) pub enum Value { Nothing, Truth(bool), Number(f64), Word(str), List(Vec<f64>) }
+
+pub fn Value.shown(me: Value) -> str {
+    match me {
+        .Nothing => "nothing",
+        .Truth(yes) => "$yes",
+        .Number(number) => "$number",
+        .Word(word) => "\"$word\"",
+        .List(numbers) => "[${std.text.join([("$one") for one in numbers], ", ")}]",
+    }
+}
+
+/// A field and the layer that said it last.
+struct Told { field: str, value: Value, layer: u32 }
+
+/// A value that a field gets by itself, so many hours after it changed: bread gets old.
+struct Later { field: str, after: f64, to: Value }
+
+struct Entry { fields: Vec<Told> = [], later: Vec<Later> = [] }
+
+struct PlaceEntry { file: str = "", layer: u32 = 0, read: bool = false, names: Vec<str> = [], own: Vec<str> = [] }
+
+struct Base { layers: Vec<str> = [], kinds: std.Map<str, Entry> = std.Map.new(), things: std.Map<str, Entry> = std.Map.new(), places: std.Map<str, PlaceEntry> = std.Map.new(), faults: Vec<str> = [] }
+
+fn Entry.tell(mut me: Entry, move told: Told) {
+    for i in 0..me.fields.len() { if me.fields[i].field == told.field { if told.layer >= me.fields[i].layer { me.fields[i] = move told }; return } }
+    me.fields.push(move told)
+}
+
+fn Entry.find(me: Entry, field: str) -> Option<Told> {
+    for one in me.fields { if one.field == field { return .Some(one.clone()) } }
+    .None
+}
+
+fn value_at(mut paper: papers.Paper, at: u32) -> Value {
+    match paper.value(at) {
+        .Whole(number) => .Number(number.to_f64()),
+        .Broken(number) => .Number(number),
+        .Word(word) => .Word(word.clone()),
+        .Truth(yes) => .Truth(yes),
+        .List(all) => { let numbers: Vec<f64> = []; for one in all { numbers.push(paper.number(one)) }; .List(numbers) }
+        _ => { paper.wrong(at, "a number, a text, true, false or a list of numbers"); .Nothing }
+    }
+}
+
+fn rows(paper: papers.Paper, at: u32, name: str) -> Vec<(str, u32)> {
+    if paper.under(at, name) is .Some(spot) { if paper.value(spot) is .Table(all) { return all.clone() } }
+    []
+}
+
+/// The fields of one entry. `later` is a list of `{ field = "state", after = 24, to = "stale" }`.
+fn entry_at(mut paper: papers.Paper, at: u32, layer: u32, mut to: Entry) {
+    let all = if paper.value(at) is .Table(all) { all.clone() } else { paper.wrong(at, "fields"); return }
+    for (field, spot) in all {
+        if field != "later" { let value = value_at(mut paper, spot); to.tell(Told { field: field.clone(), value: move value, layer }); continue }
+        to.later.clear()
+        let rules = if paper.value(spot) is .List(rules) { rules.clone() } else { paper.wrong(spot, "a list of { field, after, to }"); continue }
+        for rule in rules {
+            let (name, after, value) = (paper.under(rule, "field"), paper.under(rule, "after"), paper.under(rule, "to"))
+            if name is .Some(name) && after is .Some(after) && value is .Some(value) {
+                let word = if paper.value(name) is .Word(word) { word.clone() } else { "" }
+                let hours = paper.number(after)
+                let value = value_at(mut paper, value)
+                to.later.push(Later { field: word, after: hours, to: move value })
+            } else { paper.wrong(rule, "{ field = \"state\", after = 24, to = \"stale\" }") }
+        }
+    }
+}
+
+/// Reads one file. `place` is the one that the file belongs to, or empty.
+fn Base.read(mut me: Base, file: str, bytes: [u8], layer: u32, place: str) {
+    let paper = papers.read_paper(file, bytes)
+    papers.known_names(mut paper, 0, "kind thing place")
+    for (name, at) in rows(paper, 0, "kind") { let old = me.kinds.remove(name) ?? Entry {}; entry_at(mut paper, at, layer, mut old); me.kinds.insert(name.clone(), move old) }
+    for (name, at) in rows(paper, 0, "place") {
+        let old = me.places.remove(name) ?? PlaceEntry {}
+        papers.known_names(mut paper, at, "file")
+        if paper.under(at, "file") is .Some(spot) { if paper.value(spot) is .Word(word) { old.file = word.clone(); old.layer = layer } }
+        me.places.insert(name.clone(), move old)
+    }
+    for (name, at) in rows(paper, 0, "thing") {
+        let old = me.things.remove(name) ?? Entry {}
+        entry_at(mut paper, at, layer, mut old)
+        if place != "" { old.tell(Told { field: "in", value: .Word(place.clone()), layer: 0 }) }
+        let there = if old.find("in") is .Some(told) { if told.value is .Word(word) { word.clone() } else { "" } } else { "" }
+        me.things.insert(name.clone(), move old)
+        for one in me.places.keys() { let other = one.clone(); if other != there { me.leaves(other, name) } }
+        let home = me.places.remove(there) ?? PlaceEntry {}
+        if !home.names.contains(name) { home.names.push(name.clone()) }
+        if place != "" && !home.own.contains(name) { home.own.push(name.clone()) }
+        me.places.insert(there, move home)
+    }
+    for fault in paper.faults { me.faults.push(fault.clone()) }
+}
+
+fn Base.leaves(mut me: Base, place: str, name: str) {
+    let entry = me.places.remove(place) ?? return
+    entry.names.retain({ (one: str) -> bool => one != name })
+    me.places.insert(place.clone(), move entry)
+}
+
+/// Throws away what only the file of a place said. What a pack says of its things stays.
+fn Base.forget(mut me: Base, place: str) {
+    let entry = me.places.remove(place) ?? return
+    if entry.file != "" && entry.read {
+        entry.read = false
+        for name in entry.own {
+            let thing = me.things.remove(name) ?? continue
+            let from_ = entry.layer
+            thing.fields.retain({ (one: Told) -> bool => one.layer > from_ })
+            if thing.fields.len() > 0 { me.things.insert(name.clone(), move thing) }
+        }
+        let own = std.mem.take(mut entry.own)
+        entry.names.retain({ (one: str) -> bool => !own.contains(one) })
+    }
+    me.places.insert(place.clone(), move entry)
+}
+
+/// What only the file of a place says of a thing. Empty for things that are always in the memory.
+fn Base.own_of(me: Base, name: str) -> Vec<Own> {
+    for place in me.places.keys() {
+        let entry = me.places.lookup_str(place) ?? continue
+        if !entry.own.contains(name) { continue }
+        let thing = me.things.lookup_str(name) ?? return []
+        return [Own { field: one.field.clone(), value: one.value.clone() } for one in thing.fields if one.layer <= entry.layer]
+    }
+    []
+}

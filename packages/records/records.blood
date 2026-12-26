@@ -1,0 +1,310 @@
+/// The world of a game as data, without a picture. A thing has a lasting name; the files say what it is at first, and `World` holds only what became different.
+namespace records
+
+/// One value that is not as in the files any more: why, and at which hour.
+@derive(papers.Kept) struct Change { field: str, value: Value, why: str = "", hour: f64 = 0.0 }
+
+/// What the file of a place says of a thing that is somewhere else now, so that it is known while its first place sleeps.
+@derive(papers.Kept) struct Own { field: str, value: Value }
+
+/// What became different of one thing. One that the game made has its `kind` here.
+@derive(papers.Kept) struct Thing { kind: str = "", place: Option<str> = Option.None, moved: str = "", since: f64 = 0.0, gone: bool = false, changes: Vec<Change> = [], own: Vec<Own> = [] }
+
+/// Something that happened, said once: "died", about "smith".
+@derive(std.Show, papers.Kept) pub struct Event { pub name: str, pub about: str = "", pub words: str = "", pub hour: f64 = 0.0, number: u64 = 0 }
+
+@derive(papers.Kept) struct Listener { who: str, event: str, next: u64 = 0 }
+
+/// A place that wakes up: the names of the things in it, and how many hours it slept.
+pub struct Woken { pub names: Vec<str>, pub hours: f64 }
+
+/// A field of the game. In `start`: `world.layer(mut app, "assets/world.toml")` for each pack, in their order. A saved game holds the changes and the events, not the files.
+@derive(papers.Kept) pub struct World {
+    /// The hours since the world began, and how many go by in a second of the game.
+    pub hour: f64 = 0.0
+    pub pace: f64 = 0.0
+    things: std.Map<str, Thing> = std.Map.new()
+    slept: std.Map<str, f64> = std.Map.new()
+    events: Vec<Event> = []
+    listeners: Vec<Listener> = []
+    said: u64 = 0
+    made: u64 = 0
+    /// The packs that this world was played with.
+    layers: Vec<str> = []
+    @papers.Kept(how: "stays") base: Base = Base {}
+    @papers.Kept(how: "not") awake: Vec<str> = []
+}
+
+/// Puts the entries of a file over those that are there, in `start`: single fields change, and the others stay.
+pub fn World.layer(mut me: World, mut app: bloodbit.App, file: str) {
+    let bytes = app.bytes(file) ?? return
+    if bytes.is_empty() { app.faults.push("$file: the file is empty or not there"); return }
+    me.layer_of(file, bytes)
+    for fault in me.base.faults { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+}
+
+/// The same for bytes that the game has already.
+pub fn World.layer_of(mut me: World, file: str, bytes: [u8]) {
+    if !me.layers.contains(file) { me.layers.push(file.clone()) }
+    me.base.layers.push(file.clone())
+    me.base.read(file, bytes, me.base.layers.len().to_u32() - 1, "")
+}
+
+const FROM_HOME: u32 = 0xffffffff
+
+fn World.told(me: World, name: str, field: str) -> Option<Told> {
+    if me.base.things.lookup_str(name) is .Some(thing) { if thing.find(field) is .Some(told) { return .Some(told) } }
+    if me.things.lookup_str(name) is .Some(thing) { for one in thing.own { if one.field == field { return .Some(Told { field: field.clone(), value: one.value.clone(), layer: FROM_HOME }) } } }
+    let kind = me.kind(name)
+    for _ in 0..8 {
+        let entry = me.base.kinds.lookup_str(kind) ?? return .None
+        if entry.find(field) is .Some(told) { return .Some(told) }
+        kind = if entry.find("like") is .Some(told) && told.value is .Word(word) { word.clone() } else { return .None }
+    }
+    .None
+}
+
+/// The kind of a thing, or nothing.
+pub fn World.kind(me: World, name: str) -> str {
+    if me.things.lookup_str(name) is .Some(thing) && thing.kind != "" { return thing.kind.clone() }
+    if me.base.things.lookup_str(name) is .Some(entry) && entry.find("kind") is .Some(told) && told.value is .Word(word) { return word.clone() }
+    if me.things.lookup_str(name) is .Some(thing) { for one in thing.own { if one.field == "kind" && one.value is .Word(word) { return word.clone() } } }
+    ""
+}
+
+/// What a field gets by itself after its hours.
+fn World.later(me: World, name: str, field: str, since: f64) -> Option<(Value, f64)> {
+    let best: Option<(Value, f64)> = .None
+    let kind = me.kind(name)
+    let entry = me.base.kinds.lookup_str(kind) ?? return .None
+    for rule in entry.later {
+        if rule.field != field || me.hour - since < rule.after { continue }
+        if best is .Some(old) && old.1 > rule.after { continue }
+        best = .Some((rule.to.clone(), rule.after))
+    }
+    best
+}
+
+/// The value of a field now: what changed, else what the thing says in the files, else its kind. `.Nothing` when nobody says it.
+pub fn World.get(me: World, name: str, field: str) -> Value {
+    let since: f64 = 0.0
+    let now: Value = .Nothing
+    if me.told(name, field) is .Some(told) { now = told.value.clone() }
+    if me.things.lookup_str(name) is .Some(thing) {
+        since = thing.since
+        for one in thing.changes { if one.field == field { now = one.value.clone(); since = one.hour } }
+    }
+    if me.later(name, field, since) is .Some(later) { later.0 } else { now }
+}
+
+pub fn World.truth(me: World, name: str, field: str) -> bool { if me.get(name, field) is .Truth(yes) { yes } else { false } }
+pub fn World.number(me: World, name: str, field: str) -> f64 { if me.get(name, field) is .Number(number) { number } else { 0.0 } }
+pub fn World.word(me: World, name: str, field: str) -> str { if me.get(name, field) is .Word(word) { word.clone() } else { "" } }
+
+/// The field `at` as a place in the scene.
+pub fn World.at(me: World, name: str) -> geo.Vec3 {
+    if me.get(name, "at") is .List(all) && all.len() == 3 { geo.vec3(all[0].to_f32(), all[1].to_f32(), all[2].to_f32()) } else { geo.Vec3.ZERO }
+}
+
+/// Changes a field, also of a thing that sleeps: `world.put("elder_chest", "open", .Truth(true), "the player opened it")`. Back to what the files say, and nothing is kept.
+pub fn World.put(mut me: World, name: str, field: str, move value: Value, why: str = "") {
+    let same = me.get(name, field) == value
+    if same { return }
+    let first = if me.told(name, field) is .Some(told) { told.value.clone() } else { Value.Nothing }
+    let by_itself = me.later(name, field, -1.0e18) is .Some(_)
+    let thing = me.things.remove(name) ?? Thing {}
+    thing.changes.retain({ (one: Change) -> bool => one.field != field })
+    if first != value || by_itself { thing.changes.push(Change { field: field.clone(), value: move value, why: why.clone(), hour: me.hour }) }
+    me.keep(name, move thing)
+}
+
+/// A thing without differences needs no entry.
+fn World.keep(mut me: World, name: str, move thing: Thing) {
+    if thing.kind == "" && thing.place is .None && !thing.gone && thing.changes.is_empty() { return }
+    me.things.insert(name.clone(), move thing)
+}
+
+/// Puts a new thing into the world and gives its lasting name.
+pub fn World.make(mut me: World, kind: str, place: str, why: str = "") -> str {
+    me.made += 1
+    let name = "$kind#${me.made}"
+    me.things.insert(name.clone(), Thing { kind: kind.clone(), place: .Some(place.clone()), moved: why.clone(), since: me.hour })
+    name
+}
+
+/// In which place a thing is, or with whom: a place is any word, so `world.move_to("sword", "player")` puts it into a bag.
+pub fn World.place(me: World, name: str) -> str {
+    if me.things.lookup_str(name) is .Some(thing) && thing.place is .Some(place) { return place.clone() }
+    if me.told(name, "in") is .Some(told) && told.value is .Word(word) { word.clone() } else { "" }
+}
+
+pub fn World.move_to(mut me: World, name: str, place: str, why: str = "") {
+    if me.place(name) == place { return }
+    let thing = me.things.remove(name) ?? Thing {}
+    let first = if me.told(name, "in") is .Some(told) && told.value is .Word(word) { word.clone() } else { "" }
+    thing.place = if first == place && thing.kind == "" { .None } else { .Some(place.clone()) }
+    if thing.place is .None { thing.own = [] } else if thing.own.is_empty() && thing.kind == "" { thing.own = me.base.own_of(name) }
+    thing.moved = if thing.place is .None { "" } else { "${why}${if why == "" { "" } else { ", " }}hour ${rounded(me.hour)}" }
+    me.keep(name, move thing)
+}
+
+/// Takes a thing out of the world. One that the game made leaves nothing behind.
+pub fn World.remove(mut me: World, name: str, why: str = "") {
+    let thing = me.things.remove(name) ?? Thing {}
+    if thing.kind != "" { return }
+    me.things.insert(name.clone(), Thing { gone: true, moved: why.clone(), since: me.hour })
+}
+
+pub fn World.there(me: World, name: str) -> bool {
+    if me.things.lookup_str(name) is .Some(thing) { return !thing.gone && (thing.kind != "" || thing.own.len() > 0 || me.base.things.contains(name)) }
+    me.base.things.contains(name)
+}
+
+/// The things in a place, by their names. Of a place that sleeps and has a file of its own only those that changed.
+pub fn World.in_place(me: World, place: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if me.base.places.lookup_str(place) is .Some(entry) { for name in entry.names { if me.there(name) && me.place(name) == place { found.push(name.clone()) } } }
+    for name in me.things.keys() { if me.things.lookup_str(name) is .Some(thing) && thing.place is .Some(at) && at == place && me.there(name) && !found.contains(name) { found.push(name.clone()) } }
+    found.sort()
+    found
+}
+
+/// The player comes near a place: its file is read, and its things are there with all that changed. `.None` until the file is here, so ask again in the next turn.
+pub fn World.wake(mut me: World, mut app: bloodbit.App, place: str) -> Option<Woken> {
+    let file = if me.base.places.lookup_str(place) is .Some(entry) && !entry.read { entry.file.clone() } else { "" }
+    if file != "" {
+        let bytes = app.bytes(file) ?? return .None
+        if bytes.is_empty() { app.faults.push("$file: the file is empty or not there") }
+        me.wake_with(place, bytes)
+        for fault in me.base.faults { if !app.faults.contains(fault) { app.faults.push(fault.clone()) } }
+    }
+    if !me.awake.contains(place) { me.awake.push(place.clone()) }
+    let hours = me.hour - (me.slept.remove(place) ?? me.hour)
+    .Some(Woken { names: me.in_place(place), hours })
+}
+
+fn World.wake_with(mut me: World, place: str, bytes: [u8]) {
+    let entry = me.base.places.remove(place) ?? return
+    let (file, layer) = (entry.file.clone(), entry.layer)
+    entry.read = true
+    me.base.places.insert(place.clone(), move entry)
+    me.base.read(file, bytes, layer, place)
+}
+
+/// Nobody sees a place any more: what its file said leaves the memory. What changed stays, and `put` still works for its things.
+pub fn World.sleep(mut me: World, place: str) {
+    if !me.awake.contains(place) { return }
+    me.awake.retain({ (one: str) -> bool => one != place })
+    me.slept.insert(place.clone(), me.hour)
+    me.base.forget(place)
+}
+
+pub fn World.is_awake(me: World, place: str) -> bool { me.awake.contains(place) }
+
+/// `who` wants to hear of an event from now on, also while it sleeps: `world.listen("smith_quest", "died")`. A second call changes nothing.
+pub fn World.listen(mut me: World, who: str, event: str) {
+    for one in me.listeners { if one.who == who && one.event == event { return } }
+    me.listeners.push(Listener { who: who.clone(), event: event.clone(), next: me.said })
+}
+
+/// Says once that something happened. It waits until all who listen have heard it.
+pub fn World.say(mut me: World, event: str, about: str = "", words: str = "") {
+    me.events.push(Event { name: event.clone(), about: about.clone(), words: words.clone(), hour: me.hour, number: me.said })
+    me.said += 1
+    me.tidy()
+}
+
+/// What `who` did not hear yet, the oldest first.
+pub fn World.hear(mut me: World, who: str) -> Vec<Event> {
+    let heard: Vec<Event> = []
+    for i in 0..me.listeners.len() {
+        if me.listeners[i].who != who { continue }
+        for one in me.events { if one.name == me.listeners[i].event && one.number >= me.listeners[i].next { heard.push(one.clone()) } }
+        me.listeners[i].next = me.said
+    }
+    if heard.len() > 0 { me.tidy(); heard.sort_by_key { one => one.number } }
+    heard
+}
+
+fn World.tidy(mut me: World) {
+    let old = std.mem.take(mut me.events)
+    for one in old {
+        let waits = false
+        for listener in me.listeners { if listener.event == one.name && one.number >= listener.next { waits = true } }
+        if waits { me.events.push(one.clone()) }
+    }
+}
+
+/// Saves only this world, as text: its size grows with what the player did. The scene is not in it, so the game builds its nodes again when places wake up.
+pub fn World.save(me: World, mut app: bloodbit.App, name: str) { app.save("records.$name", papers.text_of(me)) }
+
+/// Goes back to what `save` kept. All places sleep then. False when there is nothing, or when its text is wrong.
+pub fn World.load(mut me: World, mut app: bloodbit.App, name: str) -> bool {
+    let text = app.saved<str>("records.$name") ?? return false
+    let on = papers.read_paper(name, std.bytes.of_str(text))
+    let back: World = papers.at_spot(mut on, 0)
+    for fault in on.faults { app.faults.push(fault.clone()) }
+    if on.faults.len() > 0 { return false }
+    for place in std.mem.take(mut me.awake) { me.base.forget(place) }
+    papers.stay_within(mut back, mut me)
+    me = move back
+    true
+}
+
+/// How many things are not as in the files.
+pub fn World.changed(me: World) -> u64 { me.things.len() }
+
+fn rounded(hour: f64) -> f64 { std.f64.round(hour * 10.0) / 10.0 }
+
+/// All of one thing for a person or an agent: each value, which file said it, or who changed it and when.
+pub fn World.tell(me: World, name: str) -> str {
+    let lines: Vec<str> = ["$name: ${if me.kind(name) == "" { "nothing with this name" } else { me.kind(name) }}${if me.there(name) { ", in ${me.place(name)}" } else { ", not in the world now" }}"]
+    let fields: Vec<str> = []
+    if me.base.things.lookup_str(name) is .Some(entry) { for one in entry.fields { if !fields.contains(one.field) { fields.push(one.field.clone()) } } }
+    if me.base.kinds.lookup_str(me.kind(name)) is .Some(entry) { for one in entry.fields { if !fields.contains(one.field) { fields.push(one.field.clone()) } } }
+    if me.things.lookup_str(name) is .Some(thing) {
+        if thing.moved != "" { lines.push("  moved or made: ${thing.moved}") }
+        for one in thing.changes { if !fields.contains(one.field) { fields.push(one.field.clone()) } }
+    }
+    for field in fields {
+        if field == "kind" || field == "in" || field == "like" { continue }
+        let first = if me.told(name, field) is .Some(told) { "${told.value.shown()} in ${if told.layer == FROM_HOME { "the file of its first place" } else { me.base.layers[told.layer.to_u64()].clone() }}" } else { "" }
+        let why = ""
+        let since: f64 = 0.0
+        if me.things.lookup_str(name) is .Some(thing) { since = thing.since; for one in thing.changes { if one.field == field { since = one.hour; why = "${if one.why == "" { "changed" } else { one.why.clone() }}, hour ${rounded(one.hour)}" } } }
+        if me.later(name, field, since) is .Some(later) { why = "by itself after ${later.1} hours" }
+        lines.push("  $field = ${me.get(name, field).shown()} (${if why == "" { first } else if first == "" { why } else { "$why; at first $first" }})")
+    }
+    std.text.join(lines, "\n")
+}
+
+/// What does not belong together: packs of an old save that are gone, things of kinds that nobody knows.
+pub fn World.faults(me: World) -> Vec<str> {
+    let found: Vec<str> = []
+    for layer in me.layers { if !me.base.layers.contains(layer) { found.push("the pack $layer is gone, with which this world was played") } }
+    for name in me.things.keys() {
+        let thing = me.things.lookup_str(name) ?? continue
+        if thing.kind != "" && !me.base.kinds.contains(thing.kind) { found.push("`$name` is of the kind `${thing.kind}`, which no file has") }
+    }
+    for name in me.base.things.keys() { let kind = me.kind(name); if kind != "" && !me.base.kinds.contains(kind) { found.push("`$name` is of the kind `$kind`, which no file has") } }
+    found.sort()
+    found
+}
+
+impl bloodbit.Part for World {
+    fn about() -> bloodbit.About { bloodbit.About { name: "records", fits: "0.1", asks: "thing NAME, place NAME, changes, events, layers" } }
+    fn before(mut me: World, mut app: bloodbit.App) { me.hour += me.pace * app.seconds.to_f64() }
+    fn faults(me: World, app: bloodbit.App) -> Vec<str> { World.faults(me) }
+
+    fn answer(mut me: World, mut app: bloodbit.App, words: [str]) -> Option<str> {
+        if words.len() == 2 && words[0] == "thing" { return .Some(me.tell(words[1])) }
+        if words.len() == 2 && words[0] == "place" { return .Some("${words[1]}, ${if me.is_awake(words[1]) { "awake" } else { "asleep" }}: ${std.text.join(me.in_place(words[1]), " ")}") }
+        if words.len() != 1 { return .None }
+        match words[0] {
+            "changes" => { let names: Vec<str> = [one.clone() for one in me.things.keys()]; names.sort(); .Some("hour ${rounded(me.hour)}, ${names.len()} things are not as in the files: ${std.text.join(names, " ")}") }
+            "events" => .Some(std.text.join([("${one.name} ${one.about} (hour ${rounded(one.hour)})") for one in me.events], "\n")),
+            "layers" => .Some(std.text.join(me.base.layers, "\n")),
+            _ => .None,
+        }
+    }
+}

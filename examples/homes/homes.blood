@@ -1,0 +1,120 @@
+/// Two houses that remember. The things stand in text files, and a house leaves the memory when the player is far. What the player did stays, in a save of a few lines.
+/// W, A, S, D walk; E takes a thing, puts it down and opens the chest; 1 saves, 2 loads.
+namespace homes
+
+const HOMES: [(str, f32); 2] = [("west", -6.0), ("east", 6.0)]
+const HAND: str = "player"
+
+struct Homes {
+    world: records.World
+    /// The nodes of the things that are awake.
+    shown: std.Map<str, bloodbit.Node> = std.Map.new()
+    player: bloodbit.Node
+    words: bloodbit.Control
+}
+
+impl bloodbit.Game for Homes {
+    fn start(mut app: bloodbit.App) -> Homes {
+        app.hints(true, way: "Walk")
+        app.action("use", "Take, put, open", keys: [.E], pad: [.South])
+        app.action("save", "Save", keys: [.One], pad: [.West])
+        app.action("load", "Load", keys: [.Two], pad: [.North])
+        app.scene.camera(at: .{ x: -5.0, y: 5.2, z: 7.0 }, to: .{ x: -5.6, y: 0.4, z: 0.4 })
+        app.scene.background = 0xb4d3e6
+        app.scene.ambient = 0x8894a8
+        app.scene.sun(at: .{ x: 5.0, y: 9.0, z: 6.0 }, colour: 0xfff0d8, energy: 2.2, reach: 30.0)
+        app.scene.plane(60.0, 60.0, colour: 0x567a42)
+        app.scene.box(13.0, 0.02, 1.4, at: .{ z: 4.4 }, colour: 0xa08a62)
+        let player = app.scene.group(at: .{ x: -4.8, z: 1.2 })
+        app.scene.capsule(0.27, 0.62, at: .{ y: 0.6 }, colour: 0xc8443c, parent: player)
+        app.scene.sphere(0.24, at: .{ y: 1.35 }, colour: 0xf0c8a0, parent: player)
+        let world = records.World { hour: 8.0, pace: 0.2 }
+        world.layer(mut app, "examples/homes/homes.toml")
+        world.listen("words", "opened")
+        Homes { world: move world, player, words: app.menu.text(app.menu.panel(.TopLeft), "", 420.0) }
+    }
+
+    fn parts(mut me: Homes, mut app: bloodbit.App, mut call: bloodbit.Call) { call.part(mut me.world, mut app) }
+
+    fn turn(mut me: Homes, mut app: bloodbit.App) {
+        let way = app.input.way()
+        let at = app.scene.position(me.player).add(bloodbit.vec3(way.x, 0.0, -way.y).scale(4.0 * app.seconds))
+        app.scene.move_to(me.player, x: bloodbit.clamp(at.x, -9.0, 9.0), z: bloodbit.clamp(at.z, -2.0, 6.0))
+        if way.length() > 0.1 { app.scene.turn_to(me.player, y: std.f32.atan2(way.x, -way.y)) }
+        app.scene.move_to(app.scene.eye, bloodbit.vec3(at.x * 0.9, 5.2, 7.0))
+        app.scene.look_at(app.scene.eye, bloodbit.vec3(at.x, 0.4, -0.2))
+        for (home, x) in HOMES { me.look_after(mut app, home, std.f32.abs(at.x - x)) }
+        if app.input.did("use") { me.use_near(mut app) }
+        if app.input.did("save") { me.world.save(mut app, "homes") }
+        if app.input.did("load") && me.world.load(mut app, "homes") { me.clear(mut app.scene) }
+        for name in me.world.in_place(HAND) { me.show(mut app.scene, name) }
+        for event in me.world.hear("words") { app.menu.say(me.words, "${event.about}: ${event.words}") }
+    }
+}
+
+/// A house wakes up when the player comes, and sleeps when the player is gone.
+fn Homes.look_after(mut me: Homes, mut app: bloodbit.App, home: str, far: f32) {
+    if far < 7.0 && !me.world.is_awake(home) {
+        let woken = me.world.wake(mut app, home) ?? return
+        for name in woken.names { me.show(mut app.scene, name) }
+        if woken.hours > 1.0 { app.menu.say(me.words, "The $home house slept for ${std.f64.round(woken.hours).to_i64()} hours. It is as you left it.") }
+    }
+    if far > 8.5 && me.world.is_awake(home) {
+        for name in me.world.in_place(home) { me.hide(mut app.scene, name) }
+        me.world.sleep(home)
+    }
+}
+
+fn Homes.hide(mut me: Homes, mut scene: bloodbit.Scene, name: str) { if me.shown.remove(name) is .Some(node) { scene.remove(node) } }
+fn Homes.clear(mut me: Homes, mut scene: bloodbit.Scene) { for name in [one.clone() for one in me.shown.keys()] { me.hide(mut scene, name) } }
+
+/// Builds the nodes of a thing from its fields.
+fn Homes.show(mut me: Homes, mut scene: bloodbit.Scene, name: str) {
+    if me.shown.contains(name) { return }
+    let size = if me.world.get(name, "size") is .List(all) { bloodbit.vec3(all[0].to_f32(), all[1].to_f32(), all[2].to_f32()) } else { geo.Vec3.ZERO }
+    let colour = me.world.number(name, "colour").to_u32()
+    let held = me.world.place(name) == HAND
+    let node = if held { scene.group(at: .{ y: 0.75, z: 0.55 }, parent: me.player) } else { scene.group(at: me.world.at(name)) }
+    scene.box(size.x, size.y, size.z, at: .{ y: size.y * 0.5 }, colour: colour, parent: node)
+    if me.world.truth(name, "opens") {
+        let open = me.world.truth(name, "open")
+        scene.box(size.x + 0.06, 0.14, size.z + 0.06, at: if open { .{ y: size.y + 0.28, z: -0.34 } } else { .{ y: size.y + 0.07 } }, turn: .{ x: if open { -1.2 } else { 0.0 } }, colour: 0x7a3c20, parent: node)
+        if open { scene.box(size.x - 0.2, 0.02, size.z - 0.2, at: .{ y: size.y + 0.01 }, colour: 0xffc94d, emission: 0xffb020, emission_energy: 0.6, parent: node) }
+    }
+    let _ = me.shown.insert(name.clone(), node)
+}
+
+fn Homes.use_near(mut me: Homes, mut app: bloodbit.App) {
+    let at = app.scene.position(me.player)
+    let home = if at.x < 0.0 { "west" } else { "east" }
+    let held = me.world.in_place(HAND)
+    if held.len() > 0 {
+        let place = me.table_near(at, home)
+        me.world.put(held[0], "at", .List([place.x.to_f64(), place.y.to_f64(), place.z.to_f64()]), "the player put it there")
+        me.world.move_to(held[0], home, "the player put it there")
+        me.renew(mut app.scene, held[0])
+        return
+    }
+    let best = ("", 1.7f32)
+    for name in me.world.in_place(home) {
+        let far = me.world.at(name).with_y(0.0).distance_to(at)
+        if far < best.1 && (me.world.truth(name, "carry") || me.world.truth(name, "opens")) { best = (name.clone(), far) }
+    }
+    if best.0 == "" { return }
+    if me.world.truth(best.0, "opens") {
+        let open = !me.world.truth(best.0, "open")
+        me.world.put(best.0, "open", .Truth(open), "the player did it")
+        if open { me.world.say("opened", best.0, "you see gold") }
+    } else { me.world.move_to(best.0, HAND, "the player took it") }
+    me.renew(mut app.scene, best.0)
+}
+
+fn Homes.renew(mut me: Homes, mut scene: bloodbit.Scene, name: str) { me.hide(mut scene, name); me.show(mut scene, name) }
+
+/// On the table when it is near, else on the floor before the player.
+fn Homes.table_near(me: Homes, at: geo.Vec3, home: str) -> geo.Vec3 {
+    let table = me.world.at("${home}_table")
+    if table.distance_to(at) < 2.0 { table.add(bloodbit.vec3(bloodbit.clamp(at.x - table.x, -0.6, 0.6), 0.7, 0.15)) } else { at.add(bloodbit.vec3(0.0, 0.0, -0.7)) }
+}
+
+pub fn main() -> u8 needs { std.sys.Host } { provide { std.Unsafe, bloodbit.Machine } { bloodbit.play<Homes>() } }

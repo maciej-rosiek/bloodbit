@@ -8,12 +8,12 @@ pub fn derive_kept(s: std.meta.Schema) -> std.meta.DerivePlan {
 
 fn kept_plan(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
-    let (write, read) = match std.meta.def_info(s, s.target).shape {
-        .Struct { linear: false, fields } => (write_struct(mut b, s, fields)?, read_struct(mut b, s, fields)?),
-        .Enum { linear: false, variants } => (write_enum(mut b, s, variants)?, read_enum(mut b, s, variants)?),
+    let (write, read, stay) = match std.meta.def_info(s, s.target).shape {
+        .Struct { linear: false, fields } => (write_struct(mut b, s, fields)?, read_struct(mut b, s, fields)?, stay_struct(mut b, s, fields)?),
+        .Enum { linear: false, variants } => (write_enum(mut b, s, variants)?, read_enum(mut b, s, variants)?, std.meta.seq(mut b, [], std.meta.unit(mut b))),
         _ => fail std.meta.Refused { field: "", reason: "papers.Kept is for a struct or an enum" },
     }
-    std.meta.emit(b, [std.meta.ImplFn { name: "write", overflow: .Default, body: write }, std.meta.ImplFn { name: "read", overflow: .Default, body: read }])
+    std.meta.emit(b, [std.meta.ImplFn { name: "write", overflow: .Default, body: write }, std.meta.ImplFn { name: "read", overflow: .Default, body: read }, std.meta.ImplFn { name: "stay", overflow: .Default, body: stay }])
 }
 
 fn call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, move types: Vec<std.meta.Ty>, move args: Vec<std.meta.CallArg>) -> std.meta.Expr fails { std.meta.Refused } {
@@ -24,6 +24,22 @@ fn call(mut b: std.meta.Builder, s: std.meta.Schema, name: str, move types: Vec<
 fn field_of(mut b: std.meta.Builder, base: std.meta.Expr, name: str) -> std.meta.CallArg { std.meta.read_arg(std.meta.push_expr(mut b, .Field { field: name.clone(), base })) }
 fn how_of(field: std.meta.Field) -> str fails { std.meta.Refused } { std.meta.attr_str(field.attrs, "how", "")? }
 
+fn not_kept(field: std.meta.Field) -> bool fails { std.meta.Refused } { let how = how_of(field)?; how == "not" || how == "stays" }
+
+/// Fields that stay change their places with those of the old value, and the others do the same with their own fields.
+fn stay_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>) -> std.meta.Expr fails { std.meta.Refused } {
+    let steps: Vec<std.meta.Step> = []
+    for field in fields {
+        let how = how_of(field)?
+        if how == "not" || how == "colour" { continue }
+        let args: Vec<std.meta.CallArg> = []
+        for number in 0..2u32 { let base = std.meta.param(mut b, number); args.push(std.meta.inout_arg(std.meta.push_expr(mut b, .Field { field: field.name.clone(), base }))) }
+        steps.push(.Do { expr: call(mut b, s, if how == "stays" { "papers.change_places" } else { "papers.stay_within" }, [field.ty], args)? })
+    }
+    let nothing = std.meta.unit(mut b)
+    std.meta.seq(mut b, steps, nothing)
+}
+
 fn number_type(mut b: std.meta.Builder) -> std.meta.Ty { std.meta.push_ty(mut b, .Scalar { kind: .U32 }) }
 
 /// The struct with its first values; a field without one is empty.
@@ -31,7 +47,7 @@ fn first_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.met
     let must: Vec<std.meta.FieldInit> = []
     for field in fields {
         if !(field.default is .Required) { continue }
-        if how_of(field)? == "not" { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
+        if not_kept(field)? { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
         must.push(std.meta.FieldInit { name: field.name.clone(), value: call(mut b, s, "papers.blank", [field.ty], [])? })
     }
     std.meta.push_expr(mut b, .StructInit { ty: s.target, type_args: [], fields: must })
@@ -46,7 +62,7 @@ fn write_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.met
     steps.push(.Let { name: "first", ty: own, value: first_struct(mut b, s, fields)? })
     for field in fields {
         let how = how_of(field)?
-        if how == "not" { continue }
+        if (how == "not" || how == "stays") { continue }
         let me = std.meta.param(mut b, 0)
         let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.local(mut b, "table")), std.meta.read_arg(std.meta.str_lit(mut b, field.name)), field_of(mut b, me, field.name)]
         let must = field.default is .Required
@@ -60,7 +76,7 @@ fn write_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.met
 
 fn known(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta.Field>, at: std.meta.Expr) -> std.meta.Step fails { std.meta.Refused } {
     let names: Vec<str> = []
-    for field in fields { if how_of(field)? != "not" { names.push(field.name.clone()) } }
+    for field in fields { if !not_kept(field)? { names.push(field.name.clone()) } }
     let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(at), std.meta.read_arg(std.meta.str_lit(mut b, std.text.join(names, " ")))]
     .Do { expr: call(mut b, s, "papers.known_names", [], args)? }
 }
@@ -73,9 +89,9 @@ fn read_struct(mut b: std.meta.Builder, s: std.meta.Schema, fields: Vec<std.meta
         let how = how_of(field)?
         let args: Vec<std.meta.CallArg> = [std.meta.inout_arg(std.meta.param(mut b, 0)), std.meta.read_arg(std.meta.param(mut b, 1)), std.meta.read_arg(std.meta.str_lit(mut b, field.name))]
         if field.default is .Required {
-            if how == "not" { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
+            if (how == "not" || how == "stays") { fail std.meta.Refused { field: field.name.clone(), reason: "a field that is not kept needs a first value" } }
             must.push(std.meta.FieldInit { name: field.name.clone(), value: call(mut b, s, "papers.wanted", [field.ty], args)? })
-        } else if how != "not" {
+        } else if !not_kept(field)? {
             let base = std.meta.local(mut b, "made")
             args.push(std.meta.inout_arg(std.meta.push_expr(mut b, .Field { field: field.name.clone(), base })))
             can.push(.Do { expr: call(mut b, s, "papers.other", [field.ty], args)? })
