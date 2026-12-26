@@ -20,8 +20,8 @@ pub fn wave_file(sound: [f32], rate: u32, channels: u32) -> Vec<u8> {
     bytes.into_vec()
 }
 
-/// The sound of a WAV file, or of numbers that a game made.
-struct Wave { rate: u32, channels: u64, numbers: Vec<f32> }
+/// The sound of a file. `whole` is how many channels the file has, also those that did not stay.
+struct Wave { rate: u32 = 0, channels: u64 = 0, whole: u64 = 0, numbers: Vec<f32> = [] }
 
 const PLAIN: u64 = 1
 const FLOATS: u64 = 3
@@ -81,7 +81,7 @@ fn read_wave(bytes: [u8], most: u64 = 65535) -> Wave fails { Error } {
     let (kind, bits, width) = (head.kind, head.bits, head.bits / 8)
     let channels = std.num.min(head.channels, most)
     let frames = head.size / (width * head.channels)
-    let wave = Wave { rate: head.rate, channels, numbers: Vec.with_capacity<f32>(frames * channels) }
+    let wave = Wave { rate: head.rate, channels, whole: head.channels, numbers: Vec.with_capacity<f32>(frames * channels) }
     for frame in 0..frames { for channel in 0..channels {
         let raw = little(bytes, head.from_ + (frame * head.channels + channel) * width, width)
         wave.numbers.push(if kind == FLOATS { if bits == 64 { f64.from_bits(raw).to_f32() } else { f32.from_bits(raw.to_u32()) } } else if kind != PLAIN { from_law(raw, kind) } else if bits == 8 { (raw.to_f32() - 128.0) / 128.0 } else { ((raw << (32 - bits).to_u32()).to_u32().to_i32().to_f64() / 2147483648.0).to_f32() })
@@ -89,22 +89,27 @@ fn read_wave(bytes: [u8], most: u64 = 65535) -> Wave fails { Error } {
     wave
 }
 
-/// A WAV file that became an Ogg Vorbis file. `dropped` says how many channels had no place.
+/// A file of sound that became an Ogg Vorbis file. `dropped` says how many channels had no place.
 pub struct Repacked { bytes: Vec<u8>, rate: u32, channels: u32, dropped: u32 }
 
-/// Turns a WAV file into Ogg Vorbis, with up to two channels. `.None` for other files and for the rare kinds of WAV that have no reader here.
-pub fn ogg_of_wave(bytes: [u8], quality: f32 = 5.0) -> Option<Repacked> fails { Error } {
-    if !is_wave(bytes) { return .None }
-    let head = WaveHead.read(bytes)?
-    if !head.known() { return .None }
-    if head.size / head.bits * 8 > 268435456 { fail Error { message: "this sound is too long" } }
-    let wave = read_wave(bytes, 2)?
+const TOO_LONG: str = "this sound is too long"
+
+/// Turns a WAV, FLAC or MP3 file into Ogg Vorbis, with up to two channels. `.None` for AIFF and the rare kinds of WAV, which have no reader here.
+pub fn ogg_of_sound(bytes: [u8], quality: f32 = 5.0) -> Option<Repacked> fails { Error } {
+    let sign = if bytes.len() < 12 { 0 } else { std.bytes.load_u32_be(bytes, 0) }
+    if sign == 0x464f524d || sign == 0x52494658 { return .None }
+    let wave = if is_wave(bytes) {
+        let head = WaveHead.read(bytes)?
+        if !head.known() { return .None }
+        if head.size / head.bits * 8 > MOST_NUMBERS { fail Error { message: TOO_LONG } }
+        read_wave(bytes, 2)?
+    } else if is_flac(bytes) { read_flac(bytes, 2)? } else { read_mp3(bytes)? }
     for i in 0..wave.numbers.len() {
         let number = wave.numbers[i]
         wave.numbers[i] = if number - number != 0.0 { 0.0 } else { std.f32.clamp(number, -1.0, 1.0) }
     }
     let channels = wave.channels.to_u32()
-    .Some(Repacked { bytes: vorbis_file(wave.numbers, wave.rate, channels, quality)?, rate: wave.rate, channels, dropped: head.channels.to_u32() - channels })
+    .Some(Repacked { bytes: vorbis_file(wave.numbers, wave.rate, channels, quality)?, rate: wave.rate, channels, dropped: (wave.whole - wave.channels).to_u32() })
 }
 
 /// How long the sound of a file (Ogg Vorbis or WAV) is.

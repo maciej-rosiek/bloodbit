@@ -1,0 +1,243 @@
+/// Reads FLAC, after RFC 9639.
+namespace sound
+
+/// Sounds with more numbers than this are refused.
+const MOST_NUMBERS: u64 = 268435456
+
+/// What stands before each block of a FLAC file.
+@derive(Copy) struct Block { size: u64 = 0, rate: u32 = 0, bits: u32 = 0, channels: u64 = 0, mix: u64 = 0 }
+
+const LEFT_SIDE: u64 = 8
+const SIDE_RIGHT: u64 = 9
+const MIDDLE_SIDE: u64 = 10
+
+/// Where the sound begins behind a tag of the kind ID3v2.
+fn after_tag(bytes: [u8]) -> u64 {
+    let at: u64 = 0
+    while at + 10 <= bytes.len() && bytes[at] == 0x49 && bytes[at + 1] == 0x44 && bytes[at + 2] == 0x33 {
+        let size: u64 = 0
+        for i in 6..10u64 { size = size << 7 | (bytes[at + i] & 127).to_u64() }
+        at += size + (if bytes[at + 5] & 16 != 0 { 20 } else { 10 })
+    }
+    std.num.min(at, bytes.len())
+}
+
+fn is_flac(bytes: [u8]) -> bool {
+    let at = after_tag(bytes)
+    bytes.len() >= at + 4 && std.bytes.load_u32_be(bytes, at) == 0x664c6143
+}
+
+struct Flac {
+    bits: HighBits
+    /// What the head of the file says, for blocks that do not say it.
+    first: Block = Block {}
+    lines: Vec<Vec<i64>> = []
+    sums: Vec<u32> = []
+}
+
+/// The sum that stands at the end of each block (CRC-16), for each byte.
+fn flac_sums() -> Vec<u32> {
+    [{
+        let sum = i.to_u32() << 8
+        for _ in 0..8u32 { sum = (if sum & 0x8000 != 0 { sum << 1 ^ 0x8005 } else { sum << 1 }) & 0xffff }
+        sum
+    } for i in 0..256u64]
+}
+
+/// Leaves out the notes and pictures before the sound.
+fn Flac.read_head(mut flac: Flac) {
+    let last = false
+    while !last && !flac.bits.over() {
+        last = flac.bits.take(1) == 1
+        let kind = flac.bits.take(7)
+        let size = flac.bits.take(24)
+        let from_ = flac.bits.at
+        if kind == 0 && size >= 18 && flac.first.bits == 0 {
+            flac.bits.at += 80
+            flac.first.rate = flac.bits.take(20).to_u32()
+            flac.first.channels = flac.bits.take(3) + 1
+            flac.first.bits = flac.bits.take(5).to_u32() + 1
+        }
+        flac.bits.at = from_ + size * 8
+    }
+}
+
+/// The head of a block at a place of the file, or nothing when none is there.
+fn Flac.read_block(mut flac: Flac, at: u64) -> Option<Block> {
+    flac.bits.at = at * 8
+    if flac.bits.take(15) != 0x7ffc { return .None }
+    let _ = flac.bits.take(1)
+    let (size, rate, channels, bits) = (flac.bits.take(4), flac.bits.take(4), flac.bits.take(4), flac.bits.take(3))
+    if flac.bits.take(1) != 0 || size == 0 || rate == 15 || channels > MIDDLE_SIDE || bits == 3 { return .None }
+    let lead = flac.bits.take(8).to_u8()
+    let more = (lead ^ 255).leading_zeros()
+    if more == 1 || more == 8 { return .None }
+    if more > 1 { flac.bits.at += (more - 1).to_u64() * 8 }
+    let block = Block { mix: channels, channels: if channels < 8 { channels + 1 } else { 2 } }
+    block.size = match size {
+        1 => 192
+        2 | 3 | 4 | 5 => 576u64 << (size - 2).to_u32()
+        6 => flac.bits.take(8) + 1
+        7 => flac.bits.take(16) + 1
+        _ => 256u64 << (size - 8).to_u32()
+    }
+    let known: [u32; 12] = [0, 88200, 176400, 192000, 8000, 16000, 22050, 24000, 32000, 44100, 48000, 96000]
+    block.rate = match rate {
+        0 => flac.first.rate
+        12 => flac.bits.take(8).to_u32() * 1000
+        13 => flac.bits.take(16).to_u32()
+        14 => flac.bits.take(16).to_u32() * 10
+        _ => known[rate]
+    }
+    let widths: [u32; 8] = [flac.first.bits, 8, 12, 0, 16, 20, 24, 32]
+    block.bits = widths[bits]
+    let sum: u32 = 0
+    for i in at..flac.bits.at / 8 {
+        if i >= flac.bits.bytes.len() { return .None }
+        sum = sum ^ flac.bits.bytes[i].to_u32()
+        for _ in 0..8u32 { sum = (if sum & 128 != 0 { sum << 1 ^ 7 } else { sum << 1 }) & 255 }
+    }
+    if flac.bits.take(8).to_u32() != sum || flac.bits.over() || block.bits < 4 { return .None }
+    .Some(block)
+}
+
+/// Adds the differences between the guess and the sound, written as Rice codes.
+fn read_differences(mut bits: HighBits, mut line: Vec<i64>, size: u64, order: u64) -> bool {
+    let form = bits.take(2)
+    if form > 1 { return false }
+    let wide: u32 = if form == 0 { 4 } else { 5 }
+    let parts = 1u64 << bits.take(4).to_u32()
+    let each = size / parts
+    if size % parts != 0 || each < order { return false }
+    for part in 0..parts {
+        let count = if part == 0 { each - order } else { each }
+        let low = bits.take(wide).to_u32()
+        if low == (1u32 << wide) - 1 {
+            let width = bits.take(5).to_u32()
+            for _ in 0..count { line.push(bits.signed(width)) }
+            continue
+        }
+        for _ in 0..count {
+            let ahead = bits.ahead()
+            let zeros = ahead.leading_zeros().to_u32()
+            let number: u64 = 0
+            if zeros + low < 56 {
+                number = zeros.to_u64() << low | (ahead << zeros << 1 >> 1 >> (63 - low))
+                bits.at += (zeros + 1 + low).to_u64()
+            } else {
+                let high: u64 = 0
+                while bits.take(1) == 0 { high += 1; if bits.over() { return false } }
+                number = high << low | bits.take(low)
+            }
+            line.push((number >> 1).to_i64() ^ -((number & 1).to_i64()))
+        }
+        if bits.over() { return false }
+    }
+    true
+}
+
+/// Each number is the sum of those before it, times the weights, plus its difference.
+@overflow(wrap)
+fn foretell(mut line: Vec<i64>, weights: [i64], shift: u32) {
+    let order = weights.len()
+    for i in order..line.len() {
+        let sum: i64 = 0
+        for k in 0..order { sum += line[i - order + k] * weights[k] }
+        // A broken file could let the numbers grow without an end.
+        line[i] = (line[i] + (sum >> shift.to_i64())) << 24 >> 24
+    }
+}
+
+/// One channel of a block.
+fn read_line(mut bits: HighBits, mut line: Vec<i64>, size: u64, wide: u32) -> bool {
+    line.clear()
+    if bits.take(1) != 0 { return false }
+    let kind = bits.take(6)
+    let empty: u32 = 0
+    if bits.take(1) == 1 {
+        empty = 1
+        while bits.take(1) == 0 { empty += 1; if empty >= wide { return false } }
+    }
+    if empty >= wide { return false }
+    let width = wide - empty
+    if kind == 0 {
+        let number = bits.signed(width)
+        for _ in 0..size { line.push(number) }
+    } else if kind == 1 {
+        for _ in 0..size { line.push(bits.signed(width)) }
+    } else if kind >= 8 && kind <= 12 || kind >= 32 {
+        let order = if kind < 32 { kind - 8 } else { kind - 31 }
+        if order > size { return false }
+        for _ in 0..order { line.push(bits.signed(width)) }
+        let weights: Vec<i64> = match kind { 8 => [], 9 => [1], 10 => [-1, 2], 11 => [1, -3, 3], 12 => [-1, 4, -6, 4], _ => Vec.filled(order, 0i64) }
+        let shift: u32 = 0
+        if kind >= 32 {
+            let fine = bits.take(4).to_u32() + 1
+            let right = bits.signed(5)
+            if fine == 16 || right < 0 { return false }
+            shift = right.to_u32()
+            for k in 0..order { weights[order - 1 - k] = bits.signed(fine) }
+        }
+        if !read_differences(mut bits, mut line, size, order) { return false }
+        foretell(mut line, weights, shift)
+    } else { return false }
+    if empty > 0 { for i in 0..size { line[i] = line[i] << empty.to_i64() } }
+    !bits.over()
+}
+
+/// Reads what is in a block and compares its sum. True when it is whole.
+fn Flac.read_lines(mut flac: Flac, block: Block, at: u64) -> bool {
+    while flac.lines.len() < block.channels { flac.lines.push([]) }
+    for channel in 0..block.channels {
+        let side = block.mix == SIDE_RIGHT && channel == 0 || (block.mix == LEFT_SIDE || block.mix == MIDDLE_SIDE) && channel == 1
+        if !read_line(mut flac.bits, mut flac.lines[channel], block.size, if side { block.bits + 1 } else { block.bits }) { return false }
+    }
+    let end = (flac.bits.at + 7) / 8
+    let sum: u32 = 0
+    for i in at..end { sum = (sum << 8 ^ flac.sums[(sum >> 8 ^ flac.bits.bytes[i].to_u32()).to_u64()]) & 0xffff }
+    flac.bits.at = end * 8
+    if flac.bits.take(16).to_u32() != sum || flac.bits.over() { return false }
+    if block.mix < LEFT_SIDE { return true }
+    for i in 0..block.size {
+        let (a, b) = (flac.lines[0][i], flac.lines[1][i])
+        if block.mix == LEFT_SIDE { flac.lines[1][i] = a - b } else if block.mix == SIDE_RIGHT { flac.lines[0][i] = a + b } else {
+            let middle = a << 1 | b & 1
+            flac.lines[0][i] = middle + b >> 1
+            flac.lines[1][i] = middle - b >> 1
+        }
+    }
+    true
+}
+
+/// Reads a FLAC file. Damaged blocks are left out. Only the first `most` channels stay.
+fn read_flac(bytes: [u8], most: u64 = 8) -> Wave fails { Error } {
+    let flac = Flac { bits: HighBits.of(bytes.to_vec()), sums: flac_sums() }
+    let from_ = after_tag(bytes) + 4
+    flac.bits.at = from_ * 8
+    flac.read_head()
+    let wave = flac.read_blocks(bytes, flac.bits.at / 8, most)?
+    // The notes before the sound can say a wrong length.
+    if wave.numbers.is_empty() { wave = flac.read_blocks(bytes, from_, most)? }
+    if wave.numbers.is_empty() || wave.rate == 0 { fail Error { message: "the FLAC file has no sound" } }
+    wave
+}
+
+fn Flac.read_blocks(mut flac: Flac, bytes: [u8], from_: u64, most: u64) -> Wave fails { Error } {
+    let at = from_
+    let wave = Wave {}
+    let work: u64 = 0
+    while at + 6 < bytes.len() {
+        if bytes[at] != 0xff { at += 1; continue }
+        let block = flac.read_block(at) ?? { at += 1; continue }
+        work += block.size * block.channels
+        if work > MOST_NUMBERS * 4 || wave.numbers.len() > MOST_NUMBERS { fail Error { message: TOO_LONG } }
+        if !flac.read_lines(block, at) { at += 1; continue }
+        at = flac.bits.at / 8
+        if wave.channels == 0 { wave.channels = std.num.min(block.channels, most); wave.whole = block.channels; wave.rate = block.rate }
+        let scale = 1.0 / (1u64 << (block.bits - 1)).to_f64()
+        for i in 0..block.size { for channel in 0..wave.channels {
+            wave.numbers.push((flac.lines[std.num.min(channel, block.channels - 1)][i].to_f64() * scale).to_f32())
+        } }
+    }
+    wave
+}

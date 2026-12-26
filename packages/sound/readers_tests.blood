@@ -1,0 +1,116 @@
+namespace sound
+
+fn heard(name: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("tools/reader/samples/sound.$name") ?? [] }
+
+/// Writes numbers with the highest bit first, and the sums of a FLAC block.
+struct Pen { bits: Vec<bool> = [] }
+
+fn Pen.put(mut pen: Pen, number: i64, width: u32) { for i in 0..width { pen.bits.push(number >> (width - 1 - i).to_i64() & 1 == 1) } }
+
+fn Pen.bytes(pen: Pen) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.filled((pen.bits.len() + 7) / 8, 0u8)
+    for i in 0..pen.bits.len() { if pen.bits[i] { bytes[i / 8] = bytes[i / 8] | 128u8 >> (i % 8).to_u8() } }
+    bytes
+}
+
+/// A block of 16 moments with two channels of 16 bits: the head, what `write` makes of both, and the sums.
+fn flac_block(mix: i64, parts: [Pen]) -> Vec<u8> {
+    let head = Pen {}
+    for (number, width) in [(0x7ffcu32, 15u32), (0, 1), (6, 4), (9, 4), (mix.to_u32(), 4), (4, 3), (0, 1), (0, 8), (15, 8)] { head.put(number.to_i64(), width) }
+    let sum: u32 = 0
+    for byte in head.bytes() {
+        sum = sum ^ byte.to_u32()
+        for _ in 0..8u32 { sum = (if sum & 128 != 0 { sum << 1 ^ 7 } else { sum << 1 }) & 255 }
+    }
+    head.put(sum.to_i64(), 8)
+    for part in parts { for bit in part.bits { head.bits.push(bit) } }
+    let bytes = head.bytes()
+    let (sums, last) = (flac_sums(), 0u32)
+    for byte in bytes { last = (last << 8 ^ sums[(last >> 8 ^ byte.to_u32()).to_u64()]) & 0xffff }
+    bytes.push((last >> 8).to_u8())
+    bytes.push((last & 255).to_u8())
+    bytes
+}
+
+fn plain_line(numbers: [i64], width: u32) -> Pen {
+    let pen = Pen {}
+    pen.put(2, 8)
+    for number in numbers { pen.put(number, width) }
+    pen
+}
+
+/// Differences to the number before, as Rice codes with two low bits.
+fn rice_line(numbers: [i64], width: u32) -> Pen {
+    let pen = Pen {}
+    pen.put(18, 8)
+    pen.put(numbers[0], width)
+    pen.put(0, 6)
+    pen.put(2, 4)
+    for i in 1..numbers.len() {
+        let step = numbers[i] - numbers[i - 1]
+        let code = if step < 0 { -step * 2 - 1 } else { step * 2 }
+        for _ in 0..code >> 2 { pen.put(0, 1) }
+        pen.put(1, 1)
+        pen.put(code & 3, 2)
+    }
+    pen
+}
+
+test "FLAC: both channels, or one and the difference, or the middle, and Rice codes" {
+    let left: Vec<i64> = [(i * 37 % 50 - 20).to_i64() for i in 0i32..16]
+    let right: Vec<i64> = [(i * 11 % 30 - 9).to_i64() for i in 0i32..16]
+    let side: Vec<i64> = [left[i] - right[i] for i in 0..16u64]
+    let middle: Vec<i64> = [(left[i] + right[i]) >> 1 for i in 0..16u64]
+    let file: Vec<u8> = [0x66, 0x4c, 0x61, 0x43, 0x81, 0, 0, 1, 0]
+    let blocks = [
+        flac_block(1, [plain_line(left, 16), rice_line(right, 16)]), flac_block(8, [rice_line(left, 16), plain_line(side, 17)]),
+        flac_block(9, [rice_line(side, 17), rice_line(right, 16)]), flac_block(10, [rice_line(middle, 16), rice_line(side, 17)])
+    ]
+    for block in blocks { for byte in block { file.push(byte) } }
+    let wave = read_flac(file)?
+    assert wave.rate == 44100 && wave.channels == 2 && wave.numbers.len() == 4 * 32
+    for i in 0..64u64 { assert wave.numbers[i * 2] == left[i % 16].to_f32() / 32768.0 && wave.numbers[i * 2 + 1] == right[i % 16].to_f32() / 32768.0 }
+    // A block with a wrong sum is left out, and one channel is enough when no more are wanted.
+    file[40] = file[40] ^ 4
+    let rest = read_flac(file, 1)?
+    assert rest.channels == 1 && rest.whole == 2 && rest.numbers.len() == 48
+}
+
+test "a FLAC file is exactly the begin of its WAV file, and an MP3 file sounds like it" {
+    provide { std.sys.Host } {
+        let plain = read_wave(heard("wav"))?
+        let flac = read_flac(heard("flac"))?
+        let mp3 = read_mp3(heard("mp3"))?
+        assert flac.rate == plain.rate && mp3.rate == plain.rate
+        assert flac.numbers.len() == 4410 && plain.numbers[0..4410] == flac.numbers
+        assert clean(plain.numbers[0..mp3.numbers.len()], mp3.numbers) > 15.0
+    }
+}
+
+test "a sound with a tag before it, or in the middle of an MP3 file" {
+    provide { std.sys.Host } {
+        let tag: Vec<u8> = [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 3, 0xff, 0xfb, 0x90]
+        let tagged = tag.clone()
+        for byte in heard("flac") { tagged.push(byte) }
+        assert read_flac(tagged)?.numbers == read_flac(heard("flac"))?.numbers
+        let mp3 = heard("mp3")
+        let late = read_mp3(mp3[700..mp3.len()])?
+        assert late.rate == 22050 && late.numbers.len() > 1000
+        let none = try { read_mp3(tag)?; false } catch { Error { .. } => true }
+        assert none
+    }
+}
+
+test "3,000 broken FLAC and MP3 files give an error or sound" {
+    provide { std.sys.Host } {
+        let files = [heard("flac"), heard("mp3")]
+        let chance = geo.Chance.new(5)
+        let read: u64 = 0
+        for i in 0..3000u64 {
+            let broken = chance.broken(files[i % 2])
+            let wave = try { if i % 2 == 0 { read_flac(broken)? } else { read_mp3(broken)? } } catch { Error { .. } => Wave {} }
+            if wave.numbers.len() > 0 { read += 1 }
+        }
+        assert read > 300 && read < 3000
+    }
+}
