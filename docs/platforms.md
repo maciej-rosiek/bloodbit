@@ -11,7 +11,7 @@
 
 `.github/workflows/check.yml` does this on Linux, Windows and macOS after each push: build, tests, a picture of each example, a comparison
 with `docs/pictures`, a real window with the right colours, and a finished game that starts without any tool. On Windows also a page, played in Chrome. `site.yml` builds the
-pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://bloodbit.maciej-rosiek.workers.dev).
+pages that a push changes, plays `cube` in Chrome, and puts them on [the site](https://anything-that-has-blood.github.io/bloodbit).
 
 ## Real cards and software
 
@@ -46,7 +46,7 @@ button and two fingers are the wheel; `app.touch` adds a stick and buttons. A hi
 - `tools/bit web` turns the compiled Vulkan shaders into WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga).
 - One thread, so sound is mixed between frames. A frame that takes longer than 90 ms can tear the sound.
 - The page gets all files of the game before the start: four compressed packs (code, engine, shaders, its own data), 1.5 to 2 MB for an
-  example. A hash in each name lets browsers keep them for ever; `tools/bit site` writes this rule for Cloudflare. What `app.save` keeps goes into the IndexedDB of the browser.
+  example. A hash in each name lets browsers keep them for ever, when your server sends such a rule. GitHub Pages, which has our site, lets them keep a file for 10 minutes. What `app.save` keeps goes into the IndexedDB of the browser.
 - A game cannot read its own picture back; `tools/bit browser` takes pictures from outside.
 - Sound starts after the first click, touch or key. This is a rule of the browsers.
 
@@ -64,7 +64,7 @@ From the [targets of Blood 0.0.23](https://github.com/anomalyco/blood/blob/v0.0.
 
 ## Phones
 
-The native port is in progress in [#61](https://github.com/maciej-rosiek/bloodbit/issues/61). Games keep the same entry point, assets, actions and saves. The packer compiles the shaders on the host. SDL calls the game with the files in the app and a separate writable folder. Use `app.action`, `app.touch` and `app.fingers()` as on the web.
+The native port is in progress in [#61](https://github.com/anything-that-has-blood/bloodbit/issues/61). Games keep the same entry point, assets, actions and saves. The packer compiles the shaders on the host. SDL calls the game with the files in the app and a separate writable folder. Use `app.action`, `app.touch` and `app.fingers()` as on the web.
 
 ### Android from Linux x86-64
 
@@ -125,4 +125,4 @@ The `phones` workflow does this with cube and coins. The card of the simulator i
 3. On [the page of Apple](https://developer.apple.com/account/resources): register the iPhone and the ID `org.bloodbit.coins`, make a profile of the kind "iOS App Development", and download it.
 4. `PROFILE=~/coins.mobileprovision SIGN="Apple Development: ..." PHONE="my iPhone" tools/bit coins phone ios`
 
-What the app may do comes from the profile; `ENTITLEMENTS=file` says something else. `SIGN=-` alone tries the build without an account; no phone takes that app. The CI does this for `coins`. **Not tried:** a certificate of Apple, a profile of Apple, and a true iPhone, so also its speed, memory and heat. Safe areas are open ([#93](https://github.com/maciej-rosiek/bloodbit/issues/93)).
+What the app may do comes from the profile; `ENTITLEMENTS=file` says something else. `SIGN=-` alone tries the build without an account; no phone takes that app. The CI does this for `coins`. **Not tried:** a certificate of Apple, a profile of Apple, and a true iPhone, so also its speed, memory and heat. Safe areas are open ([#93](https://github.com/anything-that-has-blood/bloodbit/issues/93)).

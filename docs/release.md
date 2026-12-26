@@ -7,7 +7,7 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 - [ ] Three small but whole games, each made by a new agent that knows only the README: one with physics and a character, one with thousands of units, one with downloaded models, animation and sound.
 
 ## Platforms
-- [x] Linux, Windows, macOS and web: the CI builds, tests, paints each example, opens a window and starts a finished game on a system without tools. Runs: [Linux](https://github.com/maciej-rosiek/bloodbit/actions/runs/51786236452), [Windows](https://github.com/maciej-rosiek/bloodbit/actions/runs/51784637343), [macOS](https://github.com/maciej-rosiek/bloodbit/actions/runs/51783596271), [web](https://github.com/maciej-rosiek/bloodbit/actions/runs/51783709622).
+- [x] Linux, Windows, macOS and web: the CI builds, tests, paints each example, opens a window and starts a finished game on a system without tools. Runs: [Linux](https://github.com/anything-that-has-blood/bloodbit/actions/runs/51786236452), [Windows](https://github.com/anything-that-has-blood/bloodbit/actions/runs/51784637343), [macOS](https://github.com/anything-that-has-blood/bloodbit/actions/runs/51783596271), [web](https://github.com/anything-that-has-blood/bloodbit/actions/runs/51783709622).
 - [ ] Each platform ran on a real graphics card at least once, with the name of the card in `docs/platforms.md`.
 
 ## Correct
@@ -33,4 +33,4 @@ Each line is a check that a command or the CI can answer with yes or no. A line 
 - [x] Each public function has a line that says what it does (`tools/bit api --check`). [ ] Each package has a page of at most one screen.
 - [ ] Exact versions of all libraries and of Blood, their licences, and a script that finds new versions.
 - [ ] The lower packages contain only what bloodbit uses, with names of their own.
-- [ ] A release on GitHub with ready C libraries, so that setup compiles none ([#75](https://github.com/maciej-rosiek/bloodbit/issues/75)).
+- [ ] A release on GitHub with ready C libraries, so that setup compiles none ([#75](https://github.com/anything-that-has-blood/bloodbit/issues/75)).

@@ -24,7 +24,7 @@ if [ "$1" != build ]; then
     expected=$(tr -d '\r' < "$here/tools/reader/ready.txt" | sed -n "s/^$key $system //p")
     if [ -n "$expected" ]; then
         mkdir -p "$build"
-        if sh "$here/tools/fetch.sh" "https://github.com/maciej-rosiek/bloodbit/releases/download/reader/bloodbit-read-$key-$system" "$expected" "$build/coming"; then
+        if sh "$here/tools/fetch.sh" "https://github.com/anything-that-has-blood/bloodbit/releases/download/reader/bloodbit-read-$key-$system" "$expected" "$build/coming"; then
             chmod +x "$build/coming"
             mv -f "$build/coming" "$program"
             echo "$key" > "$build/key"

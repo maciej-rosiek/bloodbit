@@ -1,6 +1,6 @@
 # NAME
 
-What it adds to a game made with [bloodbit](https://github.com/maciej-rosiek/bloodbit).
+What it adds to a game made with [bloodbit](https://github.com/anything-that-has-blood/bloodbit).
 
     tools/bit package add ADDRESS REVISION
 

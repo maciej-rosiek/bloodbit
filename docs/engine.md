@@ -39,7 +39,7 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
 - `tools/bit browser dist/NAME-web --picture dist/x.png`: plays it in a hidden Chrome; an error of the page makes the command fail. `--software`
   draws without a card and only the last frames, `--drag 300,0` pulls the mouse, `--portrait` is a phone held upright, `--serve` only opens the server. `BLOODBIT_BROWSER` names another browser.
 - `tools/bit site NAMES`: puts pages that `tools/bit web` built into the whole site in `dist/site`. `site.yml` does this. It also writes the first page, the page of all examples and the
-  documents: they come from `README.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
+  documents: they come from `docs/examples.md`, from the examples and from `docs`, so nobody writes them by hand. The templates, the style and the script are in `packages/bit/site`. A new page in `docs`
   gets its place in the menu in `packages/bit/shelf.blood`; `tools/check.sh` fails without it.
 - `tools/bit state NAMES`: plays built games for 10,000 turns, also their pages when `dist/NAME-web` is there, and says where the state differs. The CI compares all systems with it.
 - `tools/bit compare FOLDER [NAMES]`: compares pictures with `docs/pictures`.
@@ -58,11 +58,11 @@ For a new feature, a repair or a faster part of bloodbit itself. An example is w
   [tasks.md](tasks.md) in the words of somebody who wants to make a game ("inventory", "checkpoint"), because `tools/bit how` answers from there. `tools/check.sh` fails for a public name
   that nothing explains, for a call in the documents that is not in the code, for a link to a missing file, and for an example or a page that [tasks.md](tasks.md) does not name.
 - `recipes` has small whole games that `tools/new.sh NAME KIND` copies. A change of the API that makes a game shorter changes them too. They stay small: one of each kind, and a technique alone goes into `examples`.
-- It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and `README.md` gets its picture when a new example shows it.
+- It also has an example, a test and a picture that somebody looked at. In the same commit `docs/roadmap.md` changes: the thing leaves the open lists and gets a row under "Have", its issue is closed or says what is left, and a new example gets its line in [examples.md](examples.md).
 - **`examples/tarn` shows all that the engine can do.** When a feature is done (light, ray tracing, water, sound, physics, menus, anything that a game of blocks can use), add it to `tarn` in the same work,
   or put it into the list "Next for tarn" in `docs/roadmap.md` with the reason why not yet. It must fit the game and not only stand in it. When a system cannot do it, `tarn` falls back by itself and still
   plays on the web. Afterwards look at a picture by day, by night and in a cave, and compare `tools/bit tarn report` with the one before.
-- `README.md` stays short: pictures and links for people, no program and no code longer than two lines. Each new example gets its picture there, in the group where a player looks for it, with a link to its page. The site takes its groups from there. The program itself has a line `/// Shows: Technique. How it works in one or two sentences.` above its `namespace`: its page and its card show it. Instructions go into this file, into [games.md](games.md) or into the page of the feature.
+- `README.md` is for people and stays short: what bloodbit is, a few pictures and links. No program, no list of examples and no instructions. Each new example gets its line in [examples.md](examples.md), in the group where a player looks for it, with a link to its page. The site takes its groups from there. The program itself has a line `/// Shows: Technique. How it works in one or two sentences.` above its `namespace`: its page and its card show it. Instructions go into this file, into [games.md](games.md) or into the page of the feature.
 - Most games name only `bloodbit`. Put helpers there when a game needs a value from below (`bloodbit.vec3`). Blood has no names for types of other packages, so a game that writes `geo.Vec3` in a function needs `geo` as well.
 - `Scene` is plain data and knows no graphics card, so tests need no mocks. `sync.blood` alone hands it to the stage.
 - The renderer knows only `stage`. It never sees `bloodbit` or `engine`.
@@ -82,7 +82,7 @@ A change must work on Linux and the web: test both here. The CI tests Windows an
 
 ## Ready for phones and consoles
 
-Phone apps ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) are in progress. See [the emulator commands](platforms.md#phones). Consoles ([#60](https://github.com/maciej-rosiek/bloodbit/issues/60)) come later. For each change of the engine:
+Phone apps ([#61](https://github.com/anything-that-has-blood/bloodbit/issues/61)) are in progress. See [the emulator commands](platforms.md#phones). Consoles ([#60](https://github.com/anything-that-has-blood/bloodbit/issues/60)) come later. For each change of the engine:
 
 - **Border**: C and calls to one system stay in `window`, `gpu`, `sampler` and `web`. A port replaces these and leaves all packages above as they are. Files, time and threads go through the capabilities of Blood (`needs`).
 - **Shaders**: each one is known when `tools/bit pack` runs, so that a finished game starts without a compiler.
@@ -91,7 +91,7 @@ Phone apps ([#61](https://github.com/maciej-rosiek/bloodbit/issues/61)) are in p
 - **Sleep**: the system can stop the game, take its window away and wake it at any time. Keep what must stay with `app.save` when it happens, not at the end.
 - **Limits**: a feature that needs much memory, many threads or a new card has a smaller form, chosen by asking the card or the system.
 - **Pictures**: a new packed form has a way back to plain pixels, because most phones cannot read BC3.
-- **Stores**: achievements, users and friends get one API for all stores ([#48](https://github.com/maciej-rosiek/bloodbit/issues/48)).
+- **Stores**: achievements, users and friends get one API for all stores ([#48](https://github.com/anything-that-has-blood/bloodbit/issues/48)).
 
 When a feature cannot keep one of these, write it into the issue of the port.
 

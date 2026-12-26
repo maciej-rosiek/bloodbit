@@ -1,6 +1,6 @@
 # What a new agent can do
 
-Six fixed tasks ([#111](https://github.com/maciej-rosiek/bloodbit/issues/111)) say whether the engine is easy for an agent that never saw it. Do them again before a version, and after a large change of the documents.
+Six fixed tasks ([#111](https://github.com/anything-that-has-blood/bloodbit/issues/111)) say whether the engine is easy for an agent that never saw it. Do them again before a version, and after a large change of the documents.
 
 ## How
 
@@ -37,7 +37,7 @@ True newcomers: none of them read another game or a checkout of bloodbit.
 | defence | yes | 45 | 165,000 | 15 |
 | puzzle (cannot be lost) | yes | 53 | 152,000 | 10 |
 | adventure | yes | 55 | 174,000 | 14 |
-| from the game to the engine and back | yes, [#117](https://github.com/maciej-rosiek/bloodbit/pull/117) | 56 | 113,000 before the yes | 14 |
+| from the game to the engine and back | yes, [#117](https://github.com/anything-that-has-blood/bloodbit/pull/117) | 56 | 113,000 before the yes | 14 |
 | tower without a recipe | yes | 56 | 160,000 | 22 |
 | tower from `platformer` | yes | 49 | 158,000 | 24 |
 | rooms without a recipe | yes | 66 | 211,000 | 15 |
@@ -49,8 +49,8 @@ True newcomers: none of them read another game or a checkout of bloodbit.
 
 **Repaired after it**: a new button lost the keys when something else was hidden in the first turn, menus took the clicks of a caught mouse, a click within one turn was no `does` and no click on a hint, `menu.text` did not follow the window, a button kept the keys for ever, a runner fell through a platform with one way that rises, `tools/bit GAME do` took the gamepad for an action of the mouse, a type right above a struct with hidden fields lost its `std.Show`, and `Screen.fade` was slow.
 **New**: `Runner.jumps` for a second jump in the air, `trial.down` and `trial.up`, and about thirty words in [tasks.md](tasks.md).
-**Open**: [#122](https://github.com/maciej-rosiek/bloodbit/issues/122) bold letters, [#123](https://github.com/maciej-rosiek/bloodbit/issues/123) bots that paint, [#124](https://github.com/maciej-rosiek/bloodbit/issues/124) figures and steps without a key, [#125](https://github.com/maciej-rosiek/bloodbit/issues/125) `Trial` and the mouse, [#126](https://github.com/maciej-rosiek/bloodbit/issues/126) two agents in one folder,
-[#127](https://github.com/maciej-rosiek/bloodbit/issues/127) a hint for Escape, [#128](https://github.com/maciej-rosiek/bloodbit/issues/128) panels on a phone, [#129](https://github.com/maciej-rosiek/bloodbit/issues/129) a recipe with rooms.
+**Open**: [#122](https://github.com/anything-that-has-blood/bloodbit/issues/122) bold letters, [#123](https://github.com/anything-that-has-blood/bloodbit/issues/123) bots that paint, [#124](https://github.com/anything-that-has-blood/bloodbit/issues/124) figures and steps without a key, [#125](https://github.com/anything-that-has-blood/bloodbit/issues/125) `Trial` and the mouse, [#126](https://github.com/anything-that-has-blood/bloodbit/issues/126) two agents in one folder,
+[#127](https://github.com/anything-that-has-blood/bloodbit/issues/127) a hint for Escape, [#128](https://github.com/anything-that-has-blood/bloodbit/issues/128) panels on a phone, [#129](https://github.com/anything-that-has-blood/bloodbit/issues/129) a recipe with rooms.
 
 **Read these numbers with care.** Each task ran once. Up to six agents worked at the same time on one computer, so the minutes say little. In task 6 the last step began before the one before it had ended, so two sessions were in one folder for some minutes, and its calls and minutes are a little too high.
 

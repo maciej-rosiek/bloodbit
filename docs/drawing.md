@@ -58,7 +58,7 @@ carry. A copy that changed sends its own row to the card, and not all copies of 
 - A call counts as a change also when the value is the same as before. So do not call `move_to` in each turn for a thing that stands still.
 - Rays, `app.pick()` and particles that meet the scene ask a tree of boxes. The first question makes the tree, which takes about 50 ms for 100,000 nodes, so ask once in `start` when a game is that
   large. Later the tree takes only what changed.
-- Figures with bones that play a clip are looked at in each frame ([#82](https://github.com/maciej-rosiek/bloodbit/issues/82)).
+- Figures with bones that play a clip are looked at in each frame ([#82](https://github.com/anything-that-has-blood/bloodbit/issues/82)).
 - `examples/dominoes` has 100,000 stones, of which about 650 move.
 
 ## Now: what stands behind something

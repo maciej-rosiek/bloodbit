@@ -7,7 +7,7 @@ kind="$2"
 here=$(cd "$(dirname "$0")/.." && pwd)
 [ -n "$to" ] && [ ! -e "$to" ] || { echo "Give the name of a new folder." >&2; exit 1; }
 [ -z "$kind" ] || [ -f "$here/recipes/$kind/$kind.blood" ] || { echo "No recipe $kind. There are:" $(ls "$here/recipes") >&2; exit 1; }
-from="${BLOODBIT_FROM:-https://github.com/maciej-rosiek/bloodbit.git}"
+from="${BLOODBIT_FROM:-https://github.com/anything-that-has-blood/bloodbit.git}"
 cp -r "$here/template" "$to"
 if [ -n "$kind" ]; then
     rm "$to"/game/*
