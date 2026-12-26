@@ -1,8 +1,8 @@
 /// Takes a file from the disk into the game.
 namespace bring
 
-/// Where the reader is, and a new empty folder for what this run makes in between.
-struct Bench { reader: str, look: str = "", folder: str, count: u64 = 0 }
+/// Where the reader is, and a new empty folder for what this run makes in between. `getter` is the script that brings the reader, before the first file that needs it.
+struct Bench { reader: str, getter: str = "", shell: str = "sh", look: str = "", folder: str, count: u64 = 0 }
 
 struct Answer { code: i32, out: str, wrong: str }
 
@@ -22,6 +22,10 @@ fn path_word(path: str) -> str { if path.starts_with("-") { "./$path" } else { p
 fn Bench.read(mut bench: Bench, task: str, file: str, words: [str]) -> Answer needs { std.sys.Process } fails { Trouble } {
     let all: Vec<str> = [task.clone(), path_word(file)]
     for word in words { all.push(word.clone()) }
+    if bench.getter != "" {
+        let got = run(bench.shell, [std.mem.take(mut bench.getter)], 1800)?
+        if got.code != 0 { fail Trouble { message: "the reader for this kind of file did not come: ${got.wrong.trim()}" } }
+    }
     let answer = run(bench.reader, all, 180)?
     if answer.code != 0 { fail Trouble { message: "${file_of(file)} cannot be read: ${if answer.wrong.trim().len == 0 { "the reader stopped" } else { one_line(answer.wrong) }}" } }
     answer
@@ -35,6 +39,13 @@ fn Bench.raw(mut bench: Bench, task: str, file: str, words: [str]) -> Raw needs 
     let bytes = std.sys.Fs.read(to) ?? fail Trouble { message: "the reader wrote nothing" }
     let _ = try std.sys.Fs.remove(to)
     try { Raw.read(move bytes)? } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
+}
+
+/// One picture, by our own reader when it knows the form.
+fn Bench.picture(mut bench: Bench, file: str, most: u32) -> Raw needs { std.sys.Process, std.sys.Fs } fails { Trouble } {
+    let bytes = std.sys.Fs.read(file) ?? fail Trouble { message: "cannot read $file" }
+    if !own_picture(bytes) { return bench.raw("picture", file, ["$most"])? }
+    try { Raw { pictures: [take_picture(bytes, ending_of(file).1, most)?] } } catch { assets.Broken { what } => fail Trouble { message: "${file_of(file)} cannot be read: $what" } }
 }
 
 fn save(path: str, bytes: [u8]) needs { std.sys.Fs } fails { Trouble } {
@@ -179,7 +190,7 @@ fn Bench.add_material(mut bench: Bench, files: [(str, Meaning)], order: Order, n
     let raw = Raw { materials: [RawMaterial { name: name.clone(), roughness: 1.0, metal: 0.0 }] }
     let parts: Vec<str> = []
     for (file, meaning) in files {
-        let read = bench.raw("picture", file, ["${order.texture}"])?
+        let read = bench.picture(file, order.texture)?
         let picture = read.pictures.pop() ?? continue
         if meaning.slot == .Normal && meaning.turned { turn_green(mut picture); raw.note("turned the green part of the normal map round: it was made for DirectX") }
         let at = raw.pictures.len().to_u32()
@@ -202,7 +213,7 @@ fn Bench.add_material(mut bench: Bench, files: [(str, Meaning)], order: Order, n
 }
 
 fn Bench.add_picture(mut bench: Bench, file: str, order: Order, name: str, known: Source) -> Told needs { std.sys.Process, std.sys.Fs, std.tasks.Tasks } fails { Trouble } {
-    let raw = bench.raw("picture", file, ["${order.texture}"])?
+    let raw = bench.picture(file, order.texture)?
     if raw.pictures.len() == 0 { fail Trouble { message: "${file_of(file)} has no picture" } }
     let first = "${raw.pictures[0].first_width}x${raw.pictures[0].first_height}"
     let (width, height) = (raw.pictures[0].width, raw.pictures[0].height)

@@ -101,7 +101,7 @@ result of a change fast, as text and as a picture.** Menus for the players of a 
 - `app.font("pacifico")` gives all words on the window the letters of `assets/pacifico.ttf`. A sky (`.hdr`) goes into `bloodbit.Sky { picture: app.texture("sky") }`.
 - `app.material("bricks", 20.0)` is a material with all its pictures, 20 times over the mesh. `app.texture("sign")` is a picture that `add` made.
 - Beside each asset lies a text file with author, licence and address. `add` writes them all into `assets/CREDITS.txt`, which goes into the finished game.
-- The files of other tools are read only by `bloodbit-read` (C++, `tools/reader`), a program of its own. A game has no reader but that of its own form.
+- PNG, JPEG, WebP and BMP pictures are read in Blood (`packages/bring/picture.blood`), Ogg Vorbis is only copied, and all other files of other tools are read by `bloodbit-read` (C++, `tools/reader`), a program of its own that comes with the first such file. A game has no reader but that of its own form.
   After a change there run `sh tools/broken.sh`: 10,000 broken files for each format, about four minutes.
 
 ## Four systems

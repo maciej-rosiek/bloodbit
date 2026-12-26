@@ -121,7 +121,7 @@ pictures (512, up to 16384 pixels a side), nodes (100,000), memory and time. It 
 folder, and nothing in a file is ever started. Blender opens files with scripts switched off.
 A game reads only the form of the engine, and that reader checks each number that names a part.
 
-The first `add` gets the program ready made (5 to 11 MB) from the release `reader` of the repository and compares it with the checksum in `tools/reader/ready.txt`. The build server made it from
+PNG, JPEG, WebP and BMP pictures, and sounds in Ogg Vorbis, need no other program. The first `add` of another file gets `bloodbit-read` ready made (5 to 11 MB) from the release `reader` of the repository and compares it with the checksum in `tools/reader/ready.txt`. The build server made it from
 `tools/reader`; `sh tools/reader.sh build` builds it on your computer. When you change `tools/reader`, no ready program fits any more and yours is built. The workflow `reader` then makes new
 ones on `main`, and its last job tells the lines for `ready.txt`. On another processor than x86-64 (Linux, Windows) it is always built.
 

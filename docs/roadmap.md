@@ -177,9 +177,9 @@ and it works on all four systems. In this order, because the first ones cost lit
 1. **The tools of this repository**: `tools/bit` has `api`, `sizes`, `together`, `compare`, `site` and `page`, so nobody needs Python for the engine any more.
    `browser.mjs` drives a browser and `shaders.mjs` runs naga, so they come last. `bricks.py` goes when somebody paints that picture again.
    - Small step: the steps of `shaders.mjs` behind naga and `glslang`, when a game can give its shaders without a page.
-2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one, first those that Blood packages or our own code read already (PNG, WAV, Ogg Vorbis). Then glTF. Rare and difficult
+2. **The readers of `tools/bit add`**: formats move from C++ to Blood one by one. PNG, JPEG, WebP and BMP have: progressive JPEG is now the same as in libjpeg, which it was not. Next are WAV and TGA, then glTF. Rare and difficult
    ones (FBX, Draco, EXR) stay in `bloodbit-read`, which only they need.
-   - Small step: a PNG file goes in without a C++ compiler, and `tools/broken.sh` finds nothing.
+   - Small step: a WAV file goes in without `bloodbit-read`, and thousands of broken ones do no harm.
 3. **The C between Blood and the libraries**: `sdl.c`, `nri.c` and `sampler.c`. Blood can call SDL itself: the test of the gamepads does it. NRI gives tables of pointers to functions, so first try
    whether Blood can call those. The profiler works inside of a signal, where Blood may not be allowed to run.
    - Small step: the gamepads of `sdl.c` in Blood.

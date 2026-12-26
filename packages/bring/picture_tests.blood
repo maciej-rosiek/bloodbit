@@ -1,0 +1,48 @@
+namespace bring
+
+const SAMPLES: str = "tools/reader/samples/picture"
+
+fn sample(ending: str) -> Vec<u8> needs { std.sys.Fs } { std.sys.Fs.read("$SAMPLES.$ending") ?? [] }
+
+fn apart(one: [u8], other: [u8]) -> i32 {
+    let most: i32 = 0
+    for i in 0..one.len() { most = std.num.max(most, (one[i].to_i32() - other[i].to_i32()).abs()) }
+    most
+}
+
+test "the same picture comes from PNG, BMP, WebP and JPEG without another program" {
+    provide { std.sys.Host } {
+        let png = try { take_picture(sample("png"), "a", 1024)? } catch { _ => { assert false; return } }
+        assert png.width == 16 && png.height == 16 && png.pixels.len() == 1024 && png.name == "a" && !png.wide_range
+        for (ending, far) in [("bmp", 0i32), ("webp", 7), ("jpg", 9)] {
+            let other = try { take_picture(sample(ending), "b", 1024)? } catch { _ => { assert false; return } }
+            assert other.width == 16 && other.pixels.len() == 1024 && apart(png.pixels[0..12], other.pixels[0..12]) <= far
+        }
+        for ending in ["tga", "hdr", "exr"] { assert sample(ending).len() > 0 && !own_picture(sample(ending)) }
+    }
+}
+
+test "the sides become powers of two, and a new pixel is the mean of the light below it" {
+    let picture = RawPicture { name: "", width: 2, height: 2, first_width: 2, first_height: 2, wide_range: false, pixels: [0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255] }
+    picture.fit(1024)
+    assert picture.width == 4 && picture.height == 4 && picture.pixels[0] == 0 && picture.pixels[12] == 255
+    let wide = RawPicture { name: "", width: 8, height: 4, first_width: 8, first_height: 4, wide_range: false, pixels: [if i % 8 < 4 || i % 4 == 3 { 255 } else { 0 } for i in 0u64..128] }
+    wide.fit(4)
+    assert wide.width == 4 && wide.height == 4 && wide.pixels[0] == 186 && wide.pixels[3] == 255
+    assert good_side(700, 1024) == 512 && good_side(800, 1024) == 1024 && good_side(5000, 1024) == 1024 && good_side(1, 1024) == 4
+}
+
+test "a broken picture is told and does no harm" {
+    provide { std.sys.Host } {
+        let chance = geo.Chance.new(7)
+        let refused: u64 = 0
+        for ending in ["png", "jpg", "webp", "bmp"] { for _ in 0..400 {
+            let bytes = sample(ending)
+            for _ in 0..1 + chance.below(6) { bytes[chance.below(bytes.len().to_i32()).to_u64()] = chance.below(256).to_u8() }
+            if chance.below(3) == 0 { bytes.truncate(chance.below(bytes.len().to_i32()).to_u64()) }
+            if !own_picture(bytes) { continue }
+            try { let picture = take_picture(bytes, "", 64)?; assert picture.pixels.len() == (picture.width * picture.height * 4).to_u64() } catch { _ => refused += 1 }
+        } }
+        assert refused > 200
+    }
+}

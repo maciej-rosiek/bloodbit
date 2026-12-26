@@ -123,11 +123,12 @@ function Start-Assets([string[]]$words) {
     $git = Split-Path -Parent (Get-Command git).Source
     while ($git -and -not (Test-Path -LiteralPath "$git\bin\sh.exe")) { $git = Split-Path -Parent $git }
     if (-not $git) { throw "The sh.exe of Git for Windows is missing. Install first: winget install Git.Git" }
-    & "$git\bin\sh.exe" "$root\tools\reader.sh" | Write-Host; Stop-OnFailure "getting the reader"
     Build-Newer "bring.main" @("bring", "assets", "stage") "$root\dist\bring.exe"
     if (Test-Path "$root\packages\gpu\vendor\*") { Build-Newer "look.main" @("look", "render", "engine", "bloodbit") "$root\dist\look.exe" }
     $env:BLOODBIT_HOME = $root
     $env:BLOODBIT_READER = $reader
+    $env:BLOODBIT_GETTER = "$root\tools\reader.sh"
+    $env:BLOODBIT_SHELL = "$git\bin\sh.exe"
     $env:BLOODBIT_LOOK = "$root\dist\look.exe"
     Push-Location $from
     try { & "$root\dist\bring.exe" @words } finally { Pop-Location }

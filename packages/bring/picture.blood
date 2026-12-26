@@ -1,0 +1,85 @@
+/// Pictures that need no other program: PNG, JPEG, WebP and BMP. The rest (TGA, HDR, EXR, DDS, KTX2) goes to `bloodbit-read`.
+namespace bring
+
+const MOST_SIDE: u32 = 16384
+const MOST_PIXELS: u64 = 134217728
+
+fn begins(bytes: [u8], sign: str, at: u64 = 0) -> bool { bytes.len() >= at + sign.len() && bytes[at..at + sign.len()] == std.bytes.of_str(sign) }
+
+fn own_picture(bytes: [u8]) -> bool {
+    begins(bytes, "PNG\r\n", 1) && bytes[0] == 0x89 || bytes.len() > 3 && bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff || begins(bytes, "BM") || begins(bytes, "RIFF") && begins(bytes, "WEBP", 8)
+}
+
+/// The picture with sides that are powers of two and not longer than `most`.
+fn take_picture(bytes: [u8], name: str, most: u32) -> RawPicture fails { assets.Broken } {
+    let read = try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch {
+        image.Error.PixelLimit { .. } => fail assets.Broken { what: "it is larger than 16384 pixels or 134 megapixels" }
+        image.Error.Unsupported => fail assets.Broken { what: "this kind of picture has no reader" }
+        image.Error.Malformed => fail assets.Broken { what: "this picture is broken" }
+    }
+    if read.w > MOST_SIDE || read.h > MOST_SIDE { fail assets.Broken { what: "it is larger than 16384 pixels or 134 megapixels" } }
+    let (width, height) = (read.w, read.h)
+    let picture = RawPicture { name: name.clone(), width, height, first_width: width, first_height: height, wide_range: false, pixels: move read.pixels }
+    picture.fit(most)
+    picture
+}
+
+fn good_side(side: u32, most: u32) -> u32 {
+    let good: u32 = 4
+    while good * 2 <= most && good * 3 / 2 <= side { good *= 2 }
+    good
+}
+
+/// The old pixels below a new one, from `first` on, and how much of each counts.
+struct Below { first: u64, parts: Vec<f32> }
+
+/// For each new pixel the old ones that it covers, or the two beside it when the picture grows.
+fn all_below(from_: u32, to: u32) -> Vec<Below> {
+    let step = from_.to_f64() / to.to_f64()
+    [{
+        let low = i.to_f64() * step
+        let high = (i + 1).to_f64() * step
+        if step < 1.0 {
+            low = std.f64.max(std.f64.min((low + high) * 0.5 - 0.5, from_.to_f64() - 1.0), 0.0)
+            high = std.f64.min(low + 1.0, from_.to_f64())
+        }
+        let first = low.to_u64()
+        let parts: Vec<f32> = []
+        let k = first
+        while k < from_.to_u64() && k.to_f64() < high {
+            parts.push(((std.f64.min(high, k.to_f64() + 1.0) - std.f64.max(low, k.to_f64())) / (high - low)).to_f32())
+            k += 1
+        }
+        Below { first, parts }
+    } for i in 0..to]
+}
+
+/// The new pixels are means of the old ones, taken as light.
+fn RawPicture.fit(mut me: RawPicture, most: u32) {
+    let (width, height) = (good_side(me.width, most).to_u64(), good_side(me.height, most).to_u64())
+    let (wide, high) = (me.width.to_u64(), me.height.to_u64())
+    if width == wide && height == high { return }
+    let light = [std.f32.pow(i.to_f32() / 255.0, 2.2) for i in 0u32..256]
+    let across = all_below(me.width, width.to_u32())
+    let rows: Vec<f32> = Vec.filled(width * high * 4, 0.0)
+    for y in 0..high { for x in 0..width {
+        let sum = [0.0f32; 4]
+        for k in 0..across[x].parts.len() {
+            let from_ = (y * wide + across[x].first + k) * 4
+            let part = across[x].parts[k]
+            for c in 0..3 { sum[c] += light[me.pixels[from_ + c].to_u64()] * part }
+            sum[3] += me.pixels[from_ + 3].to_f32() / 255.0 * part
+        }
+        for c in 0..4 { rows[(y * width + x) * 4 + c] = sum[c] }
+    } }
+    let down = all_below(me.height, height.to_u32())
+    let pixels: Vec<u8> = Vec.filled(width * height * 4, 0)
+    for y in 0..height { for x in 0..width {
+        let sum = [0.0f32; 4]
+        for k in 0..down[y].parts.len() { for c in 0..4 { sum[c] += rows[((down[y].first + k) * width + x) * 4 + c] * down[y].parts[k] } }
+        for c in 0..4 { pixels[(y * width + x) * 4 + c] = geo.clamp((if c < 3 { std.f32.pow(sum[c], 1.0 / 2.2) } else { sum[c] }) * 255.0 + 0.5, 0.0, 255.0).to_u8() }
+    } }
+    me.pixels = move pixels
+    me.width = width.to_u32()
+    me.height = height.to_u32()
+}
